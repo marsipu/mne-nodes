@@ -25,6 +25,25 @@ MNE-Python.
 - Do not run dangerous commands that could harm the git history.
 - Do not make uncoordinated changes to the code or the development environment.
 
+## Commits
+
+The user reviews changes first, then asks the assistant to commit them (e.g.
+"please commit your changes"). Never commit before being asked.
+
+- Do not commit on `main`; create a branch first.
+- Stage only the changes made for the task; split unrelated changes into
+  separate commits.
+- `git commit` usually runs the pre-commit hooks automatically (if not, install with 'pre-commit install' first). If they fail or modify
+  files, the commit is not created: fix the reported issues, stage the changed
+  files and commit again until all checks pass. Never bypass hooks (e.g.
+  `--no-verify`). Ask the user if an issue cannot be fixed without changing the
+  reviewed behavior.
+- Write a short, imperative subject line, matching the existing history.
+- End the message with a co-author trailer naming the assistant, e.g.
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or
+  `Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>`.
+- Do not push or open a pull request unless asked.
+
 ## Project Layout
 
 - `src/mne_nodes/gui/`: Qt GUI components, including node and parameter widgets.
