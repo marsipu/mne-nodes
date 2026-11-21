@@ -1,9 +1,4 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-
-Shared constants/helpers for deriving node metadata (BIDSPath suffixes,
+"""Shared constants/helpers for deriving node metadata (BIDSPath suffixes,
 parameter-GUI classes, input/parameter types) from function signatures and
 docstrings. Used by the pipeline code generator, the GUI function importer,
 and external plugin packages that auto-generate node configuration from

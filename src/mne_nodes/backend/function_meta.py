@@ -3,10 +3,6 @@
 Plugin configurations only need to store values that differ from the defaults
 below. Descriptions can be omitted as well, since they are read from the
 function's docstring when they are needed.
-
-Authors: Martin Schulz <dev@mgschulz.de>, Claude Opus 5.5 <noreply@anthropic.com>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
 """
 
 import inspect

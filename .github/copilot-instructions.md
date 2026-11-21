@@ -41,8 +41,9 @@ MNE-Python.
 - Do not use `except Exception` without re-raising, except when displaying a
   captured exception to the user.
 - Add docstrings for public functions and classes.
-- When creating a new file, add yourself (the assistant) to the `Authors:` line
-  of its header docstring, after the existing authors.
+- Do not add author, license or repository headers to files. Authorship is
+  tracked in git history, the license in `LICENSE`. Module docstrings describe
+  the module.
 - Preserve existing UI patterns.
 
 ## Testing

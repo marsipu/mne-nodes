@@ -1,9 +1,3 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 from qtpy.QtWidgets import QDialog, QTextEdit, QVBoxLayout
 
 from mne_nodes.gui.gui_utils import set_ratio_geometry

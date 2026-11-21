@@ -3,10 +3,6 @@
 While a pipeline runs, ``sys.stdout`` and ``sys.stderr`` are wrapped so that
 all output, including prints from node functions, is indented inside frames
 for the current recording and function.
-
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
 """
 
 from __future__ import annotations
