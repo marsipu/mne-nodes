@@ -9,18 +9,24 @@ names to node metadata. [function importer](../user-guide/function_importer.md) 
 ```json
 {
     "example_filter": {
-        "inputs": {"raw": {"accepted_ports": ["raw"], "optional": false}},
+        "inputs": {"raw": {}},
         "parameters": {
             "highpass": {"gui": "IntGui", "default": 1},
             "lowpass": {"gui": "IntGui", "default": 30}
         },
-        "outputs": {"raw": {"accepted_ports": ["raw"]}},
-        "target": "file",
-        "category": "my_processing",
-        "description": "Filter a recording."
+        "outputs": {"raw": {}},
+        "category": "my_processing"
     }
 }
 ```
+
+Keys with default values can be omitted and are filled in on loading:
+`inputs`, `parameters` and `outputs` default to `{}`, `target` to `"file"`,
+`class_name` and `sub_category` to `null`, a port's `optional` to `false` and
+its `accepted_ports` to its own name, and a parameter's `none_select` to
+`false`. Saving from the function importer omits them as well. Descriptions of
+functions and parameters are read from the docstring, unless a `description`
+is given.
 
 Names must resolve to callables exposed by the plugin. Widget names refer to
 classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express

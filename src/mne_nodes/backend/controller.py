@@ -49,6 +49,7 @@ from mne_nodes.backend.function_conflicts import (
     can_rename_plugin_source,
     rename_plugin_functions,
 )
+from mne_nodes.backend.function_meta import docstring_descriptions, expand_function_meta
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
@@ -1825,6 +1826,7 @@ class Controller:
                 raise TypeError(
                     f"Invalid metadata for function '{func}' in plugin '{plugin_name}'. Expected a dict, got {type(func_meta).__name__}."
                 )
+            expand_function_meta(func_meta)
             if not isinstance(func_meta.get("uses_freesurfer", False), bool):
                 raise TypeError(f"uses_freesurfer must be boolean for '{func}'.")
             if "command" in func_meta:
@@ -2540,6 +2542,44 @@ class Controller:
                 )
 
         return function_meta
+
+    def get_description(
+        self, function_name: str, parameter_name: str | None = None
+    ) -> str:
+        """Get the description of a function or one of its parameters.
+
+        A description stored in the plugin configuration takes precedence,
+        otherwise it is read from the docstring of the function.
+        """
+        func_meta = self.get_function_meta(function_name)
+        if parameter_name is not None:
+            func_meta = func_meta["parameters"].get(parameter_name, {})
+        if func_meta.get("description"):
+            return func_meta["description"]
+        function = self._get_function_object(function_name)
+        if function is None:
+            return ""
+        descriptions = docstring_descriptions(function)
+        if parameter_name is None:
+            return descriptions["description"]
+        return descriptions["parameters"].get(parameter_name, "")
+
+    def _get_function_object(self, function_name: str) -> Any:
+        """Get the Python object of a function, class or method, if available."""
+        func_meta = self.get_function_meta(function_name)
+        if "command" in func_meta:
+            return None
+        plugin = self.plugins.get(func_meta.get("plugin"))
+        name = func_meta.get(
+            "callable_name", CodeGenerator.base_func_name(function_name)
+        )
+        class_name = func_meta.get("class_name")
+        if class_name is None:
+            return getattr(plugin, name, None)
+        owner = getattr(plugin, class_name, None)
+        if owner is None and func_meta.get("module_name"):
+            owner = getattr(import_module(func_meta["module_name"]), class_name, None)
+        return getattr(owner, name.rsplit(".", 1)[-1], None)
 
     def get_functions_categorized(self) -> dict[str, list[str]]:
         """Get the functions categorized by their category and subcategory."""

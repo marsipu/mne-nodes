@@ -12,7 +12,17 @@ be inferred from classes to `hard_aliases`, listing both directions (for
 example, `surfs` and `surfaces`). These aliases are included for inputs,
 outputs and I/O matching. A matching container parameter is treated as a node
 input, but primitive parameters such as booleans remain editable parameters.
-Regenerate the plugin configs to apply alias changes to the application.
+Regenerate the plugin configs to apply alias changes to the application:
+
+```shell
+python development/_generate_mne_config.py --api-dir ../mne-python/doc/api
+```
+
+The API pages must come from the same mne-python version as the installed
+`mne`. Only entries of `autosummary` blocks are read. By default, the configs
+are written to the plugin repositories checked out next to mne-nodes;
+`--functions-out` and `--io-out` choose other folders. The configs omit default
+values and descriptions, see [plugin structure](plugin_format.md).
 
 ## Subject-only execution
 

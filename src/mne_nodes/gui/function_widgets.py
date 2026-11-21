@@ -38,6 +38,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.exception_handling import get_exception_tuple
+from mne_nodes.backend.function_meta import compact_plugin_config, expand_plugin_config
 from mne_nodes.backend.function_parser import (
     DEFAULT_TYPE_GUIS,
     parse_docstring_type,
@@ -522,7 +523,9 @@ class FunctionImporter(QDialog):
         config_path = self._get_config_path()
         if config_path is not None and isfile(config_path):
             with open(config_path) as f:
-                self.func_config = json.load(f, object_hook=type_json_hook)
+                self.func_config = expand_plugin_config(
+                    json.load(f, object_hook=type_json_hook)
+                )
                 logger.info(f"Successfully loaded config from {config_path}")
         self.clear_editor_tabs()
         self.analyze_code(code)
@@ -979,6 +982,7 @@ class FunctionImporter(QDialog):
                     raise ValueError(
                         "Plugin configuration must map function names to objects."
                     )
+                expand_plugin_config(self.func_config)
                 continue
             editor = Editor() if path == source.script_path else QPlainTextEdit()
             editor.setPlainText(text)
@@ -1003,7 +1007,9 @@ class FunctionImporter(QDialog):
         contents[self.source.config_path] = (
             self._original[self.source.config_path]
             if config == self._saved_config
-            else json.dumps(self.func_config, indent=4, cls=TypedJSONEncoder)
+            else json.dumps(
+                compact_plugin_config(self.func_config), indent=1, cls=TypedJSONEncoder
+            )
         )
         return contents
 
@@ -1063,7 +1069,12 @@ class FunctionImporter(QDialog):
         if save_path is None:
             raise ValueError("A plugin destination directory is required.")
         with open(save_path, "w", encoding="utf-8") as f:
-            json.dump(self.func_config, f, indent=4, cls=TypedJSONEncoder)
+            json.dump(
+                compact_plugin_config(self.func_config),
+                f,
+                indent=1,
+                cls=TypedJSONEncoder,
+            )
             logger.info(f"Saved config to {save_path}")
         return save_path
 
@@ -1175,8 +1186,14 @@ class FunctionImporter(QDialog):
                 with open(config_path) as f:
                     loaded_config = json.load(f, object_hook=type_json_hook)
                 same = json.dumps(
-                    loaded_config, sort_keys=True, cls=TypedJSONEncoder
-                ) == json.dumps(self.func_config, sort_keys=True, cls=TypedJSONEncoder)
+                    compact_plugin_config(loaded_config),
+                    sort_keys=True,
+                    cls=TypedJSONEncoder,
+                ) == json.dumps(
+                    compact_plugin_config(self.func_config),
+                    sort_keys=True,
+                    cls=TypedJSONEncoder,
+                )
                 if same:
                     event.accept()
                     return

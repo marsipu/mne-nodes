@@ -1,0 +1,177 @@
+"""Default values and docstring descriptions for plugin function metadata.
+
+Plugin configurations only need to store values that differ from the defaults
+below. Descriptions can be omitted as well, since they are read from the
+function's docstring when they are needed.
+
+Authors: Martin Schulz <dev@mgschulz.de>, Claude Opus 5.5 <noreply@anthropic.com>
+License: BSD 3-Clause
+GitHub: https://github.com/marsipu/mne-nodes
+"""
+
+import inspect
+import io
+from copy import deepcopy
+from functools import cache
+from html.parser import HTMLParser
+from typing import Any
+
+import docstring_parser
+
+FUNCTION_DEFAULTS = {
+    "inputs": {},
+    "parameters": {},
+    "outputs": {},
+    "target": "file",
+    "class_name": None,
+    "sub_category": None,
+}
+PORT_DEFAULTS = {"optional": False}
+PARAMETER_DEFAULTS = {"none_select": False}
+
+
+def expand_function_meta(func_meta: dict[str, Any]) -> dict[str, Any]:
+    """Fill in omitted default values of a function's metadata in place."""
+    for key, default in FUNCTION_DEFAULTS.items():
+        func_meta.setdefault(key, deepcopy(default))
+    for section in ("inputs", "outputs"):
+        for port_name, port_meta in func_meta[section].items():
+            for key, default in PORT_DEFAULTS.items():
+                port_meta.setdefault(key, default)
+            port_meta.setdefault("accepted_ports", [port_name])
+    for param_meta in func_meta["parameters"].values():
+        for key, default in PARAMETER_DEFAULTS.items():
+            param_meta.setdefault(key, default)
+    return func_meta
+
+
+def compact_function_meta(func_meta: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of a function's metadata without default values."""
+    func_meta = deepcopy(func_meta)
+    func_meta.pop("plugin", None)
+    if not func_meta.get("description"):
+        func_meta.pop("description", None)
+    for section in ("inputs", "outputs"):
+        for port_name, port_meta in func_meta.get(section, {}).items():
+            _drop_defaults(port_meta, PORT_DEFAULTS)
+            if port_meta.get("accepted_ports") == [port_name]:
+                port_meta.pop("accepted_ports")
+    for param_meta in func_meta.get("parameters", {}).values():
+        _drop_defaults(param_meta, PARAMETER_DEFAULTS)
+        if not param_meta.get("description"):
+            param_meta.pop("description", None)
+    return _drop_defaults(func_meta, FUNCTION_DEFAULTS)
+
+
+def expand_plugin_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Fill in omitted default values for every function of a plugin config.
+
+    Invalid (non-dict) entries are left as they are for validation to report.
+    """
+    for func_meta in config.values():
+        if isinstance(func_meta, dict):
+            expand_function_meta(func_meta)
+    return config
+
+
+def compact_plugin_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of a plugin config without default values."""
+    return {
+        name: compact_function_meta(meta) if isinstance(meta, dict) else meta
+        for name, meta in config.items()
+    }
+
+
+def _drop_defaults(meta: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:
+    for key, default in defaults.items():
+        if key in meta and meta[key] == default:
+            meta.pop(key)
+    return meta
+
+
+@cache
+def docstring_descriptions(obj: Any) -> dict[str, Any]:
+    """Read the description of a function or class and its parameters.
+
+    Returns a dict with the rich-text ``description`` of ``obj`` and a
+    ``parameters`` dict mapping parameter names to their descriptions.
+    """
+    docstring = inspect.getdoc(obj)
+    if not docstring:
+        return {"description": "", "parameters": {}}
+    doc = docstring_parser.parse(docstring)
+    parameters = {}
+    for meta in doc.meta:
+        if "param" not in meta.args or not meta.arg_name:
+            continue
+        description = rst_to_qt_rich_text(meta.description)
+        for name in meta.arg_name.split(","):
+            parameters[name.strip()] = description
+    return {
+        "description": rst_to_qt_rich_text(
+            doc.long_description or doc.short_description
+        ),
+        "parameters": parameters,
+    }
+
+
+@cache
+def rst_to_qt_rich_text(text: str | None) -> str:
+    """Convert a docstring fragment from reStructuredText to Qt rich text."""
+    if not text:
+        return ""
+    from docutils.core import publish_parts
+    from docutils.writers.html5_polyglot import Writer
+
+    parts = publish_parts(
+        text,
+        writer=Writer(),
+        settings_overrides={
+            "halt_level": 6,
+            "report_level": 5,
+            "warning_stream": io.StringIO(),
+        },
+    )
+    parser = _DocutilsHTMLToQtHTML()
+    parser.feed(parts["html_body"])
+    parser.close()
+    return "".join(parser.output).strip()
+
+
+class _DocutilsHTMLToQtHTML(HTMLParser):
+    """Translate docutils CSS classes into markup supported by Qt rich text."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.output = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = set(attrs.pop("class", "").split())
+        if tag in {"main", "html", "head", "body"}:
+            return
+        if "literal" in classes:
+            self.output.append('<span style="font-family: monospace;">')
+        elif "literal-block" in classes:
+            self.output.append("<pre>")
+        else:
+            self.output.append("<" + tag)
+            for name, value in attrs.items():
+                if value is not None:
+                    escaped = value.replace("&", "&amp;").replace('"', "&quot;")
+                    self.output.append(f' {name}="{escaped}"')
+            self.output.append(">")
+
+    def handle_endtag(self, tag):
+        if tag in {"main", "html", "head", "body"}:
+            return
+        self.output.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        self.output.append(data)
+
+    def handle_entityref(self, name):
+        self.output.append(f"&{name};")
+
+    def handle_charref(self, name):
+        self.output.append(f"&#{name};")

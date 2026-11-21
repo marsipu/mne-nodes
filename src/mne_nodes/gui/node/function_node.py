@@ -27,7 +27,7 @@ class FunctionNode(BaseNode):
             checkbox = None
         super().__init__(ct, checkbox=checkbox, startable=False, **kwargs)
         # Set Tooltip
-        self.setToolTip(func_meta.get("description", ""))
+        self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
         for input_name, input_kwargs in func_meta["inputs"].items():
             accepted_ports = [input_name, *input_kwargs.get("accepted_ports", [])]
@@ -71,6 +71,7 @@ class FunctionNode(BaseNode):
         for param_name, param_kwargs in func_meta["parameters"].items():
             param_kwargs = deepcopy(param_kwargs)
             param_kwargs["groupbox_layout"] = False
+            param_kwargs["description"] = ct.get_description(kwargs["name"], param_name)
             gui_name = param_kwargs.pop("gui")
             gui = getattr(parameter, gui_name)
             # Importantly use self.name here to include the index suffix
