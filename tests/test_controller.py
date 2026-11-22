@@ -70,6 +70,7 @@ def test_datatype_items(ct, monkeypatch):
     assert ct.get_datatypes() == [
         "eeg",
         "event_id",
+        "events",
         "info",
         "trans",
         "raw_er",
@@ -437,6 +438,7 @@ def test_codegen_reuses_subject_derivatives_within_run(
         ["info"],
         ["raw", "event_id", "info"],
         ["event_id", "raw", "info"],
+        ["events", "event_id"],
         ["trans", "subject"],
     ],
 )
@@ -485,7 +487,8 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
             {
                 "name": "consume_metadata",
                 "function_meta": metadata,
-                "inputs": {name: ["input"] for name in inputs},
+                "inputs": {name: ["Input-1"] for name in inputs},
+                "input_ports": {name: [name] for name in inputs},
                 "outputs": {},
                 "checked": False,
             }
@@ -503,7 +506,7 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
     consumer.assert_called_once()
     values = consumer.call_args.kwargs
     assert set(values) == set(inputs)
-    assert load_raw.call_count == int("raw" in inputs or "event_id" in inputs)
+    assert load_raw.call_count == int(bool({"raw", "event_id", "events"} & {*inputs}))
     if "trans" in inputs:
         trans = values["trans"][0] if target == "group" else values["trans"]
         assert isinstance(trans, mne.transforms.Transform)
@@ -514,6 +517,11 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
             event_id = event_id[0]
         assert isinstance(event_id, dict)
         assert event_id
+    if "events" in inputs:
+        # The events of the recording match its event IDs.
+        events = values["events"][0] if target == "group" else values["events"]
+        assert len(events) > 0
+        assert set(events[:, 2]) <= set(event_id.values())
     if "info" in inputs:
         info = values["info"]
         if target == "group":

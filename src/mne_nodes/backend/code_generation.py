@@ -474,12 +474,18 @@ class CodeGenerator:
                         for param, ports in n.get("input_ports", {}).items()
                         if "anat" in ports
                     } & dataset_inputs
+                    # Events of the recording, unlike events found by a node
+                    event_inputs = {
+                        param
+                        for param, ports in n.get("input_ports", {}).items()
+                        if "events" in ports
+                    } & dataset_inputs
                     recording_inputs = {
                         param
                         for param, ports in n.get("input_ports", {}).items()
                         if any(port in self.ct.raw_types for port in ports)
                     } & dataset_inputs
-                    for param in empty_room_inputs | recording_inputs:
+                    for param in empty_room_inputs | recording_inputs | event_inputs:
                         func_inputs.pop(param, None)
                         if param not in loading_needed:
                             loading_needed.append(param)
@@ -503,7 +509,7 @@ class CodeGenerator:
                                 loaded_data.add("raw_er")
                             func_inputs[ip] = "raw_er"
                             continue
-                        if ip in recording_inputs:
+                        if ip in recording_inputs or ip in event_inputs:
                             if "_recording_raw" not in loaded_data:
                                 body += self._indent(
                                     self._logged_call(
@@ -514,6 +520,16 @@ class CodeGenerator:
                                     1,
                                 )
                                 loaded_data.update({"_recording_raw", "event_id"})
+                            if ip in event_inputs:
+                                if "_recording_events" not in loaded_data:
+                                    body += self._indent(
+                                        "_recording_events = ct.load_events("
+                                        "_recording_raw, event_id)\n",
+                                        1,
+                                    )
+                                    loaded_data.add("_recording_events")
+                                func_inputs[ip] = "_recording_events"
+                                continue
                             func_inputs[ip] = "_recording_raw"
                             continue
                         if ip in loaded_data:

@@ -31,6 +31,7 @@ from packaging.utils import canonicalize_name
 import mne_nodes
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.events import events_from_raw, read_event_id
 from mne_nodes.backend.execution import build_command
 from mne_nodes.backend.freesurfer import (
     discover_freesurfer,
@@ -136,7 +137,14 @@ class Controller:
         self.disk_interval = 10  # seconds
         # raw datatypes
         self.raw_types = list(self.raw_datatypes)
-        self.non_selectable_datatypes = ["event_id", "info", "trans", "raw_er", "anat"]
+        self.non_selectable_datatypes = [
+            "event_id",
+            "events",
+            "info",
+            "trans",
+            "raw_er",
+            "anat",
+        ]
         # possible scopes for grouping and selection
         self.scopes = ["subject", "session", "run", "task", "custom"]
         self._process_count = 0
@@ -1337,6 +1345,12 @@ class Controller:
                     resolve_subject(recording)
                 except FileNotFoundError as error:
                     unavailable["subject"] = str(error)
+            # Events can also be found later, e.g. with mne.find_events.
+            if "events" not in unavailable and not read_event_id(recording):
+                for datatype in ("event_id", "events"):
+                    unavailable[datatype] = (
+                        f"No events with trial types in {recording.basename}."
+                    )
             if not has_empty_room:
                 unavailable["raw_er"] = "No empty-room data in this dataset."
             elif recording.datatype != "meg":
@@ -1422,6 +1436,11 @@ class Controller:
             loaded = [_load(bp, preload=True) for bp in items]
             return [r for r, _ in loaded], [e for _, e in loaded]
         return _load(items, preload=True)
+
+    @staticmethod
+    def load_events(raw, event_id):
+        """Return the events of raw data from ``load_raw`` and its event IDs."""
+        return events_from_raw(raw, event_id)
 
     def load_raw_er(self, items: BIDSPath | list[BIDSPath]):
         """Load associated empty-room raw data, preserving file/group input shape."""

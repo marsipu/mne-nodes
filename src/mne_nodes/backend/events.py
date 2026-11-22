@@ -1,0 +1,45 @@
+"""Events and event IDs of BIDS recordings.
+
+A recording's events are documented in its ``_events.tsv``. ``read_raw_bids``
+turns them into annotations and returns their event IDs, which
+``mne.events_from_annotations`` converts to an events array. Event IDs can
+differ between recordings of one dataset.
+"""
+
+from pathlib import Path
+
+import mne
+from mne_bids import BIDSPath
+from mne_bids.read import _make_annotation_kwargs
+from mne_bids.tsv_handler import _from_tsv
+
+
+def events_tsv_path(recording: BIDSPath) -> Path:
+    """Return the path of the events.tsv of a recording."""
+    events = recording.copy().update(suffix="events", extension=".tsv", check=False)
+    return events.fpath
+
+
+def read_event_id(recording: BIDSPath) -> dict[str, int]:
+    """Return the event IDs of a recording without loading its data.
+
+    These are the trial types of its events.tsv with their values, as returned
+    by ``read_raw_bids``. The result is empty if there are no trial types.
+    """
+    path = events_tsv_path(recording)
+    if not path.is_file():
+        return {}
+    # The same mapping as read_raw_bids, which uses these helpers too.
+    annotations_info, _ = _make_annotation_kwargs(_from_tsv(path), path)
+    return dict(annotations_info["event_id"])
+
+
+def events_from_raw(raw, event_id):
+    """Return the events of raw data loaded with ``read_raw_bids``.
+
+    ``raw`` and ``event_id`` are lists for groups, which gives a list of events.
+    """
+    if isinstance(raw, list):
+        return [events_from_raw(r, e) for r, e in zip(raw, event_id, strict=True)]
+    events, _ = mne.events_from_annotations(raw, event_id=event_id)
+    return events
