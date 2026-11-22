@@ -18,12 +18,12 @@ from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
 from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
 from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregDialog
-from mne_nodes.gui.dialogs.data_overview import DataOverviewDialog
+from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import (
     FreeSurferImportDialog,
     FreeSurferSetupDialog,
 )
-from mne_nodes.gui.dialogs.plugin_package import LocalPluginInstallDialog
+from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog, WorkerDialog
 from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
 from mne_nodes.gui.dialogs.user_interaction import (

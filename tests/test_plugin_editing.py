@@ -26,7 +26,7 @@ from mne_nodes.backend.plugin_package import (
     plugin_source_is_installed,
 )
 from mne_nodes.gui.dialogs.plugin_manager import PluginManagerDlg
-from mne_nodes.gui.dialogs.plugin_package import LocalPluginInstallDialog
+from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.gui.function_widgets import FunctionImporter
 

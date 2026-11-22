@@ -63,7 +63,7 @@ from mne_nodes.backend.plugin_package import (
 from mne_nodes.gui import parameter
 from mne_nodes.gui.code_editor import PythonHighlighter
 from mne_nodes.gui.dialogs import ErrorDialog
-from mne_nodes.gui.dialogs.plugin_package import request_package_metadata
+from mne_nodes.gui.dialogs.plugin_package_dialog import request_package_metadata
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
     ask_user_custom,
