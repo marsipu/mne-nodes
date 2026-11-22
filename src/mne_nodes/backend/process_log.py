@@ -289,6 +289,14 @@ def function_cached(name: str) -> None:
     _State.last = "function"
 
 
+def save_skipped(name: str, target) -> None:
+    """Announce keeping a derivative file whose parameters did not change."""
+    g = _glyphs()
+    text = style(f"{g['cached']} Keeping ", GRAY) + style(name, BOLD, GRAY)
+    _emit(text + style(f" (unchanged) {g['to']} {_describe(target)}", GRAY))
+    _State.last = "save"
+
+
 def save(name: str, target) -> None:
     """Announce saving of output data to a derivative file."""
     g = _glyphs()

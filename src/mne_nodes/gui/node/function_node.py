@@ -1,6 +1,14 @@
 from copy import deepcopy
 
-from qtpy.QtWidgets import QFrame, QGroupBox, QScrollArea, QVBoxLayout, QWidget
+import qtawesome as qta
+from qtpy.QtWidgets import (
+    QCheckBox,
+    QFrame,
+    QGroupBox,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from mne_nodes.gui.code_editor import CodeEditorWidget
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
@@ -15,11 +23,18 @@ class FunctionNode(BaseNode):
         from mne_nodes.gui import parameter
 
         func_meta = ct.get_function_meta(kwargs["name"])
-        if any(bool(v.get("write")) for v in func_meta["outputs"].values()):
+        if any(
+            ct.find_io("write", [name, *meta["accepted_ports"]], meta.get("write"))
+            for name, meta in func_meta["outputs"].items()
+        ):
             checkbox = "Save"
         else:
             checkbox = None
+        force_overwrite = kwargs.pop("force_overwrite", False)
         super().__init__(ct, checkbox=checkbox, startable=False, **kwargs)
+        self.overwrite_widget = None
+        if self.checkbox_widget is not None:
+            self._add_overwrite_checkbox(force_overwrite)
         # Set Tooltip
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
@@ -84,6 +99,35 @@ class FunctionNode(BaseNode):
                 lambda _value, name=param_name: self._parameter_changed(name)
             )
         self.add_widget(self.param_box)
+
+    def _add_overwrite_checkbox(self, checked):
+        """Add a checkbox next to Save to always overwrite saved results."""
+        # An icon instead of a label keeps the node title visible.
+        self.overwrite_widget = QCheckBox()
+        self.overwrite_widget.setIcon(qta.icon("mdi6.file-replace-outline"))
+        self.overwrite_widget.setToolTip(
+            "Overwrite: Save results on every run. Otherwise, saved results are "
+            "only overwritten if parameters of this or a previous node changed."
+        )
+        self.overwrite_widget.setChecked(checked)
+        self.overwrite_widget.setEnabled(self.checkbox_widget.isChecked())
+        self.checkbox_widget.toggled.connect(self.overwrite_widget.setEnabled)
+        self.checkbox_bar.layout().insertWidget(0, self.overwrite_widget)
+
+    @property
+    def force_overwrite(self):
+        """Whether saved results are overwritten even if nothing changed."""
+        return self.overwrite_widget is not None and self.overwrite_widget.isChecked()
+
+    def get_description(self):
+        description, target = super().get_description()
+        description["force_overwrite"] = self.force_overwrite
+        return description, target
+
+    def to_dict(self):
+        node_dict = super().to_dict()
+        node_dict["force_overwrite"] = self.force_overwrite
+        return node_dict
 
     def _parameter_changed(self, parameter_name):
         """Mark this parameter and its dependent nodes for rerun."""

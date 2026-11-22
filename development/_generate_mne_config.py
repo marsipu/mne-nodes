@@ -5,9 +5,10 @@ an mne-python checkout, which must match the installed mne version. Run e.g.::
 
     python development/_generate_mne_config.py --api-dir ../mne-python/doc/api
 
-By default, the configurations are written to the mne-functions and
-mne-io-functions repositories checked out next to this one. Default values and
-descriptions are omitted, since mne-nodes fills them in when loading a plugin.
+By default, the function configuration is written to the mne-functions
+repository checked out next to this one, and the registry of read/write
+functions to the resources of mne-nodes. Default values and descriptions are
+omitted, since mne-nodes fills them in when loading a plugin.
 """
 
 import argparse
@@ -19,6 +20,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import docstring_parser
+import mne
 from tqdm import tqdm
 
 from mne_nodes.backend.function_meta import compact_plugin_config
@@ -31,15 +33,15 @@ from mne_nodes.backend.function_parser import (
 )
 from mne_nodes.backend.function_parser import suffix_for_ports as _suffix_for_ports
 from mne_nodes.backend.io import TypedJSONEncoder
+from mne_nodes.backend.io_registry import resolve_function_object
 from mne_nodes.gui.parameter import DualTupleGui
 
 REPOS_DIR = Path(__file__).resolve().parents[2]
 MNE_FUNCTIONS_PKG = (
     REPOS_DIR / "mne-nodes_mne-functions" / "src" / "mne_nodes_mne_functions"
 )
-MNE_IO_FUNCTIONS_PKG = (
-    REPOS_DIR / "mne-nodes_mne-io-functions" / "src" / "mne_nodes_mne_io_functions"
-)
+MNE_NODES_DIR = Path(__file__).resolve().parents[1]
+IO_REGISTRY_PATH = MNE_NODES_DIR / "src" / "mne_nodes" / "resources" / "mne_io.json"
 
 group_functions = {"mne.grand_average"}
 
@@ -567,63 +569,130 @@ def _build_function_configs(objects):
     return config
 
 
-def _find_io_entry(port, entries):
-    """Find io entry matching port name by primary name first, then by aliases."""
-    return next(
-        (e for e in entries if port in e.get("primary_names", [])),
-        next((e for e in entries if port in e["aliases"]), None),
-    )
+def _is_port_name(name):
+    """Whether a name can be a data port, excluding plain type words."""
+    generic = {*default_type_guis, *type_defaults, "ndarray", "none", "object"}
+    return name.isidentifier() and name.lower() not in generic
 
 
-def _annotate_io(config, save_method_lookup):
-    """Reference the matching read/write function on every input and output.
+def _io_function(port, entries, config, save_methods=None):
+    """Find the function reading or writing the data of a port name.
 
-    The function itself (and its parameters) lives in its own config entry, so
-    only its name is stored here to avoid duplication.
+    Functions named after their returned or written object (e.g. "evoked" for
+    read_evokeds) are used first. Otherwise, all functions (and ``.save``
+    methods) the port name is an alias of must handle the same kind of object,
+    since a name like "inst" or "all_inst" stands for several data types.
+    Functions inherited by several classes (e.g. AverageTFR.save and
+    AverageTFRArray.save) count once. Among several functions for the same
+    object, those of mne's own file formats are preferred (e.g. read_evokeds
+    over read_evokeds_mff).
+
+    Returns the function name and its primary names, or None.
     """
+    candidates = [e for e in entries if port in e["primary_names"]]
+    if not candidates:
+        candidates = [e for e in entries if port in e["aliases"]]
+        candidates += [
+            {
+                "function": name,
+                "primary_names": [],
+                "aliases": [config[name]["class_name"].lower()],
+            }
+            for name in sorted((save_methods or {}).get(port, ()))
+        ]
+        # The kind of object is given by the classes among its names.
+        kinds = {
+            frozenset(n for n in e["primary_names"] + e["aliases"] if n in class_alias)
+            for e in candidates
+        }
+        objects = {
+            id(resolve_function_object(config[e["function"]], e["function"]))
+            for e in candidates
+        }
+        if len(kinds) > 1 and len(objects) > 1:
+            return None
+    if not candidates:
+        return None
+    native = [
+        e for e in candidates if _file_extension(e["function"], config[e["function"]])
+    ]
+    chosen = min(native or candidates, key=lambda e: len(e["function"]))
+    return chosen["function"], chosen["primary_names"]
+
+
+def _build_io_ports(config, save_methods):
+    """Map port names to the functions reading and writing their data.
+
+    This covers every port used by the scraped functions plus all aliases of the
+    read/write functions, so that other plugins can rely on the same names.
+    Names standing for several data types are left out, so that the data type
+    is taken from the connected port instead.
+    """
+    # A class's ".save" method is only used if no write_* function covers it
+    # (e.g. Covariance.save is replaced by write_cov).
+    covered = {n for e in io_write_entries for n in e["primary_names"] + e["aliases"]}
+    save_methods = {
+        alias: {
+            name for name in names if config[name]["class_name"].lower() not in covered
+        }
+        for alias, names in save_methods.items()
+    }
+    read_ports = {e for entry in io_read_entries for e in entry["aliases"]}
+    write_ports = {e for entry in io_write_entries for e in entry["aliases"]}
+    write_ports.update(save_methods)
     for obj_config in config.values():
         for input_cfg in obj_config["inputs"].values():
-            read_map = {}
-            suffix_map = {}
-            for port in input_cfg.get("accepted_ports", []):
-                entry = _find_io_entry(port, io_read_entries)
-                if entry is not None:
-                    read_map[port] = entry["function"]
-                    suffix = _suffix_for_ports([port]) or _suffix_for_ports(
-                        entry.get("primary_names", [])
-                    )
-                    if suffix:
-                        suffix_map[port] = suffix
-            if read_map:
-                input_cfg["read"] = read_map
-            if suffix_map:
-                input_cfg["suffix"] = suffix_map
-
+            read_ports.update(input_cfg.get("accepted_ports", []))
         for output_cfg in obj_config["outputs"].values():
-            write_map = {}
-            suffix_map = {}
-            for port in output_cfg.get("accepted_ports", []):
-                entry = _find_io_entry(port, io_write_entries)
-                if entry is not None:
-                    write_map[port] = entry["function"]
-                    suffix = _suffix_for_ports([port]) or _suffix_for_ports(
-                        entry.get("primary_names", [])
-                    )
-                    if suffix:
-                        suffix_map[port] = suffix
-                elif port in save_method_lookup:
-                    write_map[port] = save_method_lookup[port]
-                    suffix = _suffix_for_ports([port])
-                    if suffix:
-                        suffix_map[port] = suffix
-            if write_map:
-                output_cfg["write"] = write_map
-            if suffix_map:
-                output_cfg["suffix"] = suffix_map
+            write_ports.update(output_cfg.get("accepted_ports", []))
+
+    ports = defaultdict(dict)
+    for kind, kind_ports, entries, saves in (
+        ("read", read_ports, io_read_entries, None),
+        ("write", write_ports, io_write_entries, save_methods),
+    ):
+        for port in sorted(filter(_is_port_name, kind_ports)):
+            found = _io_function(port, entries, config, saves)
+            if found is None:
+                continue
+            function, primary_names = found
+            ports[port][kind] = function
+            suffix = _suffix_for_ports([port]) or _suffix_for_ports(primary_names)
+            if suffix:
+                ports[port].setdefault("suffix", suffix)
+    # The writer's file format decides the extension, else the reader's.
+    for entry in ports.values():
+        for kind in ("write", "read"):
+            if kind in entry:
+                extension = _file_extension(entry[kind], config[entry[kind]])
+                if extension:
+                    entry["extension"] = extension
+                    break
+    return dict(sorted(ports.items()))
+
+
+def _file_extension(func_name, func_config):
+    """Return the file extension documented for the fname of a read/write function.
+
+    Only the native FIF and HDF5 formats are recognized, preferring FIF.
+    Functions with other or undocumented formats return None.
+    """
+    obj = resolve_function_object(func_config, func_name)
+    doc = docstring_parser.parse(inspect.getdoc(obj) or "")
+    text = " ".join(
+        param.description or ""
+        for param in doc.params
+        if "fname" in param.arg_name.lower() or param.arg_name.lower() == "filename"
+    )
+    patterns = {".fif": r"\.fif\b|\bFIF\b", ".h5": r"\.h5\b|\bHDF5\b"}
+    for extension, pattern in patterns.items():
+        if re.search(pattern, text, re.IGNORECASE):
+            return extension
+    return None
 
 
 def generate(api_dir):
-    """Scrape the mne API and return the function and I/O configurations."""
+    """Scrape the mne API and return the function config and the I/O registry."""
     api_dir = Path(api_dir)
     if not api_dir.is_dir():
         raise FileNotFoundError(f"mne-python API docs not found at {api_dir}.")
@@ -644,15 +713,16 @@ def generate(api_dir):
 
     # Fallback for objects with no free write_* function (e.g. Epochs, saved via
     # Epochs.save()): map each class's accepted port names to "<Class>.save".
-    save_method_lookup = {}
+    save_methods = defaultdict(set)
     for key, cfg in config.items():
         if key.endswith(".save") and cfg.get("class_name"):
-            for alias in _accepted_aliases(cfg["class_name"].lower()):
-                save_method_lookup.setdefault(alias, key)
+            aliases = _accepted_aliases(cfg["class_name"].lower())
+            for alias in _expand_alias_variants(aliases):
+                save_methods[alias].add(key)
 
-    # Ensure every referenced read/write function has its own config entry
-    # (a node like any other function), reusing it if already present via its
-    # domain category (e.g. read_cov/write_cov already exist under "covariance").
+    # Every read/write function needs its own config entry for its parameters,
+    # reusing it if present via its domain category (e.g. read_cov/write_cov
+    # under "covariance").
     for entry in io_read_entries + io_write_entries:
         obj_name = entry["function"]
         if obj_name in config:
@@ -666,15 +736,28 @@ def generate(api_dir):
         if io_config_result is not None and not should_skip_object(io_config_result[0]):
             config[obj_name] = io_config_result[1]
 
-    _annotate_io(config, save_method_lookup)
-
-    # Split out I/O read/write functions (including "<Class>.save" methods used
-    # as write fallback) into their own config, since other nodes reference
-    # them by name from their inputs/outputs "read"/"write" maps.
+    ports = _build_io_ports(config, save_methods)
+    # Read/write functions are used by mne-nodes for loading and saving data, not
+    # as nodes, so only what is needed to call them is kept.
     io_names = {entry["function"] for entry in io_read_entries + io_write_entries}
-    io_names.update(save_method_lookup.values())
-    io_config = {name: config.pop(name) for name in list(config) if name in io_names}
-    return config, io_config
+    io_names.update(name for names in save_methods.values() for name in names)
+    io_functions = {
+        name: {
+            key: cfg[key]
+            for key in ("parameters", "module_name", "class_name")
+            if key in cfg
+        }
+        for name, cfg in sorted(config.items())
+        if name in io_names
+    }
+    for name in io_functions:
+        config.pop(name)
+    registry = {
+        "mne_version": mne.__version__,
+        "ports": ports,
+        "functions": compact_plugin_config(io_functions),
+    }
+    return config, registry
 
 
 def _write_json(path, data):
@@ -702,27 +785,28 @@ def main():
         help="Output folder for the mne-functions configuration and reports.",
     )
     parser.add_argument(
-        "--io-out",
+        "--io-registry",
         type=Path,
-        default=MNE_IO_FUNCTIONS_PKG,
-        help="Output folder for the I/O functions configuration.",
+        default=IO_REGISTRY_PATH,
+        help="Output file of the I/O registry of mne-nodes.",
     )
     args = parser.parse_args()
 
-    config, io_config = generate(args.api_dir)
+    config, registry = generate(args.api_dir)
     _write_json(
         args.functions_out / "mne_functions_config.json", compact_plugin_config(config)
     )
-    _write_json(
-        args.io_out / "mne_io_functions_config.json", compact_plugin_config(io_config)
-    )
+    _write_json(args.io_registry, registry)
     # Reports to spot-check alias associations and unrecognized types.
     _write_json(
         args.functions_out / "object_aliases.json", dict(sorted(class_alias.items()))
     )
     missing = sorted(missing_types.items(), key=lambda item: len(item[1]), reverse=True)
     _write_json(args.functions_out / "missing_types.json", dict(missing))
-    print(f"Scraped {len(config)} functions and {len(io_config)} I/O functions.")
+    print(
+        f"Scraped {len(config)} functions, {len(registry['functions'])} I/O "
+        f"functions and {len(registry['ports'])} I/O ports."
+    )
 
 
 if __name__ == "__main__":

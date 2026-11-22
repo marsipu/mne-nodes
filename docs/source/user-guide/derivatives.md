@@ -5,21 +5,37 @@ on a node to also write its results to disk.
 
 ![A node with the Save checkbox checked](../_static/screenshots/linux/save-results.png)
 
-The checkbox appears only if the plugin defines a writer for the node's output.
+The checkbox appears only if one of the node's outputs can be saved. mne-nodes
+saves and loads MNE data, such as epochs, evoked data or ICA solutions, with
+the matching mne-python functions. A plugin can define its own functions for
+other data, see [function importer](function_importer.md).
+
+## When results are overwritten
+
+Each saved file gets a JSON file of the same name, which records the source
+files, the node's function and its parameters, following the
+[BIDS derivatives](https://bids-specification.readthedocs.io/en/stable/derivatives/introduction.html)
+standard. When you run the pipeline again, a saved file is only
+overwritten if a parameter of its node or of a previous node changed, or if its
+input data changed. Otherwise, the existing file is kept. To overwrite the
+results of a node on every run, check the overwrite box with the file icon next
+to **Save**.
 
 ## Where results go
 
-Results are stored in `<BIDS-root>/derivatives/mne-nodes`. To use another
-folder, choose **BIDS > Derivative storage...**. Existing results are not
+Results are stored in `<BIDS-root>/derivatives/mne-nodes`, which mne-nodes
+describes as a BIDS derivative dataset in its `dataset_description.json`. To
+use another folder, choose **BIDS > Derivative storage...**. Existing results are not
 moved. Coregistration transformations are stored in the same folder.
 
 ## Start from saved results
 
 When you run only part of a pipeline with **Start selected nodes**, the results
 of the skipped nodes are read from this folder. That requires that they were
-saved before and that the plugin defines a reader for them.
+saved before and that they can be loaded, as described above.
 
 !!! warning
     Pipelines that share a results folder can overwrite each other's files.
-    Check the folder before you run. For recordings that are not FIF, a saved
-    file can keep the original extension although its content is FIF.
+    Check the folder before you run. Results are saved in the file format of
+    their mne-python function, e.g. `_epo.fif`. For data whose format is not
+    known, a saved file keeps the extension of the recording.

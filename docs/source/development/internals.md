@@ -19,10 +19,43 @@ python development/_generate_mne_config.py --api-dir ../mne-python/doc/api
 ```
 
 The API pages must come from the same mne-python version as the installed
-`mne`. Only entries of `autosummary` blocks are read. By default, the configs
-are written to the plugin repositories checked out next to mne-nodes;
-`--functions-out` and `--io-out` choose other folders. The configs omit default
-values and descriptions, see [plugin structure](plugin_format.md).
+`mne`. Only entries of `autosummary` blocks are read. The function config is
+written to the mne-functions repository checked out next to mne-nodes, the
+registry of read/write functions to `src/mne_nodes/resources/mne_io.json`;
+`--functions-out` and `--io-registry` choose other paths. The configs omit
+default values and descriptions, see [plugin structure](plugin_format.md).
+
+The registry maps every port name of the scraped functions and every alias of a
+read/write function to its reader, writer, BIDS suffix and file extension. The
+extension is `.fif` or `.h5` if the `fname` parameter of the writer (or else the
+reader) documents it, otherwise the recording's extension is kept.
+
+Names standing for several data types, such as `inst` or `all_inst`, get no
+entry. Code generation then takes the reader or writer from the connected port,
+e.g. `tfr` for `grand_average(all_inst=...)`. A `.save` method is only used if
+no `write_*` function covers its class. If several functions read or write the
+same kind of object, the one using the FIF or HDF5 format is preferred, e.g.
+`read_evokeds` over `read_evokeds_mff`.
+
+Generated scripts keep a `Provenance` record per item (`backend/provenance.py`).
+It computes a fingerprint for each result from its function, the parameters and
+the fingerprints of its inputs, and collects the files it was computed from.
+Saved files get a BIDS sidecar and are only overwritten if the fingerprint
+changes, unless **Overwrite** is checked on the node:
+
+```json
+{
+ "Description": "epochs computed with epoch_raw by mne-nodes",
+ "Sources": ["bids:raw:sub-01/eeg/sub-01_task-rest_eeg.vhdr"],
+ "MNENodes": {"Function": "epoch_raw", "Parameters": {}, "Fingerprint": "..."}
+}
+```
+
+`Sources` are BIDS URIs: `bids:raw:` for the recordings, `bids::` for other
+derivatives. FreeSurfer data is not part of either dataset and is left out.
+Other fields of an existing sidecar are kept. On the first save, the
+derivatives folder gets a `dataset_description.json` with `DatasetType`
+`derivative`, `GeneratedBy` and the link of `raw` to the BIDS root.
 
 ## Subject-only execution
 

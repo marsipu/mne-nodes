@@ -11,6 +11,7 @@ from mne_bids import BIDSPath, get_bids_path_from_fname
 from mne_bids.config import ALLOWED_DATATYPES
 
 from mne_nodes.backend.execution import WorkerSignals
+from mne_nodes.backend.provenance import write_dataset_description
 from mne_nodes.logger import logger
 
 if TYPE_CHECKING:
@@ -238,6 +239,9 @@ def save_group_trans(
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         mne.write_trans(path, trans, overwrite=overwrite)
+    bids_root = group.recordings[0].bids_path.root
+    if bids_root is not None:
+        write_dataset_description(deriv_root, bids_root)
     for recording in group.recordings:
         recording.existing_trans = trans_path(recording.bids_path, deriv_root)
     return paths

@@ -243,10 +243,7 @@ name = "save-results"
 capture = "viewer"
 window_size = [1000, 560]
 steps = [
-    # Results can only be saved when the plugin defines a writer for an output.
-    { set = "controller.function_meta.create_epochs.outputs.epochs.write", value = "Epochs.save" },
-    { call = "viewer.to_dict", store = "graph" },
-    { call = "viewer.load_nodes", args = ["@graph"] },
+    # Epochs are saved with Epochs.save from the built-in I/O registry.
     { click = "node:create_epochs.checkbox_widget" },
     { call = "viewer.zoom_to_nodes", args = [["@node:create_epochs", "@node:average_epochs"]] },
 ]

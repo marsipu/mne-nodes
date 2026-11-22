@@ -45,6 +45,13 @@ from mne_nodes.backend.function_conflicts import (
 )
 from mne_nodes.backend.function_meta import docstring_descriptions, expand_function_meta
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
+from mne_nodes.backend.io_registry import (
+    IO_KINDS,
+    IOMatch,
+    find_io_function,
+    io_functions,
+    resolve_function_object,
+)
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
     get_name_from_github,
@@ -55,6 +62,7 @@ from mne_nodes.backend.package_utils import (
     unload_plugin_modules,
 )
 from mne_nodes.backend.pipeline_utils import wait_for_plots
+from mne_nodes.backend.provenance import Provenance
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.function_conflicts import resolve_function_conflicts
 from mne_nodes.gui.dialogs.user_interaction import (
@@ -121,6 +129,8 @@ class Controller:
         self._local_set = False
         self.plugins = {}
         self.function_meta = {}
+        # Built-in read/write functions, which are not shown as nodes
+        self.io_meta = io_functions()
         self.installed_plugins: dict[str, dict[str, Any]] = {}
         self.lock_timeout = 5  # seconds
         self.disk_interval = 10  # seconds
@@ -779,15 +789,20 @@ class Controller:
         bids_root = self.ensure_bids_root(interactive=interactive)
         configured = self.settings.get("deriv_root")
         if configured is not None:
-            return self._validate_existing_dir(configured, key="deriv_root")
-        default = bids_root / "derivatives" / "mne-nodes"
-        if not default.resolve().is_relative_to(bids_root.resolve()):
-            raise ValueError(
-                f"Derivatives directory points outside the dataset: {default}"
-            )
-        default.mkdir(parents=True, exist_ok=True)
-        self.settings.set("deriv_root", default)
-        return default
+            deriv_root = self._validate_existing_dir(configured, key="deriv_root")
+        else:
+            deriv_root = bids_root / "derivatives" / "mne-nodes"
+            if not deriv_root.resolve().is_relative_to(bids_root.resolve()):
+                raise ValueError(
+                    f"Derivatives directory points outside the dataset: {deriv_root}"
+                )
+            deriv_root.mkdir(parents=True, exist_ok=True)
+            self.settings.set("deriv_root", deriv_root)
+        return deriv_root
+
+    def provenance(self, item: str, sources: list) -> Provenance:
+        """Return the provenance record of a pipeline item from ``sources``."""
+        return Provenance(item, sources, self.bids_root, self.deriv_root)
 
     def ensure_plot_root(self, interactive: bool = True) -> Path:
         """Require an explicitly configured optional plot root without prompting."""
@@ -1601,48 +1616,28 @@ class Controller:
                 loading_needed.append(i)
         return input_map, loading_needed
 
-    def get_load_meta_for_port(self, port_name: str) -> dict[str, Any] | None:
-        """Find load metadata for a data/port name across all known functions.
+    def find_io(
+        self, kind: str, candidates: list[str], override: Any = None
+    ) -> IOMatch | None:
+        """Find the function reading or writing the data of candidate ports.
 
-        A function's own input may accept a port name (e.g. ``evoked``) without
-        declaring how to load it from disk itself. This searches every
-        function's inputs for one that both is loadable (has a ``read`` key)
-        and matches ``port_name`` (its own key or via ``accepted_ports``).
-
-        Returns
-        -------
-        dict | None
-            The matching input metadata, or ``None`` if no loadable input is
-            found for ``port_name``.
+        A port's own ``read``/``write`` value (``override``) takes precedence
+        over the built-in registry. It refers to a plugin function, or to a
+        registered mne function if no plugin provides one with that name.
         """
-        for func_meta in self.function_meta.values():
-            for input_name, input_meta in func_meta.get("inputs", {}).items():
-                read_meta = input_meta.get("read")
-                if not read_meta:
-                    continue
-                if isinstance(read_meta, dict):
-                    read_func = None
-                    for variant in (port_name, port_name.rstrip("s"), port_name + "s"):
-                        if variant in read_meta:
-                            read_func = read_meta[variant]
-                            break
-                    if read_func is not None:
-                        suffix_val = input_meta.get("suffix")
-                        suffix = (
-                            suffix_val.get(port_name)
-                            if isinstance(suffix_val, dict)
-                            else suffix_val
-                        )
-                        return {
-                            "read": read_func,
-                            "suffix": suffix,
-                            "accepted_ports": input_meta.get("accepted_ports", []),
-                        }
-                elif isinstance(read_meta, str):
-                    candidates = [input_name, *(input_meta.get("accepted_ports") or [])]
-                    if port_name in candidates:
-                        return input_meta
-        return None
+        match = find_io_function(kind, candidates, override)
+        if match is not None and not match.builtin:
+            match.builtin = (
+                match.function not in self.function_meta
+                and match.function in self.io_meta
+            )
+        return match
+
+    def io_meta_for(self, match: IOMatch) -> dict[str, Any]:
+        """Get the metadata of the function of an I/O match."""
+        if match.builtin:
+            return self.io_meta[match.function]
+        return self.get_function_meta(match.function)
 
     def func_parameters(self, function_name):
         """Get the parameters for a specific function from the project."""
@@ -2525,17 +2520,12 @@ class Controller:
 
     def get_function_meta(self, function_name: str) -> dict[str, Any]:
         """Get the metadata for a specific function."""
-        function_meta = self.function_meta.get(function_name, None)
-        if function_meta is None:
-            match = re.fullmatch(r"(.+)-\d+", function_name)
-            if match:
-                function_meta = self.function_meta[match.group(1)]
-            else:
-                raise KeyError(
-                    f"Function '{function_name}' not found in function meta."
-                )
-
-        return function_meta
+        match = re.fullmatch(r"(.+)-\d+", function_name)
+        for name in (function_name, match and match.group(1)):
+            for metadata in (self.function_meta, self.io_meta):
+                if name in metadata:
+                    return metadata[name]
+        raise KeyError(f"Function '{function_name}' not found in function meta.")
 
     def get_description(
         self, function_name: str, parameter_name: str | None = None
@@ -2567,18 +2557,33 @@ class Controller:
         name = func_meta.get(
             "callable_name", CodeGenerator.base_func_name(function_name)
         )
-        class_name = func_meta.get("class_name")
-        if class_name is None:
-            return getattr(plugin, name, None)
-        owner = getattr(plugin, class_name, None)
-        if owner is None and func_meta.get("module_name"):
-            owner = getattr(import_module(func_meta["module_name"]), class_name, None)
-        return getattr(owner, name.rsplit(".", 1)[-1], None)
+        return resolve_function_object(func_meta, name, plugin)
+
+    def io_override_functions(self) -> set[str]:
+        """Return the names of functions configured to load or save a port."""
+        names = set()
+        for func_meta in self.function_meta.values():
+            ports = [*func_meta["inputs"].values(), *func_meta["outputs"].values()]
+            for port_meta in ports:
+                for kind in IO_KINDS:
+                    function = port_meta.get(kind)
+                    # A dict maps accepted ports to functions.
+                    if isinstance(function, dict):
+                        names.update(function.values())
+                    elif isinstance(function, str):
+                        names.add(function)
+        return names
 
     def get_functions_categorized(self) -> dict[str, list[str]]:
-        """Get the functions categorized by their category and subcategory."""
+        """Get the functions categorized by their category and subcategory.
+
+        Functions loading or saving the data of ports are not offered as nodes.
+        """
         categorized = {}
+        io_functions = self.io_override_functions()
         for func_name, func_meta in self.function_meta.items():
+            if func_name in io_functions:
+                continue
             category = func_meta.get("category", "Uncategorized")
             subcategory = func_meta.get("sub_category", None)
             if category not in categorized:

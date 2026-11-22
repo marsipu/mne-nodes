@@ -8,7 +8,9 @@ from qtpy.QtWidgets import (
     QGraphicsItem,
     QGraphicsProxyWidget,
     QGraphicsTextItem,
+    QHBoxLayout,
     QPushButton,
+    QWidget,
 )
 
 from mne_nodes.gui.gui_utils import format_color
@@ -119,12 +121,18 @@ class BaseNode(QGraphicsItem):
                 self.add_port(**port_kwargs)
 
         # Initialize checkbox if checkable
+        # Subclasses can add further widgets next to it to checkbox_bar.
         if self.checkbox:
             self.checkbox_widget = QCheckBox(self.checkbox)
+            self.checkbox_bar = QWidget()
+            bar_layout = QHBoxLayout(self.checkbox_bar)
+            bar_layout.setContentsMargins(0, 0, 0, 0)
+            bar_layout.addWidget(self.checkbox_widget)
             self.checkbox_proxy = NodeProxyWidget(self, self)
-            self.checkbox_proxy.setWidget(self.checkbox_widget)
+            self.checkbox_proxy.setWidget(self.checkbox_bar)
         else:
             self.checkbox_widget = None
+            self.checkbox_bar = None
             self.checkbox_proxy = None
 
         # Initialize play-button
@@ -706,6 +714,7 @@ class BaseNode(QGraphicsItem):
         self.widgets.clear()
         self.checkbox_proxy = None
         self.checkbox_widget = None
+        self.checkbox_bar = None
         self.start_button_proxy = None
         self.start_button = None
 

@@ -43,9 +43,12 @@ The gear button of a parameter selects its widget and default value.
 
 ![The parameter configuration dialog](../_static/screenshots/linux/configure-parameter.png)
 
-The gear button of an input or output sets the accepted connections. To
-[save results](derivatives.md), also enter the load or save function and the
-BIDS suffix there.
+The gear button of an input or output sets the accepted connections and the
+BIDS suffix and file extension of [saved results](derivatives.md). MNE data is
+loaded and saved with the matching mne-python function. Select another **Load
+Function** or **Save Function** to override it, e.g. a function of your plugin.
+That function is then no longer offered as a node. **Parameters…** adds
+arguments for that function, such as `preload` for loading epochs.
 
 ## 3. Save as a plugin
 

@@ -30,8 +30,33 @@ is given.
 
 Names must resolve to callables exposed by the plugin. Widget names refer to
 classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express
-connection compatibility; readers/writers and suffixes describe derivative I/O.
-Do not confuse these definitions with a pipeline's saved parameter values.
+connection compatibility. Do not confuse these definitions with a pipeline's
+saved parameter values.
+
+### Loading and saving data
+
+mne-nodes loads and saves [derivatives](../user-guide/derivatives.md) with the
+mne-python function registered for a port name or one of its accepted ports,
+e.g. `read_epochs` and `Epochs.save` for `epochs`. The registry
+`src/mne_nodes/resources/mne_io.json` also sets the BIDS suffix and file
+extension. A port can override this:
+
+```json
+"stc": {
+    "write": "SourceEstimate.save",
+    "write_kwargs": {"ftype": "h5"},
+    "suffix": "stc",
+    "extension": ".h5"
+}
+```
+
+`read`/`write` name a function of the plugin, or a registered mne function if
+the plugin has none with that name. A dict maps accepted port names to
+functions. `read_kwargs`/`write_kwargs` are passed to the function in addition
+to the file path (and the data for writing). Plugin functions used this way are
+not offered as nodes. `suffix` and `extension` set the BIDS suffix and file
+extension of the saved file. Suffixes are alphanumeric following BIDS, so
+`noise_cov` becomes `noisecov`.
 
 ## Installed packages
 

@@ -1443,34 +1443,56 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
 
     env = os.environ.copy()
     env["MPLBACKEND"] = "Agg"
-    completed = subprocess.run(
-        [sys.executable, str(script_path)],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=180,
-        check=False,
-    )
-    assert completed.returncode == 0, (
-        "Generated script failed.\n"
-        f"STDOUT:\n{completed.stdout}\n"
-        f"STDERR:\n{completed.stderr}"
-    )
+
+    def run_pipeline():
+        completed = subprocess.run(
+            [sys.executable, str(script_path)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=180,
+            check=False,
+        )
+        assert completed.returncode == 0, (
+            "Generated script failed.\n"
+            f"STDOUT:\n{completed.stdout}\n"
+            f"STDERR:\n{completed.stderr}"
+        )
+
+    run_pipeline()
     if storage != "memory":
         import mne
         from mne_bids import get_bids_path_from_fname
 
-        source = get_bids_path_from_fname(eeg_files[0])
-        epochs_path = (
-            source.copy().update(root=derivative_root, suffix="epo", check=False).fpath
+        # Derivatives are saved in the format of their write function.
+        source = get_bids_path_from_fname(eeg_files[0]).update(
+            root=derivative_root, extension=".fif", check=False
         )
-        evoked_path = (
-            source.copy().update(root=derivative_root, suffix="ave", check=False).fpath
-        )
+        epochs_path = source.copy().update(suffix="epo").fpath
+        evoked_path = source.copy().update(suffix="ave").fpath
         assert epochs_path.is_file()
         assert evoked_path.is_file()
         assert len(mne.read_epochs(epochs_path)) > 0
         assert len(mne.read_evokeds(evoked_path)) > 0
+        # The derivatives are described following BIDS.
+        description = json.loads(
+            (derivative_root / "dataset_description.json").read_text()
+        )
+        assert description["DatasetType"] == "derivative"
+        sidecar = json.loads(epochs_path.with_suffix(".json").read_text())
+        recording = eeg_files[0].relative_to(ct.bids_root).as_posix()
+        assert sidecar["Sources"] == [f"bids:raw:{recording}"]
+
+    if storage == "local" and not rich_output:
+        # Saved results are kept on a rerun, but overwritten if a parameter of
+        # their node or a previous node changed.
+        saved = epochs_path.stat().st_mtime_ns
+        run_pipeline()
+        assert epochs_path.stat().st_mtime_ns == saved
+        ct.set_parameter("l_freq", 1.0, "test_filter")
+        ct.flush()
+        run_pipeline()
+        assert epochs_path.stat().st_mtime_ns != saved
 
 
 # ToDo: add a test about accessing config-variables with .get from Base-Widgets with permanent reference
@@ -1584,47 +1606,26 @@ def test_codegen_multi_type_read_write(ct, caplog):
 
     plugin_name = next(iter(ct.plugins), "mne_functions")
 
-    # Register metadata for grand_average with dict-based read and write
+    # Read/write functions come from the built-in I/O registry by port name,
+    # even though the test plugin defines functions with the same names.
     ct.function_meta["grand_average"] = {
         "inputs": {
             "all_inst": {
                 "accepted_ports": ["all_inst", "evoked", "evokeds", "tfr"],
                 "optional": False,
-                "read": {
-                    "evoked": "read_evokeds",
-                    "evokeds": "read_evokeds",
-                    "tfr": "read_tfrs",
-                },
-                "suffix": {"evoked": "ave", "evokeds": "ave", "tfr": "tfr"},
+                "read_kwargs": {"proj": False},
             }
         },
         "parameters": {},
         "outputs": {
             "grand_average": {
                 "accepted_ports": ["grand_average", "evoked", "evokeds", "tfr"],
-                "write": {
-                    "evoked": "write_evokeds",
-                    "evokeds": "write_evokeds",
-                    "tfr": "write_tfrs",
-                },
-                "suffix": {"evoked": "ave", "evokeds": "ave", "tfr": "tfr"},
+                "write_kwargs": {"overwrite": True},
             }
         },
         "target": "group",
         "category": "sensor_space",
         "sub_category": None,
-        "class_name": None,
-        "module_name": "mne",
-        "plugin": plugin_name,
-    }
-    ct.function_meta["read_evokeds"] = {
-        "parameters": {"fname": None},
-        "class_name": None,
-        "module_name": "mne",
-        "plugin": plugin_name,
-    }
-    ct.function_meta["write_evokeds"] = {
-        "parameters": {"fname": None},
         "class_name": None,
         "module_name": "mne",
         "plugin": plugin_name,
@@ -1650,9 +1651,12 @@ def test_codegen_multi_type_read_write(ct, caplog):
 
     gen = CodeGenerator(ct, node_sequence)
     code = gen.code
-    assert "read_evokeds" in code
-    assert "suffix='ave'" in code
-    assert "write_evokeds" in code
+    assert "import mne\n" in code
+    assert "mne.read_evokeds(dp, **read_kwargs)" in code
+    assert "mne.write_evokeds(data_path, grand_average, **write_kwargs)" in code
+    assert "suffix='ave', extension='.fif'" in code
+    assert "read_kwargs = {'proj': False}" in code
+    assert "write_kwargs = {'overwrite': True}" in code
     assert "grand_average(" in code
     notebook = json.loads(gen.jupyter_notebook)
     notebook_code = "\n".join(
@@ -1673,7 +1677,23 @@ def test_codegen_multi_type_read_write(ct, caplog):
     )
     compile(notebook_code, "<generated-group-notebook>", "exec")
 
+    # The connected data type decides how a multi-type input is loaded and saved.
     node = node_sequence["group"][0]
+    node["input_ports"] = {"all_inst": ["tfr"]}
+    node["output_ports"] = {"grand_average": ["tfr"]}
+    code = CodeGenerator(ct, node_sequence).code
+    assert "mne.time_frequency.read_tfrs(dp" in code
+    assert "mne.time_frequency.write_tfrs(data_path, grand_average" in code
+    assert "suffix='tfr', extension='.h5'" in code
+
+    # A port can set the file format, e.g. for source estimates of any kind.
+    # Suffixes are alphanumeric following BIDS.
+    output_meta = ct.function_meta["grand_average"]["outputs"]["grand_average"]
+    output_meta.update(write="SourceEstimate.save", extension=".h5")
+    code = CodeGenerator(ct, node_sequence).code
+    assert "grand_average.save(data_path, **write_kwargs)" in code
+    assert "suffix='grandaverage', extension='.h5'" in code
+
     node["inputs"] = {"all_inst": ["unknown_node"]}
     node["input_ports"] = {"all_inst": ["unknown_port"]}
     with caplog.at_level(logging.WARNING, logger="mne_nodes"):

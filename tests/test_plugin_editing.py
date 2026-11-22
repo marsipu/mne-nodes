@@ -439,7 +439,7 @@ def test_plugin_reload_refreshes_nodes_in_place(main_window, source):
     }
     config = {**CONFIG, **{fn: json.loads(json.dumps(sink)) for fn in funcs}}
     config["transform"] = json.loads(json.dumps(CONFIG["transform"]))
-    config["transform"]["outputs"]["result"]["write"] = True
+    config["transform"]["outputs"]["result"]["write"] = "write_evokeds"
     source.config_path.write_text(json.dumps(config), encoding="utf-8")
     ct.load_plugin_path(source.config_path)
     nodes = {fn: viewer.add_function_node(fn) for fn in ("transform", *funcs)}
