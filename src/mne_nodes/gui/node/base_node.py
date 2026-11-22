@@ -644,6 +644,15 @@ class BaseNode(QGraphicsItem):
             "class": self.__class__.__name__,
             "inputs": self.connected_inputs(),
             "input_ports": self.connected_input_ports(),
+            "dataset_inputs": [
+                port.name
+                for port in self.inputs
+                if port.connected_ports
+                and all(
+                    getattr(cp.node, "provides_dataset", False)
+                    for cp in port.connected_ports
+                )
+            ],
             "outputs": self.connected_outputs(),
             "output_ports": self.connected_output_ports(),
             "checked": self.isChecked(),

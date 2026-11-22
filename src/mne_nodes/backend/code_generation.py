@@ -553,7 +553,9 @@ class CodeGenerator:
                     func_inputs, loading_needed = self.ct.func_inputs(name, loaded_data)
                     # Inputs fed with results per condition in the node graph
                     condition_inputs = set(n.get("condition_inputs", []))
-                    dataset_inputs = {
+                    # Inputs connected to the input node, which provides the data
+                    # of the dataset. Its name is that of the dataset.
+                    dataset_inputs = set(n.get("dataset_inputs", [])) | {
                         param
                         for param, sources in n.get("inputs", {}).items()
                         if sources

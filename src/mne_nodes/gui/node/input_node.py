@@ -215,6 +215,9 @@ class InputWidget(QWidget):
 
 
 class InputNode(BaseNode):
+    # Function nodes take the data of inputs connected to it from the dataset.
+    provides_dataset = True
+
     def __init__(self, **kwargs):
         super().__init__(startable=True, deletable=False, **kwargs)
         self.input_widget = None

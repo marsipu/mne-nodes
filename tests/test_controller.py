@@ -638,9 +638,11 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
             {
                 "name": "consume_metadata",
                 "function_meta": metadata,
-                "inputs": {name: ["Input-1"] for name in inputs},
+                # The input node is named after the dataset.
+                "inputs": {name: ["tiny_bids"] for name in inputs},
                 "input_ports": {name: [name] for name in inputs},
                 "outputs": {},
+                "dataset_inputs": list(inputs),
                 "checked": False,
             }
         ]
