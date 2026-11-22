@@ -178,7 +178,7 @@ class MainWindow(QMainWindow):
         conditions_action = QAction(
             "&Events and conditions...",
             parent=self,
-            statusTip="Define event IDs and conditions for selections of recordings.",
+            statusTip="Define event IDs and conditions in condition sets.",
         )
         conditions_action.triggered.connect(self.show_conditions)
         bids_menu.addAction(conditions_action)
@@ -323,7 +323,7 @@ class MainWindow(QMainWindow):
         dialog.update_widgets()
 
     def show_conditions(self) -> None:
-        """Open the event IDs and conditions of recording selections."""
+        """Open the event IDs and conditions of the condition sets."""
         ConditionsDialog(self.controller, self).open()
 
     def show_data_overview(self) -> None:

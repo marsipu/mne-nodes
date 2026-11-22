@@ -34,6 +34,35 @@ def read_event_id(recording: BIDSPath) -> dict[str, int]:
     return dict(annotations_info["event_id"])
 
 
+def discover_recording_event_ids(
+    controller, worker_signals=None
+) -> list[tuple[BIDSPath, dict[str, int]]]:
+    """Return all raw recordings of the dataset with their event IDs.
+
+    Reports progress to ``worker_signals`` when run in a worker.
+    """
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(0)
+        worker_signals.pgbar_text.emit("Finding recordings...")
+    recordings = [
+        controller.recording_path(name)
+        for datatype in controller.raw_types
+        for name in controller.get_datatype_items(datatype)
+    ]
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(len(recordings))
+    result = []
+    for number, recording in enumerate(recordings, 1):
+        if worker_signals is not None:
+            if worker_signals.was_canceled:
+                break
+            worker_signals.pgbar_text.emit(f"Reading events: {recording.basename}")
+        result.append((recording, read_event_id(recording)))
+        if worker_signals is not None:
+            worker_signals.pgbar_n.emit(number)
+    return result
+
+
 def events_from_raw(raw, event_id):
     """Return the events of raw data loaded with ``read_raw_bids``.
 

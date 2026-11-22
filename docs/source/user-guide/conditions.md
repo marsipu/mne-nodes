@@ -18,12 +18,14 @@ Without trial types, find the events with a node instead, e.g. with
 
 ## Define conditions
 
-Choose **BIDS > Events and conditions...**. Each entry on the left defines event
-IDs and conditions for a selection of recordings:
+Choose **BIDS > Events and conditions...**. The events of all recordings are
+read first, which can take a moment. Then add a **condition set**, which defines
+event IDs and conditions for a selection of recordings:
 
-- **Recordings**: select recordings by BIDS entities, such as session or task,
-  and by a regular expression for the file name. Without a restriction, all
-  recordings are selected.
+- **Recordings**: choose an entity, such as session or task, and check the
+  values of the recordings to select. A regular expression for the file name
+  narrows down the selection further. Without a restriction, all recordings are
+  selected.
 - **Event IDs**: the event IDs found in the dataset for these recordings. For
   recordings without trial types, add names and values here.
 - **Conditions**: name a condition and check its events. Event names can be
@@ -32,7 +34,7 @@ IDs and conditions for a selection of recordings:
   e.g. `response == 'left'`, further narrows down trials of epochs with
   metadata.
 
-If a recording belongs to several selections, the first one defining a
+If a recording belongs to several condition sets, the first one defining a
 condition counts. So one condition name can stand for different events in
 different recordings.
 
