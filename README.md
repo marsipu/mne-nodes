@@ -74,9 +74,9 @@ Have a look at the [contributing guidelines](CONTRIBUTING.md) for more informati
 
 ## Usage of AI
 For the development of the predecessor [mne_pipeline_hd](https://github.com/marsipu/mne_pipeline_hd) and during early development of mne-nodes, AI coding assistants where not available.
-So most concepts where conceived and implemented without AI assistance.
-During the later stage in this repository, AI coding assistants were more and more extensivelyused to help develop features, fix bugs, write documentation, and review or create pull requests.
-All code written with the assistance of AI is reviewed and verified by the developers to ensure correctness and adherence to project standards.
+So most basic concepts where developed without AI assistance.
+During the later stage in this repository, AI coding assistants were more and more extensively used to help develop features, fix bugs, write documentation, and review or create pull requests.
+All code written with the assistance of AI is reviewed by the developers.
 
 ## License
 The `mne-nodes` project is licensed under the [BSD\-3\-Clause license](LICENSE). It uses PySide6, which is licensed under the LGPL. When using [`qtpy`](https://github.com/spyder-ide/qtpy) with alternative Qt backends (e.g. PyQt6), the applicable licensing obligations are determined by the chosen backend.

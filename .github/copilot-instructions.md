@@ -43,6 +43,7 @@ The user reviews changes first, then asks the assistant to commit them (e.g.
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or
   `Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>`.
 - Do not push or open a pull request unless asked.
+- If you open a pull request, add a short "AI assistance disclosure" to the description, indicating which parts of the changes were generated or assisted by AI.
 
 ## Project Layout
 
