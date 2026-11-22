@@ -802,7 +802,15 @@ def main():
         args.functions_out / "object_aliases.json", dict(sorted(class_alias.items()))
     )
     missing = sorted(missing_types.items(), key=lambda item: len(item[1]), reverse=True)
-    _write_json(args.functions_out / "missing_types.json", dict(missing))
+    # Sorted for reproducible reports
+    _write_json(
+        args.functions_out / "missing_types.json",
+        {type_name: sorted(names) for type_name, names in missing},
+    )
+    # The update workflow of mne-functions compares this with new mne releases.
+    (args.functions_out / "mne_version.txt").write_text(
+        f"{mne.__version__}\n", encoding="utf-8"
+    )
     print(
         f"Scraped {len(config)} functions, {len(registry['functions'])} I/O "
         f"functions and {len(registry['ports'])} I/O ports."

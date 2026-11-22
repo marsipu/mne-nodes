@@ -25,6 +25,18 @@ registry of read/write functions to `src/mne_nodes/resources/mne_io.json`;
 `--functions-out` and `--io-registry` choose other paths. The configs omit
 default values and descriptions, see [plugin structure](plugin_format.md).
 
+The workflows `update_mne_registry.yml` of mne-nodes and
+`update_mne_functions.yml` of mne-functions run this every month. If a stable
+mne release is newer than the `mne_version` of the registry, or of
+`mne_version.txt` in mne-functions, they regenerate the configs from that
+release. Only if the registry or the function config changed apart from the
+mne version, they open a pull request. Both use the action
+`.github/actions/generate-mne-configs`. To scrape a specific release, start a
+workflow manually with its version. Pull requests opened by GitHub Actions do
+not start the tests; close and reopen them to run the tests. The repositories
+must allow GitHub Actions to create pull requests (**Settings > Actions >
+General**).
+
 The registry maps every port name of the scraped functions and every alias of a
 read/write function to its reader, writer, BIDS suffix and file extension. The
 extension is `.fif` or `.h5` if the `fname` parameter of the writer (or else the
