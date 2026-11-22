@@ -63,6 +63,8 @@ The user reviews changes first, then asks the assistant to commit them (e.g.
 - Do not add author, license or repository headers to files. Authorship is
   tracked in git history, the license in `LICENSE`. Module docstrings describe
   the module.
+- Give new files unique names, also across folders (e.g. not
+  `backend/recording_selection.py` and `gui/widgets/recording_selection.py`).
 - Preserve existing UI patterns.
 
 ## Testing
