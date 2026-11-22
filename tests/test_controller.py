@@ -99,7 +99,7 @@ def test_conditions_per_recording(ct):
                 "conditions": {"stim": {"events": ["a"]}},
             },
             {
-                "recordings": {"regex": "task-rest"},
+                "recordings": {"mode": "regex", "regex": "task-rest"},
                 "event_id": {"stim/left": 2},
                 "conditions": {
                     "stim": {"events": ["show_stimulus"]},
@@ -641,8 +641,8 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
                 # The input node is named after the dataset.
                 "inputs": {name: ["tiny_bids"] for name in inputs},
                 "input_ports": {name: [name] for name in inputs},
-                "outputs": {},
                 "dataset_inputs": list(inputs),
+                "outputs": {},
                 "checked": False,
             }
         ]

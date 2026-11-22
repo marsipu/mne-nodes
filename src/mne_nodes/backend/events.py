@@ -6,6 +6,7 @@ turns them into annotations and returns their event IDs, which
 differ between recordings of one dataset.
 """
 
+from collections import Counter
 from pathlib import Path
 
 import mne
@@ -34,10 +35,25 @@ def read_event_id(recording: BIDSPath) -> dict[str, int]:
     return dict(annotations_info["event_id"])
 
 
+def read_event_counts(recording: BIDSPath) -> dict[tuple[str, str], int]:
+    """Count the events of a recording by value and trial type.
+
+    Values and trial types are strings as in the events.tsv, "n/a" if missing.
+    """
+    path = events_tsv_path(recording)
+    if not path.is_file():
+        return {}
+    table = _from_tsv(path)
+    n_events = len(next(iter(table.values()), []))
+    values = table.get("value", ["n/a"] * n_events)
+    trial_types = table.get("trial_type", ["n/a"] * n_events)
+    return dict(Counter(zip(values, trial_types, strict=True)))
+
+
 def discover_recording_event_ids(
     controller, worker_signals=None
-) -> list[tuple[BIDSPath, dict[str, int]]]:
-    """Return all raw recordings of the dataset with their event IDs.
+) -> list[tuple[BIDSPath, dict[str, int], dict[tuple[str, str], int]]]:
+    """Return all raw recordings of the dataset with their event IDs and counts.
 
     Reports progress to ``worker_signals`` when run in a worker.
     """
@@ -57,7 +73,9 @@ def discover_recording_event_ids(
             if worker_signals.was_canceled:
                 break
             worker_signals.pgbar_text.emit(f"Reading events: {recording.basename}")
-        result.append((recording, read_event_id(recording)))
+        result.append(
+            (recording, read_event_id(recording), read_event_counts(recording))
+        )
         if worker_signals is not None:
             worker_signals.pgbar_n.emit(number)
     return result

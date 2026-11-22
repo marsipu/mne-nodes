@@ -22,12 +22,15 @@ Choose **BIDS > Events and conditions...**. The events of all recordings are
 read first, which can take a moment. Then add a **condition set**, which defines
 event IDs and conditions for a selection of recordings:
 
-- **Recordings**: choose an entity, such as session or task, and check the
-  values of the recordings to select. A regular expression for the file name
-  narrows down the selection further. Without a restriction, all recordings are
-  selected.
-- **Event IDs**: the event IDs found in the dataset for these recordings. For
-  recordings without trial types, add names and values here.
+- **Recordings**: choose how to select recordings. Check them under
+  **Recordings**, select them by **BIDS entities**, such as session or task, or
+  by a **Regular expression** for the file name. Entities and expressions also
+  select recordings added to the dataset later. Without checked entity values,
+  all recordings are selected.
+- **Event IDs**: **Show events...** lists the events of the selected
+  recordings with their values, names and numbers. For recordings without trial
+  types, add names and values here, or add the unnamed values from the events
+  list and rename them.
 - **Conditions**: name a condition and check its events. Event names can be
   nested with `/`, e.g. `auditory/left`. Checking the tag `auditory` then
   selects the trials of `auditory/left` and `auditory/right`. A metadata query,

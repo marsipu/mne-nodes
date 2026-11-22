@@ -42,16 +42,18 @@ class ConditionGui(CheckListGui):
             define_bt = QPushButton("Define conditions…")
             define_bt.clicked.connect(lambda: self._define_conditions(check_list))
             layout.addWidget(define_bt)
-        dialog = SimpleDialog(
-            widget, self, title=f"Setting {self.alias}", window_title=self.alias
+        # Without a parent in the node, the dialog is a separate window
+        # instead of being drawn into the node graph.
+        self._dialog = SimpleDialog(
+            widget, title=f"Setting {self.alias}", window_title=self.alias
         )
-        dialog.finished.connect(self._update_param)
-        dialog.open()
+        self._dialog.finished.connect(self._update_param)
+        self._dialog.open()
 
     def _define_conditions(self, check_list):
         from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
 
-        dialog = ConditionsDialog(self.data, self)
+        dialog = ConditionsDialog(self.data, self._dialog)
 
         def update_options():
             options = self._condition_names()

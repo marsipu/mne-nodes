@@ -3,6 +3,7 @@
 import re
 from copy import deepcopy
 
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QComboBox,
     QDialog,
@@ -14,6 +15,8 @@ from qtpy.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -68,6 +71,99 @@ class _ChoiceBar(QWidget):
         self.remove_bt.setEnabled(bool(names))
 
 
+class EventsDialog(QDialog):
+    """Show the events of recordings by value, with their names and numbers.
+
+    Parameters
+    ----------
+    counts : dict
+        The event counts by value and trial type per recording file name, see
+        ``read_event_counts``.
+    event_id : dict
+        The event IDs of the condition set, to which unnamed values can be
+        added.
+    parent : QWidget | None
+        The parent widget.
+    """
+
+    def __init__(self, counts, event_id, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Events")
+        self.resize(600, 450)
+        self.event_id = event_id
+        self.rows = {}
+        for name, recording_counts in counts.items():
+            for (value, trial_type), n_events in recording_counts.items():
+                row = self.rows.setdefault(
+                    value, {"names": set(), "events": 0, "recordings": set()}
+                )
+                if trial_type != "n/a":
+                    row["names"].add(trial_type)
+                row["events"] += n_events
+                row["recordings"].add(name)
+        layout = QVBoxLayout(self)
+        without = sum(not recording_counts for recording_counts in counts.values())
+        text = f"Events in the events.tsv of {len(counts)} selected recordings."
+        if without:
+            text += (
+                f" {without} of them have no events.tsv: find their events "
+                "with a node, e.g. find_events, and name their values in the event "
+                "IDs of the condition set."
+            )
+        label = QLabel(text)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+
+        table = QTableWidget(len(self.rows), 4)
+        table.setHorizontalHeaderLabels(["Value", "Names", "Events", "Recordings"])
+        table.verticalHeader().hide()
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        for index, (value, row) in enumerate(self.rows.items()):
+            cells = [
+                int(value) if value.lstrip("-").isdigit() else value,
+                ", ".join(sorted(row["names"])) or "(no name)",
+                row["events"],
+                len(row["recordings"]),
+            ]
+            for column, cell in enumerate(cells):
+                item = QTableWidgetItem()
+                # Numbers sort numerically.
+                item.setData(Qt.ItemDataRole.DisplayRole, cell)
+                table.setItem(index, column, item)
+        table.setSortingEnabled(True)
+        table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(table)
+
+        buttons = QHBoxLayout()
+        name_bt = QPushButton("Add unnamed values to the event IDs")
+        name_bt.setToolTip(
+            'Add values without a name as "event/<value>" to the event IDs of '
+            "the condition set, which you can rename there."
+        )
+        name_bt.setEnabled(bool(self._unnamed_values()))
+        name_bt.clicked.connect(self._add_unnamed)
+        name_bt.clicked.connect(lambda: name_bt.setEnabled(False))
+        buttons.addWidget(name_bt)
+        buttons.addStretch()
+        close_bt = QPushButton("Close")
+        close_bt.clicked.connect(self.accept)
+        buttons.addWidget(close_bt)
+        layout.addLayout(buttons)
+
+    def _unnamed_values(self):
+        named = {str(value) for value in self.event_id.values()}
+        return [
+            value
+            for value, row in self.rows.items()
+            if not row["names"] and value.lstrip("-").isdigit() and value not in named
+        ]
+
+    def _add_unnamed(self):
+        for value in self._unnamed_values():
+            self.event_id[f"event/{value}"] = int(value)
+
+
 class ConditionsDialog(QDialog):
     """Edit the event IDs and conditions of condition sets.
 
@@ -84,6 +180,7 @@ class ConditionsDialog(QDialog):
         self.sets = deepcopy(ct.get("conditions"))
         self.recordings = []
         self.dataset_event_ids = {}
+        self.event_counts = {}
         self.current_set = None
         self.current_condition = None
         self.tags = []
@@ -136,9 +233,12 @@ class ConditionsDialog(QDialog):
             ErrorDialog(result, parent=self).exec()
             return
         self._loaded = True
-        self.recordings = [recording for recording, _ in result]
+        self.recordings = [recording for recording, _, _ in result]
         self.dataset_event_ids = {
-            recording.basename: event_id for recording, event_id in result
+            recording.basename: event_id for recording, event_id, _ in result
+        }
+        self.event_counts = {
+            recording.basename: counts for recording, _, counts in result
         }
         self.status.setText(
             "Define event IDs and conditions for selections of recordings. If a "
@@ -159,7 +259,7 @@ class ConditionsDialog(QDialog):
         self.sets.append(
             {
                 "name": f"Condition set {len(self.sets) + 1}",
-                "recordings": {"entities": {}, "regex": ""},
+                "recordings": {"mode": "entities"},
                 "event_id": {},
                 "conditions": {},
             }
@@ -198,21 +298,30 @@ class ConditionsDialog(QDialog):
 
         events_box = QGroupBox("Event IDs")
         events_layout = QVBoxLayout(events_box)
+        summary_layout = QHBoxLayout()
         self.events_label = QLabel()
         self.events_label.setWordWrap(True)
-        events_layout.addWidget(self.events_label)
+        summary_layout.addWidget(self.events_label, stretch=1)
+        show_events_bt = QPushButton("Show events...")
+        show_events_bt.setToolTip(
+            "Show the events of the selected recordings with their values, names "
+            "and numbers."
+        )
+        show_events_bt.clicked.connect(self._show_events)
+        summary_layout.addWidget(show_events_bt)
+        events_layout.addLayout(summary_layout)
         events_layout.addWidget(
             QLabel("Event IDs (name, value) for recordings without trial types:")
         )
-        event_id_widget = EditDict(self.current_set["event_id"])
-        event_id_widget.setToolTip(
+        self.event_id_widget = EditDict(self.current_set["event_id"])
+        self.event_id_widget.setToolTip(
             "Event IDs for recordings without trial types in their events.tsv, "
             'e.g. for events found with mne.find_events. Use "/" for nested '
             'names like "auditory/left".'
         )
-        event_id_widget.setMaximumHeight(160)
-        event_id_widget.dataChanged.connect(self._update_tags)
-        events_layout.addWidget(event_id_widget)
+        self.event_id_widget.setMaximumHeight(160)
+        self.event_id_widget.dataChanged.connect(self._update_tags)
+        events_layout.addWidget(self.event_id_widget)
         layout.addWidget(events_box)
 
         conditions_box = QGroupBox("Conditions")
@@ -264,7 +373,7 @@ class ConditionsDialog(QDialog):
             dataset_ids = self.dataset_event_ids.get(recording.basename, {})
             event_id.update(dataset_ids)
             without += not dataset_ids
-        text = f"In the dataset: {', '.join(sorted(event_id)) or 'none'}."
+        text = f"{len(event_id)} event names in the dataset."
         if without:
             text += (
                 f" {without} of {len(matching)} recordings have no trial types, "
@@ -274,6 +383,14 @@ class ConditionsDialog(QDialog):
         event_id.update(_valid_event_id(self.current_set["event_id"]))
         self.tags[:] = event_tags(event_id)
         self.events_list.content_changed()
+
+    def _show_events(self):
+        matching = self._matching_recordings()
+        counts = {r.basename: self.event_counts.get(r.basename, {}) for r in matching}
+        dialog = EventsDialog(counts, self.current_set["event_id"], self)
+        dialog.finished.connect(self.event_id_widget.content_changed)
+        dialog.finished.connect(self._update_tags)
+        dialog.open()
 
     # Conditions of the current set
     def _fill_conditions(self, index):
