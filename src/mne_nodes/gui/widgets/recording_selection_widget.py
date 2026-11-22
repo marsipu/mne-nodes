@@ -53,6 +53,7 @@ class RecordingSelectionWidget(QWidget):
         layout.addWidget(self.count_label)
         self.matches = []
         self.match_list = SimpleList(self.matches)
+        self.match_list.setMaximumHeight(160)
         layout.addWidget(self.match_list)
         self._update()
 

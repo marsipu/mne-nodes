@@ -83,6 +83,48 @@ def test_datatype_items(ct, monkeypatch):
     assert not set(ct.non_selectable_datatypes) & ct.get_all_datatype_items().keys()
 
 
+def test_conditions_per_recording(ct):
+    """Condition sets give event IDs and conditions to matching recordings."""
+    import numpy as np
+
+    from mne_nodes.backend.events import events_tsv_path
+
+    recording = next(ct.bids_root.rglob("*_eeg.vhdr")).name
+    ct.set(
+        "conditions",
+        [
+            {
+                "recordings": {"entities": {"task": ["other"]}},
+                "event_id": {"a": 1},
+                "conditions": {"stim": {"events": ["a"]}},
+            },
+            {
+                "recordings": {"regex": "task-rest"},
+                "event_id": {"stim/left": 2},
+                "conditions": {
+                    "stim": {"events": ["show_stimulus"]},
+                    "left": {"events": ["left"]},
+                },
+            },
+        ],
+    )
+    assert ct.condition_names() == ["stim", "left"]
+    # The event IDs of the dataset come first.
+    assert ct.event_id(recording) == {"start_experiment": 1, "show_stimulus": 2}
+    conditions = ct.conditions(recording)
+    assert conditions["stim"].events == ["show_stimulus"]
+    events_tsv_path(ct.recording_path(recording)).unlink()
+    assert ct.event_id(recording) == {"stim/left": 2}
+    # Conditions select trials by event tags.
+    epochs = mne.EpochsArray(
+        np.zeros((3, 1, 10)),
+        mne.create_info(1, 100.0),
+        events=np.array([[0, 0, 1], [20, 0, 2], [40, 0, 2]]),
+        event_id={"start_experiment": 1, "stim/left": 2},
+    )
+    assert len(conditions["left"].select(epochs)) == 2
+
+
 @pytest.mark.parametrize("grouped", [False, True])
 def test_load_recording_metadata(ct, grouped):
     """Load info, shared transformations and MRI associations for selected data."""

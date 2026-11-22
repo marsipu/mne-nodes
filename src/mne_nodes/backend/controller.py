@@ -30,6 +30,14 @@ from packaging.utils import canonicalize_name
 
 import mne_nodes
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.conditions import (
+    Condition,
+    ConditionSet,
+    condition_names,
+    condition_sets,
+    recording_conditions,
+    recording_event_id,
+)
 from mne_nodes.backend.coregistration import find_trans
 from mne_nodes.backend.events import events_from_raw, read_event_id
 from mne_nodes.backend.execution import build_command
@@ -86,6 +94,8 @@ default_config = {
     "group_by": "subject",
     "custom_groups": {},
     "bids_dataset_name": None,  # Cached BIDS dataset name from dataset_description.json
+    # Event IDs and conditions per recording selection, see conditions.py
+    "conditions": [],
     # Parameters
     "parameters": {},
     # Pipelined Configuration
@@ -1347,10 +1357,14 @@ class Controller:
                     unavailable["subject"] = str(error)
             # Events can also be found later, e.g. with mne.find_events.
             if "events" not in unavailable and not read_event_id(recording):
-                for datatype in ("event_id", "events"):
-                    unavailable[datatype] = (
-                        f"No events with trial types in {recording.basename}."
-                    )
+                unavailable["events"] = (
+                    f"No events with trial types in {recording.basename}."
+                )
+            if "event_id" not in unavailable and not self.event_id(recording):
+                unavailable["event_id"] = (
+                    f"No event IDs for {recording.basename}: add them in "
+                    "BIDS > Events and conditions."
+                )
             if not has_empty_room:
                 unavailable["raw_er"] = "No empty-room data in this dataset."
             elif recording.datatype != "meg":
@@ -1428,9 +1442,11 @@ class Controller:
 
         def _load(bp, preload=True):
             bp = bp.copy().update(root=self.bids_root)
-            return read_raw_bids(
+            raw, event_id = read_raw_bids(
                 bp, extra_params={"preload": preload}, return_event_dict=True
             )
+            # Event IDs of the condition sets, if the dataset has none
+            return raw, event_id or recording_event_id(self.condition_sets(), bp)
 
         if isinstance(items, list):
             loaded = [_load(bp, preload=True) for bp in items]
@@ -1441,6 +1457,39 @@ class Controller:
     def load_events(raw, event_id):
         """Return the events of raw data from ``load_raw`` and its event IDs."""
         return events_from_raw(raw, event_id)
+
+    def condition_sets(self) -> list[ConditionSet]:
+        """Return the condition sets of the pipeline."""
+        return condition_sets(self.get("conditions"))
+
+    def event_id(self, recording: BIDSPath | str) -> dict[str, int]:
+        """Return the event IDs of a recording.
+
+        These come from its events.tsv, else from the condition sets.
+        """
+        recording = self.recording_path(recording)
+        return read_event_id(recording) or recording_event_id(
+            self.condition_sets(), recording
+        )
+
+    def conditions(self, recording: BIDSPath | str) -> dict[str, Condition]:
+        """Return the conditions defined for a recording by name.
+
+        ``conditions(recording)["left"].select(epochs)`` selects the trials of a
+        condition, for example.
+        """
+        recording = self.recording_path(recording)
+        return recording_conditions(self.condition_sets(), recording)
+
+    def condition_names(self) -> list[str]:
+        """Return the names of all conditions of the pipeline."""
+        return condition_names(self.condition_sets())
+
+    def recording_path(self, recording: BIDSPath | str) -> BIDSPath:
+        """Return the path of a recording, given by its file name, in the dataset."""
+        if isinstance(recording, str):
+            recording = get_bids_path_from_fname(recording)
+        return recording.copy().update(root=self.bids_root)
 
     def load_raw_er(self, items: BIDSPath | list[BIDSPath]):
         """Load associated empty-room raw data, preserving file/group input shape."""

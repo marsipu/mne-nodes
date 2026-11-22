@@ -29,7 +29,8 @@ functions and parameters are read from the docstring, unless a `description`
 is given.
 
 Names must resolve to callables exposed by the plugin. Widget names refer to
-classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express
+classes exported by `mne_nodes.gui.parameter`. `ConditionGui` selects
+[conditions](../user-guide/conditions.md) of the pipeline. Accepted port aliases express
 connection compatibility. Do not confuse these definitions with a pipeline's
 saved parameter values.
 

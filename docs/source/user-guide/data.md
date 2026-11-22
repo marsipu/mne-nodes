@@ -71,7 +71,7 @@ Hover over it for the reason.
 
 Recordings of one dataset can have different events and event IDs. If the
 events are not documented in the dataset, find them with a node instead, e.g.
-with `mne.find_events`.
+with `mne.find_events`, see [Events and conditions](conditions.md).
 
 ## Check what is available
 

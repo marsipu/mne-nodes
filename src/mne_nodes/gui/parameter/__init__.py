@@ -6,6 +6,7 @@ from .callable_gui import CallableGui
 from .checklist_gui import CheckListGui
 from .color_gui import ColorDictGui, ColorGui
 from .combo_gui import ComboGui
+from .condition_gui import ConditionGui
 from .dataframe_gui import DataFrameGui
 from .datetime_gui import DateTimeGui
 from .dict_gui import DictGui
@@ -31,6 +32,7 @@ __all__ = [
     "ColorDictGui",
     "ColorGui",
     "ComboGui",
+    "ConditionGui",
     "DataFrameGui",
     "DateTimeGui",
     "DictGui",
