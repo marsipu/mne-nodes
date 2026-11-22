@@ -57,3 +57,14 @@ def get_widget(name: str) -> QWidget | None:
     if not isinstance(QApplication.instance(), QApplication):
         return None
     return widget_registry().get(name)
+
+
+def dialog_parent(widget=None) -> QWidget | None:
+    """Return the parent of a dialog opened from ``widget``.
+
+    A dialog with a parent inside a node would be drawn into the node graph.
+    So it gets the main window instead, like a dialog without a parent.
+    """
+    if isinstance(widget, QWidget) and widget.window().graphicsProxyWidget() is None:
+        return widget
+    return get_widget("main_window") or get_widget("viewer")

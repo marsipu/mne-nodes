@@ -6,6 +6,7 @@ from qtpy.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy
 
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.gui.dialogs import ErrorDialog
+from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 from mne_nodes.gui.widgets.pandas_widgets import (
     DATAFRAME_FILE_FILTERS,
@@ -63,14 +64,16 @@ class DataFrameGui(Param):
 
     def load_file(self):
         path, _ = compat.getopenfilename(
-            self, f"Load {self.alias}", filters=DATAFRAME_FILE_FILTERS
+            dialog_parent(self), f"Load {self.alias}", filters=DATAFRAME_FILE_FILTERS
         )
         if not path:
             return
         try:
             data = read_dataframe_file(path)
         except Exception:  # noqa: BLE001
-            ErrorDialog(get_exception_tuple(), self, f"Could not load {path}").open()
+            ErrorDialog(
+                get_exception_tuple(), dialog_parent(self), f"Could not load {path}"
+            ).open()
             return
         self.value = data
 

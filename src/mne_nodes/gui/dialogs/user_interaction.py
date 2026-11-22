@@ -8,11 +8,12 @@ from urllib.parse import urlsplit
 from qtpy.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
 
 import mne_nodes
+from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.logger import logger
 
 
 def question_yes_no(prompt, cancel_allowed=True, parent=None):
-    box = QMessageBox(parent)
+    box = QMessageBox(dialog_parent(parent))
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle("Question")
     box.setText(prompt)
@@ -32,7 +33,7 @@ def question_yes_no(prompt, cancel_allowed=True, parent=None):
 
 
 def information_message(message, parent=None):
-    box = QMessageBox(parent)
+    box = QMessageBox(dialog_parent(parent))
     box.setIcon(QMessageBox.Icon.Information)
     box.setWindowTitle("Information")
     box.setText(message)
@@ -41,7 +42,7 @@ def information_message(message, parent=None):
 
 
 def warning_message(message, parent=None):
-    box = QMessageBox(parent)
+    box = QMessageBox(dialog_parent(parent))
     box.setIcon(QMessageBox.Icon.Warning)
     box.setWindowTitle("Warning")
     box.setText(message)
@@ -50,7 +51,7 @@ def warning_message(message, parent=None):
 
 
 def error_message(message, parent=None):
-    box = QMessageBox(parent)
+    box = QMessageBox(dialog_parent(parent))
     box.setIcon(QMessageBox.Icon.Critical)
     box.setWindowTitle("Error")
     box.setText(message)
@@ -155,7 +156,7 @@ def ask_user_custom(
     second_label = button_labels[1]
 
     if mne_nodes.gui_mode:
-        msg_box = QMessageBox(parent)
+        msg_box = QMessageBox(dialog_parent(parent))
         msg_box.setWindowTitle("Question")
         msg_box.setText(prompt)
         qt_buttons = {}
@@ -238,7 +239,7 @@ def ask_user_custom(
 
 
 def _get_text_input(prompt, parent=None, title="Input String!"):
-    dialog = QInputDialog(parent)
+    dialog = QInputDialog(dialog_parent(parent))
     dialog.setInputMode(QInputDialog.InputMode.TextInput)
     dialog.setWindowTitle(title)
     dialog.setLabelText(prompt)
@@ -249,7 +250,7 @@ def _get_text_input(prompt, parent=None, title="Input String!"):
 
 
 def _get_existing_directory(prompt, parent=None):
-    dialog = QFileDialog(parent, prompt)
+    dialog = QFileDialog(dialog_parent(parent), prompt)
     dialog.setFileMode(QFileDialog.FileMode.Directory)
     dialog.setOption(QFileDialog.Option.ShowDirsOnly, True)
 
@@ -262,7 +263,7 @@ def _get_existing_directory(prompt, parent=None):
 
 
 def _get_open_file(prompt, parent=None, file_filter=None):
-    dialog = QFileDialog(parent, prompt)
+    dialog = QFileDialog(dialog_parent(parent), prompt)
     dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
     if file_filter:
         dialog.setNameFilter(file_filter)
@@ -276,7 +277,7 @@ def _get_open_file(prompt, parent=None, file_filter=None):
 
 
 def _get_save_file(prompt, parent=None, file_filter=None, default_suffix=None):
-    dialog = QFileDialog(parent, prompt)
+    dialog = QFileDialog(dialog_parent(parent), prompt)
     dialog.setFileMode(QFileDialog.FileMode.AnyFile)
     dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
     if file_filter:

@@ -16,7 +16,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.widget_registry import get_widget
+from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.dict_widgets import EditDict
 from mne_nodes.gui.widgets.list_widgets import EditList, MarkList, SimpleList
 
@@ -42,7 +42,8 @@ class SimpleDialog(QDialog):
         window_title=None,
         show_close_bt=True,
     ):
-        parent = parent or get_widget("main_window") or get_widget("viewer")
+        # Opened from a node, the dialog is still a separate window.
+        parent = dialog_parent(parent)
         super().__init__(parent)
 
         # Make sure, the dialog is deleted when closed

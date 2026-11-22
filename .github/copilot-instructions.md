@@ -67,6 +67,9 @@ The user reviews changes first, then asks the assistant to commit them (e.g.
 - Give new files unique names, also across folders (e.g. not
   `backend/recording_selection.py` and `gui/widgets/recording_selection.py`).
 - Preserve existing UI patterns.
+- Do not open dialogs with a parent inside the node graph, where they would be
+  drawn into the canvas. Use `dialog_parent(widget)`, `SimpleDialog` or the
+  helpers in `gui/dialogs/user_interaction.py`, which choose a suitable parent.
 
 ## Testing
 
