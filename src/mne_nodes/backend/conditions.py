@@ -23,12 +23,16 @@ name or event IDs counts, so one condition name can stand for different events
 in different recordings.
 """
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from mne_bids import BIDSPath
 
 from mne_nodes.backend.recording_selection import RecordingSelection
+
+# The condition of all trials, if a node selects no conditions
+ALL_TRIALS = "all"
 
 
 @dataclass
@@ -109,3 +113,118 @@ def event_tags(event_id: dict[str, int]) -> list[str]:
     tags = [*event_id]
     tags += [tag for name in event_id if "/" in name for tag in name.split("/")]
     return sorted(dict.fromkeys(tags))
+
+
+def condition_parameter(func_meta: dict[str, Any]) -> str | None:
+    """Return the parameter selecting conditions of a function, if any."""
+    for name, meta in func_meta.get("parameters", {}).items():
+        if meta.get("gui") == "ConditionGui":
+            return name
+    return None
+
+
+def condition_label(name: str) -> str:
+    """Return a condition name as BIDS label, e.g. for ``desc-<label>``."""
+    return re.sub(r"[^a-zA-Z0-9]", "", name)
+
+
+class ConditionResults(dict):
+    """The results of a node per condition name.
+
+    Nodes after a node selecting conditions run once per condition, see
+    ``call_per_condition``.
+    """
+
+
+def _per_condition(value) -> bool:
+    """Whether a value holds data per condition, also per group member."""
+    if isinstance(value, list):
+        return any(isinstance(item, ConditionResults) for item in value)
+    return isinstance(value, ConditionResults)
+
+
+def _of_condition(value, name):
+    """Return the data of one condition, for group members as a list."""
+    if isinstance(value, list):
+        return [_of_condition(item, name) for item in value]
+    return value[name]
+
+
+def all_conditions(value):
+    """Return the data of all conditions for an input combining them.
+
+    The data of group members is regrouped to lists per condition.
+    """
+    if not isinstance(value, list):
+        return value
+    names = dict.fromkeys(name for item in value for name in item)
+    return ConditionResults({name: _of_condition(value, name) for name in names})
+
+
+def call_per_condition(
+    function,
+    inputs: dict[str, Any],
+    parameters: dict[str, Any],
+    conditions: list[Condition] | None = None,
+    condition_parameter: str | None = None,
+    combined: tuple[str, ...] | list[str] = (),
+    receiver: str | None = None,
+    n_outputs: int = 1,
+):
+    """Call a function once per condition.
+
+    Parameters
+    ----------
+    function : callable | str
+        The function, or the name of a method of the ``receiver`` input.
+    inputs : dict
+        The data passed to the function. ``ConditionResults``, also in lists
+        of group members, are passed per condition.
+    parameters : dict
+        The parameters of the function.
+    conditions : list of Condition | None
+        The conditions selected by the function's ``condition_parameter``,
+        which gets the ``Condition`` of each call instead of the selected names.
+        Otherwise, the conditions of the inputs are used.
+    combined : list of str
+        Inputs getting the data of all conditions at once as
+        ``ConditionResults``, e.g. for a comparison plot.
+    receiver : str | None
+        The input whose method ``function`` names.
+    n_outputs : int
+        The number of values the function returns.
+
+    Returns
+    -------
+    results : ConditionResults | tuple of ConditionResults
+        The results per condition name, a tuple of them for several outputs.
+    """
+    combined_inputs = {name: all_conditions(inputs[name]) for name in combined}
+    per_condition = {
+        name: value
+        for name, value in inputs.items()
+        if name not in combined_inputs and _per_condition(value)
+    }
+    if conditions is None:
+        first = next(iter(per_condition.values()), ConditionResults())
+        first = first[0] if isinstance(first, list) else first
+        conditions = [Condition(name) for name in first]
+    results = [ConditionResults() for _ in range(n_outputs)]
+    for condition in conditions:
+        kwargs = {**inputs, **combined_inputs, **parameters}
+        kwargs.update(
+            {
+                name: _of_condition(v, condition.name)
+                for name, v in per_condition.items()
+            }
+        )
+        if condition_parameter is not None:
+            kwargs[condition_parameter] = condition
+        if receiver is not None:
+            result = getattr(kwargs.pop(receiver), function)(**kwargs)
+        else:
+            result = function(**kwargs)
+        values = result if n_outputs > 1 else (result,)
+        for output, value in zip(results, values, strict=True):
+            output[condition.name] = value
+    return tuple(results) if n_outputs > 1 else results[0]

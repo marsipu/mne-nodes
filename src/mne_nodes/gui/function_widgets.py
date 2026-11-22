@@ -208,6 +208,19 @@ class DataConfiguration(QDialog):
                 groupbox_layout=False,
             )
         )
+        if is_input:
+            layout.addWidget(
+                BoolGui(
+                    data=configuration,
+                    name="all_conditions",
+                    alias="Get all conditions at once",
+                    default=False,
+                    none_select=False,
+                    groupbox_layout=False,
+                    description="Get the data of all conditions together, e.g. "
+                    "for a comparison plot, instead of running once per condition.",
+                )
+            )
         layout.addWidget(
             StringGui(
                 data=configuration,

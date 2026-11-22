@@ -10,6 +10,7 @@ folder is described as a BIDS derivative dataset.
 import hashlib
 import json
 import os
+from dataclasses import asdict, is_dataclass
 from importlib.metadata import PackageNotFoundError, version
 from os import PathLike
 from pathlib import Path
@@ -25,9 +26,24 @@ RAW_DATASET = "raw"
 SIDECAR_KEY = "MNENodes"
 
 
+def _plain(value):
+    """Convert dataclasses, e.g. selected conditions, to dicts for JSON."""
+    if is_dataclass(value) and not isinstance(value, type):
+        return asdict(value)
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
 def fingerprint(function_name: str, parameters: dict[str, Any], inputs: list) -> str:
     """Return a fingerprint of a function call and the data passed to it."""
-    call = {"function": function_name, "parameters": parameters, "inputs": inputs}
+    call = {
+        "function": function_name,
+        "parameters": _plain(parameters),
+        "inputs": inputs,
+    }
     text = json.dumps(call, sort_keys=True, cls=TypedJSONEncoder)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
@@ -65,6 +81,22 @@ def read_fingerprint(path: str | PathLike) -> str:
     path = _file_path(path)
     mtime = path.stat().st_mtime if path.exists() else None
     return f"{path.as_posix()}@{mtime}"
+
+
+def condition_paths(path: str | PathLike) -> dict[str, Path]:
+    """Return the files saved per condition instead of ``path`` by name.
+
+    They have the entity ``desc-<condition>`` before the suffix, and their
+    sidecars record the condition name.
+    """
+    path = _file_path(path)
+    stem, _, suffix = path.name.rpartition("_")
+    paths = {}
+    for variant in sorted(path.parent.glob(f"{stem}_desc-*_{suffix}")):
+        label = variant.name[len(stem) + len("_desc-") :].split("_")[0]
+        name = _read_sidecar(variant).get(SIDECAR_KEY, {}).get("Condition", label)
+        paths[name] = variant
+    return paths
 
 
 def needs_saving(path: str | PathLike, data_fingerprint: str, force: bool) -> bool:
@@ -145,11 +177,13 @@ class Provenance(dict):
 
     def load(self, name, paths):
         """Record data loaded from one derivative file or a list of them."""
-        if isinstance(paths, list):
-            prints = [read_fingerprint(path) for path in paths]
-            self[name] = (prints, [_file_path(path) for path in paths])
-        else:
-            self[name] = (read_fingerprint(paths), [_file_path(paths)])
+        paths = paths if isinstance(paths, list) else [paths]
+        files = []
+        for path in paths:
+            # Data saved per condition
+            files += [*condition_paths(path).values()] or [_file_path(path)]
+        prints = [read_fingerprint(path) for path in files]
+        self[name] = (prints[0] if len(prints) == 1 else prints, files)
 
     def compute(self, outputs, function_name, parameters, inputs):
         """Record the outputs of a function called with the named inputs."""
@@ -172,23 +206,29 @@ class Provenance(dict):
                 return f"bids:{dataset}:{path.relative_to(root).as_posix()}"
         return None
 
-    def write_sidecar(self, name, path, function_name, parameters):
+    def write_sidecar(self, name, path, function_name, parameters, condition=None):
         """Write the BIDS sidecar of the data of ``name`` saved to ``path``.
 
         Fields of an existing sidecar, e.g. added by other tools, are kept.
+        Data saved per condition records the condition name.
         """
         data_fingerprint, sources = self._get(name)
         uris = [self.bids_uri(source) for source in sources]
+        description = f"{name} computed with {function_name} by mne-nodes"
+        fields = {
+            "Function": function_name,
+            "Parameters": _plain(parameters),
+            "Fingerprint": data_fingerprint,
+        }
+        if condition is not None:
+            description += f" for the condition {condition}"
+            fields["Condition"] = condition
         sidecar = _read_sidecar(path)
         sidecar.update(
             {
-                "Description": f"{name} computed with {function_name} by mne-nodes",
+                "Description": description,
                 "Sources": [uri for uri in uris if uri is not None],
-                SIDECAR_KEY: {
-                    "Function": function_name,
-                    "Parameters": parameters,
-                    "Fingerprint": data_fingerprint,
-                },
+                SIDECAR_KEY: fields,
             }
         )
         sidecar_path(path).write_text(

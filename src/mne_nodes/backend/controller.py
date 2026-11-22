@@ -31,8 +31,13 @@ from packaging.utils import canonicalize_name
 import mne_nodes
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.conditions import (
+    ALL_TRIALS,
     Condition,
+    ConditionResults,
     ConditionSet,
+    all_conditions,
+    call_per_condition,
+    condition_label,
     condition_names,
     condition_sets,
     recording_conditions,
@@ -71,7 +76,7 @@ from mne_nodes.backend.package_utils import (
     unload_plugin_modules,
 )
 from mne_nodes.backend.pipeline_utils import wait_for_plots
-from mne_nodes.backend.provenance import Provenance
+from mne_nodes.backend.provenance import Provenance, condition_paths
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.function_conflicts_dialog import resolve_function_conflicts
 from mne_nodes.gui.dialogs.user_interaction import (
@@ -1484,6 +1489,43 @@ class Controller:
     def condition_names(self) -> list[str]:
         """Return the names of all conditions of the pipeline."""
         return condition_names(self.condition_sets())
+
+    def selected_conditions(
+        self, function_name: str, parameter: str, recordings
+    ) -> list[Condition]:
+        """Return the conditions a node's ``ConditionGui`` parameter selects.
+
+        ``recordings`` is the recording of the item, or the recordings of a
+        group, of which the first defines the conditions. Without a selection,
+        all trials form the condition ``"all"``.
+        """
+        names = self.func_parameters(function_name).get(parameter) or []
+        if not names:
+            return [Condition(ALL_TRIALS)]
+        recording = recordings[0] if isinstance(recordings, list) else recordings
+        defined = self.conditions(recording)
+        missing = [name for name in names if name not in defined]
+        if missing:
+            logger.warning(
+                f"The conditions {missing} of {function_name} are not defined for "
+                f"{recording.basename}, see BIDS > Events and conditions."
+            )
+        return [defined[name] for name in names if name in defined]
+
+    # Used by generated pipelines to run nodes per condition, see conditions.py
+    all_conditions = staticmethod(all_conditions)
+    call_per_condition = staticmethod(call_per_condition)
+    condition_label = staticmethod(condition_label)
+
+    @staticmethod
+    def read_conditions(read_function, path, **kwargs) -> ConditionResults:
+        """Read the data saved per condition instead of ``path``."""
+        paths = condition_paths(path)
+        if not paths:
+            raise FileNotFoundError(f"No data saved per condition for {path}.")
+        return ConditionResults(
+            {name: read_function(file, **kwargs) for name, file in paths.items()}
+        )
 
     def recording_path(self, recording: BIDSPath | str) -> BIDSPath:
         """Return the path of a recording, given by its file name, in the dataset."""

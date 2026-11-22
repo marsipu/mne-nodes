@@ -29,8 +29,7 @@ functions and parameters are read from the docstring, unless a `description`
 is given.
 
 Names must resolve to callables exposed by the plugin. Widget names refer to
-classes exported by `mne_nodes.gui.parameter`. `ConditionGui` selects
-[conditions](../user-guide/conditions.md) of the pipeline. Accepted port aliases express
+classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express
 connection compatibility. Do not confuse these definitions with a pipeline's
 saved parameter values.
 
@@ -58,6 +57,40 @@ to the file path (and the data for writing). Plugin functions used this way are
 not offered as nodes. `suffix` and `extension` set the BIDS suffix and file
 extension of the saved file. Suffixes are alphanumeric following BIDS, so
 `noise_cov` becomes `noisecov`.
+
+### Conditions
+
+A parameter with the `ConditionGui` widget selects
+[conditions](../user-guide/conditions.md) of the pipeline. The function then
+runs once per selected condition and gets a `Condition` instead of the names:
+
+```python
+def compute_evoked(epochs, condition):
+    """Average the trials of a condition."""
+    evoked = condition.select(epochs).average()
+    evoked.comment = condition.name
+    return evoked
+```
+
+```json
+"compute_evoked": {
+    "inputs": {"epochs": {}},
+    "parameters": {"condition": {"gui": "ConditionGui", "default": []}},
+    "outputs": {"evoked": {}}
+}
+```
+
+`condition.select(data)` returns the trials of epochs-like data. Functions
+after it need nothing special: they run once per condition with the data of
+that condition. To get all conditions at once, e.g. for a comparison plot, set
+`"all_conditions": true` on the input. It then gets a dict of the data by
+condition name, for groups with a list of the members' data per condition:
+
+```json
+"plot_comparison": {
+    "inputs": {"evoked": {"all_conditions": true}}
+}
+```
 
 ## Installed packages
 

@@ -91,6 +91,21 @@ node, while downstream changes cannot mutate the cache.
 Saving stays outside the computation cache,
 preserving the current derivative I/O behavior. No persistent cache is added.
 
+## Execution per condition
+
+Function nodes report their `condition_inputs`: the inputs fed, directly or
+through other nodes, by a node with a `ConditionGui` parameter. The node graph
+knows this even for nodes that do not run, so code generation also reads
+derivatives saved per condition. A node with such a parameter or such inputs
+is called through `Controller.call_per_condition` (`backend/conditions.py`),
+which returns a `ConditionResults` dict by condition name. Lists of group
+members' results are regrouped per condition. Inputs marked `all_conditions`
+get all conditions through `Controller.all_conditions`. Other nodes keep their
+plain calls. Results per condition are saved with `desc-<condition>` and the
+condition name in the sidecar, from which `Controller.read_conditions` reads
+them again. The definitions of the selected conditions are part of the
+fingerprint, so changing a condition rewrites its results.
+
 ## Semantic colors
 
 `mne_nodes.gui.colors` is the application-wide registry for semantic colors.

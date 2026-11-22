@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from mne_nodes.backend.conditions import condition_parameter
 from mne_nodes.backend.function_parser import suffix_for_ports
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import match_port
@@ -297,13 +298,104 @@ class CodeGenerator:
             return f"{self._plugin_namespace(plugin_name)}.{callable_name}"
         return callable_name
 
-    def _save_code(self, name, op, node_info, func_inputs, target, function_names):
-        """Return the code saving an output, unless its file is up to date."""
+    @staticmethod
+    def _condition_call(
+        name,
+        func_name,
+        func_line,
+        func_meta,
+        func_inputs,
+        outputs,
+        receiver,
+        condition_vars,
+        source,
+    ):
+        """Return the call of a node, running it per condition if needed.
+
+        A node runs once per condition if it selects conditions with a
+        ``ConditionGui`` parameter or gets data per condition, see conditions.py.
+        Inputs marked ``all_conditions`` get the data of all conditions.
+
+        Returns whether the node runs per condition, its call and the
+        parameters for its fingerprint.
+        """
+        parameters = f"ct.func_parameters({name!r})"
+        port_meta = func_meta["inputs"]
+        combined = [
+            param
+            for param, var in func_inputs.items()
+            if var in condition_vars and port_meta.get(param, {}).get("all_conditions")
+        ]
+        per_condition_inputs = [
+            param
+            for param, var in func_inputs.items()
+            if var in condition_vars and param not in combined
+        ]
+        cond_param = condition_parameter(func_meta)
+        receiver_per_condition = receiver is not None and receiver[1] in condition_vars
+        if (
+            cond_param is None
+            and not per_condition_inputs
+            and not receiver_per_condition
+        ):
+            for param in combined:
+                var = func_inputs[param]
+                func_line = func_line.replace(
+                    f"{param}={var}", f"{param}=ct.all_conditions({var})"
+                )
+            return False, func_line, parameters
+        inputs = dict(func_inputs)
+        function = func_name
+        if receiver is not None:
+            inputs[receiver[0]] = receiver[1]
+            function = repr(func_name)
+        input_dict = ", ".join(f"{param!r}: {var}" for param, var in inputs.items())
+        args = [function, f"{{{input_dict}}}", parameters]
+        prefix = ""
+        if cond_param is not None:
+            prefix = (
+                f"_conditions = ct.selected_conditions({name!r}, {cond_param!r}, "
+                f"{source})\n"
+            )
+            args += ["conditions=_conditions", f"condition_parameter={cond_param!r}"]
+            # The definitions of the conditions are part of the fingerprint.
+            parameters = f"{{**{parameters}, {cond_param!r}: _conditions}}"
+        if combined:
+            args.append(f"combined={combined!r}")
+        if receiver is not None:
+            args.append(f"receiver={receiver[0]!r}")
+        if len(outputs) > 1:
+            args.append(f"n_outputs={len(outputs)}")
+        assign = f"{', '.join(outputs)} = " if outputs else ""
+        call = f"{prefix}{assign}ct.call_per_condition({', '.join(args)})"
+        return True, call, parameters
+
+    def _save_code(
+        self,
+        name,
+        op,
+        node_info,
+        func_inputs,
+        target,
+        function_names,
+        per_condition=False,
+    ):
+        """Return the code saving an output, unless its file is up to date.
+
+        Data per condition is saved to one file per condition, which has the
+        entity ``desc-<condition>``.
+        """
         write_match, bids_fields, write_kwargs = self._resolve_write(
             name, op, node_info, func_inputs
         )
         if write_match is None:
             return ""
+        data = op
+        condition = ""
+        if per_condition:
+            data = "_data"
+            bids_fields += ", description=ct.condition_label(_condition)"
+            condition = ", condition=_condition"
         if target == "file":
             code = (
                 f"data_path = bp.copy().update({bids_fields}, root=ct.deriv_root, "
@@ -329,20 +421,22 @@ class CodeGenerator:
         if write_meta["class_name"] is not None:
             # Called on the produced instance directly.
             method_name = write_match.function.split(".")[-1]
-            save += f"{op}.{method_name}(data_path, **write_kwargs)\n"
+            save += f"{data}.{method_name}(data_path, **write_kwargs)\n"
         else:
             write_call = self._qualified_call(
                 write_match.function, function_names, builtin=write_match.builtin
             )
             # The file path is the first argument of a save function.
-            save += f"{write_call}(data_path, {op}, **write_kwargs)\n"
+            save += f"{write_call}(data_path, {data}, **write_kwargs)\n"
         save += (
             f"_prov.write_sidecar({op!r}, data_path, {name!r}, "
-            f"ct.func_parameters({name!r}))\n"
+            f"ct.func_parameters({name!r}){condition})\n"
         )
         code += self._indent(save)
         if self.rich_output:
             code += f"else:\n    _log.save_skipped({op!r}, data_path)\n"
+        if per_condition:
+            code = f"for _condition, _data in {op}.items():\n" + self._indent(code)
         return self._indent(f"# Save {op}\n" + code, 1)
 
     def generate_code(self):
@@ -410,6 +504,8 @@ class CodeGenerator:
                     continue
                 loaded_data = set()
                 subject_data = set()
+                # Variables holding data per condition, see conditions.py
+                condition_vars = set()
                 body += f"# Selection-Type: {selection_type}\n"
                 if target == "group":
                     body += f"group = ct.get_group_by('{selection_type}')\n"
@@ -455,6 +551,8 @@ class CodeGenerator:
                     # Check which inputs are already satisfied (incl. via accepted_ports)
                     # before deciding what still needs to be loaded from disk.
                     func_inputs, loading_needed = self.ct.func_inputs(name, loaded_data)
+                    # Inputs fed with results per condition in the node graph
+                    condition_inputs = set(n.get("condition_inputs", []))
                     dataset_inputs = {
                         param
                         for param, sources in n.get("inputs", {}).items()
@@ -610,17 +708,24 @@ class CodeGenerator:
                             body += self._indent(f"# Load {load_name}", 1)
                             # Extra arguments configured for this input port
                             body += self._indent(f"read_kwargs = {read_kwargs!r}\n", 1)
+                            # This assumes, that the file-path is always the first
+                            # argument in a load-function.
+                            if ip in condition_inputs:
+                                # Saved per condition, see conditions.py
+                                read = f"ct.read_conditions({read_call}, {{}}, **read_kwargs)"
+                                condition_vars.add(load_name)
+                            else:
+                                read = f"{read_call}({{}}, **read_kwargs)"
                             if target == "file":
                                 body += self._indent(
                                     f"data_path = bp.copy().update({bids_fields}, root=ct.deriv_root, check=False).fpath\n",
                                     1,
                                 )
-                                # This assumes, that the file-path is always the first argument in a load-function
                                 body += self._indent(
                                     self._logged_call(
                                         "loading",
                                         load_name,
-                                        f"{load_name} = {read_call}(data_path, **read_kwargs)",
+                                        f"{load_name} = {read.format('data_path')}",
                                         source="data_path",
                                     ),
                                     1,
@@ -631,7 +736,7 @@ class CodeGenerator:
                                     + self._logged_call(
                                         "loading",
                                         load_name,
-                                        f"{load_name} = [{read_call}(dp, **read_kwargs) for dp in data_path]",
+                                        f"{load_name} = [{read.format('dp')} for dp in data_path]",
                                         source="data_path",
                                     ),
                                     1,
@@ -652,11 +757,13 @@ class CodeGenerator:
                         func_line += f"{outputs} = "
                     # Inject (lowercase) class-name if the function is a method of a class
                     # This assumes, that instance references of a class always have the same name as the class but lowercase
+                    receiver = None
                     if external:
                         func_name = "ct.execute_external"
                     elif func_meta["class_name"] is not None:
                         lower_class = func_meta["class_name"].lower()
                         method_receiver = func_inputs.get(lower_class, lower_class)
+                        receiver = (lower_class, method_receiver)
                         supplied_values.add(method_receiver)
                         func_line += f"{method_receiver}."
                         func_name = func_meta.get("callable_name", base_name).split(
@@ -678,8 +785,26 @@ class CodeGenerator:
                         func_line += f"{inputs}, **ct.func_parameters('{name}'))"
                     else:
                         func_line += f"**ct.func_parameters('{name}'))"
+                    per_condition, func_line, fingerprint_parameters = (
+                        self._condition_call(
+                            name,
+                            func_name,
+                            func_line,
+                            func_meta,
+                            func_inputs,
+                            [*n["outputs"]],
+                            receiver,
+                            condition_vars,
+                            source,
+                        )
+                        if not external
+                        else (False, func_line, f"ct.func_parameters({name!r})")
+                    )
+                    if per_condition:
+                        condition_vars.update(n["outputs"])
                     subject_only = (
-                        (bool(n["outputs"]) or external)
+                        not per_condition
+                        and (bool(n["outputs"]) or external)
                         and func_meta["class_name"] is None
                         and bool(func_inputs)
                         and all(value in subject_data for value in func_inputs.values())
@@ -727,7 +852,7 @@ class CodeGenerator:
                         # Results are identified by the call that produced them.
                         body += self._indent(
                             f"_prov.compute({[*n['outputs']]!r}, {name!r}, "
-                            f"ct.func_parameters({name!r}), "
+                            f"{fingerprint_parameters}, "
                             f"{sorted(supplied_values)!r})\n",
                             1,
                         )
@@ -735,7 +860,13 @@ class CodeGenerator:
                     if n["checked"]:
                         for op in n["outputs"]:
                             body += self._save_code(
-                                name, op, n, func_inputs, target, import_function_names
+                                name,
+                                op,
+                                n,
+                                func_inputs,
+                                target,
+                                import_function_names,
+                                per_condition=op in condition_vars,
                             )
                     loaded_data.update(n["outputs"])
                     node_code = body[node_start:]

@@ -51,6 +51,8 @@ def compact_function_meta(func_meta: dict[str, Any]) -> dict[str, Any]:
         for port_name, port_meta in func_meta.get(section, {}).items():
             _drop_defaults(port_meta, PORT_DEFAULTS)
             # Unset options, e.g. an empty suffix, are left out.
+            if not port_meta.get("all_conditions", True):
+                port_meta.pop("all_conditions")
             for key in [key for key, value in port_meta.items() if value is None]:
                 port_meta.pop(key)
             if port_meta.get("accepted_ports") == [port_name]:

@@ -10,6 +10,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from mne_nodes.backend.conditions import condition_parameter
 from mne_nodes.gui.code_editor import CodeEditorWidget
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.node.base_node import BaseNode
@@ -122,7 +123,40 @@ class FunctionNode(BaseNode):
     def get_description(self):
         description, target = super().get_description()
         description["force_overwrite"] = self.force_overwrite
+        description["condition_inputs"] = self.condition_inputs()
         return description, target
+
+    def condition_inputs(self, memo=None) -> list[str]:
+        """Return the inputs connected to results per condition.
+
+        These come from nodes selecting conditions or from nodes after them.
+        """
+        memo = {} if memo is None else memo
+        return [
+            port.name
+            for port in self.inputs
+            if any(
+                getattr(cp.node, "produces_conditions", lambda _memo: False)(memo)
+                for cp in port.connected_ports
+            )
+        ]
+
+    def produces_conditions(self, memo=None) -> bool:
+        """Whether the results of this node are per condition.
+
+        ``memo`` caches the answers of nodes already visited.
+        """
+        memo = {} if memo is None else memo
+        if self.id not in memo:
+            # Guards against cycles while this node is evaluated.
+            memo[self.id] = False
+            func_meta = self.ct.get_function_meta(self.name)
+            # Inputs combining all conditions do not run the node per condition.
+            memo[self.id] = condition_parameter(func_meta) is not None or any(
+                not func_meta["inputs"].get(name, {}).get("all_conditions")
+                for name in self.condition_inputs(memo)
+            )
+        return memo[self.id]
 
     def to_dict(self):
         node_dict = super().to_dict()

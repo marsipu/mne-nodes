@@ -42,7 +42,22 @@ different recordings.
 
 A parameter for conditions lists the conditions of the pipeline. Check the
 conditions to use, or click **Define conditions…** to edit them. Without a
-selection, all trials are used.
+selection, all trials are used as the condition `all`.
 
-Plugin functions get such a parameter with the `ConditionGui` widget, see
-[plugin structure](../development/plugin_format.md).
+## Conditions in the following nodes
+
+Selecting conditions affects all nodes after that node. The node itself runs
+once per selected condition, e.g. computing one evoked response per condition.
+Every node using its results runs once per condition as well, e.g. computing a
+source estimate and saving a plot for each condition. For groups, a node gets
+the data of all members of one condition, e.g. for a grand average.
+
+Some nodes combine all conditions instead, e.g. a plot comparing them. They run
+once and get the data of every condition.
+
+Saved results get the condition in their file name, e.g.
+`sub-01_task-audvis_desc-auditory_ave.fif`. When you start from a later node,
+the results of each condition are read again.
+
+To write functions using conditions, see
+[plugin structure](../development/plugin_format.md#conditions).

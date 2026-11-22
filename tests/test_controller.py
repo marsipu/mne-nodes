@@ -125,6 +125,115 @@ def test_conditions_per_recording(ct):
     assert len(conditions["left"].select(epochs)) == 2
 
 
+def test_codegen_conditions(ct, monkeypatch):
+    """Nodes after a node selecting conditions run and save per condition."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from mne_bids import get_bids_path_from_fname
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+
+    source = next(ct.bids_root.rglob("*_eeg.vhdr"))
+    ct.set("selected_inputs", {"eeg": [source.name]})
+    ct.set(
+        "conditions",
+        [
+            {
+                "conditions": {
+                    "a": {"events": ["show_stimulus"]},
+                    "b": {"events": ["start_experiment"]},
+                }
+            }
+        ],
+    )
+    deriv_root = ct.ensure_deriv_root(False)
+
+    def meta(inputs=None, parameters=None, outputs=None):
+        return {
+            "inputs": inputs or {},
+            "parameters": parameters or {},
+            "outputs": outputs or {},
+            "class_name": None,
+            "plugin": "cond_plugin",
+        }
+
+    ct.function_meta.update(
+        {
+            "make_evokeds": meta(
+                parameters={"condition": {"gui": "ConditionGui", "default": []}},
+                outputs={"evoked": {"accepted_ports": ["evoked"], "write": "save"}},
+            ),
+            "process": meta(
+                inputs={"evoked": {"accepted_ports": ["evoked"], "read": "load"}},
+                outputs={"stc": {"accepted_ports": ["stc"]}},
+            ),
+            "compare": meta(
+                inputs={"stc": {"accepted_ports": ["stc"], "all_conditions": True}}
+            ),
+            "save": meta(),
+            "load": meta(),
+        }
+    )
+    ct.set_parameter("condition", ["a", "b"], "make_evokeds")
+    compare = Mock()
+    plugin = SimpleNamespace(
+        make_evokeds=lambda condition: f"{condition.name}: {condition.events}",
+        process=lambda evoked: f"{evoked}!",
+        compare=compare,
+        save=lambda path, data: Path(path).write_text(data),
+        load=lambda path: Path(path).read_text(),
+    )
+    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
+    nodes = [
+        {
+            "name": "make_evokeds",
+            "inputs": {},
+            "outputs": {"evoked": ["process"]},
+            "checked": True,
+        },
+        {
+            "name": "process",
+            "inputs": {"evoked": ["make_evokeds"]},
+            "input_ports": {"evoked": ["evoked"]},
+            "condition_inputs": ["evoked"],
+            "outputs": {"stc": ["compare"]},
+            "checked": False,
+        },
+        {
+            "name": "compare",
+            "inputs": {"stc": ["process"]},
+            "input_ports": {"stc": ["stc"]},
+            "condition_inputs": ["stc"],
+            "outputs": {},
+            "checked": False,
+        },
+    ]
+    for node in nodes:
+        node["function_meta"] = ct.function_meta[node["name"]]
+
+    def run(sequence):
+        code = CodeGenerator(ct, {"file": sequence}).code
+        namespace = {
+            "ct": ct,
+            "get_bids_path_from_fname": get_bids_path_from_fname,
+            "cond_plugin": plugin,
+        }
+        exec(  # noqa: S102 - Validate generated pipeline execution.
+            compile(code, "<conditions>", "exec"), namespace
+        )
+        return compare.call_args.kwargs["stc"]
+
+    expected = {"a": "a: ['show_stimulus']!", "b": "b: ['start_experiment']!"}
+    assert run(nodes) == expected
+    saved = sorted(deriv_root.rglob("*_desc-*"))
+    assert [path.name.split("_desc-")[1][0] for path in saved] == ["a", "a", "b", "b"]
+    sidecar = json.loads(next(p for p in saved if p.suffix == ".json").read_text())
+    assert sidecar["MNENodes"]["Condition"] == "a"
+    # Started from a later node, the data per condition is read again.
+    assert run(nodes[1:]) == expected
+
+
 @pytest.mark.parametrize("grouped", [False, True])
 def test_load_recording_metadata(ct, grouped):
     """Load info, shared transformations and MRI associations for selected data."""
