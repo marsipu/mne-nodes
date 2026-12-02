@@ -1,9 +1,3 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 import itertools
 
 import numpy as np
@@ -26,6 +20,7 @@ from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.widget_models.pandas_models import BasePandasModel, EditPandasModel
+from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.base import Base
 from mne_nodes.logger import logger
 
@@ -432,14 +427,16 @@ class EditPandasTable(BasePandasTable):
     def load_file(self):
         """Load a DataFrame from a csv/xlsx file, replacing the current data."""
         path, _ = compat.getopenfilename(
-            self, "Load DataFrame", filters=DATAFRAME_FILE_FILTERS
+            dialog_parent(self), "Load DataFrame", filters=DATAFRAME_FILE_FILTERS
         )
         if not path:
             return
         try:
             data = read_dataframe_file(path)
         except Exception:  # noqa: BLE001
-            ErrorDialog(get_exception_tuple(), self, f"Could not load {path}").open()
+            ErrorDialog(
+                get_exception_tuple(), dialog_parent(self), f"Could not load {path}"
+            ).open()
             return
         self.replace_data(data)
 

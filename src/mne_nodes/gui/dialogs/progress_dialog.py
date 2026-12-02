@@ -1,9 +1,3 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 import time
 
 from qtpy.QtWidgets import QApplication, QDialog, QLabel, QProgressBar, QVBoxLayout

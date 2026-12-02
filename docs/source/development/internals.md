@@ -12,7 +12,67 @@ be inferred from classes to `hard_aliases`, listing both directions (for
 example, `surfs` and `surfaces`). These aliases are included for inputs,
 outputs and I/O matching. A matching container parameter is treated as a node
 input, but primitive parameters such as booleans remain editable parameters.
-Regenerate the plugin configs to apply alias changes to the application.
+Regenerate the plugin configs to apply alias changes to the application:
+
+```shell
+python development/_generate_mne_config.py --api-dir ../mne-python/doc/api
+```
+
+The API pages must come from the same mne-python version as the installed
+`mne`. Only entries of `autosummary` blocks are read. The function config is
+written to the mne-functions repository checked out next to mne-nodes, the
+registry of read/write functions to `src/mne_nodes/resources/mne_io.json`;
+`--functions-out` and `--io-registry` choose other paths. The configs omit
+default values and descriptions, see [plugin structure](plugin_format.md).
+
+The workflows `update_mne_registry.yml` of mne-nodes and
+`update_mne_functions.yml` of mne-functions run this every month. If a stable
+mne release is newer than the `mne_version` of the registry, or of
+`mne_version.txt` in mne-functions, they regenerate the configs from that
+release. Only if the registry or the function config changed apart from the
+mne version, they open a pull request. Both use the action
+`.github/actions/generate-mne-configs`. To scrape a specific release, start a
+workflow manually with its version. Pull requests opened by GitHub Actions do
+not start the tests; close and reopen them to run the tests. The repositories
+must allow GitHub Actions to create pull requests (**Settings > Actions >
+General**).
+
+The registry maps every port name of the scraped functions and every alias of a
+read/write function to its reader, writer, BIDS suffix and file extension. The
+extension is `.fif` or `.h5` if the `fname` parameter of the writer (or else the
+reader) documents it, otherwise the recording's extension is kept.
+
+Names standing for several data types, such as `inst` or `all_inst`, get no
+entry. Code generation then takes the reader or writer from the connected port,
+e.g. `tfr` for `grand_average(all_inst=...)`. A `.save` method is only used if
+no `write_*` function covers its class. If several functions read or write the
+same kind of object, the one using the FIF or HDF5 format is preferred, e.g.
+`read_evokeds` over `read_evokeds_mff`.
+
+Generated scripts keep a `Provenance` record per item (`backend/provenance.py`).
+It computes a fingerprint for each result from its function, the parameters and
+the fingerprints of its inputs, and collects the files it was computed from.
+Derivative reader functions and arguments contribute to loaded-data
+fingerprints; writer functions and arguments contribute to saved-artifact
+fingerprints. Raw dataset contents are treated as immutable and are not
+fingerprinted. Saved files get a BIDS sidecar and are only overwritten if the
+fingerprint changes, unless **Overwrite** is checked on the node:
+
+```json
+{
+ "Description": "epochs computed with epoch_raw by mne-nodes",
+ "Sources": ["bids:raw:sub-01/eeg/sub-01_task-rest_eeg.vhdr"],
+ "MNENodes": {"Function": "epoch_raw", "Parameters": {}, "Fingerprint": "..."}
+}
+```
+
+`Sources` are BIDS URIs: `bids:raw:` for the recordings, `bids::` for other
+derivatives. FreeSurfer data is not part of either dataset and is left out.
+Other fields of an existing sidecar are kept. On the first save, the
+derivatives folder gets a `dataset_description.json` with `DatasetType`
+`derivative`, `GeneratedBy` and the link of `raw` to the BIDS root.
+JSON outputs use a separate `.provenance.json` sidecar, and bilateral source
+estimates track both hemisphere files when deciding whether to save again.
 
 ## Subject-only execution
 
@@ -35,6 +95,23 @@ together so cache hits restore in-place changes and aliases made by the shared
 node, while downstream changes cannot mutate the cache.
 Saving stays outside the computation cache,
 preserving the current derivative I/O behavior. No persistent cache is added.
+
+## Execution per condition
+
+Function nodes report their `condition_inputs`: the inputs fed, directly or
+through other nodes, by a node with a `ConditionGui` parameter. The node graph
+knows this even for nodes that do not run, so code generation also reads
+derivatives saved per condition. A node with such a parameter or such inputs
+is called through `Controller.call_per_condition` (`backend/conditions.py`),
+which returns a `ConditionResults` dict by condition name. Lists of group
+members' results are regrouped per condition. Inputs marked `all_conditions`
+get all conditions through `Controller.all_conditions`. Other nodes keep their
+plain calls. Results per condition are saved with a collision-resistant
+`desc-<condition>` label and the condition name in the sidecar. A manifest
+tracks the conditions from the latest save, so stale condition files are not
+loaded by `Controller.read_conditions`. The definitions of the selected
+conditions are part of the fingerprint, so changing a condition rewrites its
+results.
 
 ## Semantic colors
 

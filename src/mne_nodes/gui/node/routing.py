@@ -1,10 +1,4 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-
-Qt-independent orthogonal pipe routing around rectangular obstacles.
-"""
+"""Qt-independent orthogonal pipe routing around rectangular obstacles."""
 
 import heapq
 import math

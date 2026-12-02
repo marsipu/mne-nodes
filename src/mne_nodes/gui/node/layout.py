@@ -1,10 +1,4 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-
-Qt-independent helpers for laying out node graphs in left-to-right layers.
-"""
+"""Qt-independent helpers for laying out node graphs in left-to-right layers."""
 
 import itertools
 from collections import deque

@@ -44,6 +44,7 @@ dependencies = [
     "ansi2html>=1.9.5",
     # Function documentation and plugin/package metadata.
     "docstring_parser",
+    "docutils",
     "packaging>=24.2",
 ]
 dynamic = ["version"]

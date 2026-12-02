@@ -1,15 +1,10 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 import ast
 import inspect
 import json
 import tokenize
 import tomllib
 from collections.abc import Callable
+from copy import deepcopy
 from functools import partial
 from os import PathLike
 from os.path import isfile
@@ -38,12 +33,23 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.exception_handling import get_exception_tuple
+from mne_nodes.backend.function_meta import (
+    compact_plugin_config,
+    docstring_descriptions,
+    expand_plugin_config,
+)
 from mne_nodes.backend.function_parser import (
     DEFAULT_TYPE_GUIS,
     parse_docstring_type,
     split_type_hint,
 )
 from mne_nodes.backend.io import TypedJSONEncoder, type_json_hook
+from mne_nodes.backend.io_registry import (
+    find_io_function,
+    io_function_names,
+    io_functions,
+    resolve_function_object,
+)
 from mne_nodes.backend.package_utils import install_local_plugin
 from mne_nodes.backend.plugin_package import (
     PluginPackageMetadata,
@@ -54,9 +60,10 @@ from mne_nodes.backend.plugin_package import (
     plugin_source_is_installed,
     validate_plugin_name,
 )
+from mne_nodes.gui import parameter
 from mne_nodes.gui.code_editor import PythonHighlighter
 from mne_nodes.gui.dialogs import ErrorDialog
-from mne_nodes.gui.dialogs.plugin_package import request_package_metadata
+from mne_nodes.gui.dialogs.plugin_package_dialog import request_package_metadata
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
     ask_user_custom,
@@ -71,6 +78,7 @@ from mne_nodes.gui.parameter import (
     ColorDictGui,
     ColorGui,
     ComboGui,
+    ConditionGui,
     DataFrameGui,
     DateTimeGui,
     DictGui,
@@ -98,6 +106,7 @@ parameter_guis = [
     ComboGui,
     ListGui,
     CheckListGui,
+    ConditionGui,
     DictGui,
     SliderGui,
     MultiTypeGui,
@@ -201,24 +210,140 @@ class DataConfiguration(QDialog):
         )
         if is_input:
             layout.addWidget(
-                StringGui(
+                BoolGui(
                     data=configuration,
-                    name="read",
-                    alias="Load Function",
-                    none_select=True,
+                    name="all_conditions",
+                    alias="Get all conditions at once",
+                    default=False,
+                    none_select=False,
                     groupbox_layout=False,
+                    description="Get the data of all conditions together, e.g. "
+                    "for a comparison plot, instead of running once per condition.",
                 )
             )
-        else:
-            layout.addWidget(
-                StringGui(
-                    data=configuration,
-                    name="write",
-                    alias="Save Function",
-                    none_select=True,
-                    groupbox_layout=False,
-                )
+        layout.addWidget(
+            StringGui(
+                data=configuration,
+                name="extension",
+                alias="File extension (optional), e.g. .h5",
+                none_select=True,
+                groupbox_layout=False,
             )
+        )
+        self.data_name = data_name
+        self.configuration = configuration
+        self.kind = "read" if is_input else "write"
+        io_layout = QHBoxLayout()
+        io_layout.addWidget(
+            ComboGui(
+                data=configuration,
+                name=self.kind,
+                alias="Load Function" if is_input else "Save Function",
+                options=io_function_names(self.kind),
+                editable=True,
+                none_select=True,
+                groupbox_layout=False,
+                description="Leave empty to use the built-in mne function for "
+                "this data, or enter a function of the plugin.",
+            )
+        )
+        parameters_bt = QPushButton("Parameters…")
+        parameters_bt.clicked.connect(self._open_io_parameters)
+        io_layout.addWidget(parameters_bt, alignment=Qt.AlignmentFlag.AlignBottom)
+        layout.addLayout(io_layout)
+
+    def _open_io_parameters(self):
+        candidates = [self.data_name, *self.configuration.get("accepted_ports", [])]
+        match = find_io_function(
+            self.kind, candidates, self.configuration.get(self.kind)
+        )
+        if match is None:
+            raise_user_attention(
+                f"No function to {'load' if self.kind == 'read' else 'save'} "
+                f"'{self.data_name}' was found. Select one first.",
+                message_type="info",
+                parent=self,
+            )
+            return
+        IOParameters(
+            match.function, self.configuration, f"{self.kind}_kwargs", parent=self
+        ).open()
+
+
+class IOParameters(QDialog):
+    """Edit the extra arguments passed to the read/write function of a port.
+
+    For a built-in mne function, its parameters can be added one by one with
+    their parameter widget. For other functions, the arguments are edited as a
+    dictionary.
+    """
+
+    def __init__(self, function_name, configuration, key, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Parameters for {function_name}")
+        self.kwargs = configuration.setdefault(key, {})
+        func_meta = io_functions().get(function_name, {})
+        function = resolve_function_object(func_meta, function_name)
+        self.descriptions = docstring_descriptions(function)["parameters"]
+        self.parameters = {
+            name: meta
+            for name, meta in func_meta.get("parameters", {}).items()
+            if "fname" not in name and name != "filename"
+        }
+        layout = QVBoxLayout(self)
+        if not self.parameters:
+            layout.addWidget(DictGui(data=configuration, name=key, alias="Arguments"))
+            return
+        add_layout = QHBoxLayout()
+        self.parameter_cmbx = QComboBox()
+        add_layout.addWidget(self.parameter_cmbx, stretch=1)
+        add_bt = QPushButton("Add")
+        add_bt.clicked.connect(lambda: self._add(self.parameter_cmbx.currentText()))
+        add_layout.addWidget(add_bt)
+        layout.addLayout(add_layout)
+        self.param_layout = QVBoxLayout()
+        layout.addLayout(self.param_layout)
+        layout.addStretch()
+        for name in list(self.kwargs):
+            self._add(name)
+        self._update_options()
+
+    def _add(self, name):
+        if name not in self.parameters:
+            return
+        meta = deepcopy(self.parameters[name])
+        self.kwargs.setdefault(name, meta.get("default"))
+        gui = getattr(parameter, meta.pop("gui"))
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.addWidget(
+            gui(
+                data=self.kwargs,
+                name=name,
+                groupbox_layout=False,
+                description=self.descriptions.get(name),
+                **meta,
+            ),
+            stretch=1,
+        )
+        remove_bt = QPushButton(qta.icon("mdi6.close"), "")
+        remove_bt.setToolTip("Remove argument")
+        remove_bt.clicked.connect(lambda: self._remove(name, row))
+        row_layout.addWidget(remove_bt)
+        self.param_layout.addWidget(row)
+        self._update_options()
+
+    def _remove(self, name, row):
+        self.kwargs.pop(name, None)
+        row.deleteLater()
+        self._update_options()
+
+    def _update_options(self):
+        self.parameter_cmbx.clear()
+        self.parameter_cmbx.addItems(
+            [name for name in self.parameters if name not in self.kwargs]
+        )
 
 
 class ParameterConfiguration(QDialog):
@@ -522,7 +647,9 @@ class FunctionImporter(QDialog):
         config_path = self._get_config_path()
         if config_path is not None and isfile(config_path):
             with open(config_path) as f:
-                self.func_config = json.load(f, object_hook=type_json_hook)
+                self.func_config = expand_plugin_config(
+                    json.load(f, object_hook=type_json_hook)
+                )
                 logger.info(f"Successfully loaded config from {config_path}")
         self.clear_editor_tabs()
         self.analyze_code(code)
@@ -979,6 +1106,7 @@ class FunctionImporter(QDialog):
                     raise ValueError(
                         "Plugin configuration must map function names to objects."
                     )
+                expand_plugin_config(self.func_config)
                 continue
             editor = Editor() if path == source.script_path else QPlainTextEdit()
             editor.setPlainText(text)
@@ -1003,7 +1131,9 @@ class FunctionImporter(QDialog):
         contents[self.source.config_path] = (
             self._original[self.source.config_path]
             if config == self._saved_config
-            else json.dumps(self.func_config, indent=4, cls=TypedJSONEncoder)
+            else json.dumps(
+                compact_plugin_config(self.func_config), indent=1, cls=TypedJSONEncoder
+            )
         )
         return contents
 
@@ -1063,7 +1193,12 @@ class FunctionImporter(QDialog):
         if save_path is None:
             raise ValueError("A plugin destination directory is required.")
         with open(save_path, "w", encoding="utf-8") as f:
-            json.dump(self.func_config, f, indent=4, cls=TypedJSONEncoder)
+            json.dump(
+                compact_plugin_config(self.func_config),
+                f,
+                indent=1,
+                cls=TypedJSONEncoder,
+            )
             logger.info(f"Saved config to {save_path}")
         return save_path
 
@@ -1175,8 +1310,14 @@ class FunctionImporter(QDialog):
                 with open(config_path) as f:
                     loaded_config = json.load(f, object_hook=type_json_hook)
                 same = json.dumps(
-                    loaded_config, sort_keys=True, cls=TypedJSONEncoder
-                ) == json.dumps(self.func_config, sort_keys=True, cls=TypedJSONEncoder)
+                    compact_plugin_config(loaded_config),
+                    sort_keys=True,
+                    cls=TypedJSONEncoder,
+                ) == json.dumps(
+                    compact_plugin_config(self.func_config),
+                    sort_keys=True,
+                    cls=TypedJSONEncoder,
+                )
                 if same:
                     event.accept()
                     return

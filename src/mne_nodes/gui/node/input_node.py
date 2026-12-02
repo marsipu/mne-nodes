@@ -1,9 +1,3 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 from copy import deepcopy
 
 from qtpy.QtCore import QRectF
@@ -26,7 +20,7 @@ from mne_nodes.gui.colors import (
     CATEGORY_DATATYPES,
     datatype_color,
 )
-from mne_nodes.gui.dialogs.data_overview import DataOverviewDialog
+from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widgets.list_widgets import CheckListProgress
@@ -221,6 +215,9 @@ class InputWidget(QWidget):
 
 
 class InputNode(BaseNode):
+    # Function nodes take the data of inputs connected to it from the dataset.
+    provides_dataset = True
+
     def __init__(self, **kwargs):
         super().__init__(startable=True, deletable=False, **kwargs)
         self.input_widget = None

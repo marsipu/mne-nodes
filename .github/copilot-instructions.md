@@ -25,6 +25,26 @@ MNE-Python.
 - Do not run dangerous commands that could harm the git history.
 - Do not make uncoordinated changes to the code or the development environment.
 
+## Commits
+
+The user reviews changes first, then asks the assistant to commit them (e.g.
+"please commit your changes"). Never commit before being asked.
+
+- Do not commit on `main`; create a branch first.
+- Stage only the changes made for the task; split unrelated changes into
+  separate commits.
+- `git commit` usually runs the pre-commit hooks automatically (if not, install with 'pre-commit install' first). If they fail or modify
+  files, the commit is not created: fix the reported issues, stage the changed
+  files and commit again until all checks pass. Never bypass hooks (e.g.
+  `--no-verify`). Ask the user if an issue cannot be fixed without changing the
+  reviewed behavior.
+- Write a short, imperative subject line, matching the existing history.
+- End the message with a co-author trailer naming the assistant, e.g.
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or
+  `Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>`.
+- Do not push or open a pull request unless asked.
+- If you open a pull request, add a short "AI assistance disclosure" to the description, indicating which parts of the changes were generated or assisted by AI.
+
 ## Project Layout
 
 - `src/mne_nodes/gui/`: Qt GUI components, including node and parameter widgets.
@@ -41,7 +61,15 @@ MNE-Python.
 - Do not use `except Exception` without re-raising, except when displaying a
   captured exception to the user.
 - Add docstrings for public functions and classes.
+- Do not add author, license or repository headers to files. Authorship is
+  tracked in git history, the license in `LICENSE`. Module docstrings describe
+  the module.
+- Give new files unique names, also across folders (e.g. not
+  `backend/recording_selection.py` and `gui/widgets/recording_selection.py`).
 - Preserve existing UI patterns.
+- Do not open dialogs with a parent inside the node graph, where they would be
+  drawn into the canvas. Use `dialog_parent(widget)`, `SimpleDialog` or the
+  helpers in `gui/dialogs/user_interaction.py`, which choose a suitable parent.
 
 ## Testing
 

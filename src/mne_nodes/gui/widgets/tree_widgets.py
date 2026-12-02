@@ -1,9 +1,3 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtGui import QFont
 from qtpy.QtWidgets import (
@@ -21,6 +15,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
 from mne_nodes.gui.widget_models.tree_models import ShallowTreeModel, TreeModel
+from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.base import Base
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.logger import logger
@@ -356,7 +351,7 @@ class CustomGroupTreeWidget(ShallowTreeWidget):
             self.datatype_items,
             locked_datatype=locked_datatype,
             used_items=used_items,
-            parent=self,
+            parent=dialog_parent(self),
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return

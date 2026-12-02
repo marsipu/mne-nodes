@@ -1,9 +1,3 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 from collections import OrderedDict
 
 import qtawesome as qta
@@ -14,7 +8,9 @@ from qtpy.QtWidgets import (
     QGraphicsItem,
     QGraphicsProxyWidget,
     QGraphicsTextItem,
+    QHBoxLayout,
     QPushButton,
+    QWidget,
 )
 
 from mne_nodes.gui.gui_utils import format_color
@@ -125,12 +121,18 @@ class BaseNode(QGraphicsItem):
                 self.add_port(**port_kwargs)
 
         # Initialize checkbox if checkable
+        # Subclasses can add further widgets next to it to checkbox_bar.
         if self.checkbox:
             self.checkbox_widget = QCheckBox(self.checkbox)
+            self.checkbox_bar = QWidget()
+            bar_layout = QHBoxLayout(self.checkbox_bar)
+            bar_layout.setContentsMargins(0, 0, 0, 0)
+            bar_layout.addWidget(self.checkbox_widget)
             self.checkbox_proxy = NodeProxyWidget(self, self)
-            self.checkbox_proxy.setWidget(self.checkbox_widget)
+            self.checkbox_proxy.setWidget(self.checkbox_bar)
         else:
             self.checkbox_widget = None
+            self.checkbox_bar = None
             self.checkbox_proxy = None
 
         # Initialize play-button
@@ -642,6 +644,15 @@ class BaseNode(QGraphicsItem):
             "class": self.__class__.__name__,
             "inputs": self.connected_inputs(),
             "input_ports": self.connected_input_ports(),
+            "dataset_inputs": [
+                port.name
+                for port in self.inputs
+                if port.connected_ports
+                and all(
+                    getattr(cp.node, "provides_dataset", False)
+                    for cp in port.connected_ports
+                )
+            ],
             "outputs": self.connected_outputs(),
             "output_ports": self.connected_output_ports(),
             "checked": self.isChecked(),
@@ -712,6 +723,7 @@ class BaseNode(QGraphicsItem):
         self.widgets.clear()
         self.checkbox_proxy = None
         self.checkbox_widget = None
+        self.checkbox_bar = None
         self.start_button_proxy = None
         self.start_button = None
 

@@ -1,0 +1,91 @@
+name: Update mne I/O registry
+# Regenerate the I/O registry when a new stable mne version is released and
+# open a pull request with the changes.
+on:
+  schedule:
+    # On the first day of every month
+    - cron: '0 5 1 * *'
+  workflow_dispatch:
+    inputs:
+      mne_version:
+        description: Stable mne release to scrape (default is the latest, if newer)
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The package version is derived from the git history.
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Check for a new mne release
+        id: release
+        run: |
+          python -m pip install packaging
+          version="${{ inputs.mne_version }}"
+          if [ -z "$version" ]; then
+            current=$(python -c "import json; print(json.load(open('src/mne_nodes/resources/mne_io.json'))['mne_version'])")
+            version=$(python development/latest_mne_release.py "$current")
+          fi
+          branch="update-mne-$version"
+          if [ -n "$version" ] && git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "A pull request branch for mne $version exists already."
+            version=""
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Generate the I/O registry
+        if: steps.release.outputs.version
+        uses: ./.github/actions/generate-mne-configs
+        with:
+          mne-version: ${{ steps.release.outputs.version }}
+          functions-out: ${{ runner.temp }}/mne-functions
+          io-registry: src/mne_nodes/resources/mne_io.json
+      - name: Check the registry
+        if: steps.release.outputs.version
+        run: |
+          python -c "
+          from mne_nodes.backend.io_registry import find_io_function
+          assert find_io_function('read', ['epochs']).function == 'read_epochs'
+          "
+      - name: Compare with the current registry
+        id: compare
+        if: steps.release.outputs.version
+        run: |
+          # The mne version always changes, so it is not compared.
+          python - << 'EOF' >> "$GITHUB_OUTPUT"
+          import json
+          import subprocess
+          path = "src/mne_nodes/resources/mne_io.json"
+          old = json.loads(subprocess.check_output(["git", "show", f"HEAD:{path}"]))
+          with open(path, encoding="utf-8") as file:
+              new = json.load(file)
+          old.pop("mne_version")
+          new.pop("mne_version")
+          print(f"changed={str(old != new).lower()}")
+          EOF
+      - name: Open a pull request
+        if: steps.compare.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "update-mne-$VERSION"
+          git commit -am "Update the I/O registry to mne $VERSION"
+          git push origin "update-mne-$VERSION"
+          gh pr create --base main --title "Update the I/O registry to mne $VERSION" \
+            --body "The I/O registry was regenerated from mne $VERSION by the \
+          update workflow. Tests do not start automatically for pull requests \
+          opened by GitHub Actions: close and reopen this pull request to run them."
