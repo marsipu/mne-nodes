@@ -1579,7 +1579,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
     ct.set("selected_inputs", {"eeg": [eeg_files[0].name]})
     ct.flush()
 
-    node_sequence = viewer.get_node_sequence(viewer.input_node)
+    node_sequence = viewer.get_node_sequence([viewer.input_node])
     for sequence in node_sequence.values():
         for node in sequence:
             node["checked"] = storage != "memory"

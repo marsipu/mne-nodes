@@ -849,50 +849,59 @@ class NodeViewer(QGraphicsView):
         port) so that the resulting execution order is deterministic.
         """
         ports = node.inputs if direction == "in" else node.outputs
-        neighbors = []
-        seen = set()
-        for port in ports:
-            for cp in port.connected_ports:
-                if cp.node is node or cp.node.id in seen:
-                    continue
-                seen.add(cp.node.id)
-                neighbors.append(cp.node)
-        return neighbors
+        neighbors = dict.fromkeys(
+            cp.node
+            for port in ports
+            for cp in port.connected_ports
+            if cp.node is not node
+        )
+        return list(neighbors)
 
-    def _collect_nodes(self, start_nodes, direction, include_start=True):
-        """Collect all nodes reachable from start_nodes in discovery order."""
-        collected = OrderedDict()
+    def _collect_nodes(self, start_nodes, direction, include_start):
+        """Collect all nodes reachable from start_nodes in depth-first order."""
+        collected = {}
         stack = list(reversed(start_nodes))
         while stack:
             node = stack.pop()
-            if node.id in collected:
+            if node in collected:
                 continue
-            collected[node.id] = node
+            collected[node] = None
             # Reverse so that the first neighbor is visited first (DFS order).
             stack.extend(reversed(self._neighbor_nodes(node, direction)))
         if not include_start:
             for node in start_nodes:
-                collected.pop(node.id, None)
-        return collected
+                collected.pop(node, None)
+        return list(collected)
 
-    def resolve_execution_order(self, node):
-        """Resolve the nodes to execute when starting from ``node``.
+    def upstream_nodes(self, nodes, include_start=False):
+        """Return all nodes upstream of ``nodes`` in depth-first discovery order."""
+        return self._collect_nodes(nodes, "in", include_start)
 
-        The selection includes ``node`` itself, every node downstream of it
-        and every upstream dependency of those downstream nodes, which is
-        not already an upstream dependency of ``node`` (data from those is
-        loaded from disk, as it is for ``node`` itself).
+    def downstream_nodes(self, nodes, include_start=False):
+        """Return all nodes downstream of ``nodes`` in depth-first discovery order."""
+        return self._collect_nodes(nodes, "out", include_start)
+
+    def resolve_execution_order(self, nodes):
+        """Resolve the nodes to execute when starting from ``nodes``.
+
+        Nodes downstream of another node in ``nodes`` are executed as its
+        descendants. The execution starts from the remaining start nodes and
+        includes every node downstream of them and every upstream dependency
+        of those downstream nodes, which is not already an upstream dependency
+        of a start node (data from those is loaded from disk, as it is for
+        the start nodes themselves).
 
         The selected nodes are ordered topologically, which guarantees that
         a node is only executed after all of its connected (and selected)
         upstream nodes. Among independent branches, the order follows the
-        depth-first discovery order downstream from ``node``, with nodes
-        without output ports preferred so side-effect-only branches run first.
+        depth-first discovery order downstream from the start nodes, with
+        nodes without output ports preferred so side-effect-only branches run
+        first.
 
         Parameters
         ----------
-        node : BaseNode
-            The node to start the execution from.
+        nodes : list of BaseNode
+            The nodes to start the execution from.
 
         Returns
         -------
@@ -905,53 +914,55 @@ class NodeViewer(QGraphicsView):
         RuntimeError
             If the connections between the selected nodes contain a cycle.
         """
-        return self._resolve_execution_order([node])
 
-    def _resolve_execution_order(self, start_nodes):
-        downstream = self._collect_nodes(start_nodes, "out")
-        start_ancestors = self._collect_nodes(start_nodes, "in", include_start=False)
-        dependencies = self._collect_nodes(list(downstream.values()), "in")
-        selected = OrderedDict(downstream)
-        for node_id, dep_node in dependencies.items():
-            if node_id not in selected and node_id not in start_ancestors:
-                selected[node_id] = dep_node
+        def cycle_error(*cycle_nodes):
+            names = ", ".join(f"'{node.name}'" for node in cycle_nodes)
+            return RuntimeError(
+                f"The node connections contain a cycle involving {names}, "
+                "the execution order can not be resolved."
+            )
+
+        given = set(nodes)
+        start_nodes = [
+            node for node in nodes if given.isdisjoint(self.upstream_nodes([node]))
+        ]
+        downstream = self.downstream_nodes(start_nodes, include_start=True)
+        start_ancestors = set(self.upstream_nodes(start_nodes))
+        selected = dict.fromkeys(downstream)
+        selected.update(
+            dict.fromkeys(
+                node
+                for node in self.upstream_nodes(downstream)
+                if node not in start_ancestors
+            )
+        )
 
         # Depth-first topological sort (upstream nodes first) with cycle check.
-        order = []
-        state = {}  # node_id -> "visiting" | "done"
-        roots = sorted(selected.values(), key=lambda candidate: bool(candidate.outputs))
-        for root in roots:
-            if root.id in state:
-                continue
-            stack = [(root, iter(self._neighbor_nodes(root, "in")))]
-            state[root.id] = "visiting"
-            while stack:
-                current, upstream_iter = stack[-1]
-                for up_node in upstream_iter:
-                    if up_node.id not in selected:
-                        continue
-                    up_state = state.get(up_node.id)
-                    if up_state == "visiting":
-                        raise RuntimeError(
-                            "The node connections contain a cycle involving "
-                            f"'{up_node.name}' and '{current.name}', "
-                            "the execution order can not be resolved."
-                        )
-                    if up_state is None:
-                        state[up_node.id] = "visiting"
-                        stack.append(
-                            (up_node, iter(self._neighbor_nodes(up_node, "in")))
-                        )
-                        break
-                else:
-                    state[current.id] = "done"
-                    order.append(current)
-                    stack.pop()
+        order = {}
+        visiting = set()
 
-        return order
+        def visit(node):
+            visiting.add(node)
+            for up_node in self._neighbor_nodes(node, "in"):
+                if up_node in visiting:
+                    raise cycle_error(up_node, node)
+                if up_node in selected and up_node not in order:
+                    visit(up_node)
+            visiting.discard(node)
+            order[node] = None
 
-    def get_node_sequence(self, node):
-        """Start from a node and create an execution order.
+        for node in sorted(selected, key=lambda candidate: bool(candidate.outputs)):
+            if node not in order:
+                visit(node)
+        # Given nodes are only missing, if each of them has a given ancestor.
+        missing = [node for node in nodes if node not in order]
+        if missing:
+            raise cycle_error(*missing)
+
+        return list(order)
+
+    def get_node_sequence(self, nodes):
+        """Create the execution sequence when starting from ``nodes``.
 
         See :meth:`resolve_execution_order` for which nodes are executed in
         which order. The nodes are split by their target ("file" or
@@ -962,82 +973,35 @@ class NodeViewer(QGraphicsView):
         group-level nodes. Handling of different node types and
         activated/deactivated nodes should be done in Controller.
         """
-        return self._get_node_sequence(self.resolve_execution_order(node))
-
-    def _get_node_sequence(self, execution_order):
         node_sequence = {"file": [], "group": []}
-        effective_targets = {}
-        for exec_node in execution_order:
-            description, target = exec_node.get_description()
-            upstream_group = any(
-                effective_targets.get(up_node.id) == "group"
-                or up_node.get_description()[1] == "group"
-                for up_node in self._neighbor_nodes(exec_node, "in")
+        targets = {}
+        for node in self.resolve_execution_order(nodes):
+            description, target = node.get_description()
+            # Nodes outside the execution order contribute their own target.
+            upstream_targets = (
+                targets[up] if up in targets else up.get_description()[1]
+                for up in self._neighbor_nodes(node, "in")
             )
-            if target and upstream_group:
+            if target and "group" in upstream_targets:
                 target = "group"
-            effective_targets[exec_node.id] = target
+            targets[node] = target
             if target:
                 node_sequence[target].append(description)
 
         return node_sequence
 
-    def get_selected_node_sequence(self, nodes=None):
-        """Build a combined execution sequence for selected nodes and descendants."""
-        nodes = list(nodes if nodes is not None else self.selected_nodes())
-        self._resolve_execution_order(nodes)
-        selected = set(nodes)
-        roots = []
-        for node in nodes:
-            pending = [
-                upstream
-                for connected in node.connected_input_nodes().values()
-                for upstream in connected
-            ]
-            visited = set()
-            has_selected_ancestor = False
-            while pending:
-                upstream = pending.pop()
-                if upstream in visited:
-                    continue
-                visited.add(upstream)
-                if upstream in selected:
-                    has_selected_ancestor = True
-                    break
-                pending.extend(
-                    ancestor
-                    for connected in upstream.connected_input_nodes().values()
-                    for ancestor in connected
-                )
-            if not has_selected_ancestor:
-                roots.append(node)
-
-        execution_order = self._resolve_execution_order(roots)
-        return self._get_node_sequence(execution_order)
-
     def mark_dirty(self, node):
         """Mark a node and all of its downstream function nodes for rerun."""
-        pending = [node]
-        visited = set()
-        while pending:
-            current = pending.pop()
-            if current in visited:
-                continue
-            visited.add(current)
+        for current in self.downstream_nodes([node], include_start=True):
             if isinstance(current, FunctionNode):
                 current.dirty = True
                 self._dirty_revisions[current] = (
                     self._dirty_revisions.get(current, 0) + 1
                 )
-            pending.extend(
-                downstream
-                for connected in current.connected_output_nodes().values()
-                for downstream in connected
-            )
 
     def start_nodes(self, nodes):
         """Run the selected nodes and their downstream nodes."""
-        node_sequence = self.get_selected_node_sequence(nodes)
+        node_sequence = self.get_node_sequence(nodes)
         executed_nodes = {
             self.function_nodes[description["name"]]
             for descriptions in node_sequence.values()
@@ -2083,39 +2047,6 @@ class NodeViewer(QGraphicsView):
             y += offset[1]
         group.setPos(x, y)
         self.scene().destroyItemGroup(group)
-
-    def get_pipes_from_nodes(self, nodes=None):
-        """Get pipes connected between the specified nodes.
-
-        Parameters
-        ----------
-        nodes : list of AbstractNodeItem, optional
-            Nodes to get pipes from. If None, uses selected nodes.
-
-        Returns
-        -------
-        list of Pipe
-            Pipes connecting the specified nodes.
-        """
-        nodes = nodes or self.selected_nodes()
-        if not nodes:
-            return
-        pipes = []
-        for node in nodes:
-            n_inputs = node.inputs
-            n_outputs = node.outputs
-
-            for port in n_inputs:
-                for pipe in port.connected_pipes.values():
-                    connected_node = pipe.output_port.node
-                    if connected_node in nodes:
-                        pipes.append(pipe)
-            for port in n_outputs:
-                for pipe in port.connected_pipes.values():
-                    connected_node = pipe.input_port.node
-                    if connected_node in nodes:
-                        pipes.append(pipe)
-        return pipes
 
     def center_selection(self, nodes=None):
         """Center on the given nodes or all nodes by default.

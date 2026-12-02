@@ -343,7 +343,7 @@ def test_exec_order(qtbot, ct):
     assert epochs_out.connected(combine_node.input(port_name="epochs"))
 
     def names(start):
-        return [d["name"] for d in viewer.get_node_sequence(start)["file"]]
+        return [d["name"] for d in viewer.get_node_sequence([start])["file"]]
 
     order = names(in_node)
     assert sorted(order) == sorted(
@@ -370,7 +370,7 @@ def test_exec_order(qtbot, ct):
         side_in.connect_to(node.input(port_name="raw"))
     order = [
         description["name"]
-        for description in side_viewer.get_node_sequence(side_in.node)["file"]
+        for description in side_viewer.get_node_sequence([side_in.node])["file"]
     ]
     assert order.index("test_side_effect") < order.index("test_filter")
 
@@ -383,7 +383,7 @@ def test_exec_order(qtbot, ct):
         filter_node.input(port_name="raw")
     )
     with pytest.raises(RuntimeError, match="cycle"):
-        viewer.get_node_sequence(in_node)
+        viewer.get_node_sequence([in_node])
 
 
 def test_selected_node_sequence(qtbot, ct):
@@ -395,13 +395,13 @@ def test_selected_node_sequence(qtbot, ct):
 
     filter_node = viewer.node(node_name="test_filter")
     epochs_node = viewer.node(node_name="test_epochs")
-    downstream_sequence = viewer.get_node_sequence(epochs_node)
+    downstream_sequence = viewer.get_node_sequence([epochs_node])
     downstream_names = [
         node["name"]
         for target in ("file", "group")
         for node in downstream_sequence[target]
     ]
-    sequence = viewer.get_selected_node_sequence([epochs_node, filter_node])
+    sequence = viewer.get_node_sequence([epochs_node, filter_node])
     names = [node["name"] for target in ("file", "group") for node in sequence[target]]
 
     assert downstream_names == ["test_epochs", "test_evokeds", "test_plot_evokeds"]
@@ -420,7 +420,7 @@ def test_selected_node_sequence(qtbot, ct):
     selected_a.output(port_name="raw").connect_to(shared.input(port_name="raw"))
     upstream_b.output(port_name="raw").connect_to(selected_b.input(port_name="raw"))
     selected_b.output(port_name="raw").connect_to(shared.input(port_name="raw_b"))
-    sequence = viewer.get_selected_node_sequence([selected_a, selected_b])
+    sequence = viewer.get_node_sequence([selected_a, selected_b])
     names = [node["name"] for node in sequence["file"]]
 
     assert names == [
@@ -434,7 +434,7 @@ def test_selected_node_sequence(qtbot, ct):
     cycle_b.output(port_name="raw").connect_to(cycle_a.input(port_name="raw"))
     for selected_nodes in ([cycle_a], [cycle_a, cycle_b]):
         with pytest.raises(RuntimeError, match="cycle"):
-            viewer.get_selected_node_sequence(selected_nodes)
+            viewer.get_node_sequence(selected_nodes)
 
 
 def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct):

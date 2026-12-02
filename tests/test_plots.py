@@ -290,7 +290,7 @@ def test_pipeline_plots_stay_open(
         nodes[source].output(port_name=port).connect_to(
             nodes[target].input(port_name=port)
         )
-    node_sequence = viewer.get_node_sequence(viewer.input_node)
+    node_sequence = viewer.get_node_sequence([viewer.input_node])
     for sequence in node_sequence.values():
         for node in sequence:
             node["checked"] = False
