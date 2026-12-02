@@ -115,6 +115,8 @@ def test_conditions_per_recording(ct):
     assert conditions["stim"].events == ["show_stimulus"]
     events_tsv_path(ct.recording_path(recording)).unlink()
     assert ct.event_id(recording) == {"stim/left": 2}
+    # Recordings without events.tsv, e.g. empty-room recordings, load too.
+    assert ct.load_raw(ct.recording_path(recording))[1] == {"stim/left": 2}
     # Conditions select trials by event tags.
     epochs = mne.EpochsArray(
         np.zeros((3, 1, 10)),

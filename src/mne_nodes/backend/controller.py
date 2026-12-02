@@ -1447,16 +1447,27 @@ class Controller:
 
         def _load(bp, preload=True):
             bp = bp.copy().update(root=self.bids_root)
-            raw, event_id = read_raw_bids(
-                bp, extra_params={"preload": preload}, return_event_dict=True
-            )
-            # Event IDs of the condition sets, if the dataset has none
-            return raw, event_id or recording_event_id(self.condition_sets(), bp)
+            # The event IDs are not taken from read_raw_bids, which fails for
+            # recordings without events.tsv, e.g. empty-room recordings.
+            raw = read_raw_bids(bp, extra_params={"preload": preload})
+            return raw, self.raw_event_id(bp, raw)
 
         if isinstance(items, list):
             loaded = [_load(bp, preload=True) for bp in items]
             return [r for r, _ in loaded], [e for _, e in loaded]
         return _load(items, preload=True)
+
+    def raw_event_id(self, recording: BIDSPath, raw) -> dict[str, int]:
+        """Return the event IDs of a loaded recording.
+
+        These come from its events.tsv, as read_raw_bids would return them, else
+        from the condition sets, else from the annotations of the raw file. They
+        are empty for recordings without events, e.g. empty-room recordings.
+        """
+        event_id = self.event_id(recording)
+        if not event_id and len(raw.annotations):
+            _, event_id = mne.events_from_annotations(raw, verbose=False)
+        return event_id
 
     @staticmethod
     def load_events(raw, event_id):
