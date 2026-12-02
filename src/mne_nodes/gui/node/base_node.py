@@ -328,7 +328,7 @@ class BaseNode(QGraphicsItem):
                 logger.debug(
                     f"Port '{name}' already exists for '{port_type}'. Returning existing port."
                 )
-            return self.port(port_name=name)
+            return self.port(port_type=port_type, port_name=name)
         # Create port
         port = Port(
             self,

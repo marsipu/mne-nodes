@@ -35,25 +35,27 @@ class FunctionNode(BaseNode):
                 accepted_ports += [*ct.raw_datatypes]
             optional = input_kwargs.get("optional", False)
             # Don't warn for existing ports since ports might be supplied via **kwargs
-            self.add_input(
+            port = self.add_input(
                 input_name,
                 multi_connection=True,
                 accepted_ports=accepted_ports,
                 optional=optional,
                 warn_existing=False,
             )
+            port.optional = optional
         for output_name, output_kwargs in func_meta["outputs"].items():
             accepted_ports = [output_name, *output_kwargs.get("accepted_ports", [])]
             if output_name == "raw":
                 accepted_ports += [*ct.raw_datatypes]
             optional = output_kwargs.get("optional", False)
-            self.add_output(
+            port = self.add_output(
                 output_name,
                 multi_connection=True,
                 accepted_ports=accepted_ports,
                 optional=optional,
                 warn_existing=False,
             )
+            port.optional = optional
         # Initialize the parameters
         self.parameter_guis = {}
         self.parameter_frames = {}

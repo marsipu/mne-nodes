@@ -64,6 +64,10 @@ ARROW_KEY_DIRECTIONS = {
 }
 
 
+class MissingInputError(ValueError):
+    """A function node has an unconnected required input."""
+
+
 class NodeViewer(QGraphicsView):
     """The NodeGraph displays the nodes and connections and manages them.
 
@@ -967,6 +971,18 @@ class NodeViewer(QGraphicsView):
         return self._get_node_sequence(self.resolve_execution_order(node))
 
     def _get_node_sequence(self, execution_order):
+        missing = [
+            f"{node.name}: {port.name}"
+            for node in execution_order
+            if isinstance(node, FunctionNode)
+            for port in node.inputs
+            if port.missing_connection
+        ]
+        if missing:
+            raise MissingInputError(
+                "Connect the required input ports before running or exporting:\n"
+                + "\n".join(missing)
+            )
         node_sequence = {"file": [], "group": []}
         effective_targets = {}
         for exec_node in execution_order:
@@ -1039,7 +1055,11 @@ class NodeViewer(QGraphicsView):
 
     def start_nodes(self, nodes):
         """Run the selected nodes and their downstream nodes."""
-        node_sequence = self.get_selected_node_sequence(nodes)
+        try:
+            node_sequence = self.get_selected_node_sequence(nodes)
+        except MissingInputError as error:
+            raise_user_attention(str(error), message_type="warning", parent=self)
+            return None
         executed_nodes = {
             self.function_nodes[description["name"]]
             for descriptions in node_sequence.values()

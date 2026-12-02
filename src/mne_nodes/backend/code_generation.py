@@ -385,6 +385,12 @@ class CodeGenerator:
                     # Check which inputs are already satisfied (incl. via accepted_ports)
                     # before deciding what still needs to be loaded from disk.
                     func_inputs, loading_needed = self.ct.func_inputs(name, loaded_data)
+                    func_inputs = {
+                        param: value
+                        for param, value in func_inputs.items()
+                        if not func_meta["inputs"][param].get("optional", False)
+                        or n["inputs"].get(param)
+                    }
                     dataset_inputs = {
                         param
                         for param, sources in n.get("inputs", {}).items()

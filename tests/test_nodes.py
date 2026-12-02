@@ -321,6 +321,42 @@ def test_node_serialization(nodeviewer):
     assert len(trans.connected_ports) == 1
 
 
+def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
+    """Only disconnected required inputs block execution and export."""
+    from mne_nodes.gui.node.node_viewer import MissingInputError, NodeViewer
+
+    meta = deepcopy(ct.get_function_meta("test_filter"))
+    meta["inputs"]["extra"] = {"accepted_ports": ["raw"], "optional": True}
+    meta["outputs"]["raw"]["optional"] = True
+    ct.function_meta["test_optional"] = meta
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    source = viewer.add_input_node()
+    node = viewer.add_function_node("test_optional")
+    raw, extra = node.input(port_name="raw"), node.input(port_name="extra")
+    assert raw.missing_connection
+    assert not extra.missing_connection
+    source.output(port_idx=0).connect_to(raw)
+    assert not raw.missing_connection
+    viewer.get_selected_node_sequence([node])
+    viewer.from_dict(viewer.to_dict())
+    node = viewer.node(node_name="test_optional")
+    raw, extra = node.input(port_name="raw"), node.input(port_name="extra")
+    assert not raw.optional
+    assert extra.optional and not extra.missing_connection
+    assert node.output(port_name="raw").optional
+    raw.clear_connections()
+    with pytest.raises(MissingInputError, match="test_optional: raw"):
+        viewer.get_selected_node_sequence([node])
+    called = []
+    monkeypatch.setattr(ct, "start", lambda sequence: called.append(sequence))
+    assert viewer.start_nodes([node]) is None
+    assert not called
+    source = viewer.input_node.output(port_idx=0)
+    source.connect_to(raw)
+    assert viewer.get_selected_node_sequence([node])["file"]
+
+
 def test_exec_order(qtbot, ct):
     """Respect upstream chains, run side-effect branches first, reject cycles."""
     from mne_nodes.gui.node.node_viewer import NodeViewer

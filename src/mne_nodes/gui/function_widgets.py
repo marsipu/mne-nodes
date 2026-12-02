@@ -359,6 +359,7 @@ class FunctionImporter(QDialog):
         self._plugin_name = plugin_name
         self._source_code = ""
         self._function_lines = {}
+        self._optional_arguments = {}
         self.plugin_config = {}
         self.func_config = {}
         self.current_func = None
@@ -580,6 +581,7 @@ class FunctionImporter(QDialog):
         }
         self._source_code = code
         self._function_lines = {}
+        self._optional_arguments = {}
         namespace = {}
         if self.allow_exec:
             try:
@@ -624,22 +626,31 @@ class FunctionImporter(QDialog):
             args = func.args.args
             default_args = func.args.defaults
             num_defaults = len(default_args)
+            defaults_by_name = {
+                arg.arg: default
+                for arg, default in zip(args[len(args) - num_defaults :], default_args)
+            }
+            self._optional_arguments[func.name] = set(defaults_by_name)
 
             # Configure inputs
             input_config = self.func_config[func.name]["inputs"]
             inputs = [
                 a.arg
-                for a in args[: len(args) - num_defaults]
+                for a in args
                 if a.arg not in fixed["parameters"]
+                and (
+                    a.arg not in defaults_by_name
+                    or a.arg in fixed["inputs"]
+                    or a.arg in input_config
+                )
             ]
-            # Add fixed inputs moved from parameters
-            inputs += fixed["inputs"]
             # Add missing input-configurations
             for new_input in [ip for ip in inputs if ip not in input_config]:
                 input_config[new_input] = {
                     "accepted_ports": [new_input],
-                    "optional": False,
                 }
+            for input_name in inputs:
+                input_config[input_name]["optional"] = input_name in defaults_by_name
             # Remove old input-configurations
             for old_input in [ipc for ipc in input_config if ipc not in inputs]:
                 logger.info(
@@ -652,7 +663,7 @@ class FunctionImporter(QDialog):
             parameters = [
                 a.arg
                 for a in args[len(args) - num_defaults :]
-                if a.arg not in fixed["inputs"]
+                if a.arg not in inputs
             ]
             # Add fixed parameters moved from inputs
             parameters += fixed["parameters"]
@@ -679,7 +690,7 @@ class FunctionImporter(QDialog):
                 )
 
             # Update parameter configuration
-            for i, p in enumerate(parameters):
+            for p in parameters:
                 if p not in param_config:
                     param_config[p] = {"description": ""}
                 doc_param = doc_params.get(p)
@@ -709,8 +720,8 @@ class FunctionImporter(QDialog):
                     elif len(doc_types) == 1:
                         gui_name = default_type_guis[doc_types[0]].__name__
                 try:
-                    default = ast.literal_eval(default_args[i])
-                except (TypeError, ValueError):
+                    default = ast.literal_eval(defaults_by_name[p])
+                except (KeyError, TypeError, ValueError):
                     logger.warning(
                         f"Could not evaluate default value for parameter '{p}' in function '{func.name}'. Default and the gui type need to be set manually."
                     )
@@ -895,11 +906,18 @@ class FunctionImporter(QDialog):
                 self.fixed_categories[self.current_func]["parameters"].append(item)
         elif item in self.func_config[self.current_func]["parameters"]:
             # Remove from configuration
-            self.func_config[self.current_func]["parameters"].pop(item)
+            param = self.func_config[self.current_func]["parameters"].pop(item)
             # Add to input configuration
+            optional_args = self._optional_arguments.get(
+                self.current_func, set()
+            )
             self.func_config[self.current_func]["inputs"][item] = {
                 "accepted_ports": [item],
-                "optional": False,
+                "optional": (
+                    item in optional_args
+                    if self.current_func in self._optional_arguments
+                    else "default" in param
+                ),
             }
             if item in self.fixed_categories[self.current_func]["parameters"]:
                 # If changed before from (origin) inputs

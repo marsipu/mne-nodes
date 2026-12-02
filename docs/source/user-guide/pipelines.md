@@ -25,6 +25,10 @@ Right-click the canvas and pick a function. The functions come from
 Drag from an output port to an input port. Compatible ports are highlighted
 while you drag.
 
+Unconnected required inputs are highlighted in red and must be connected
+before their nodes can run or be exported. Optional inputs may be left
+unconnected, in which case the function's default is used.
+
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports.png)
 
 Faster: right-click a port to add a compatible function that is connected
