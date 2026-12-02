@@ -778,6 +778,10 @@ class BaseNode(QGraphicsItem):
         painter.setBrush(QColor(*self.color))
         painter.drawRoundedRect(rect, radius, radius)
 
+        if any(port.missing_connection for port in self.inputs):
+            painter.setBrush(QColor(*defaults["nodes"]["missing_input_color"]))
+            painter.drawRoundedRect(rect, radius, radius)
+
         # light overlay on background when selected.
         if self.isSelected():
             painter.setBrush(QColor(*self.selected_color))

@@ -539,6 +539,7 @@ class Port(QGraphicsItem):
         # Emit Signal
         self.node.viewer.PortConnected.emit(input_port, output_port)
 
+        input_port.node.update()
         self.update()
         target_port.update()
         logger.debug(
@@ -577,6 +578,7 @@ class Port(QGraphicsItem):
         else:
             self.node.viewer.PortDisconnected.emit(target_port, self)
 
+        (self if self.port_type == "in" else target_port).node.update()
         self.update()
         target_port.update()
         logger.debug(
