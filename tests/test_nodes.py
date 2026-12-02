@@ -327,6 +327,7 @@ def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
 
     meta = deepcopy(ct.get_function_meta("test_filter"))
     meta["inputs"]["extra"] = {"accepted_ports": ["raw"], "optional": True}
+    meta["inputs"]["aux"] = {"accepted_ports": ["raw"], "optional": False}
     meta["outputs"]["raw"]["optional"] = True
     ct.function_meta["test_optional"] = meta
     viewer = NodeViewer(ct)
@@ -334,9 +335,11 @@ def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
     source = viewer.add_input_node()
     node = viewer.add_function_node("test_optional")
     raw, extra = node.input(port_name="raw"), node.input(port_name="extra")
+    aux = node.input(port_name="aux")
     assert raw.missing_connection
     assert not extra.missing_connection
     source.output(port_idx=0).connect_to(raw)
+    source.output(port_idx=0).connect_to(aux)
     assert not raw.missing_connection
     viewer.get_selected_node_sequence([node])
     viewer.from_dict(viewer.to_dict())
@@ -345,6 +348,11 @@ def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
     assert not raw.optional
     assert extra.optional and not extra.missing_connection
     assert node.output(port_name="raw").optional
+    aux = node.input(port_name="aux")
+    aux.clear_connections()
+    with pytest.raises(MissingInputError, match="test_optional: aux"):
+        viewer.get_node_sequence(viewer.input_node)
+    viewer.input_node.output(port_idx=0).connect_to(aux)
     raw.clear_connections()
     with pytest.raises(MissingInputError, match="test_optional: raw"):
         viewer.get_selected_node_sequence([node])
