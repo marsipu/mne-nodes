@@ -80,6 +80,11 @@ class RecordingSelection:
             for entity, values in self.entities.items()
         )
 
+    def validate(self) -> None:
+        """Validate the active selection rule."""
+        if self.mode == "regex":
+            re.compile(self.regex)
+
     def filter(self, recordings: Iterable[BIDSPath]) -> list[BIDSPath]:
         """Return the recordings belonging to this selection."""
         return [recording for recording in recordings if self.matches(recording)]

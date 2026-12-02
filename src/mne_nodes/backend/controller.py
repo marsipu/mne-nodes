@@ -1,4 +1,5 @@
 import ast
+import builtins
 import json
 import keyword
 import os
@@ -2680,7 +2681,7 @@ class Controller:
         )
         return resolve_function_object(func_meta, name, plugin)
 
-    def io_override_functions(self) -> set[str]:
+    def io_override_functions(self) -> builtins.set[str]:
         """Return the names of functions configured to load or save a port."""
         names = set()
         for func_meta in self.function_meta.values():

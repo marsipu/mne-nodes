@@ -13,6 +13,7 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QTableWidget,
@@ -449,6 +450,12 @@ class ConditionsDialog(QDialog):
             self.current_condition["query"] = text
 
     def accept(self):
+        try:
+            for condition_set in self.sets:
+                RecordingSelection.from_dict(condition_set.get("recordings")).validate()
+        except re.error as error:
+            QMessageBox.warning(self, "Invalid recording selection", str(error))
+            return
         for condition_set in self.sets:
             condition_set["event_id"] = _valid_event_id(condition_set["event_id"])
         self.ct.set("conditions", self.sets)
