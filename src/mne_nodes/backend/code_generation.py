@@ -69,7 +69,7 @@ class CodeGenerator:
     _match_port = staticmethod(match_port)
 
     def _resolve_read(self, func_name, input_name, node_info):
-        """Resolve read function, BIDSPath fields, variable name and kwargs."""
+        """Resolve read function, BIDSPath fields and variable name."""
         input_meta = self.ct.get_input_meta(func_name, input_name)
         suffix_meta = input_meta.get("suffix")
         accepted_ports = input_meta.get("accepted_ports") or []
@@ -92,7 +92,7 @@ class CodeGenerator:
                 f"function '{func_name}' (connected: {connected_ports}). "
                 "Connection is not valid."
             )
-            return None, None, None, None
+            return None, None, None
         load_name = match.port or (
             connected_ports[0] if connected_ports else input_name
         )
@@ -110,10 +110,10 @@ class CodeGenerator:
             input_meta.get("extension"), [load_name, input_name] + connected_ports
         )
         fields = self._bids_fields(suffix, extension or match.extension)
-        return match, fields, load_name, input_meta.get("read_kwargs") or {}
+        return match, fields, load_name
 
     def _resolve_write(self, func_name, output_name, node_info, func_inputs):
-        """Resolve write function, BIDSPath fields and kwargs for an output."""
+        """Resolve write function and BIDSPath fields for an output."""
         output_meta = self.ct.get_output_meta(func_name, output_name)
         write_meta = output_meta.get("write")
         suffix_meta = output_meta.get("suffix")
@@ -145,7 +145,7 @@ class CodeGenerator:
                     f"No write function found for output '{output_name}' in "
                     f"function '{func_name}'. Connection is not valid."
                 )
-            return None, None, None
+            return None, None
 
         write_port = match.port or output_name
         suffix, _ = self._match_port(suffix_meta, [write_port, output_name])
@@ -159,7 +159,7 @@ class CodeGenerator:
             output_meta.get("extension"), [write_port, output_name]
         )
         fields = self._bids_fields(suffix, extension or match.extension)
-        return match, fields, output_meta.get("write_kwargs") or {}
+        return match, fields
 
     @staticmethod
     def _bids_fields(suffix, extension):
@@ -385,37 +385,54 @@ class CodeGenerator:
         Data per condition is saved to one file per condition, which has the
         entity ``desc-<condition>``.
         """
-        write_match, bids_fields, write_kwargs = self._resolve_write(
-            name, op, node_info, func_inputs
-        )
+        write_match, bids_fields = self._resolve_write(name, op, node_info, func_inputs)
         if write_match is None:
             return ""
         data = op
         condition = ""
+        base_bids_fields = bids_fields
         if per_condition:
             data = "_data"
             bids_fields += ", description=ct.condition_label(_condition)"
             condition = ", condition=_condition"
+        base_path_code = ""
         if target == "file":
+            if per_condition:
+                base_path_code = (
+                    f"condition_base_path = bp.copy().update({base_bids_fields}, "
+                    "root=ct.deriv_root, check=False).fpath\n"
+                )
             code = (
                 f"data_path = bp.copy().update({bids_fields}, root=ct.deriv_root, "
                 "check=False).fpath\n"
                 "data_path.parent.mkdir(parents=True, exist_ok=True)\n"
             )
         else:
+            if per_condition:
+                base_path_code = (
+                    f"condition_base_path = members[0].copy().update(subject=item, "
+                    f"{base_bids_fields}, root=ct.deriv_root, check=False)\n"
+                )
             code = (
                 f"data_path = members[0].copy().update(subject=item, {bids_fields}, "
                 "root=ct.deriv_root, check=False)\n"
                 "data_path.mkdir(exist_ok=True)\n"
             )
         write_meta = self.ct.io_meta_for(write_match)
+        code += (
+            f"write_kwargs = ct.get_output_meta({name!r}, {op!r}).get("
+            "'write_kwargs') or {}\n"
+        )
         # Files are only written if their data changed, see provenance.py.
         if "overwrite" in write_meta.get("parameters", {}):
-            write_kwargs = {"overwrite": True, **write_kwargs}
+            code += 'write_kwargs = {"overwrite": True, **write_kwargs}\n'
         force = bool(node_info.get("force_overwrite"))
+        write_configuration = f"({write_match.function!r}, write_kwargs)"
         code += (
-            f"write_kwargs = {write_kwargs!r}\n"
-            f"if _prov.needs_saving({op!r}, data_path, force={force}):\n"
+            f"artifact_paths = _prov.artifact_paths("
+            f"{data}, data_path, {write_match.function!r}, write_kwargs)\n"
+            f"if _prov.needs_saving({op!r}, data_path, force={force}, "
+            f"configuration={write_configuration}, artifacts=artifact_paths):\n"
         )
         save = f"_log.save({op!r}, data_path)\n" if self.rich_output else ""
         if write_meta["class_name"] is not None:
@@ -430,13 +447,22 @@ class CodeGenerator:
             save += f"{write_call}(data_path, {data}, **write_kwargs)\n"
         save += (
             f"_prov.write_sidecar({op!r}, data_path, {name!r}, "
-            f"ct.func_parameters({name!r}){condition})\n"
+            f"ct.func_parameters({name!r}){condition}, "
+            f"configuration={write_configuration})\n"
         )
         code += self._indent(save)
         if self.rich_output:
             code += f"else:\n    _log.save_skipped({op!r}, data_path)\n"
         if per_condition:
-            code = f"for _condition, _data in {op}.items():\n" + self._indent(code)
+            code += "_condition_paths[_condition] = data_path\n"
+            code = (
+                base_path_code
+                + "_condition_paths = {}\n"
+                + f"for _condition, _data in {op}.items():\n"
+                + self._indent(code)
+                + "_prov.write_condition_manifest(condition_base_path, "
+                "_condition_paths)\n"
+            )
         return self._indent(f"# Save {op}\n" + code, 1)
 
     def generate_code(self):
@@ -695,8 +721,8 @@ class CodeGenerator:
                             loaded_data.add("trans")
                         else:
                             # Load data from derivatives
-                            read_match, bids_fields, load_name, read_kwargs = (
-                                self._resolve_read(name, ip, n)
+                            read_match, bids_fields, load_name = self._resolve_read(
+                                name, ip, n
                             )
                             if read_match is None:
                                 continue
@@ -709,7 +735,18 @@ class CodeGenerator:
                             # Load data from storage
                             body += self._indent(f"# Load {load_name}", 1)
                             # Extra arguments configured for this input port
-                            body += self._indent(f"read_kwargs = {read_kwargs!r}\n", 1)
+                            body += self._indent(
+                                f"read_kwargs = ct.get_input_meta({name!r}, "
+                                f"{ip!r}).get('read_kwargs') or {{}}\n",
+                                1,
+                            )
+                            if (
+                                read_match.function.endswith("read_evokeds")
+                                and load_name == "evoked"
+                            ):
+                                body += self._indent(
+                                    "read_kwargs.setdefault('condition', 0)\n", 1
+                                )
                             # This assumes, that the file-path is always the first
                             # argument in a load-function.
                             if ip in condition_inputs:
@@ -744,7 +781,9 @@ class CodeGenerator:
                                     1,
                                 )
                             body += self._indent(
-                                f"_prov.load({load_name!r}, data_path)\n", 1
+                                f"_prov.load({load_name!r}, data_path, "
+                                f"{read_match.function!r}, read_kwargs)\n",
+                                1,
                             )
                             loaded_data.add(load_name)
                             func_inputs[ip] = load_name
@@ -804,6 +843,8 @@ class CodeGenerator:
                     )
                     if per_condition:
                         condition_vars.update(n["outputs"])
+                    else:
+                        condition_vars.difference_update(n["outputs"])
                     subject_only = (
                         not per_condition
                         and (bool(n["outputs"]) or external)

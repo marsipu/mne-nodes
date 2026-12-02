@@ -23,6 +23,7 @@ name or event IDs counts, so one condition name can stand for different events
 in different recordings.
 """
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -125,7 +126,9 @@ def condition_parameter(func_meta: dict[str, Any]) -> str | None:
 
 def condition_label(name: str) -> str:
     """Return a condition name as BIDS label, e.g. for ``desc-<label>``."""
-    return re.sub(r"[^a-zA-Z0-9]", "", name)
+    label = re.sub(r"[^a-zA-Z0-9]", "", name)[:48] or "condition"
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
+    return f"{label}{digest}"
 
 
 class ConditionResults(dict):
@@ -147,7 +150,7 @@ def _of_condition(value, name):
     """Return the data of one condition, for group members as a list."""
     if isinstance(value, list):
         return [_of_condition(item, name) for item in value]
-    return value[name]
+    return value.get(name)
 
 
 def all_conditions(value):
@@ -207,8 +210,12 @@ def call_per_condition(
     }
     if conditions is None:
         first = next(iter(per_condition.values()), ConditionResults())
-        first = first[0] if isinstance(first, list) else first
-        conditions = [Condition(name) for name in first]
+        names = (
+            dict.fromkeys(name for member in first for name in member)
+            if isinstance(first, list)
+            else first
+        )
+        conditions = [Condition(name) for name in names]
     results = [ConditionResults() for _ in range(n_outputs)]
     for condition in conditions:
         kwargs = {**inputs, **combined_inputs, **parameters}

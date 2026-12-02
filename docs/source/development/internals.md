@@ -52,8 +52,11 @@ same kind of object, the one using the FIF or HDF5 format is preferred, e.g.
 Generated scripts keep a `Provenance` record per item (`backend/provenance.py`).
 It computes a fingerprint for each result from its function, the parameters and
 the fingerprints of its inputs, and collects the files it was computed from.
-Saved files get a BIDS sidecar and are only overwritten if the fingerprint
-changes, unless **Overwrite** is checked on the node:
+Derivative reader functions and arguments contribute to loaded-data
+fingerprints; writer functions and arguments contribute to saved-artifact
+fingerprints. Raw dataset contents are treated as immutable and are not
+fingerprinted. Saved files get a BIDS sidecar and are only overwritten if the
+fingerprint changes, unless **Overwrite** is checked on the node:
 
 ```json
 {
@@ -68,6 +71,8 @@ derivatives. FreeSurfer data is not part of either dataset and is left out.
 Other fields of an existing sidecar are kept. On the first save, the
 derivatives folder gets a `dataset_description.json` with `DatasetType`
 `derivative`, `GeneratedBy` and the link of `raw` to the BIDS root.
+JSON outputs use a separate `.provenance.json` sidecar, and bilateral source
+estimates track both hemisphere files when deciding whether to save again.
 
 ## Subject-only execution
 
@@ -101,10 +106,12 @@ is called through `Controller.call_per_condition` (`backend/conditions.py`),
 which returns a `ConditionResults` dict by condition name. Lists of group
 members' results are regrouped per condition. Inputs marked `all_conditions`
 get all conditions through `Controller.all_conditions`. Other nodes keep their
-plain calls. Results per condition are saved with `desc-<condition>` and the
-condition name in the sidecar, from which `Controller.read_conditions` reads
-them again. The definitions of the selected conditions are part of the
-fingerprint, so changing a condition rewrites its results.
+plain calls. Results per condition are saved with a collision-resistant
+`desc-<condition>` label and the condition name in the sidecar. A manifest
+tracks the conditions from the latest save, so stale condition files are not
+loaded by `Controller.read_conditions`. The definitions of the selected
+conditions are part of the fingerprint, so changing a condition rewrites its
+results.
 
 ## Semantic colors
 

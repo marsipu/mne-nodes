@@ -1,6 +1,7 @@
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 import zipfile
@@ -12,6 +13,31 @@ import pytest
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.pipeline_utils import change_file_section
+
+
+def test_condition_group_with_missing_members():
+    from mne_nodes.backend.conditions import (
+        ConditionResults,
+        all_conditions,
+        call_per_condition,
+        condition_label,
+    )
+
+    grouped = [ConditionResults({"a": 1}), ConditionResults({"b": 2})]
+    assert all_conditions(grouped) == {"a": [1, None], "b": [None, 2]}
+    assert call_per_condition(lambda data: data, {"data": grouped}, {}) == {
+        "a": [1, None],
+        "b": [None, 2],
+    }
+    assert condition_label("left-right") != condition_label("left_right")
+    assert condition_label("") != ""
+
+
+def test_recording_selection_rejects_invalid_regex():
+    from mne_nodes.backend.recording_selection import RecordingSelection
+
+    with pytest.raises(re.error):
+        RecordingSelection(mode="regex", regex="[").validate()
 
 
 def test_datatype_items(ct, monkeypatch):
@@ -113,10 +139,12 @@ def test_conditions_per_recording(ct):
     assert ct.event_id(recording) == {"start_experiment": 1, "show_stimulus": 2}
     conditions = ct.conditions(recording)
     assert conditions["stim"].events == ["show_stimulus"]
-    events_tsv_path(ct.recording_path(recording)).unlink()
+    events_path = events_tsv_path(ct.recording_path(recording))
+    events_path.write_text("onset\tduration\tvalue\n0\t0\t1\n", encoding="utf-8")
     assert ct.event_id(recording) == {"stim/left": 2}
     # Recordings without events.tsv, e.g. empty-room recordings, load too.
     assert ct.load_raw(ct.recording_path(recording))[1] == {"stim/left": 2}
+    events_path.unlink()
     # Conditions select trials by event tags.
     epochs = mne.EpochsArray(
         np.zeros((3, 1, 10)),
@@ -230,10 +258,65 @@ def test_codegen_conditions(ct, monkeypatch):
     assert run(nodes) == expected
     saved = sorted(deriv_root.rglob("*_desc-*"))
     assert [path.name.split("_desc-")[1][0] for path in saved] == ["a", "a", "b", "b"]
-    sidecar = json.loads(next(p for p in saved if p.suffix == ".json").read_text())
-    assert sidecar["MNENodes"]["Condition"] == "a"
+    sidecars = [path for path in saved if path.suffix == ".json"]
+    assert {
+        json.loads(path.read_text())["MNENodes"]["Condition"] for path in sidecars
+    } == {"a", "b"}
     # Started from a later node, the data per condition is read again.
     assert run(nodes[1:]) == expected
+    ct.set_parameter("condition", ["a"], "make_evokeds")
+    run(nodes)
+    assert run(nodes[1:]) == {"a": expected["a"]}
+
+
+def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
+    import numpy as np
+
+    from mne_nodes.backend.provenance import Provenance, sidecar_path
+
+    provenance = Provenance("sub-01", [], None, None)
+    provenance.compute(["result"], "process", {}, [])
+
+    json_path = tmp_path / "result.json"
+    json_path.write_text('{"result": true}', encoding="utf-8")
+    configuration = ("plugin.write", {"scale": np.array([1, 2])})
+    provenance.write_sidecar(
+        "result", json_path, "write", {}, configuration=configuration
+    )
+    assert json_path.read_text(encoding="utf-8") == '{"result": true}'
+    assert sidecar_path(json_path) != json_path
+    assert not provenance.needs_saving(
+        "result", json_path, False, configuration=configuration
+    )
+    assert provenance.needs_saving(
+        "result",
+        json_path,
+        False,
+        configuration=("plugin.write", {"scale": np.array([2, 3])}),
+    )
+    provenance.load("loaded", json_path, "plugin.read", {"proj": False})
+    first_read_fingerprint = provenance["loaded"][0]
+    provenance.load("loaded", json_path, "plugin.read", {"proj": True})
+    assert provenance["loaded"][0] != first_read_fingerprint
+
+    source_estimate = mne.SourceEstimate(
+        np.ones((5, 2)),
+        vertices=[np.array([0, 1]), np.array([0, 1, 2])],
+        tmin=0,
+        tstep=0.1,
+        subject="sample",
+    )
+    source_path = tmp_path / "source.stc"
+    artifacts = provenance.artifact_paths(
+        source_estimate, source_path, "SourceEstimate.save", {}
+    )
+    source_estimate.save(source_path, overwrite=True)
+    assert all(path.is_file() for path in artifacts)
+    provenance.compute(["source"], "process", {}, [])
+    provenance.write_sidecar("source", source_path, "write", {})
+    assert not provenance.needs_saving(
+        "source", source_path, False, artifacts=artifacts
+    )
 
 
 @pytest.mark.parametrize("grouped", [False, True])
@@ -1818,8 +1901,17 @@ def test_codegen_multi_type_read_write(ct, caplog):
     assert "mne.read_evokeds(dp, **read_kwargs)" in code
     assert "mne.write_evokeds(data_path, grand_average, **write_kwargs)" in code
     assert "suffix='ave', extension='.fif'" in code
-    assert "read_kwargs = {'proj': False}" in code
-    assert "write_kwargs = {'overwrite': True}" in code
+    assert (
+        "ct.get_input_meta('grand_average', 'all_inst').get('read_kwargs') or {}"
+        in code
+    )
+    assert (
+        "ct.get_output_meta('grand_average', 'grand_average').get('write_kwargs')"
+        in code
+    )
+    assert "read_kwargs.setdefault('condition', 0)" in code
+    assert "read_kwargs = {'proj': False}" not in code
+    assert "write_kwargs = {'overwrite': True}" not in code
     assert "grand_average(" in code
     notebook = json.loads(gen.jupyter_notebook)
     notebook_code = "\n".join(
@@ -1846,6 +1938,7 @@ def test_codegen_multi_type_read_write(ct, caplog):
     node["output_ports"] = {"grand_average": ["tfr"]}
     code = CodeGenerator(ct, node_sequence).code
     assert "mne.time_frequency.read_tfrs(dp" in code
+    assert "read_kwargs.setdefault('condition', 0)" not in code
     assert "mne.time_frequency.write_tfrs(data_path, grand_average" in code
     assert "suffix='tfr', extension='.h5'" in code
 

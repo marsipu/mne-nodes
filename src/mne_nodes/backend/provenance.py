@@ -56,6 +56,8 @@ def _file_path(path: str | PathLike) -> Path:
 def sidecar_path(path: str | PathLike) -> Path:
     """Return the path of the JSON sidecar of a saved file."""
     path = _file_path(path)
+    if path.suffix.lower() == ".json":
+        return path.with_name(f"{path.name}.provenance.json")
     return path.with_name(path.name.split(".")[0] + ".json")
 
 
@@ -90,6 +92,18 @@ def condition_paths(path: str | PathLike) -> dict[str, Path]:
     sidecars record the condition name.
     """
     path = _file_path(path)
+    conditions = _read_sidecar(path).get(SIDECAR_KEY, {}).get("Conditions")
+    if conditions is not None:
+        if not isinstance(conditions, dict):
+            raise TypeError(f"Invalid condition manifest in {sidecar_path(path)}.")
+        paths = {}
+        for name, value in conditions.items():
+            condition_path = Path(value)
+            if not condition_path.is_absolute():
+                condition_path = path.parent / condition_path
+            paths[name] = condition_path
+        return paths
+
     stem, _, suffix = path.name.rpartition("_")
     paths = {}
     for variant in sorted(path.parent.glob(f"{stem}_desc-*_{suffix}")):
@@ -99,13 +113,19 @@ def condition_paths(path: str | PathLike) -> dict[str, Path]:
     return paths
 
 
-def needs_saving(path: str | PathLike, data_fingerprint: str, force: bool) -> bool:
+def needs_saving(
+    path: str | PathLike,
+    data_fingerprint: str,
+    force: bool,
+    artifacts: list[str | PathLike] | None = None,
+) -> bool:
     """Whether data has to be (over)written to a file.
 
     This is the case if ``force`` is set, the file does not exist yet, or it was
     produced with other parameters or inputs.
     """
-    if force or not _file_path(path).exists():
+    paths = artifacts or [_file_path(path)]
+    if force or not all(_file_path(artifact).exists() for artifact in paths):
         return True
     return _sidecar_fingerprint(path) != data_fingerprint
 
@@ -175,7 +195,7 @@ class Provenance(dict):
         """Record data, which is identified by the item, e.g. a subject."""
         self[name] = (self.item, [_file_path(source) for source in sources])
 
-    def load(self, name, paths):
+    def load(self, name, paths, function_name=None, parameters=None):
         """Record data loaded from one derivative file or a list of them."""
         paths = paths if isinstance(paths, list) else [paths]
         files = []
@@ -183,7 +203,12 @@ class Provenance(dict):
             # Data saved per condition
             files += [*condition_paths(path).values()] or [_file_path(path)]
         prints = [read_fingerprint(path) for path in files]
-        self[name] = (prints[0] if len(prints) == 1 else prints, files)
+        data_fingerprint = prints[0] if len(prints) == 1 else prints
+        if function_name is not None:
+            data_fingerprint = fingerprint(
+                function_name, parameters or {}, [data_fingerprint]
+            )
+        self[name] = (data_fingerprint, files)
 
     def compute(self, outputs, function_name, parameters, inputs):
         """Record the outputs of a function called with the named inputs."""
@@ -192,9 +217,52 @@ class Provenance(dict):
         sources = list(dict.fromkeys(path for _, paths in known for path in paths))
         self.update(dict.fromkeys(outputs, (data_fingerprint, sources)))
 
-    def needs_saving(self, name, path, force):
+    @staticmethod
+    def artifact_paths(data, path, function_name, parameters):
+        """Return the files written by an I/O function for this data."""
+        path = _file_path(path)
+        if (
+            function_name.endswith("SourceEstimate.save")
+            and parameters.get("ftype", "stc") in ("stc", "w")
+            and hasattr(data, "lh_data")
+            and hasattr(data, "rh_data")
+        ):
+            extension = parameters.get("ftype", "stc")
+            return [
+                path.with_name(f"{path.name}-lh.{extension}"),
+                path.with_name(f"{path.name}-rh.{extension}"),
+            ]
+        return [path]
+
+    def needs_saving(self, name, path, force, configuration=None, artifacts=None):
         """Whether the data of ``name`` has to be (over)written to ``path``."""
-        return needs_saving(path, self._get(name)[0], force)
+        data_fingerprint = self._get(name)[0]
+        if configuration is not None:
+            data_fingerprint = fingerprint(
+                "write", _plain(configuration), [data_fingerprint]
+            )
+        return needs_saving(path, data_fingerprint, force, artifacts=artifacts)
+
+    def write_condition_manifest(self, path, condition_paths):
+        """Record the condition files that belong to the current saved result."""
+        path = _file_path(path)
+        sidecar = _read_sidecar(path)
+        fields = sidecar.setdefault(SIDECAR_KEY, {})
+        if not isinstance(fields, dict):
+            raise TypeError(f"Invalid {SIDECAR_KEY} fields in {sidecar_path(path)}.")
+        conditions = {}
+        for name, condition_path in condition_paths.items():
+            condition_path = _file_path(condition_path)
+            try:
+                conditions[name] = condition_path.relative_to(path.parent).as_posix()
+            except ValueError:
+                conditions[name] = condition_path.as_posix()
+        fields["Conditions"] = conditions
+        manifest_path = sidecar_path(path)
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(
+            json.dumps(sidecar, indent=1, cls=TypedJSONEncoder), encoding="utf-8"
+        )
 
     def bids_uri(self, path) -> str | None:
         """Return the BIDS URI of a file, if it is in the raw or derivative data."""
@@ -206,13 +274,19 @@ class Provenance(dict):
                 return f"bids:{dataset}:{path.relative_to(root).as_posix()}"
         return None
 
-    def write_sidecar(self, name, path, function_name, parameters, condition=None):
+    def write_sidecar(
+        self, name, path, function_name, parameters, condition=None, configuration=None
+    ):
         """Write the BIDS sidecar of the data of ``name`` saved to ``path``.
 
         Fields of an existing sidecar, e.g. added by other tools, are kept.
         Data saved per condition records the condition name.
         """
         data_fingerprint, sources = self._get(name)
+        if configuration is not None:
+            data_fingerprint = fingerprint(
+                "write", _plain(configuration), [data_fingerprint]
+            )
         uris = [self.bids_uri(source) for source in sources]
         description = f"{name} computed with {function_name} by mne-nodes"
         fields = {
@@ -220,6 +294,8 @@ class Provenance(dict):
             "Parameters": _plain(parameters),
             "Fingerprint": data_fingerprint,
         }
+        if configuration is not None:
+            fields["IO"] = _plain(configuration)
         if condition is not None:
             description += f" for the condition {condition}"
             fields["Condition"] = condition

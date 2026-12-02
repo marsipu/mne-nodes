@@ -31,7 +31,14 @@ def read_event_id(recording: BIDSPath) -> dict[str, int]:
     if not path.is_file():
         return {}
     # The same mapping as read_raw_bids, which uses these helpers too.
-    annotations_info, _ = _make_annotation_kwargs(_from_tsv(path), path)
+    events = _from_tsv(path)
+    trial_types = events.get("trial_type", [])
+    if not any(
+        value is not None and str(value).strip().lower() not in ("", "n/a")
+        for value in trial_types
+    ):
+        return {}
+    annotations_info, _ = _make_annotation_kwargs(events, path)
     return dict(annotations_info["event_id"])
 
 

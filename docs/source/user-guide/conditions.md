@@ -58,9 +58,9 @@ the data of all members of one condition, e.g. for a grand average.
 Some nodes combine all conditions instead, e.g. a plot comparing them. They run
 once and get the data of every condition.
 
-Saved results get the condition in their file name, e.g.
-`sub-01_task-audvis_desc-auditory_ave.fif`. When you start from a later node,
-the results of each condition are read again.
+Saved results get a collision-resistant condition label in their file name,
+e.g. `sub-01_task-audvis_desc-auditory<id>_ave.fif`. When you start from a
+later node, only conditions saved by the latest run are read again.
 
 To write functions using conditions, see
 [plugin structure](../development/plugin_format.md#conditions).
