@@ -646,9 +646,7 @@ class FunctionImporter(QDialog):
             ]
             # Add missing input-configurations
             for new_input in [ip for ip in inputs if ip not in input_config]:
-                input_config[new_input] = {
-                    "accepted_ports": [new_input],
-                }
+                input_config[new_input] = {"accepted_ports": [new_input]}
             for input_name in inputs:
                 input_config[input_name]["optional"] = input_name in defaults_by_name
             # Remove old input-configurations
@@ -661,9 +659,7 @@ class FunctionImporter(QDialog):
             # Configure parameters
             param_config = self.func_config[func.name]["parameters"]
             parameters = [
-                a.arg
-                for a in args[len(args) - num_defaults :]
-                if a.arg not in inputs
+                a.arg for a in args[len(args) - num_defaults :] if a.arg not in inputs
             ]
             # Add fixed parameters moved from inputs
             parameters += fixed["parameters"]
@@ -908,9 +904,7 @@ class FunctionImporter(QDialog):
             # Remove from configuration
             param = self.func_config[self.current_func]["parameters"].pop(item)
             # Add to input configuration
-            optional_args = self._optional_arguments.get(
-                self.current_func, set()
-            )
+            optional_args = self._optional_arguments.get(self.current_func, set())
             self.func_config[self.current_func]["inputs"][item] = {
                 "accepted_ports": [item],
                 "optional": (
