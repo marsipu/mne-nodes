@@ -2578,10 +2578,10 @@ def test_codegen_multi_type_read_write(ct, caplog):
     node["input_ports"] = {"all_inst": ["evoked"], "extra": []}
     node_sequence["group"].append(dict(node))
     code = CodeGenerator(ct, node_sequence).code
-    assert "extra=" not in code
+    assert "'extra':" not in code
     node_sequence["group"][1]["inputs"] = {
         "all_inst": ["test_evokeds"],
         "extra": ["test_evokeds"],
     }
     code = CodeGenerator(ct, node_sequence).code
-    assert "extra=" in code
+    assert "'extra':" in code
