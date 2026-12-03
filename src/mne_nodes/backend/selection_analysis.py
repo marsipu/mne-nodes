@@ -50,10 +50,11 @@ def inspect_selection_history(
         for scope, names in controller.get("selected_inputs").items():
             if names and scope in controller.scopes:
                 available = controller.get_group_by(scope)
-                groups.extend((name, available[name]) for name in names)
+                groups.extend(((scope, name), name, available[name]) for name in names)
     by_name = {node.name: node for node in nodes}
     contexts = {}
     reports = {}
+    report_owners = {}
     total = sum(
         len(groups if node.target == "group" else recordings) * len(node.outputs)
         for node in nodes
@@ -68,7 +69,10 @@ def inspect_selection_history(
         items = (
             groups
             if node.target == "group"
-            else [(recording.basename, [recording]) for recording in recordings]
+            else [
+                (recording.basename, recording.basename, [recording])
+                for recording in recordings
+            ]
         )
         # Connected data types decide the output file, as in code generation.
         inputs = {
@@ -82,7 +86,7 @@ def inspect_selection_history(
             )
             for output in node.outputs
         ]
-        for item, sources in items:
+        for item_key, item, sources in items:
             if not sources:
                 continue
             if worker_signals is not None:
@@ -93,12 +97,15 @@ def inspect_selection_history(
             for name in node.ancestors:
                 ancestor = by_name[name]
                 entries = (
-                    [(item, sources)]
+                    [(item_key, item, sources)]
                     if ancestor.target == "group"
-                    else [(recording.basename, [recording]) for recording in sources]
+                    else [
+                        (recording.basename, recording.basename, [recording])
+                        for recording in sources
+                    ]
                 )
-                for entry_item, recordings_for_entry in entries:
-                    key = (name, entry_item)
+                for entry_key, entry_item, recordings_for_entry in entries:
+                    key = (entry_key, name)
                     if key not in contexts:
                         contexts[key] = {
                             "Item": entry_item,
@@ -115,6 +122,14 @@ def inspect_selection_history(
                     path = (
                         sources[0].copy().update(**fields, root=root, check=False).fpath
                     )
+                    if isinstance(item_key, tuple):
+                        owner = report_owners.get(path)
+                        if owner is not None and owner != item_key:
+                            raise ValueError(
+                                f"Selected groups {owner!r} and {item_key!r} write "
+                                f"to the same output path: {path}"
+                            )
+                        report_owners[path] = item_key
                     report = inspect_parameter_history(
                         path,
                         expected,
@@ -123,6 +138,7 @@ def inspect_selection_history(
                         per_condition=node.per_condition,
                     )
                     report.output = output
+                    report.scope = item_key[0] if isinstance(item_key, tuple) else None
                     # A later save replaces this checkpoint, not a second file.
                     reports[path] = report
                 completed += 1
@@ -135,8 +151,10 @@ def inspect_selection_history(
 class RunPlan:
     """Per-item execution and derivative writes shared by preview and Run."""
 
-    runs: dict[str, list[str]] = field(default_factory=dict)
-    writes: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    runs: dict[str, list[str | tuple[str, str]]] = field(default_factory=dict)
+    writes: dict[str, dict[str | tuple[str, str], list[str]]] = field(
+        default_factory=dict
+    )
     updated: int = 0
     created: int = 0
     skipped: int = 0
@@ -153,11 +171,13 @@ def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPl
     for scope, names in controller.get("selected_inputs").items():
         if names and scope in controller.scopes:
             available = controller.get_group_by(scope)
-            groups.update((name, available[name]) for name in names)
+            groups.update(((scope, name), available[name]) for name in names)
     by_name = {node.name: node for node in nodes}
     by_item_node = {}
     for report in reports:
-        by_item_node.setdefault((report.item, report.node), []).append(report)
+        by_item_node.setdefault((report.scope, report.item, report.node), []).append(
+            report
+        )
     allow_mixed = controller.get("allow_mixed_parameters")
     plan = RunPlan()
     statuses = {}
@@ -170,7 +190,7 @@ def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPl
             and report.history_readable
             and report.state in ("different", "unknown")
         )
-        key = (report.item, report.node, report.output)
+        key = (report.scope, report.item, report.node, report.output)
         statuses[key] = (
             "skipped"
             if reusable
@@ -207,12 +227,15 @@ def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPl
         if root is None:
             return False
         path = source[0].copy().update(**fields, root=root, check=False).fpath
+        scope, name = item if isinstance(item, tuple) else (None, item)
         return any(
             report.node == upstream.name
-            and report.item == item
+            and report.scope == scope
+            and report.item == name
             and report.path == path
-            and statuses[(report.item, report.node, report.output)] == "skipped"
-            for report in by_item_node.get((item, upstream.name), [])
+            and statuses[(report.scope, report.item, report.node, report.output)]
+            == "skipped"
+            for report in by_item_node.get((scope, name, upstream.name), [])
         )
 
     def require(name, item, source):
@@ -249,14 +272,28 @@ def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPl
             if not source:
                 continue
             needs_write = any(
-                statuses.get((item, node.name, output), "skipped") != "skipped"
+                statuses.get(
+                    (
+                        item[0] if isinstance(item, tuple) else None,
+                        item[1] if isinstance(item, tuple) else item,
+                        node.name,
+                        output,
+                    ),
+                    "skipped",
+                )
+                != "skipped"
                 for output in node.outputs
             )
-            if needs_write or (terminal and (item, node.name) not in by_item_node):
+            scope, name = item if isinstance(item, tuple) else (None, item)
+            if needs_write or (
+                terminal and (scope, name, node.name) not in by_item_node
+            ):
                 require(node.name, item, source)
-    for (item, name, output), status in statuses.items():
+    for (scope, item, name, output), status in statuses.items():
         if status != "skipped":
-            plan.writes.setdefault(name, {}).setdefault(item, []).append(output)
+            plan.writes.setdefault(name, {}).setdefault(
+                (scope, item) if scope is not None else item, []
+            ).append(output)
     plan.updated = sum(status == "updated" for status in statuses.values())
     plan.created = sum(status == "created" for status in statuses.values())
     plan.skipped = sum(status == "skipped" for status in statuses.values())

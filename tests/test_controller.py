@@ -362,6 +362,124 @@ def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
         == "missing"
     )
 
+    sidecar = json.loads(sidecar_path(json_path).read_text(encoding="utf-8"))
+    sidecar["MNENodes"]["Artifacts"] = []
+    sidecar_path(json_path).write_text(json.dumps(sidecar), encoding="utf-8")
+    assert provenance.needs_saving("result", json_path, True, artifacts=[json_path])
+
+    condition_base = tmp_path / "conditional-ave.fif"
+    first_condition = tmp_path / "legacy-ave.fif"
+    first_condition.touch()
+    sidecar_path(first_condition).write_text(
+        json.dumps({"MNENodes": {}}), encoding="utf-8"
+    )
+    sidecar_path(condition_base).write_text(
+        json.dumps(
+            {
+                "MNENodes": {
+                    "Conditions": {
+                        "legacy": first_condition.name,
+                        "missing": "missing-ave.fif",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = inspect_parameter_history(
+        condition_base, [], item="sub-01", node="process", per_condition=True
+    )
+    assert report.state == "missing"
+    assert report.exists
+
+
+@pytest.mark.parametrize("same_name", [False, True])
+def test_group_run_plan_preserves_scope_and_rejects_path_collisions(
+    tmp_path, monkeypatch, same_name
+):
+    from types import SimpleNamespace
+
+    from mne_bids import BIDSPath
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.selection_analysis import HistoryNode, plan_run
+
+    recording = BIDSPath(
+        root=tmp_path,
+        subject="01",
+        session="01",
+        task="rest",
+        datatype="eeg",
+        suffix="eeg",
+        extension=".vhdr",
+    )
+    selected = {"subject": ["same"], "session": ["same" if same_name else "other"]}
+    groups = {
+        "subject": {"same": [recording]},
+        "session": {
+            "same": [recording],
+            "other": [recording.copy().update(session="02")],
+        },
+    }
+    config = {"selected_inputs": selected, "allow_mixed_parameters": False}
+    controller = SimpleNamespace(
+        get=config.__getitem__,
+        scopes={"subject", "session"},
+        raw_types={"eeg"},
+        selected_recordings=lambda: [recording],
+        deriv_root=tmp_path / "derivatives",
+        bids_root=tmp_path,
+        get_group_by=lambda scope: groups[scope],
+        processing_context=lambda *args: {},
+        execution_inputs=lambda: selected,
+    )
+    monkeypatch.setattr(
+        CodeGenerator,
+        "resolve_write",
+        staticmethod(lambda *args: (object(), {"suffix": "ave", "extension": ".fif"})),
+    )
+    node = HistoryNode(
+        name="writer",
+        description={"input_ports": {}, "inputs": {}, "outputs": {}},
+        target="group",
+        ancestors=[],
+        outputs=["result"],
+        per_condition=False,
+        inspect_output=True,
+    )
+
+    if same_name:
+        with pytest.raises(ValueError, match="same output path"):
+            plan_run(controller, [node])
+        return
+
+    plan = plan_run(controller, [node])
+    assert set(plan.runs["writer"]) == {("subject", "same"), ("session", "other")}
+    assert set(plan.writes["writer"]) == {("subject", "same"), ("session", "other")}
+
+    generator = object.__new__(CodeGenerator)
+    generator.ct = controller
+    generator.node_sequence = {
+        "group": [
+            {
+                "name": "writer",
+                "run_items": plan.runs["writer"],
+                "save_outputs_by_item": plan.writes["writer"],
+            }
+        ]
+    }
+    batches = list(generator._execution_batches())
+    assert {
+        (
+            tuple((scope, tuple(items)) for scope, items in planned_inputs.items()),
+            tuple(nodes[0]["save_outputs"]),
+        )
+        for _, nodes, planned_inputs in batches
+    } == {
+        ((("subject", ("same",)),), ("result",)),
+        ((("session", ("other",)),), ("result",)),
+    }
+
 
 def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     """Mixed histories stay truthful; enforcement reconciles selected inputs only."""
@@ -742,6 +860,23 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     started = len(processes)
     assert not any(viewer.run_pipeline().values())
     assert len(processes) == started
+
+    ct.set("allow_mixed_parameters", True)
+    ct.flush()
+    source_calls.clear()
+    step.parameter_guis["gain"].value = 5
+    sequence = viewer.update_changed_nodes()
+    assert [node["name"] for node in sequence["file"]] == [
+        "history_source",
+        "history_step",
+    ]
+    finish()
+    assert source_calls == [recording.basename for recording in recordings]
+    assert [output(recording, "epo").read_text() for recording in recordings] == [
+        "8",
+        "8",
+        "8",
+    ]
 
 
 @pytest.mark.parametrize("converged", [False, True])

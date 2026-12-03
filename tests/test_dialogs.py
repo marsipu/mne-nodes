@@ -350,6 +350,43 @@ def test_diagnostic_failures_do_not_obscure_original_error(monkeypatch):
     assert "Pipeline information unavailable" in report
 
 
+def test_apply_parameters_discovers_recordings_with_analysis_copy(qtbot, monkeypatch):
+    from types import SimpleNamespace
+
+    from mne_nodes.gui.dialogs import parameter_history_dialog
+
+    recordings = ["available"]
+
+    class AnalysisController:
+        def available_recordings(self):
+            return recordings
+
+    analysis_controller = AnalysisController()
+    controller = SimpleNamespace(
+        selected_recordings=list, analysis_copy=lambda: analysis_controller
+    )
+    viewer = QWidget()
+    viewer.ct = controller
+    called = {}
+
+    def run_analysis(function, **kwargs):
+        called["controller"] = function.__self__
+        called["parent"] = kwargs["parent"]
+        return function()
+
+    monkeypatch.setattr(parameter_history_dialog, "run_analysis", run_analysis)
+    monkeypatch.setattr(
+        parameter_history_dialog,
+        "RecordingSelectionWidget",
+        lambda *args, **kwargs: QWidget(),
+    )
+    dialog = parameter_history_dialog.ApplyParametersDialog(viewer)
+    qtbot.addWidget(dialog)
+
+    assert called == {"controller": analysis_controller, "parent": viewer}
+    assert dialog.selector is not None
+
+
 def test_dialog_exports_and_progress(qtbot):
     assert dialogs.ErrorDialog is error_dialog.ErrorDialog
     assert dialogs.AboutDialog.__module__.endswith(".about_dialog")

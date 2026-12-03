@@ -136,6 +136,7 @@ class SavedParameterHistory:
     output: str = ""
     exists: bool = False
     history_readable: bool = True
+    scope: str | None = None
 
 
 @dataclass
@@ -259,19 +260,31 @@ def _inspect_parameter_history(
     path = _file_path(path)
     paths = list(condition_paths(path).values()) if per_condition else [path]
     saved_fields = [(file, _read_sidecar(file).get(SIDECAR_KEY, {})) for file in paths]
-    exists = any(
-        artifact.is_file()
-        for file, fields in saved_fields
-        for artifact in _saved_artifacts(file, fields)
-    )
     recorded = []
     state = "current"
     explanation = "Saved parameters and upstream history match the current pipeline."
     expected_keys = {(entry["Item"], entry["Node"]) for entry in expected}
-    for file, fields in saved_fields:
-        if not all(artifact.is_file() for artifact in _saved_artifacts(file, fields)):
-            state = "missing"
-            explanation = f"Saved result is missing: {file}"
+    artifact_sets = [
+        (file, fields, _saved_artifacts(file, fields)) for file, fields in saved_fields
+    ]
+    exists = any(
+        artifact.is_file()
+        for _, _, artifacts in artifact_sets
+        for artifact in artifacts
+    )
+    missing_file = next(
+        (
+            file
+            for file, _, artifacts in artifact_sets
+            if not all(artifact.is_file() for artifact in artifacts)
+        ),
+        None,
+    )
+    if missing_file is not None:
+        state = "missing"
+        explanation = f"Saved result is missing: {missing_file}"
+    for file, fields, artifacts in artifact_sets:
+        if state == "missing":
             break
         history = _processing_history(fields)
         if not history or fields.get("UnverifiedSources"):
@@ -543,6 +556,8 @@ class Provenance(dict):
 
     def needs_saving(self, name, path, force, configuration=None, artifacts=None):
         """Whether the data of ``name`` has to be (over)written to ``path``."""
+        if force:
+            return True
         data_fingerprint = self._get(name)[0]
         if configuration is not None:
             data_fingerprint = fingerprint(

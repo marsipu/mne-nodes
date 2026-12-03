@@ -31,13 +31,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
-from mne_nodes.backend.provenance import (
-    ParameterConflict,
-    SavedParameterHistory,
-    condition_paths,
-    inspect_parameter_history,
-    saved_result_exists,
-)
+from mne_nodes.backend.provenance import ParameterConflict, SavedParameterHistory
 from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
 )
@@ -243,8 +237,8 @@ class NodeViewer(QGraphicsView):
         self.PortConnected.connect(self.invalidate_execution_connections)
         self.PortDisconnected.connect(self.invalidate_execution_connections)
         self.MovedNodes.connect(self._update_run_controls)
-        self.PortConnected.connect(self._update_run_controls)
-        self.PortDisconnected.connect(self._update_run_controls)
+        self.PortConnected.connect(self._queue_run_controls_refresh)
+        self.PortDisconnected.connect(self._queue_run_controls_refresh)
 
     ####################################################################################
     # Properties
@@ -1157,6 +1151,9 @@ class NodeViewer(QGraphicsView):
         if self._input_node is not None:
             self._input_node.update_run_controls()
 
+    def _queue_run_controls_refresh(self, *_args) -> None:
+        self._execution_refresh_timer.start()
+
     def changed_nodes(self) -> list[FunctionNode]:
         """Return connected function nodes affected by pending parameter changes."""
         if self._input_node is None:
@@ -1186,31 +1183,6 @@ class NodeViewer(QGraphicsView):
         ):
             target = "group"
         return target
-
-    def _expected_parameter_history(
-        self, node: FunctionNode, recordings: list[BIDSPath], item: str
-    ) -> list[dict]:
-        entries = []
-        for ancestor in self.upstream_nodes([node], include_start=True):
-            if not isinstance(ancestor, FunctionNode):
-                continue
-            description, _ = ancestor.get_description()
-            items = (
-                [(item, recordings)]
-                if self._node_target(ancestor) == "group"
-                else [(recording.basename, [recording]) for recording in recordings]
-            )
-            for name, sources in items:
-                entries.append(
-                    {
-                        "Item": name,
-                        "Node": ancestor.name,
-                        "Context": self.ct.processing_context(
-                            ancestor.name, description, sources
-                        ),
-                    }
-                )
-        return entries
 
     def parameter_history(
         self, recordings: list[BIDSPath] | None = None
@@ -1346,6 +1318,7 @@ class NodeViewer(QGraphicsView):
         port: Port,
         upstream: FunctionNode,
         recordings: list[BIDSPath],
+        history_reports: list[SavedParameterHistory],
     ) -> bool:
         # These inputs are loaded from the dataset, not derivatives, by codegen.
         if (
@@ -1374,27 +1347,23 @@ class NodeViewer(QGraphicsView):
                 .update(**fields, root=self.ct.deriv_root, check=False)
                 .fpath
             )
-            per_condition = port.name in description.get("condition_inputs", [])
-            if not self.ct.get("allow_mixed_parameters"):
-                expected = self._expected_parameter_history(
-                    upstream, [recording], recording.basename
-                )
-                report = inspect_parameter_history(
-                    path,
-                    expected,
-                    item=recording.basename,
-                    node=upstream.name,
-                    per_condition=per_condition,
-                )
-                if report.state != "current":
-                    return False
-            elif per_condition:
-                paths = condition_paths(path)
-                if not paths or not all(
-                    saved_result_exists(file) for file in paths.values()
-                ):
-                    return False
-            elif not saved_result_exists(path):
+            report = next(
+                (
+                    report
+                    for report in history_reports
+                    if report.path == path and report.item == recording.basename
+                ),
+                None,
+            )
+            if (
+                report is None
+                or report.node != upstream.name
+                or not report.exists
+                or not report.history_readable
+                or report.state == "missing"
+            ):
+                return False
+            if not self.ct.get("allow_mixed_parameters") and report.state != "current":
                 return False
         return True
 
@@ -1402,6 +1371,7 @@ class NodeViewer(QGraphicsView):
         self, selected: set[FunctionNode]
     ) -> list[FunctionNode]:
         recordings = self.ct.selected_recordings()
+        history_reports = self.parameter_history(recordings) if recordings else []
         pending = list(selected)
         added = []
         while pending:
@@ -1413,7 +1383,7 @@ class NodeViewer(QGraphicsView):
                         isinstance(upstream, FunctionNode)
                         and upstream not in selected
                         and not self._can_load_upstream(
-                            node, port, upstream, recordings
+                            node, port, upstream, recordings, history_reports
                         )
                     ):
                         selected.add(upstream)

@@ -485,13 +485,16 @@ class CodeGenerator:
                     continue
                 batches = {}
                 for item in dict.fromkeys(items):
+                    plan_item = (scope, item) if target == "group" else item
                     signature = tuple(
                         (
                             index,
-                            tuple(node.get("save_outputs_by_item", {}).get(item, [])),
+                            tuple(
+                                node.get("save_outputs_by_item", {}).get(plan_item, [])
+                            ),
                         )
                         for index, node in enumerate(nodes)
-                        if item in run_items[index]
+                        if plan_item in run_items[index]
                     )
                     if signature:
                         batches.setdefault(signature, []).append(item)
