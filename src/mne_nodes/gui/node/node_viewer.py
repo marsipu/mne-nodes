@@ -1,9 +1,3 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 import math
 import re
 from collections import OrderedDict
@@ -662,7 +656,11 @@ class NodeViewer(QGraphicsView):
             if new_meta == old_functions[base_name]:
                 continue
             node_class = CommandNode if "command" in new_meta else FunctionNode
-            new_node = node_class(self.ct, name=name)
+            new_node = node_class(
+                self.ct,
+                name=name,
+                force_overwrite=getattr(node, "force_overwrite", False),
+            )
             connections = [
                 (port.port_type, port.name, connected_port)
                 for port in node.ports

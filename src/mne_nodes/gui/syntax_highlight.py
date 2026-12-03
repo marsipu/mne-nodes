@@ -1,7 +1,4 @@
 """
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
 This is modified code from https://wiki.python.org/moin/PyQt/Python%20syntax%20highlighting
 """
 

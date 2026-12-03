@@ -1,12 +1,7 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 import zipfile
@@ -18,6 +13,31 @@ import pytest
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.pipeline_utils import change_file_section
+
+
+def test_condition_group_with_missing_members():
+    from mne_nodes.backend.conditions import (
+        ConditionResults,
+        all_conditions,
+        call_per_condition,
+        condition_label,
+    )
+
+    grouped = [ConditionResults({"a": 1}), ConditionResults({"b": 2})]
+    assert all_conditions(grouped) == {"a": [1, None], "b": [None, 2]}
+    assert call_per_condition(lambda data: data, {"data": grouped}, {}) == {
+        "a": [1, None],
+        "b": [None, 2],
+    }
+    assert condition_label("left-right") != condition_label("left_right")
+    assert condition_label("") != ""
+
+
+def test_recording_selection_rejects_invalid_regex():
+    from mne_nodes.backend.recording_selection import RecordingSelection
+
+    with pytest.raises(re.error):
+        RecordingSelection(mode="regex", regex="[").validate()
 
 
 def test_datatype_items(ct, monkeypatch):
@@ -76,6 +96,7 @@ def test_datatype_items(ct, monkeypatch):
     assert ct.get_datatypes() == [
         "eeg",
         "event_id",
+        "events",
         "info",
         "trans",
         "raw_er",
@@ -86,6 +107,216 @@ def test_datatype_items(ct, monkeypatch):
     assert ct.get_datatype_items("metadata") == []
     assert ct.get_datatype_items("anat") == []
     assert not set(ct.non_selectable_datatypes) & ct.get_all_datatype_items().keys()
+
+
+def test_conditions_per_recording(ct):
+    """Condition sets give event IDs and conditions to matching recordings."""
+    import numpy as np
+
+    from mne_nodes.backend.events import events_tsv_path
+
+    recording = next(ct.bids_root.rglob("*_eeg.vhdr")).name
+    ct.set(
+        "conditions",
+        [
+            {
+                "recordings": {"entities": {"task": ["other"]}},
+                "event_id": {"a": 1},
+                "conditions": {"stim": {"events": ["a"]}},
+            },
+            {
+                "recordings": {"mode": "regex", "regex": "task-rest"},
+                "event_id": {"stim/left": 2},
+                "conditions": {
+                    "stim": {"events": ["show_stimulus"]},
+                    "left": {"events": ["left"]},
+                },
+            },
+        ],
+    )
+    assert ct.condition_names() == ["stim", "left"]
+    # The event IDs of the dataset come first.
+    assert ct.event_id(recording) == {"start_experiment": 1, "show_stimulus": 2}
+    conditions = ct.conditions(recording)
+    assert conditions["stim"].events == ["show_stimulus"]
+    events_path = events_tsv_path(ct.recording_path(recording))
+    events_path.write_text("onset\tduration\tvalue\n0\t0\t1\n", encoding="utf-8")
+    assert ct.event_id(recording) == {"stim/left": 2}
+    # Recordings without events.tsv, e.g. empty-room recordings, load too.
+    assert ct.load_raw(ct.recording_path(recording))[1] == {"stim/left": 2}
+    events_path.unlink()
+    # Conditions select trials by event tags.
+    epochs = mne.EpochsArray(
+        np.zeros((3, 1, 10)),
+        mne.create_info(1, 100.0),
+        events=np.array([[0, 0, 1], [20, 0, 2], [40, 0, 2]]),
+        event_id={"start_experiment": 1, "stim/left": 2},
+    )
+    assert len(conditions["left"].select(epochs)) == 2
+
+
+def test_codegen_conditions(ct, monkeypatch):
+    """Nodes after a node selecting conditions run and save per condition."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from mne_bids import get_bids_path_from_fname
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+
+    source = next(ct.bids_root.rglob("*_eeg.vhdr"))
+    ct.set("selected_inputs", {"eeg": [source.name]})
+    ct.set(
+        "conditions",
+        [
+            {
+                "conditions": {
+                    "a": {"events": ["show_stimulus"]},
+                    "b": {"events": ["start_experiment"]},
+                }
+            }
+        ],
+    )
+    deriv_root = ct.ensure_deriv_root(False)
+
+    def meta(inputs=None, parameters=None, outputs=None):
+        return {
+            "inputs": inputs or {},
+            "parameters": parameters or {},
+            "outputs": outputs or {},
+            "class_name": None,
+            "plugin": "cond_plugin",
+        }
+
+    ct.function_meta.update(
+        {
+            "make_evokeds": meta(
+                parameters={"condition": {"gui": "ConditionGui", "default": []}},
+                outputs={"evoked": {"accepted_ports": ["evoked"], "write": "save"}},
+            ),
+            "process": meta(
+                inputs={"evoked": {"accepted_ports": ["evoked"], "read": "load"}},
+                outputs={"stc": {"accepted_ports": ["stc"]}},
+            ),
+            "compare": meta(
+                inputs={"stc": {"accepted_ports": ["stc"], "all_conditions": True}}
+            ),
+            "save": meta(),
+            "load": meta(),
+        }
+    )
+    ct.set_parameter("condition", ["a", "b"], "make_evokeds")
+    compare = Mock()
+    plugin = SimpleNamespace(
+        make_evokeds=lambda condition: f"{condition.name}: {condition.events}",
+        process=lambda evoked: f"{evoked}!",
+        compare=compare,
+        save=lambda path, data: Path(path).write_text(data),
+        load=lambda path: Path(path).read_text(),
+    )
+    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
+    nodes = [
+        {
+            "name": "make_evokeds",
+            "inputs": {},
+            "outputs": {"evoked": ["process"]},
+            "checked": True,
+        },
+        {
+            "name": "process",
+            "inputs": {"evoked": ["make_evokeds"]},
+            "input_ports": {"evoked": ["evoked"]},
+            "condition_inputs": ["evoked"],
+            "outputs": {"stc": ["compare"]},
+            "checked": False,
+        },
+        {
+            "name": "compare",
+            "inputs": {"stc": ["process"]},
+            "input_ports": {"stc": ["stc"]},
+            "condition_inputs": ["stc"],
+            "outputs": {},
+            "checked": False,
+        },
+    ]
+    for node in nodes:
+        node["function_meta"] = ct.function_meta[node["name"]]
+
+    def run(sequence):
+        code = CodeGenerator(ct, {"file": sequence}).code
+        namespace = {
+            "ct": ct,
+            "get_bids_path_from_fname": get_bids_path_from_fname,
+            "cond_plugin": plugin,
+        }
+        exec(  # noqa: S102 - Validate generated pipeline execution.
+            compile(code, "<conditions>", "exec"), namespace
+        )
+        return compare.call_args.kwargs["stc"]
+
+    expected = {"a": "a: ['show_stimulus']!", "b": "b: ['start_experiment']!"}
+    assert run(nodes) == expected
+    saved = sorted(deriv_root.rglob("*_desc-*"))
+    assert [path.name.split("_desc-")[1][0] for path in saved] == ["a", "a", "b", "b"]
+    sidecars = [path for path in saved if path.suffix == ".json"]
+    assert {
+        json.loads(path.read_text())["MNENodes"]["Condition"] for path in sidecars
+    } == {"a", "b"}
+    # Started from a later node, the data per condition is read again.
+    assert run(nodes[1:]) == expected
+    ct.set_parameter("condition", ["a"], "make_evokeds")
+    run(nodes)
+    assert run(nodes[1:]) == {"a": expected["a"]}
+
+
+def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
+    import numpy as np
+
+    from mne_nodes.backend.provenance import Provenance, sidecar_path
+
+    provenance = Provenance("sub-01", [], None, None)
+    provenance.compute(["result"], "process", {}, [])
+
+    json_path = tmp_path / "result.json"
+    json_path.write_text('{"result": true}', encoding="utf-8")
+    configuration = ("plugin.write", {"scale": np.array([1, 2])})
+    provenance.write_sidecar(
+        "result", json_path, "write", {}, configuration=configuration
+    )
+    assert json_path.read_text(encoding="utf-8") == '{"result": true}'
+    assert sidecar_path(json_path) != json_path
+    assert not provenance.needs_saving(
+        "result", json_path, False, configuration=configuration
+    )
+    assert provenance.needs_saving(
+        "result",
+        json_path,
+        False,
+        configuration=("plugin.write", {"scale": np.array([2, 3])}),
+    )
+    provenance.load("loaded", json_path, "plugin.read", {"proj": False})
+    first_read_fingerprint = provenance["loaded"][0]
+    provenance.load("loaded", json_path, "plugin.read", {"proj": True})
+    assert provenance["loaded"][0] != first_read_fingerprint
+
+    source_estimate = mne.SourceEstimate(
+        np.ones((5, 2)),
+        vertices=[np.array([0, 1]), np.array([0, 1, 2])],
+        tmin=0,
+        tstep=0.1,
+        subject="sample",
+    )
+    source_path = tmp_path / "source.stc"
+    artifacts = provenance.artifact_paths(
+        source_estimate, source_path, "SourceEstimate.save", {}
+    )
+    source_estimate.save(source_path, overwrite=True)
+    assert all(path.is_file() for path in artifacts)
+    provenance.compute(["source"], "process", {}, [])
+    provenance.write_sidecar("source", source_path, "write", {})
+    assert not provenance.needs_saving(
+        "source", source_path, False, artifacts=artifacts
+    )
 
 
 @pytest.mark.parametrize("grouped", [False, True])
@@ -443,6 +674,7 @@ def test_codegen_reuses_subject_derivatives_within_run(
         ["info"],
         ["raw", "event_id", "info"],
         ["event_id", "raw", "info"],
+        ["events", "event_id"],
         ["trans", "subject"],
     ],
 )
@@ -491,7 +723,10 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
             {
                 "name": "consume_metadata",
                 "function_meta": metadata,
-                "inputs": {name: ["input"] for name in inputs},
+                # The input node is named after the dataset.
+                "inputs": {name: ["tiny_bids"] for name in inputs},
+                "input_ports": {name: [name] for name in inputs},
+                "dataset_inputs": list(inputs),
                 "outputs": {},
                 "checked": False,
             }
@@ -509,7 +744,7 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
     consumer.assert_called_once()
     values = consumer.call_args.kwargs
     assert set(values) == set(inputs)
-    assert load_raw.call_count == int("raw" in inputs or "event_id" in inputs)
+    assert load_raw.call_count == int(bool({"raw", "event_id", "events"} & {*inputs}))
     if "trans" in inputs:
         trans = values["trans"][0] if target == "group" else values["trans"]
         assert isinstance(trans, mne.transforms.Transform)
@@ -520,6 +755,11 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
             event_id = event_id[0]
         assert isinstance(event_id, dict)
         assert event_id
+    if "events" in inputs:
+        # The events of the recording match its event IDs.
+        events = values["events"][0] if target == "group" else values["events"]
+        assert len(events) > 0
+        assert set(events[:, 2]) <= set(event_id.values())
     if "info" in inputs:
         info = values["info"]
         if target == "group":
@@ -1449,34 +1689,56 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
 
     env = os.environ.copy()
     env["MPLBACKEND"] = "Agg"
-    completed = subprocess.run(
-        [sys.executable, str(script_path)],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=180,
-        check=False,
-    )
-    assert completed.returncode == 0, (
-        "Generated script failed.\n"
-        f"STDOUT:\n{completed.stdout}\n"
-        f"STDERR:\n{completed.stderr}"
-    )
+
+    def run_pipeline():
+        completed = subprocess.run(
+            [sys.executable, str(script_path)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=180,
+            check=False,
+        )
+        assert completed.returncode == 0, (
+            "Generated script failed.\n"
+            f"STDOUT:\n{completed.stdout}\n"
+            f"STDERR:\n{completed.stderr}"
+        )
+
+    run_pipeline()
     if storage != "memory":
         import mne
         from mne_bids import get_bids_path_from_fname
 
-        source = get_bids_path_from_fname(eeg_files[0])
-        epochs_path = (
-            source.copy().update(root=derivative_root, suffix="epo", check=False).fpath
+        # Derivatives are saved in the format of their write function.
+        source = get_bids_path_from_fname(eeg_files[0]).update(
+            root=derivative_root, extension=".fif", check=False
         )
-        evoked_path = (
-            source.copy().update(root=derivative_root, suffix="ave", check=False).fpath
-        )
+        epochs_path = source.copy().update(suffix="epo").fpath
+        evoked_path = source.copy().update(suffix="ave").fpath
         assert epochs_path.is_file()
         assert evoked_path.is_file()
         assert len(mne.read_epochs(epochs_path)) > 0
         assert len(mne.read_evokeds(evoked_path)) > 0
+        # The derivatives are described following BIDS.
+        description = json.loads(
+            (derivative_root / "dataset_description.json").read_text()
+        )
+        assert description["DatasetType"] == "derivative"
+        sidecar = json.loads(epochs_path.with_suffix(".json").read_text())
+        recording = eeg_files[0].relative_to(ct.bids_root).as_posix()
+        assert sidecar["Sources"] == [f"bids:raw:{recording}"]
+
+    if storage == "local" and not rich_output:
+        # Saved results are kept on a rerun, but overwritten if a parameter of
+        # their node or a previous node changed.
+        saved = epochs_path.stat().st_mtime_ns
+        run_pipeline()
+        assert epochs_path.stat().st_mtime_ns == saved
+        ct.set_parameter("l_freq", 1.0, "test_filter")
+        ct.flush()
+        run_pipeline()
+        assert epochs_path.stat().st_mtime_ns != saved
 
 
 # ToDo: add a test about accessing config-variables with .get from Base-Widgets with permanent reference
@@ -1590,47 +1852,26 @@ def test_codegen_multi_type_read_write(ct, caplog):
 
     plugin_name = next(iter(ct.plugins), "mne_functions")
 
-    # Register metadata for grand_average with dict-based read and write
+    # Read/write functions come from the built-in I/O registry by port name,
+    # even though the test plugin defines functions with the same names.
     ct.function_meta["grand_average"] = {
         "inputs": {
             "all_inst": {
                 "accepted_ports": ["all_inst", "evoked", "evokeds", "tfr"],
                 "optional": False,
-                "read": {
-                    "evoked": "read_evokeds",
-                    "evokeds": "read_evokeds",
-                    "tfr": "read_tfrs",
-                },
-                "suffix": {"evoked": "ave", "evokeds": "ave", "tfr": "tfr"},
+                "read_kwargs": {"proj": False},
             }
         },
         "parameters": {},
         "outputs": {
             "grand_average": {
                 "accepted_ports": ["grand_average", "evoked", "evokeds", "tfr"],
-                "write": {
-                    "evoked": "write_evokeds",
-                    "evokeds": "write_evokeds",
-                    "tfr": "write_tfrs",
-                },
-                "suffix": {"evoked": "ave", "evokeds": "ave", "tfr": "tfr"},
+                "write_kwargs": {"overwrite": True},
             }
         },
         "target": "group",
         "category": "sensor_space",
         "sub_category": None,
-        "class_name": None,
-        "module_name": "mne",
-        "plugin": plugin_name,
-    }
-    ct.function_meta["read_evokeds"] = {
-        "parameters": {"fname": None},
-        "class_name": None,
-        "module_name": "mne",
-        "plugin": plugin_name,
-    }
-    ct.function_meta["write_evokeds"] = {
-        "parameters": {"fname": None},
         "class_name": None,
         "module_name": "mne",
         "plugin": plugin_name,
@@ -1656,9 +1897,21 @@ def test_codegen_multi_type_read_write(ct, caplog):
 
     gen = CodeGenerator(ct, node_sequence)
     code = gen.code
-    assert "read_evokeds" in code
-    assert "suffix='ave'" in code
-    assert "write_evokeds" in code
+    assert "import mne\n" in code
+    assert "mne.read_evokeds(dp, **read_kwargs)" in code
+    assert "mne.write_evokeds(data_path, grand_average, **write_kwargs)" in code
+    assert "suffix='ave', extension='.fif'" in code
+    assert (
+        "ct.get_input_meta('grand_average', 'all_inst').get('read_kwargs') or {}"
+        in code
+    )
+    assert (
+        "ct.get_output_meta('grand_average', 'grand_average').get('write_kwargs')"
+        in code
+    )
+    assert "read_kwargs.setdefault('condition', 0)" in code
+    assert "read_kwargs = {'proj': False}" not in code
+    assert "write_kwargs = {'overwrite': True}" not in code
     assert "grand_average(" in code
     notebook = json.loads(gen.jupyter_notebook)
     notebook_code = "\n".join(
@@ -1679,7 +1932,24 @@ def test_codegen_multi_type_read_write(ct, caplog):
     )
     compile(notebook_code, "<generated-group-notebook>", "exec")
 
+    # The connected data type decides how a multi-type input is loaded and saved.
     node = node_sequence["group"][0]
+    node["input_ports"] = {"all_inst": ["tfr"]}
+    node["output_ports"] = {"grand_average": ["tfr"]}
+    code = CodeGenerator(ct, node_sequence).code
+    assert "mne.time_frequency.read_tfrs(dp" in code
+    assert "read_kwargs.setdefault('condition', 0)" not in code
+    assert "mne.time_frequency.write_tfrs(data_path, grand_average" in code
+    assert "suffix='tfr', extension='.h5'" in code
+
+    # A port can set the file format, e.g. for source estimates of any kind.
+    # Suffixes are alphanumeric following BIDS.
+    output_meta = ct.function_meta["grand_average"]["outputs"]["grand_average"]
+    output_meta.update(write="SourceEstimate.save", extension=".h5")
+    code = CodeGenerator(ct, node_sequence).code
+    assert "grand_average.save(data_path, **write_kwargs)" in code
+    assert "suffix='grandaverage', extension='.h5'" in code
+
     node["inputs"] = {"all_inst": ["unknown_node"]}
     node["input_ports"] = {"all_inst": ["unknown_port"]}
     with caplog.at_level(logging.WARNING, logger="mne_nodes"):

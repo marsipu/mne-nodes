@@ -9,6 +9,7 @@ from dataclasses import replace
 import pytest
 from qtpy.QtWidgets import QDialog, QPushButton
 
+from mne_nodes.backend.function_meta import expand_plugin_config
 from mne_nodes.backend.package_utils import (
     install_github_package,
     install_local_plugin,
@@ -25,7 +26,7 @@ from mne_nodes.backend.plugin_package import (
     plugin_source_is_installed,
 )
 from mne_nodes.gui.dialogs.plugin_manager import PluginManagerDlg
-from mne_nodes.gui.dialogs.plugin_package import LocalPluginInstallDialog
+from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.gui.function_widgets import FunctionImporter
 
@@ -438,7 +439,7 @@ def test_plugin_reload_refreshes_nodes_in_place(main_window, source):
     }
     config = {**CONFIG, **{fn: json.loads(json.dumps(sink)) for fn in funcs}}
     config["transform"] = json.loads(json.dumps(CONFIG["transform"]))
-    config["transform"]["outputs"]["result"]["write"] = True
+    config["transform"]["outputs"]["result"]["write"] = "write_evokeds"
     source.config_path.write_text(json.dumps(config), encoding="utf-8")
     ct.load_plugin_path(source.config_path)
     nodes = {fn: viewer.add_function_node(fn) for fn in ("transform", *funcs)}
@@ -490,7 +491,10 @@ def test_editor_saves_source_configuration_and_package_files(qtbot, source):
     editor.reanalyze()
     assert editor.func_config["transform"]["parameters"]["scale"]["default"] == 7
     assert editor.save()
-    assert json.loads(source.config_path.read_text()) == editor.func_config
+    # The configuration is saved without default values.
+    saved = json.loads(source.config_path.read_text())
+    assert "none_select" not in saved["transform"]["parameters"]["scale"]
+    assert expand_plugin_config(saved) == editor.func_config
     editor.close()
 
 

@@ -1,9 +1,3 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 from .dict_models import BaseDictModel, EditDictModel
 from .list_models import (
     BaseListModel,

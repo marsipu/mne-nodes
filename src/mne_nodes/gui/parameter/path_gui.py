@@ -4,6 +4,8 @@ from typing import Any, Literal
 from qtpy import compat
 from qtpy.QtWidgets import QHBoxLayout, QLabel, QPushButton
 
+from mne_nodes.gui.widget_registry import dialog_parent
+
 from .param import Param
 
 
@@ -25,9 +27,13 @@ class PathGui(Param):
 
     def _pick_path(self):
         if self.pick_mode == "file":
-            self._path = compat.getopenfilename(self, self.description or "")[0]
+            self._path = compat.getopenfilename(
+                dialog_parent(self), self.description or ""
+            )[0]
         else:
-            self._path = compat.getexistingdirectory(self, self.description or "")
+            self._path = compat.getexistingdirectory(
+                dialog_parent(self), self.description or ""
+            )
         self.value = Path(self._path)
 
     def _set_widget_value(self, value):

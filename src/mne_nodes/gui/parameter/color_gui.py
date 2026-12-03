@@ -13,6 +13,8 @@ from qtpy.QtWidgets import (
     QSizePolicy,
 )
 
+from mne_nodes.gui.widget_registry import dialog_parent
+
 from .param import Param
 
 _OUTPUT_FORMATS = ("hex", "rgb", "rgba")
@@ -84,7 +86,10 @@ class ColorGui(Param):
 
     def _open_color_dialog(self, previous_value: str | None):
         """Open a color picker dialog, pre-filled with *previous_value* if given."""
-        kwargs = {"parent": self, "title": f"Pick a color for {self.name}"}
+        kwargs = {
+            "parent": dialog_parent(self),
+            "title": f"Pick a color for {self.name}",
+        }
         if previous_value:
             kwargs["initial"] = _get_color(previous_value)
         return QColorDialog.getColor(**kwargs)

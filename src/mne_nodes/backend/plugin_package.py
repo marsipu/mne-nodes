@@ -16,6 +16,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
+from mne_nodes.backend.function_meta import compact_plugin_config
 from mne_nodes.backend.io import TypedJSONEncoder
 
 BSD_LICENSE = """BSD 3-Clause License
@@ -403,7 +404,9 @@ release. Building works from source archives without Git.
         ),
         package_dir / "__init__.py": init_code,
         package_dir / script_name: normalize_source_encoding(code),
-        package_dir / config_name: json.dumps(config, indent=4, cls=TypedJSONEncoder)
+        package_dir / config_name: json.dumps(
+            compact_plugin_config(config), indent=1, cls=TypedJSONEncoder
+        )
         + "\n",
     }
     for path in files:

@@ -1,9 +1,3 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 import os
 import sys
 from pathlib import Path
@@ -22,13 +16,14 @@ from mne_nodes.backend.pipeline_utils import _run_from_script, restart_program
 from mne_nodes.backend.plugin_package import find_plugin_project
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
 from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
+from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregDialog
-from mne_nodes.gui.dialogs.data_overview import DataOverviewDialog
+from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import (
     FreeSurferImportDialog,
     FreeSurferSetupDialog,
 )
-from mne_nodes.gui.dialogs.plugin_package import LocalPluginInstallDialog
+from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog, WorkerDialog
 from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
 from mne_nodes.gui.dialogs.user_interaction import (
@@ -180,6 +175,13 @@ class MainWindow(QMainWindow):
         )
         coreg_action.triggered.connect(self.show_coregistration)
         bids_menu.addAction(coreg_action)
+        conditions_action = QAction(
+            "&Events and conditions...",
+            parent=self,
+            statusTip="Define event IDs and conditions in condition sets.",
+        )
+        conditions_action.triggered.connect(self.show_conditions)
+        bids_menu.addAction(conditions_action)
         derivatives_action = QAction(
             "&Derivative storage...",
             parent=self,
@@ -319,6 +321,10 @@ class MainWindow(QMainWindow):
         dialog = CoregDialog(self.controller, self)
         dialog.open()
         dialog.update_widgets()
+
+    def show_conditions(self) -> None:
+        """Open the event IDs and conditions of the condition sets."""
+        ConditionsDialog(self.controller, self).open()
 
     def show_data_overview(self) -> None:
         """Open the dataset-wide recording and auxiliary-data overview."""

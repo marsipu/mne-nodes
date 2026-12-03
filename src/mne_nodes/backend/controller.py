@@ -1,10 +1,5 @@
-"""
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
-"""
-
 import ast
+import builtins
 import json
 import keyword
 import os
@@ -36,7 +31,21 @@ from packaging.utils import canonicalize_name
 
 import mne_nodes
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.conditions import (
+    ALL_TRIALS,
+    Condition,
+    ConditionResults,
+    ConditionSet,
+    all_conditions,
+    call_per_condition,
+    condition_label,
+    condition_names,
+    condition_sets,
+    recording_conditions,
+    recording_event_id,
+)
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.events import events_from_raw, read_event_id
 from mne_nodes.backend.execution import build_command
 from mne_nodes.backend.freesurfer import (
     discover_freesurfer,
@@ -49,7 +58,15 @@ from mne_nodes.backend.function_conflicts import (
     can_rename_plugin_source,
     rename_plugin_functions,
 )
+from mne_nodes.backend.function_meta import docstring_descriptions, expand_function_meta
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
+from mne_nodes.backend.io_registry import (
+    IO_KINDS,
+    IOMatch,
+    find_io_function,
+    io_functions,
+    resolve_function_object,
+)
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
     get_name_from_github,
@@ -60,8 +77,9 @@ from mne_nodes.backend.package_utils import (
     unload_plugin_modules,
 )
 from mne_nodes.backend.pipeline_utils import wait_for_plots
+from mne_nodes.backend.provenance import Provenance, condition_paths
 from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.dialogs.function_conflicts import resolve_function_conflicts
+from mne_nodes.gui.dialogs.function_conflicts_dialog import resolve_function_conflicts
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
     ask_user_custom,
@@ -82,6 +100,8 @@ default_config = {
     "group_by": "subject",
     "custom_groups": {},
     "bids_dataset_name": None,  # Cached BIDS dataset name from dataset_description.json
+    # Event IDs and conditions per recording selection, see conditions.py
+    "conditions": [],
     # Parameters
     "parameters": {},
     # Pipelined Configuration
@@ -126,12 +146,21 @@ class Controller:
         self._local_set = False
         self.plugins = {}
         self.function_meta = {}
+        # Built-in read/write functions, which are not shown as nodes
+        self.io_meta = io_functions()
         self.installed_plugins: dict[str, dict[str, Any]] = {}
         self.lock_timeout = 5  # seconds
         self.disk_interval = 10  # seconds
         # raw datatypes
         self.raw_types = list(self.raw_datatypes)
-        self.non_selectable_datatypes = ["event_id", "info", "trans", "raw_er", "anat"]
+        self.non_selectable_datatypes = [
+            "event_id",
+            "events",
+            "info",
+            "trans",
+            "raw_er",
+            "anat",
+        ]
         # possible scopes for grouping and selection
         self.scopes = ["subject", "session", "run", "task", "custom"]
         self._process_count = 0
@@ -784,15 +813,20 @@ class Controller:
         bids_root = self.ensure_bids_root(interactive=interactive)
         configured = self.settings.get("deriv_root")
         if configured is not None:
-            return self._validate_existing_dir(configured, key="deriv_root")
-        default = bids_root / "derivatives" / "mne-nodes"
-        if not default.resolve().is_relative_to(bids_root.resolve()):
-            raise ValueError(
-                f"Derivatives directory points outside the dataset: {default}"
-            )
-        default.mkdir(parents=True, exist_ok=True)
-        self.settings.set("deriv_root", default)
-        return default
+            deriv_root = self._validate_existing_dir(configured, key="deriv_root")
+        else:
+            deriv_root = bids_root / "derivatives" / "mne-nodes"
+            if not deriv_root.resolve().is_relative_to(bids_root.resolve()):
+                raise ValueError(
+                    f"Derivatives directory points outside the dataset: {deriv_root}"
+                )
+            deriv_root.mkdir(parents=True, exist_ok=True)
+            self.settings.set("deriv_root", deriv_root)
+        return deriv_root
+
+    def provenance(self, item: str, sources: list) -> Provenance:
+        """Return the provenance record of a pipeline item from ``sources``."""
+        return Provenance(item, sources, self.bids_root, self.deriv_root)
 
     def ensure_plot_root(self, interactive: bool = True) -> Path:
         """Require an explicitly configured optional plot root without prompting."""
@@ -1327,6 +1361,16 @@ class Controller:
                     resolve_subject(recording)
                 except FileNotFoundError as error:
                     unavailable["subject"] = str(error)
+            # Events can also be found later, e.g. with mne.find_events.
+            if "events" not in unavailable and not read_event_id(recording):
+                unavailable["events"] = (
+                    f"No events with trial types in {recording.basename}."
+                )
+            if "event_id" not in unavailable and not self.event_id(recording):
+                unavailable["event_id"] = (
+                    f"No event IDs for {recording.basename}: add them in "
+                    "BIDS > Events and conditions."
+                )
             if not has_empty_room:
                 unavailable["raw_er"] = "No empty-room data in this dataset."
             elif recording.datatype != "meg":
@@ -1404,14 +1448,102 @@ class Controller:
 
         def _load(bp, preload=True):
             bp = bp.copy().update(root=self.bids_root)
-            return read_raw_bids(
-                bp, extra_params={"preload": preload}, return_event_dict=True
-            )
+            # The event IDs are not taken from read_raw_bids, which fails for
+            # recordings without events.tsv, e.g. empty-room recordings.
+            raw = read_raw_bids(bp, extra_params={"preload": preload})
+            return raw, self.raw_event_id(bp, raw)
 
         if isinstance(items, list):
             loaded = [_load(bp, preload=True) for bp in items]
             return [r for r, _ in loaded], [e for _, e in loaded]
         return _load(items, preload=True)
+
+    def raw_event_id(self, recording: BIDSPath, raw) -> dict[str, int]:
+        """Return the event IDs of a loaded recording.
+
+        These come from its events.tsv, as read_raw_bids would return them, else
+        from the condition sets, else from the annotations of the raw file. They
+        are empty for recordings without events, e.g. empty-room recordings.
+        """
+        event_id = self.event_id(recording)
+        if not event_id and len(raw.annotations):
+            _, event_id = mne.events_from_annotations(raw, verbose=False)
+        return event_id
+
+    @staticmethod
+    def load_events(raw, event_id):
+        """Return the events of raw data from ``load_raw`` and its event IDs."""
+        return events_from_raw(raw, event_id)
+
+    def condition_sets(self) -> list[ConditionSet]:
+        """Return the condition sets of the pipeline."""
+        return condition_sets(self.get("conditions"))
+
+    def event_id(self, recording: BIDSPath | str) -> dict[str, int]:
+        """Return the event IDs of a recording.
+
+        These come from its events.tsv, else from the condition sets.
+        """
+        recording = self.recording_path(recording)
+        return read_event_id(recording) or recording_event_id(
+            self.condition_sets(), recording
+        )
+
+    def conditions(self, recording: BIDSPath | str) -> dict[str, Condition]:
+        """Return the conditions defined for a recording by name.
+
+        ``conditions(recording)["left"].select(epochs)`` selects the trials of a
+        condition, for example.
+        """
+        recording = self.recording_path(recording)
+        return recording_conditions(self.condition_sets(), recording)
+
+    def condition_names(self) -> list[str]:
+        """Return the names of all conditions of the pipeline."""
+        return condition_names(self.condition_sets())
+
+    def selected_conditions(
+        self, function_name: str, parameter: str, recordings
+    ) -> list[Condition]:
+        """Return the conditions a node's ``ConditionGui`` parameter selects.
+
+        ``recordings`` is the recording of the item, or the recordings of a
+        group, of which the first defines the conditions. Without a selection,
+        all trials form the condition ``"all"``.
+        """
+        names = self.func_parameters(function_name).get(parameter) or []
+        if not names:
+            return [Condition(ALL_TRIALS)]
+        recording = recordings[0] if isinstance(recordings, list) else recordings
+        defined = self.conditions(recording)
+        missing = [name for name in names if name not in defined]
+        if missing:
+            logger.warning(
+                f"The conditions {missing} of {function_name} are not defined for "
+                f"{recording.basename}, see BIDS > Events and conditions."
+            )
+        return [defined[name] for name in names if name in defined]
+
+    # Used by generated pipelines to run nodes per condition, see conditions.py
+    all_conditions = staticmethod(all_conditions)
+    call_per_condition = staticmethod(call_per_condition)
+    condition_label = staticmethod(condition_label)
+
+    @staticmethod
+    def read_conditions(read_function, path, **kwargs) -> ConditionResults:
+        """Read the data saved per condition instead of ``path``."""
+        paths = condition_paths(path)
+        if not paths:
+            raise FileNotFoundError(f"No data saved per condition for {path}.")
+        return ConditionResults(
+            {name: read_function(file, **kwargs) for name, file in paths.items()}
+        )
+
+    def recording_path(self, recording: BIDSPath | str) -> BIDSPath:
+        """Return the path of a recording, given by its file name, in the dataset."""
+        if isinstance(recording, str):
+            recording = get_bids_path_from_fname(recording)
+        return recording.copy().update(root=self.bids_root)
 
     def load_raw_er(self, items: BIDSPath | list[BIDSPath]):
         """Load associated empty-room raw data, preserving file/group input shape."""
@@ -1606,48 +1738,28 @@ class Controller:
                 loading_needed.append(i)
         return input_map, loading_needed
 
-    def get_load_meta_for_port(self, port_name: str) -> dict[str, Any] | None:
-        """Find load metadata for a data/port name across all known functions.
+    def find_io(
+        self, kind: str, candidates: list[str], override: Any = None
+    ) -> IOMatch | None:
+        """Find the function reading or writing the data of candidate ports.
 
-        A function's own input may accept a port name (e.g. ``evoked``) without
-        declaring how to load it from disk itself. This searches every
-        function's inputs for one that both is loadable (has a ``read`` key)
-        and matches ``port_name`` (its own key or via ``accepted_ports``).
-
-        Returns
-        -------
-        dict | None
-            The matching input metadata, or ``None`` if no loadable input is
-            found for ``port_name``.
+        A port's own ``read``/``write`` value (``override``) takes precedence
+        over the built-in registry. It refers to a plugin function, or to a
+        registered mne function if no plugin provides one with that name.
         """
-        for func_meta in self.function_meta.values():
-            for input_name, input_meta in func_meta.get("inputs", {}).items():
-                read_meta = input_meta.get("read")
-                if not read_meta:
-                    continue
-                if isinstance(read_meta, dict):
-                    read_func = None
-                    for variant in (port_name, port_name.rstrip("s"), port_name + "s"):
-                        if variant in read_meta:
-                            read_func = read_meta[variant]
-                            break
-                    if read_func is not None:
-                        suffix_val = input_meta.get("suffix")
-                        suffix = (
-                            suffix_val.get(port_name)
-                            if isinstance(suffix_val, dict)
-                            else suffix_val
-                        )
-                        return {
-                            "read": read_func,
-                            "suffix": suffix,
-                            "accepted_ports": input_meta.get("accepted_ports", []),
-                        }
-                elif isinstance(read_meta, str):
-                    candidates = [input_name, *(input_meta.get("accepted_ports") or [])]
-                    if port_name in candidates:
-                        return input_meta
-        return None
+        match = find_io_function(kind, candidates, override)
+        if match is not None and not match.builtin:
+            match.builtin = (
+                match.function not in self.function_meta
+                and match.function in self.io_meta
+            )
+        return match
+
+    def io_meta_for(self, match: IOMatch) -> dict[str, Any]:
+        """Get the metadata of the function of an I/O match."""
+        if match.builtin:
+            return self.io_meta[match.function]
+        return self.get_function_meta(match.function)
 
     def func_parameters(self, function_name):
         """Get the parameters for a specific function from the project."""
@@ -1825,6 +1937,7 @@ class Controller:
                 raise TypeError(
                     f"Invalid metadata for function '{func}' in plugin '{plugin_name}'. Expected a dict, got {type(func_meta).__name__}."
                 )
+            expand_function_meta(func_meta)
             if not isinstance(func_meta.get("uses_freesurfer", False), bool):
                 raise TypeError(f"uses_freesurfer must be boolean for '{func}'.")
             if "command" in func_meta:
@@ -2529,22 +2642,70 @@ class Controller:
 
     def get_function_meta(self, function_name: str) -> dict[str, Any]:
         """Get the metadata for a specific function."""
-        function_meta = self.function_meta.get(function_name, None)
-        if function_meta is None:
-            match = re.fullmatch(r"(.+)-\d+", function_name)
-            if match:
-                function_meta = self.function_meta[match.group(1)]
-            else:
-                raise KeyError(
-                    f"Function '{function_name}' not found in function meta."
-                )
+        match = re.fullmatch(r"(.+)-\d+", function_name)
+        for name in (function_name, match and match.group(1)):
+            for metadata in (self.function_meta, self.io_meta):
+                if name in metadata:
+                    return metadata[name]
+        raise KeyError(f"Function '{function_name}' not found in function meta.")
 
-        return function_meta
+    def get_description(
+        self, function_name: str, parameter_name: str | None = None
+    ) -> str:
+        """Get the description of a function or one of its parameters.
+
+        A description stored in the plugin configuration takes precedence,
+        otherwise it is read from the docstring of the function.
+        """
+        func_meta = self.get_function_meta(function_name)
+        if parameter_name is not None:
+            func_meta = func_meta["parameters"].get(parameter_name, {})
+        if func_meta.get("description"):
+            return func_meta["description"]
+        function = self._get_function_object(function_name)
+        if function is None:
+            return ""
+        descriptions = docstring_descriptions(function)
+        if parameter_name is None:
+            return descriptions["description"]
+        return descriptions["parameters"].get(parameter_name, "")
+
+    def _get_function_object(self, function_name: str) -> Any:
+        """Get the Python object of a function, class or method, if available."""
+        func_meta = self.get_function_meta(function_name)
+        if "command" in func_meta:
+            return None
+        plugin = self.plugins.get(func_meta.get("plugin"))
+        name = func_meta.get(
+            "callable_name", CodeGenerator.base_func_name(function_name)
+        )
+        return resolve_function_object(func_meta, name, plugin)
+
+    def io_override_functions(self) -> builtins.set[str]:
+        """Return the names of functions configured to load or save a port."""
+        names = set()
+        for func_meta in self.function_meta.values():
+            ports = [*func_meta["inputs"].values(), *func_meta["outputs"].values()]
+            for port_meta in ports:
+                for kind in IO_KINDS:
+                    function = port_meta.get(kind)
+                    # A dict maps accepted ports to functions.
+                    if isinstance(function, dict):
+                        names.update(function.values())
+                    elif isinstance(function, str):
+                        names.add(function)
+        return names
 
     def get_functions_categorized(self) -> dict[str, list[str]]:
-        """Get the functions categorized by their category and subcategory."""
+        """Get the functions categorized by their category and subcategory.
+
+        Functions loading or saving the data of ports are not offered as nodes.
+        """
         categorized = {}
+        io_functions = self.io_override_functions()
         for func_name, func_meta in self.function_meta.items():
+            if func_name in io_functions:
+                continue
             category = func_meta.get("category", "Uncategorized")
             subcategory = func_meta.get("sub_category", None)
             if category not in categorized:

@@ -1,0 +1,237 @@
+"""Conditions, the selections of trials shared by the whole pipeline.
+
+Recordings of one dataset can have different events, so conditions are defined
+in condition sets, each for a selection of recordings. A set can also give
+event IDs to recordings without trial types in their events.tsv, e.g. for
+events found with ``mne.find_events``. The pipeline config stores them as::
+
+    "conditions": [
+        {
+            "name": "Auditory task",
+            "recordings": {"entities": {"task": ["auditory"]}, "regex": ""},
+            "event_id": {},
+            "conditions": {
+                "left": {"events": ["auditory/left"], "query": ""},
+            },
+        }
+    ]
+
+A condition selects the trials of all its events, using the tags of
+hierarchical event names like ``"auditory/left"``, and those matching its
+metadata query. For a recording, the first matching set defining a condition
+name or event IDs counts, so one condition name can stand for different events
+in different recordings.
+"""
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from mne_bids import BIDSPath
+
+from mne_nodes.backend.recording_selection import RecordingSelection
+
+# The condition of all trials, if a node selects no conditions
+ALL_TRIALS = "all"
+
+
+@dataclass
+class Condition:
+    """A selection of trials by event names or tags and a metadata query."""
+
+    name: str
+    events: list[str] = field(default_factory=list)
+    query: str = ""
+
+    def select(self, data):
+        """Return the trials of epochs-like data belonging to this condition."""
+        if self.events:
+            data = data[self.events]
+        if self.query:
+            data = data[self.query]
+        return data
+
+
+@dataclass
+class ConditionSet:
+    """Event IDs and conditions of a selection of recordings."""
+
+    name: str = ""
+    recordings: RecordingSelection = field(default_factory=RecordingSelection)
+    event_id: dict[str, int] = field(default_factory=dict)
+    conditions: dict[str, Condition] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ConditionSet":
+        """Create a condition set from its stored form."""
+        conditions = {
+            name: Condition(name, list(c.get("events", [])), c.get("query", ""))
+            for name, c in data.get("conditions", {}).items()
+        }
+        return cls(
+            data.get("name", ""),
+            RecordingSelection.from_dict(data.get("recordings")),
+            dict(data.get("event_id", {})),
+            conditions,
+        )
+
+
+def condition_sets(config: list[dict[str, Any]] | None) -> list[ConditionSet]:
+    """Return the condition sets of a pipeline config."""
+    return [ConditionSet.from_dict(data) for data in config or []]
+
+
+def recording_event_id(sets: list[ConditionSet], recording: BIDSPath) -> dict[str, int]:
+    """Return the event IDs a condition set gives to a recording, if any."""
+    for condition_set in sets:
+        if condition_set.event_id and condition_set.recordings.matches(recording):
+            return dict(condition_set.event_id)
+    return {}
+
+
+def recording_conditions(
+    sets: list[ConditionSet], recording: BIDSPath
+) -> dict[str, Condition]:
+    """Return the conditions of a recording by name."""
+    conditions = {}
+    for condition_set in sets:
+        if condition_set.recordings.matches(recording):
+            for name, condition in condition_set.conditions.items():
+                conditions.setdefault(name, condition)
+    return conditions
+
+
+def condition_names(sets: list[ConditionSet]) -> list[str]:
+    """Return the names of all conditions of the pipeline."""
+    names = (name for condition_set in sets for name in condition_set.conditions)
+    return list(dict.fromkeys(names))
+
+
+def event_tags(event_id: dict[str, int]) -> list[str]:
+    """Return the event names and their tags, e.g. ``"auditory"`` of
+    ``"auditory/left"``, by which trials can be selected."""
+    tags = [*event_id]
+    tags += [tag for name in event_id if "/" in name for tag in name.split("/")]
+    return sorted(dict.fromkeys(tags))
+
+
+def condition_parameter(func_meta: dict[str, Any]) -> str | None:
+    """Return the parameter selecting conditions of a function, if any."""
+    for name, meta in func_meta.get("parameters", {}).items():
+        if meta.get("gui") == "ConditionGui":
+            return name
+    return None
+
+
+def condition_label(name: str) -> str:
+    """Return a condition name as BIDS label, e.g. for ``desc-<label>``."""
+    label = re.sub(r"[^a-zA-Z0-9]", "", name)[:48] or "condition"
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
+    return f"{label}{digest}"
+
+
+class ConditionResults(dict):
+    """The results of a node per condition name.
+
+    Nodes after a node selecting conditions run once per condition, see
+    ``call_per_condition``.
+    """
+
+
+def _per_condition(value) -> bool:
+    """Whether a value holds data per condition, also per group member."""
+    if isinstance(value, list):
+        return any(isinstance(item, ConditionResults) for item in value)
+    return isinstance(value, ConditionResults)
+
+
+def _of_condition(value, name):
+    """Return the data of one condition, for group members as a list."""
+    if isinstance(value, list):
+        return [_of_condition(item, name) for item in value]
+    return value.get(name)
+
+
+def all_conditions(value):
+    """Return the data of all conditions for an input combining them.
+
+    The data of group members is regrouped to lists per condition.
+    """
+    if not isinstance(value, list):
+        return value
+    names = dict.fromkeys(name for item in value for name in item)
+    return ConditionResults({name: _of_condition(value, name) for name in names})
+
+
+def call_per_condition(
+    function,
+    inputs: dict[str, Any],
+    parameters: dict[str, Any],
+    conditions: list[Condition] | None = None,
+    condition_parameter: str | None = None,
+    combined: tuple[str, ...] | list[str] = (),
+    receiver: str | None = None,
+    n_outputs: int = 1,
+):
+    """Call a function once per condition.
+
+    Parameters
+    ----------
+    function : callable | str
+        The function, or the name of a method of the ``receiver`` input.
+    inputs : dict
+        The data passed to the function. ``ConditionResults``, also in lists
+        of group members, are passed per condition.
+    parameters : dict
+        The parameters of the function.
+    conditions : list of Condition | None
+        The conditions selected by the function's ``condition_parameter``,
+        which gets the ``Condition`` of each call instead of the selected names.
+        Otherwise, the conditions of the inputs are used.
+    combined : list of str
+        Inputs getting the data of all conditions at once as
+        ``ConditionResults``, e.g. for a comparison plot.
+    receiver : str | None
+        The input whose method ``function`` names.
+    n_outputs : int
+        The number of values the function returns.
+
+    Returns
+    -------
+    results : ConditionResults | tuple of ConditionResults
+        The results per condition name, a tuple of them for several outputs.
+    """
+    combined_inputs = {name: all_conditions(inputs[name]) for name in combined}
+    per_condition = {
+        name: value
+        for name, value in inputs.items()
+        if name not in combined_inputs and _per_condition(value)
+    }
+    if conditions is None:
+        first = next(iter(per_condition.values()), ConditionResults())
+        names = (
+            dict.fromkeys(name for member in first for name in member)
+            if isinstance(first, list)
+            else first
+        )
+        conditions = [Condition(name) for name in names]
+    results = [ConditionResults() for _ in range(n_outputs)]
+    for condition in conditions:
+        kwargs = {**inputs, **combined_inputs, **parameters}
+        kwargs.update(
+            {
+                name: _of_condition(v, condition.name)
+                for name, v in per_condition.items()
+            }
+        )
+        if condition_parameter is not None:
+            kwargs[condition_parameter] = condition
+        if receiver is not None:
+            result = getattr(kwargs.pop(receiver), function)(**kwargs)
+        else:
+            result = function(**kwargs)
+        values = result if n_outputs > 1 else (result,)
+        for output, value in zip(results, values, strict=True):
+            output[condition.name] = value
+    return tuple(results) if n_outputs > 1 else results[0]

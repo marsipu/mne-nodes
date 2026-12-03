@@ -59,7 +59,8 @@ do not select it separately.
 
 | Port | Provides | Needs |
 | --- | --- | --- |
-| `info`, `event_id` | Measurement info and events | The recording |
+| `info` | Measurement info | The recording |
+| `events`, `event_id` | Events and their IDs | Trial types in the recording's `_events.tsv` |
 | `anat` | Anatomical image | A matching T1w image |
 | `subject` | FreeSurfer subject | A [reconstruction](freesurfer.md) |
 | `trans` | Head-to-MRI transformation | A [coregistration](coregistration.md) |
@@ -67,6 +68,10 @@ do not select it separately.
 
 A dimmed port is missing or ambiguous for at least one selected recording.
 Hover over it for the reason.
+
+Recordings of one dataset can have different events and event IDs. If the
+events are not documented in the dataset, find them with a node instead, e.g.
+with `mne.find_events`, see [Events and conditions](conditions.md).
 
 ## Check what is available
 

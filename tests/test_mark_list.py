@@ -1,10 +1,7 @@
 """Tests for dictionary-driven list markings."""
 
-from types import SimpleNamespace
-
 import pytest
 
-from mne_nodes.gui.loading_widgets import EventIDGui, EvIDApply
 from mne_nodes.gui.widgets import AssignWidget, MarkList
 
 
@@ -54,7 +51,7 @@ def test_mark_list_invalid_data(qtbot, data):
 
 
 def test_assignments_update_data_and_marks(qtbot):
-    """Assignments and event IDs are stored and refresh the file marks."""
+    """Assignments are stored and refresh the item marks."""
     assignments = {"one": ""}
     widget = AssignWidget(["one", "two"], ["property"], assignments)
     qtbot.addWidget(widget)
@@ -64,23 +61,3 @@ def test_assignments_update_data_and_marks(qtbot):
     widget.assign()
     assert assignments == {"one": "", "two": "property"}
     assert widget.items_w.model._data == {"one": True, "two": True}
-
-    marks = MarkList({"one": False, "two": False})
-    qtbot.addWidget(marks)
-    project = SimpleNamespace(
-        all_meeg=["one", "two"], meeg_event_id={}, sel_event_id={}
-    )
-    state = SimpleNamespace(
-        pr=project,
-        name="one",
-        event_id={"stimulus": 1},
-        checked_labels=["stimulus"],
-        queries={},
-        files=marks,
-    )
-    EventIDGui.save_event_id(state)
-    assert marks.model._data == {"one": True, "two": False}
-    EvIDApply.apply_evid(SimpleNamespace(p=state, apply_to=["two"]))
-    assert marks.model._data == {"one": True, "two": True}
-    assert project.meeg_event_id["two"] == state.event_id
-    assert project.meeg_event_id["two"] is not state.event_id

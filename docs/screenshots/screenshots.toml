@@ -166,7 +166,7 @@ name = "data-overview"
 capture = "overview"
 size = [1100, 320]
 steps = [
-    { create = "mne_nodes.gui.dialogs.data_overview.DataOverviewDialog", args = ["@controller", "@window"], store = "overview" },
+    { create = "mne_nodes.gui.dialogs.data_overview_dialog.DataOverviewDialog", args = ["@controller", "@window"], store = "overview" },
     # Scan directly instead of through the dialog's background worker.
     { create = "mne_nodes.backend.data_overview.discover_data_overview", args = ["@controller"], store = "scan" },
     { call = "overview._discovered", args = ["@scan"] },
@@ -243,10 +243,7 @@ name = "save-results"
 capture = "viewer"
 window_size = [1000, 560]
 steps = [
-    # Results can only be saved when the plugin defines a writer for an output.
-    { set = "controller.function_meta.create_epochs.outputs.epochs.write", value = "Epochs.save" },
-    { call = "viewer.to_dict", store = "graph" },
-    { call = "viewer.load_nodes", args = ["@graph"] },
+    # Epochs are saved with Epochs.save from the built-in I/O registry.
     { click = "node:create_epochs.checkbox_widget" },
     { call = "viewer.zoom_to_nodes", args = [["@node:create_epochs", "@node:average_epochs"]] },
 ]
@@ -297,7 +294,7 @@ steps = [
 name = "plugin-package"
 capture = "package"
 steps = [
-    { create = "mne_nodes.gui.dialogs.plugin_package.PluginPackageDialog", args = ["my_processing", "@window"], store = "package" },
+    { create = "mne_nodes.gui.dialogs.plugin_package_dialog.PluginPackageDialog", args = ["my_processing", "@window"], store = "package" },
     { type = "package.description", text = "Filters for my EEG study" },
     { type = "package.author", text = "Ada Example" },
     { select = "package.license_choice", item = "BSD-3-Clause" },

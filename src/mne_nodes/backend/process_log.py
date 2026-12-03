@@ -3,10 +3,6 @@
 While a pipeline runs, ``sys.stdout`` and ``sys.stderr`` are wrapped so that
 all output, including prints from node functions, is indented inside frames
 for the current recording and function.
-
-Authors: Martin Schulz <dev@mgschulz.de>
-License: BSD 3-Clause
-GitHub: https://github.com/marsipu/mne-nodes
 """
 
 from __future__ import annotations
@@ -291,6 +287,14 @@ def function_cached(name: str) -> None:
     g = _glyphs()
     _emit(style(f"{g['cached']} {name} (reused for the same subject)", GRAY))
     _State.last = "function"
+
+
+def save_skipped(name: str, target) -> None:
+    """Announce keeping a derivative file whose parameters did not change."""
+    g = _glyphs()
+    text = style(f"{g['cached']} Keeping ", GRAY) + style(name, BOLD, GRAY)
+    _emit(text + style(f" (unchanged) {g['to']} {_describe(target)}", GRAY))
+    _State.last = "save"
 
 
 def save(name: str, target) -> None:

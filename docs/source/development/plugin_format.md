@@ -9,25 +9,89 @@ names to node metadata. [function importer](../user-guide/function_importer.md) 
 ```json
 {
     "example_filter": {
-        "inputs": {"raw": {"accepted_ports": ["raw"], "optional": false}},
+        "inputs": {"raw": {}},
         "parameters": {
             "highpass": {"gui": "IntGui", "default": 1},
             "lowpass": {"gui": "IntGui", "default": 30}
         },
-        "outputs": {"raw": {"accepted_ports": ["raw"]}},
-        "target": "file",
-        "category": "my_processing",
-        "description": "Filter a recording."
+        "outputs": {"raw": {}},
+        "category": "my_processing"
     }
 }
 ```
 
+Keys with default values can be omitted and are filled in on loading:
+`inputs`, `parameters` and `outputs` default to `{}`, `target` to `"file"`,
+`class_name` and `sub_category` to `null`, a port's `optional` to `false` and
+its `accepted_ports` to its own name, and a parameter's `none_select` to
+`false`. Saving from the function importer omits them as well. Descriptions of
+functions and parameters are read from the docstring, unless a `description`
+is given.
+
 Names must resolve to callables exposed by the plugin. Widget names refer to
 classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express
-connection compatibility; readers/writers and suffixes describe derivative I/O.
-An input is required unless `"optional": true` is specified; use it for an
-input argument with a default value.
-Do not confuse these definitions with a pipeline's saved parameter values.
+connection compatibility. An input is required unless `"optional": true` is
+specified; use it for an input argument with a default value. Do not confuse
+these definitions with a pipeline's saved parameter values.
+
+### Loading and saving data
+
+mne-nodes loads and saves [derivatives](../user-guide/derivatives.md) with the
+mne-python function registered for a port name or one of its accepted ports,
+e.g. `read_epochs` and `Epochs.save` for `epochs`. The registry
+`src/mne_nodes/resources/mne_io.json` also sets the BIDS suffix and file
+extension. A port can override this:
+
+```json
+"stc": {
+    "write": "SourceEstimate.save",
+    "write_kwargs": {"ftype": "h5"},
+    "suffix": "stc",
+    "extension": ".h5"
+}
+```
+
+`read`/`write` name a function of the plugin, or a registered mne function if
+the plugin has none with that name. A dict maps accepted port names to
+functions. `read_kwargs`/`write_kwargs` are passed to the function in addition
+to the file path (and the data for writing). Plugin functions used this way are
+not offered as nodes. `suffix` and `extension` set the BIDS suffix and file
+extension of the saved file. Suffixes are alphanumeric following BIDS, so
+`noise_cov` becomes `noisecov`.
+
+### Conditions
+
+A parameter with the `ConditionGui` widget selects
+[conditions](../user-guide/conditions.md) of the pipeline. The function then
+runs once per selected condition and gets a `Condition` instead of the names:
+
+```python
+def compute_evoked(epochs, condition):
+    """Average the trials of a condition."""
+    evoked = condition.select(epochs).average()
+    evoked.comment = condition.name
+    return evoked
+```
+
+```json
+"compute_evoked": {
+    "inputs": {"epochs": {}},
+    "parameters": {"condition": {"gui": "ConditionGui", "default": []}},
+    "outputs": {"evoked": {}}
+}
+```
+
+`condition.select(data)` returns the trials of epochs-like data. Functions
+after it need nothing special: they run once per condition with the data of
+that condition. To get all conditions at once, e.g. for a comparison plot, set
+`"all_conditions": true` on the input. It then gets a dict of the data by
+condition name, for groups with a list of the members' data per condition:
+
+```json
+"plot_comparison": {
+    "inputs": {"evoked": {"all_conditions": true}}
+}
+```
 
 ## Installed packages
 

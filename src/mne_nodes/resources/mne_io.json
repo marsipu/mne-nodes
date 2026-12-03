@@ -1,0 +1,3505 @@
+{
+ "mne_version": "1.14.0.dev134+g1816be05e",
+ "ports": {
+  "EpochsEEGLAB": {
+   "read": "read_epochs_eeglab"
+  },
+  "EpochsEEGLABs": {
+   "read": "read_epochs_eeglab"
+  },
+  "affine": {
+   "read": "read_lta"
+  },
+  "affines": {
+   "read": "read_lta"
+  },
+  "all_evoked": {
+   "read": "read_evokeds",
+   "suffix": "ave",
+   "write": "write_evokeds",
+   "extension": ".fif"
+  },
+  "all_evokeds": {
+   "read": "read_evokeds",
+   "suffix": "ave",
+   "write": "write_evokeds",
+   "extension": ".fif"
+  },
+  "all_spectrum": {
+   "read": "read_spectrum",
+   "write": "Spectrum.save",
+   "extension": ".h5"
+  },
+  "all_spectrums": {
+   "read": "read_spectrum",
+   "write": "Spectrum.save",
+   "extension": ".h5"
+  },
+  "all_tfr": {
+   "read": "read_tfrs",
+   "write": "AverageTFR.save",
+   "extension": ".h5"
+  },
+  "all_tfrs": {
+   "read": "read_tfrs",
+   "write": "AverageTFR.save",
+   "extension": ".h5"
+  },
+  "annot": {
+   "read": "read_annotations"
+  },
+  "annotation": {
+   "read": "read_annotations",
+   "write": "Annotations.save"
+  },
+  "annotations": {
+   "read": "read_annotations",
+   "write": "Annotations.save"
+  },
+  "annots": {
+   "read": "read_annotations"
+  },
+  "arrays": {
+   "read": "read_tri"
+  },
+  "averagetfr": {
+   "read": "read_tfrs",
+   "suffix": "tfr",
+   "write": "AverageTFR.save",
+   "extension": ".h5"
+  },
+  "averagetfrarray": {
+   "write": "AverageTFRArray.save",
+   "extension": ".h5"
+  },
+  "averagetfrarrays": {
+   "write": "AverageTFRArray.save",
+   "extension": ".h5"
+  },
+  "averagetfrs": {
+   "read": "read_tfrs",
+   "suffix": "tfr",
+   "write": "AverageTFR.save",
+   "extension": ".h5"
+  },
+  "basetfr": {
+   "write": "BaseTFR.save",
+   "extension": ".h5"
+  },
+  "basetfrs": {
+   "write": "BaseTFR.save",
+   "extension": ".h5"
+  },
+  "beamformer": {
+   "read": "read_beamformer",
+   "extension": ".h5"
+  },
+  "beamformers": {
+   "read": "read_beamformer",
+   "extension": ".h5"
+  },
+  "bem": {
+   "read": "read_bem_solution",
+   "write": "write_bem_solution",
+   "extension": ".h5"
+  },
+  "bems": {
+   "read": "read_bem_solution",
+   "write": "write_bem_solution",
+   "extension": ".h5"
+  },
+  "calibration": {
+   "read": "read_fine_calibration",
+   "write": "write_fine_calibration"
+  },
+  "calibrations": {
+   "read": "read_fine_calibration",
+   "write": "write_fine_calibration"
+  },
+  "ch_adjacency": {
+   "read": "read_ch_adjacency"
+  },
+  "ch_adjacencys": {
+   "read": "read_ch_adjacency"
+  },
+  "conductormodel": {
+   "read": "read_bem_solution"
+  },
+  "conductormodels": {
+   "read": "read_bem_solution"
+  },
+  "cov": {
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "write_cov",
+   "extension": ".fif"
+  },
+  "covariance": {
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "Covariance.save",
+   "extension": ".fif"
+  },
+  "covariances": {
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "Covariance.save",
+   "extension": ".fif"
+  },
+  "covs": {
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "write_cov",
+   "extension": ".fif"
+  },
+  "crossspectraldensity": {
+   "read": "read_csd",
+   "write": "CrossSpectralDensity.save",
+   "extension": ".h5"
+  },
+  "crossspectraldensitys": {
+   "read": "read_csd",
+   "write": "CrossSpectralDensity.save",
+   "extension": ".h5"
+  },
+  "csd": {
+   "read": "read_csd",
+   "write": "CrossSpectralDensity.save",
+   "extension": ".h5"
+  },
+  "csds": {
+   "read": "read_csd",
+   "write": "CrossSpectralDensity.save",
+   "extension": ".h5"
+  },
+  "csp": {
+   "read": "read_csp",
+   "write": "CSP.save",
+   "extension": ".h5"
+  },
+  "csps": {
+   "read": "read_csp",
+   "write": "CSP.save",
+   "extension": ".h5"
+  },
+  "csr_array": {
+   "read": "read_ch_adjacency"
+  },
+  "csr_arrays": {
+   "read": "read_ch_adjacency"
+  },
+  "data_cov": {
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "Covariance.save",
+   "extension": ".fif"
+  },
+  "data_covs": {
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "Covariance.save",
+   "extension": ".fif"
+  },
+  "destination": {
+   "write": "Transform.save",
+   "extension": ".fif"
+  },
+  "destinations": {
+   "write": "Transform.save",
+   "extension": ".fif"
+  },
+  "digmontage": {
+   "read": "read_dig_fif",
+   "write": "DigMontage.save",
+   "extension": ".fif"
+  },
+  "digmontages": {
+   "read": "read_dig_fif",
+   "write": "DigMontage.save",
+   "extension": ".fif"
+  },
+  "dipole": {
+   "read": "read_dipole",
+   "write": "Dipole.save",
+   "extension": ".fif"
+  },
+  "dipolefixed": {
+   "write": "DipoleFixed.save",
+   "extension": ".fif"
+  },
+  "dipolefixeds": {
+   "write": "DipoleFixed.save",
+   "extension": ".fif"
+  },
+  "dipoles": {
+   "read": "read_dipole",
+   "write": "Dipole.save",
+   "extension": ".fif"
+  },
+  "eogregression": {
+   "read": "read_eog_regression",
+   "write": "EOGRegression.save",
+   "extension": ".h5"
+  },
+  "eogregressions": {
+   "read": "read_eog_regression",
+   "write": "EOGRegression.save",
+   "extension": ".h5"
+  },
+  "epoch": {
+   "read": "read_epochs",
+   "suffix": "epo",
+   "write": "Epochs.save",
+   "extension": ".fif"
+  },
+  "epochs": {
+   "read": "read_epochs",
+   "suffix": "epo",
+   "write": "Epochs.save",
+   "extension": ".fif"
+  },
+  "epochs_list": {
+   "read": "read_epochs",
+   "suffix": "epo",
+   "write": "Epochs.save",
+   "extension": ".fif"
+  },
+  "epochs_lists": {
+   "read": "read_epochs",
+   "suffix": "epo",
+   "write": "Epochs.save",
+   "extension": ".fif"
+  },
+  "epochs_tfr": {
+   "read": "read_tfrs",
+   "write": "EpochsTFR.save",
+   "extension": ".h5"
+  },
+  "epochs_tfrs": {
+   "read": "read_tfrs",
+   "write": "EpochsTFR.save",
+   "extension": ".h5"
+  },
+  "epochseeglab": {
+   "read": "read_epochs_eeglab"
+  },
+  "epochseeglabs": {
+   "read": "read_epochs_eeglab"
+  },
+  "epochsfif": {
+   "read": "read_epochs",
+   "suffix": "epo",
+   "extension": ".fif"
+  },
+  "epochsfifs": {
+   "read": "read_epochs",
+   "suffix": "epo",
+   "extension": ".fif"
+  },
+  "epochsspectrum": {
+   "write": "EpochsSpectrum.save"
+  },
+  "epochsspectrumarray": {
+   "write": "EpochsSpectrumArray.save"
+  },
+  "epochsspectrumarrays": {
+   "write": "EpochsSpectrumArray.save"
+  },
+  "epochsspectrums": {
+   "write": "EpochsSpectrum.save"
+  },
+  "epochstfr": {
+   "read": "read_tfrs",
+   "suffix": "tfr",
+   "write": "EpochsTFR.save",
+   "extension": ".h5"
+  },
+  "epochstfrarray": {
+   "write": "EpochsTFRArray.save",
+   "extension": ".h5"
+  },
+  "epochstfrarrays": {
+   "write": "EpochsTFRArray.save",
+   "extension": ".h5"
+  },
+  "epochstfrs": {
+   "read": "read_tfrs",
+   "suffix": "tfr",
+   "write": "EpochsTFR.save",
+   "extension": ".h5"
+  },
+  "ev": {
+   "read": "read_evoked_besa"
+  },
+  "event": {
+   "read": "read_events",
+   "suffix": "eve",
+   "write": "write_events",
+   "extension": ".fif"
+  },
+  "events": {
+   "read": "read_events",
+   "suffix": "eve",
+   "write": "write_events",
+   "extension": ".fif"
+  },
+  "evoked": {
+   "read": "read_evokeds",
+   "suffix": "ave",
+   "write": "write_evokeds",
+   "extension": ".fif"
+  },
+  "evokedarray": {
+   "read": "read_evokeds_mff",
+   "suffix": "ave"
+  },
+  "evokedarrays": {
+   "read": "read_evokeds_mff",
+   "suffix": "ave"
+  },
+  "evokeds": {
+   "read": "read_evokeds",
+   "suffix": "ave",
+   "write": "write_evokeds",
+   "extension": ".fif"
+  },
+  "evs": {
+   "read": "read_evoked_besa"
+  },
+  "filter": {
+   "read": "read_beamformer",
+   "extension": ".h5"
+  },
+  "filters": {
+   "read": "read_beamformer",
+   "extension": ".h5"
+  },
+  "forward": {
+   "read": "read_forward_solution",
+   "suffix": "fwd",
+   "extension": ".fif"
+  },
+  "forwards": {
+   "read": "read_forward_solution",
+   "suffix": "fwd",
+   "extension": ".fif"
+  },
+  "fwd": {
+   "read": "read_forward_solution",
+   "suffix": "fwd",
+   "write": "write_forward_solution",
+   "extension": ".fif"
+  },
+  "fwds": {
+   "read": "read_forward_solution",
+   "suffix": "fwd",
+   "write": "write_forward_solution",
+   "extension": ".fif"
+  },
+  "hedannotation": {
+   "write": "HEDAnnotations.save"
+  },
+  "hedannotations": {
+   "write": "HEDAnnotations.save"
+  },
+  "ica": {
+   "read": "read_ica",
+   "write": "ICA.save",
+   "extension": ".fif"
+  },
+  "icas": {
+   "read": "read_ica",
+   "write": "ICA.save",
+   "extension": ".fif"
+  },
+  "idx": {
+   "read": "read_label",
+   "write": "write_label"
+  },
+  "idxs": {
+   "read": "read_label",
+   "write": "write_label"
+  },
+  "info": {
+   "read": "read_info",
+   "write": "write_info",
+   "extension": ".fif"
+  },
+  "info_from": {
+   "read": "read_info",
+   "write": "write_info",
+   "extension": ".fif"
+  },
+  "info_froms": {
+   "read": "read_info",
+   "write": "write_info",
+   "extension": ".fif"
+  },
+  "info_to": {
+   "read": "read_info",
+   "write": "write_info",
+   "extension": ".fif"
+  },
+  "info_tos": {
+   "read": "read_info",
+   "write": "write_info",
+   "extension": ".fif"
+  },
+  "infos": {
+   "read": "read_info",
+   "write": "write_info",
+   "extension": ".fif"
+  },
+  "ints": {
+   "read": "read_events",
+   "suffix": "eve",
+   "extension": ".fif"
+  },
+  "inv": {
+   "read": "read_inverse_operator",
+   "suffix": "inv",
+   "write": "write_inverse_operator",
+   "extension": ".fif"
+  },
+  "inverse_operator": {
+   "read": "read_inverse_operator",
+   "suffix": "inv",
+   "extension": ".fif"
+  },
+  "inverse_operators": {
+   "read": "read_inverse_operator",
+   "suffix": "inv",
+   "extension": ".fif"
+  },
+  "inverseoperator": {
+   "read": "read_inverse_operator",
+   "suffix": "inv",
+   "extension": ".fif"
+  },
+  "inverseoperators": {
+   "read": "read_inverse_operator",
+   "suffix": "inv",
+   "extension": ".fif"
+  },
+  "invs": {
+   "read": "read_inverse_operator",
+   "suffix": "inv",
+   "write": "write_inverse_operator",
+   "extension": ".fif"
+  },
+  "label": {
+   "read": "read_label",
+   "write": "write_label"
+  },
+  "labels": {
+   "read": "read_label",
+   "write": "write_label"
+  },
+  "layout": {
+   "write": "Layout.save"
+  },
+  "layouts": {
+   "write": "Layout.save"
+  },
+  "lh": {
+   "read": "read_label",
+   "write": "write_label"
+  },
+  "lhs": {
+   "read": "read_label",
+   "write": "write_label"
+  },
+  "mixedsourceestimate": {
+   "read": "read_source_estimate",
+   "suffix": "stc",
+   "write": "MixedSourceEstimate.save",
+   "extension": ".h5"
+  },
+  "mixedsourceestimates": {
+   "read": "read_source_estimate",
+   "suffix": "stc",
+   "write": "MixedSourceEstimate.save",
+   "extension": ".h5"
+  },
+  "mixedvectorsourceestimate": {
+   "write": "MixedVectorSourceEstimate.save",
+   "extension": ".h5"
+  },
+  "mixedvectorsourceestimates": {
+   "write": "MixedVectorSourceEstimate.save",
+   "extension": ".h5"
+  },
+  "model": {
+   "read": "read_eog_regression",
+   "write": "EOGRegression.save",
+   "extension": ".h5"
+  },
+  "models": {
+   "read": "read_eog_regression",
+   "write": "EOGRegression.save",
+   "extension": ".h5"
+  },
+  "montage": {
+   "read": "read_dig_fif",
+   "extension": ".fif"
+  },
+  "montages": {
+   "read": "read_dig_fif",
+   "extension": ".fif"
+  },
+  "mri_head_t": {
+   "write": "Transform.save",
+   "extension": ".fif"
+  },
+  "mri_head_ts": {
+   "write": "Transform.save",
+   "extension": ".fif"
+  },
+  "mrk_point": {
+   "read": "read_mrk"
+  },
+  "mrk_points": {
+   "read": "read_mrk"
+  },
+  "ndarrays": {
+   "read": "read_lta"
+  },
+  "noise_cov": {
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "Covariance.save",
+   "extension": ".fif"
+  },
+  "noise_covs": {
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "Covariance.save",
+   "extension": ".fif"
+  },
+  "noise_csd": {
+   "read": "read_csd",
+   "write": "CrossSpectralDensity.save",
+   "extension": ".h5"
+  },
+  "noise_csds": {
+   "read": "read_csd",
+   "write": "CrossSpectralDensity.save",
+   "extension": ".h5"
+  },
+  "nones": {
+   "read": "read_dig_curry"
+  },
+  "orig": {
+   "write": "Covariance.save"
+  },
+  "origs": {
+   "write": "Covariance.save"
+  },
+  "other": {
+   "write": "Raw.save",
+   "extension": ".fif"
+  },
+  "others": {
+   "write": "Raw.save",
+   "extension": ".fif"
+  },
+  "param": {
+   "read": "read_reject_parameters"
+  },
+  "params": {
+   "read": "read_reject_parameters"
+  },
+  "po": {
+   "read": "read_info",
+   "write": "write_head_pos"
+  },
+  "point": {
+   "read": "read_polhemus_fastscan"
+  },
+  "points": {
+   "read": "read_polhemus_fastscan"
+  },
+  "pos": {
+   "read": "read_info",
+   "write": "write_head_pos"
+  },
+  "proj": {
+   "read": "read_proj",
+   "write": "write_proj",
+   "extension": ".fif"
+  },
+  "projection": {
+   "read": "read_proj",
+   "extension": ".fif"
+  },
+  "projections": {
+   "read": "read_proj",
+   "extension": ".fif"
+  },
+  "projs": {
+   "read": "read_proj",
+   "write": "write_proj",
+   "extension": ".fif"
+  },
+  "pt": {
+   "read": "read_fiducials",
+   "write": "write_fiducials"
+  },
+  "pts": {
+   "read": "read_fiducials",
+   "write": "write_fiducials"
+  },
+  "quat": {
+   "read": "read_head_pos"
+  },
+  "quats": {
+   "read": "read_head_pos"
+  },
+  "raw": {
+   "write": "Raw.save",
+   "extension": ".fif"
+  },
+  "raw_er": {
+   "write": "Raw.save",
+   "extension": ".fif"
+  },
+  "raw_ers": {
+   "write": "Raw.save",
+   "extension": ".fif"
+  },
+  "raw_event": {
+   "write": "Raw.save",
+   "extension": ".fif"
+  },
+  "raw_events": {
+   "write": "Raw.save",
+   "extension": ".fif"
+  },
+  "raws": {
+   "write": "Raw.save",
+   "extension": ".fif"
+  },
+  "rawtfr": {
+   "read": "read_tfrs",
+   "suffix": "tfr",
+   "write": "RawTFR.save",
+   "extension": ".h5"
+  },
+  "rawtfrarray": {
+   "write": "RawTFRArray.save",
+   "extension": ".h5"
+  },
+  "rawtfrarrays": {
+   "write": "RawTFRArray.save",
+   "extension": ".h5"
+  },
+  "rawtfrs": {
+   "read": "read_tfrs",
+   "suffix": "tfr",
+   "write": "RawTFR.save",
+   "extension": ".h5"
+  },
+  "report": {
+   "write": "Report.save",
+   "extension": ".h5"
+  },
+  "reports": {
+   "write": "Report.save",
+   "extension": ".h5"
+  },
+  "rh": {
+   "read": "read_label",
+   "write": "write_label"
+  },
+  "rhs": {
+   "read": "read_label",
+   "write": "write_label"
+  },
+  "rr": {
+   "read": "read_tri"
+  },
+  "rrs": {
+   "read": "read_tri"
+  },
+  "signal_cov": {
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "Covariance.save",
+   "extension": ".fif"
+  },
+  "signal_covs": {
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "Covariance.save",
+   "extension": ".fif"
+  },
+  "source_morph": {
+   "read": "read_source_morph"
+  },
+  "source_morphs": {
+   "read": "read_source_morph"
+  },
+  "sourceestimate": {
+   "read": "read_source_estimate",
+   "suffix": "stc",
+   "write": "SourceEstimate.save"
+  },
+  "sourceestimates": {
+   "read": "read_source_estimate",
+   "suffix": "stc",
+   "write": "SourceEstimate.save"
+  },
+  "sourcemorph": {
+   "read": "read_source_morph",
+   "write": "SourceMorph.save",
+   "extension": ".h5"
+  },
+  "sourcemorphs": {
+   "read": "read_source_morph",
+   "write": "SourceMorph.save",
+   "extension": ".h5"
+  },
+  "sourcespace": {
+   "read": "read_source_spaces",
+   "suffix": "src",
+   "write": "SourceSpaces.save",
+   "extension": ".fif"
+  },
+  "sourcespaces": {
+   "read": "read_source_spaces",
+   "suffix": "src",
+   "write": "SourceSpaces.save",
+   "extension": ".fif"
+  },
+  "spectrum": {
+   "read": "read_spectrum",
+   "write": "Spectrum.save",
+   "extension": ".h5"
+  },
+  "spectrumarray": {
+   "write": "SpectrumArray.save"
+  },
+  "spectrumarrays": {
+   "write": "SpectrumArray.save"
+  },
+  "spectrums": {
+   "read": "read_spectrum",
+   "write": "Spectrum.save",
+   "extension": ".h5"
+  },
+  "sphere": {
+   "read": "read_bem_solution"
+  },
+  "spheres": {
+   "read": "read_bem_solution"
+  },
+  "spoc": {
+   "read": "read_spoc",
+   "write": "SPoC.save",
+   "extension": ".h5"
+  },
+  "spocs": {
+   "read": "read_spoc",
+   "write": "SPoC.save",
+   "extension": ".h5"
+  },
+  "src": {
+   "read": "read_source_spaces",
+   "write": "write_source_spaces",
+   "extension": ".fif"
+  },
+  "src_from": {
+   "read": "read_source_spaces",
+   "write": "SourceSpaces.save",
+   "extension": ".fif"
+  },
+  "src_froms": {
+   "read": "read_source_spaces",
+   "write": "SourceSpaces.save",
+   "extension": ".fif"
+  },
+  "src_to": {
+   "read": "read_source_spaces",
+   "write": "SourceSpaces.save",
+   "extension": ".fif"
+  },
+  "src_tos": {
+   "read": "read_source_spaces",
+   "write": "SourceSpaces.save",
+   "extension": ".fif"
+  },
+  "srcs": {
+   "read": "read_source_spaces",
+   "write": "write_source_spaces",
+   "extension": ".fif"
+  },
+  "ssd": {
+   "read": "read_ssd",
+   "write": "SSD.save",
+   "extension": ".h5"
+  },
+  "ssds": {
+   "read": "read_ssd",
+   "write": "SSD.save",
+   "extension": ".h5"
+  },
+  "stc": {
+   "read": "read_source_estimate",
+   "suffix": "stc"
+  },
+  "stcs": {
+   "read": "read_source_estimate",
+   "suffix": "stc"
+  },
+  "surf": {
+   "read": "read_bem_surfaces",
+   "write": "write_bem_surfaces",
+   "extension": ".h5"
+  },
+  "surface": {
+   "write": "write_bem_surfaces",
+   "extension": ".h5"
+  },
+  "surfaces": {
+   "write": "write_bem_surfaces",
+   "extension": ".h5"
+  },
+  "surfs": {
+   "read": "read_bem_surfaces",
+   "write": "write_bem_surfaces",
+   "extension": ".h5"
+  },
+  "tfr": {
+   "read": "read_tfrs",
+   "write": "write_tfrs",
+   "extension": ".h5"
+  },
+  "tfrs": {
+   "read": "read_tfrs",
+   "write": "write_tfrs",
+   "extension": ".h5"
+  },
+  "tran": {
+   "read": "read_trans",
+   "write": "write_trans",
+   "extension": ".fif"
+  },
+  "trans": {
+   "read": "read_trans",
+   "write": "write_trans",
+   "extension": ".fif"
+  },
+  "transform": {
+   "write": "Transform.save",
+   "suffix": "trans",
+   "extension": ".fif"
+  },
+  "transforms": {
+   "write": "Transform.save",
+   "suffix": "trans",
+   "extension": ".fif"
+  },
+  "vectorsourceestimate": {
+   "read": "read_source_estimate",
+   "suffix": "stc",
+   "write": "VectorSourceEstimate.save",
+   "extension": ".h5"
+  },
+  "vectorsourceestimates": {
+   "read": "read_source_estimate",
+   "suffix": "stc",
+   "write": "VectorSourceEstimate.save",
+   "extension": ".h5"
+  },
+  "vertice": {
+   "read": "read_source_spaces",
+   "write": "SourceSpaces.save",
+   "extension": ".fif"
+  },
+  "vertices": {
+   "read": "read_source_spaces",
+   "write": "SourceSpaces.save",
+   "extension": ".fif"
+  },
+  "volsourceestimate": {
+   "read": "read_source_estimate",
+   "suffix": "stc",
+   "write": "VolSourceEstimate.save"
+  },
+  "volsourceestimates": {
+   "read": "read_source_estimate",
+   "suffix": "stc",
+   "write": "VolSourceEstimate.save"
+  },
+  "volvectorsourceestimate": {
+   "write": "VolVectorSourceEstimate.save",
+   "extension": ".h5"
+  },
+  "volvectorsourceestimates": {
+   "write": "VolVectorSourceEstimate.save",
+   "extension": ".h5"
+  },
+  "weight": {
+   "read": "read_source_estimate",
+   "suffix": "stc",
+   "write": "SourceEstimate.save"
+  },
+  "weights": {
+   "read": "read_source_estimate",
+   "suffix": "stc",
+   "write": "SourceEstimate.save"
+  },
+  "xdawn": {
+   "write": "Xdawn.save",
+   "extension": ".h5"
+  },
+  "xdawn_transformer": {
+   "read": "read_xdawn_transformer",
+   "extension": ".h5"
+  },
+  "xdawn_transformers": {
+   "read": "read_xdawn_transformer",
+   "extension": ".h5"
+  },
+  "xdawns": {
+   "write": "Xdawn.save",
+   "extension": ".h5"
+  },
+  "xdawntransformer": {
+   "write": "XdawnTransformer.save",
+   "extension": ".h5"
+  },
+  "xdawntransformers": {
+   "write": "XdawnTransformer.save",
+   "extension": ".h5"
+  }
+ },
+ "functions": {
+  "Annotations.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "Annotations"
+  },
+  "AverageTFR.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "AverageTFR"
+  },
+  "AverageTFRArray.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "AverageTFRArray"
+  },
+  "BaseTFR.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "BaseTFR"
+  },
+  "CSP.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.decoding",
+   "class_name": "CSP"
+  },
+  "Covariance.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "Covariance"
+  },
+  "CrossSpectralDensity.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "CrossSpectralDensity"
+  },
+  "DigMontage.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.channels",
+   "class_name": "DigMontage"
+  },
+  "Dipole.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "Dipole"
+  },
+  "DipoleFixed.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "DipoleFixed"
+  },
+  "EOGRegression.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    }
+   },
+   "module_name": "mne.preprocessing",
+   "class_name": "EOGRegression"
+  },
+  "Epochs.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "split_size": {
+     "types": [
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": "2GB"
+    },
+    "fmt": {
+     "gui": "StringGui",
+     "default": "single"
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "split_naming": {
+     "gui": "ComboGui",
+     "options": [
+      "neuromag",
+      "bids"
+     ],
+     "default": "neuromag"
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "Epochs"
+  },
+  "EpochsSpectrum.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "EpochsSpectrum"
+  },
+  "EpochsSpectrumArray.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "EpochsSpectrumArray"
+  },
+  "EpochsTFR.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "EpochsTFR"
+  },
+  "EpochsTFRArray.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "EpochsTFRArray"
+  },
+  "Evoked.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "Evoked"
+  },
+  "HEDAnnotations.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "HEDAnnotations"
+  },
+  "ICA.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.preprocessing",
+   "class_name": "ICA"
+  },
+  "Info.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "Info"
+  },
+  "Label.save": {
+   "parameters": {
+    "filename": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne",
+   "class_name": "Label"
+  },
+  "Layout.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    }
+   },
+   "module_name": "mne.channels",
+   "class_name": "Layout"
+  },
+  "MixedSourceEstimate.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "ftype": {
+     "gui": "StringGui",
+     "default": "h5"
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "MixedSourceEstimate"
+  },
+  "MixedVectorSourceEstimate.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "ftype": {
+     "gui": "StringGui",
+     "default": "h5"
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "MixedVectorSourceEstimate"
+  },
+  "Raw.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "picks": {
+     "types": [
+      "str",
+      "array",
+      "slice"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    },
+    "tmin": {
+     "gui": "FloatGui",
+     "default": 0.0
+    },
+    "tmax": {
+     "gui": "FloatGui",
+     "default": null,
+     "none_select": true
+    },
+    "buffer_size_sec": {
+     "gui": "FloatGui",
+     "default": null,
+     "none_select": true
+    },
+    "drop_small_buffer": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "proj": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "fmt": {
+     "gui": "ComboGui",
+     "options": [
+      "single",
+      "double",
+      "int",
+      "short"
+     ],
+     "default": "single"
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "split_size": {
+     "types": [
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": "2GB"
+    },
+    "split_naming": {
+     "gui": "ComboGui",
+     "options": [
+      "neuromag",
+      "bids"
+     ],
+     "default": "neuromag"
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.io",
+   "class_name": "Raw"
+  },
+  "RawTFR.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "RawTFR"
+  },
+  "RawTFRArray.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "RawTFRArray"
+  },
+  "Report.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": null,
+     "none_select": true
+    },
+    "open_browser": {
+     "gui": "BoolGui",
+     "default": true
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "sort_content": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "only_if_changed": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "Report"
+  },
+  "SPoC.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.decoding",
+   "class_name": "SPoC"
+  },
+  "SSD.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.decoding",
+   "class_name": "SSD"
+  },
+  "SourceEstimate.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "ftype": {
+     "gui": "StringGui",
+     "default": "stc"
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "SourceEstimate"
+  },
+  "SourceMorph.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "SourceMorph"
+  },
+  "SourceSpaces.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "SourceSpaces"
+  },
+  "Spectrum.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "Spectrum"
+  },
+  "SpectrumArray.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency",
+   "class_name": "SpectrumArray"
+  },
+  "Transform.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.transforms",
+   "class_name": "Transform"
+  },
+  "VectorSourceEstimate.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "ftype": {
+     "gui": "StringGui",
+     "default": "h5"
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "VectorSourceEstimate"
+  },
+  "VolSourceEstimate.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "ftype": {
+     "gui": "StringGui",
+     "default": "stc"
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "VolSourceEstimate"
+  },
+  "VolVectorSourceEstimate.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "ftype": {
+     "gui": "StringGui",
+     "default": "h5"
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne",
+   "class_name": "VolVectorSourceEstimate"
+  },
+  "Xdawn.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.preprocessing",
+   "class_name": "Xdawn"
+  },
+  "XdawnTransformer.save": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.decoding",
+   "class_name": "XdawnTransformer"
+  },
+  "read_annotations": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "sfreq": {
+     "types": [
+      "float",
+      "combo",
+      "str"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "combo": {
+       "options": [
+        "auto"
+       ]
+      }
+     },
+     "default": "auto"
+    },
+    "uint16_codec": {
+     "gui": "StringGui",
+     "default": null,
+     "none_select": true
+    },
+    "encoding": {
+     "gui": "StringGui",
+     "default": "utf8"
+    },
+    "ignore_marker_types": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "data_format": {
+     "gui": "StringGui",
+     "default": "auto"
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_beamformer": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.beamformer"
+  },
+  "read_bem_solution": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_bem_surfaces": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "patch_stats": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "s_id": {
+     "gui": "IntGui",
+     "default": null,
+     "none_select": true
+    },
+    "on_defects": {
+     "gui": "ComboGui",
+     "options": [
+      "raise",
+      "warn",
+      "ignore"
+     ],
+     "default": "raise"
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_ch_adjacency": {
+   "parameters": {
+    "fname": {
+     "types": [
+      "path",
+      "str"
+     ],
+     "gui": "MultiTypeGui",
+     "default": ""
+    },
+    "picks": {
+     "types": [
+      "list",
+      "list",
+      "slice"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_cov": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_csd": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.time_frequency"
+  },
+  "read_csp": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.decoding"
+  },
+  "read_custom_montage": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "head_size": {
+     "gui": "FloatGui",
+     "default": 0.095,
+     "none_select": true
+    },
+    "coord_frame": {
+     "gui": "StringGui",
+     "default": null,
+     "none_select": true
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_dig_captrak": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_dig_curry": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_dig_dat": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_dig_egi": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_dig_fif": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_dig_hpts": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "unit": {
+     "gui": "ComboGui",
+     "options": [
+      "m",
+      "cm",
+      "mm"
+     ],
+     "default": "mm"
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_dig_localite": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "nasion": {
+     "gui": "StringGui",
+     "default": null,
+     "none_select": true
+    },
+    "lpa": {
+     "gui": "StringGui",
+     "default": null,
+     "none_select": true
+    },
+    "rpa": {
+     "gui": "StringGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_dig_polhemus_isotrak": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "ch_names": {
+     "gui": "ListGui",
+     "default": null,
+     "none_select": true
+    },
+    "unit": {
+     "gui": "ComboGui",
+     "options": [
+      "m",
+      "cm",
+      "mm"
+     ],
+     "default": "m"
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_dipole": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_eog_regression": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.preprocessing"
+  },
+  "read_epochs": {
+   "parameters": {
+    "proj": {
+     "types": [
+      "bool",
+      "combo"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "combo": {
+       "options": [
+        "delayed"
+       ]
+      }
+     },
+     "default": true
+    },
+    "preload": {
+     "gui": "BoolGui",
+     "default": true
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_epochs_eeglab": {
+   "parameters": {
+    "input_fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "eog": {
+     "types": [
+      "list",
+      "tuple",
+      "combo"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "combo": {
+       "options": [
+        "auto"
+       ]
+      }
+     },
+     "default": {
+      "tuple_type": []
+     }
+    },
+    "uint16_codec": {
+     "gui": "StringGui",
+     "default": null,
+     "none_select": true
+    },
+    "montage_units": {
+     "gui": "StringGui",
+     "default": "auto"
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_events": {
+   "parameters": {
+    "filename": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "include": {
+     "types": [
+      "int",
+      "list"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    },
+    "exclude": {
+     "types": [
+      "int",
+      "list"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    },
+    "mask": {
+     "gui": "IntGui",
+     "default": null,
+     "none_select": true
+    },
+    "mask_type": {
+     "gui": "ComboGui",
+     "options": [
+      "and",
+      "not_and"
+     ],
+     "default": "and"
+    },
+    "return_event_id": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_evoked_besa": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_evokeds": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "condition": {
+     "types": [
+      "int",
+      "str",
+      "list",
+      "list"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    },
+    "baseline": {
+     "gui": "DualTupleGui",
+     "default": null,
+     "none_select": true
+    },
+    "kind": {
+     "gui": "StringGui",
+     "default": "average"
+    },
+    "proj": {
+     "gui": "BoolGui",
+     "default": true
+    },
+    "allow_maxshield": {
+     "types": [
+      "bool",
+      "str"
+     ],
+     "gui": "MultiTypeGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_evokeds_mff": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "condition": {
+     "types": [
+      "int",
+      "str",
+      "list",
+      "list"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    },
+    "channel_naming": {
+     "gui": "StringGui",
+     "default": "E%d"
+    },
+    "baseline": {
+     "gui": "DualTupleGui",
+     "default": null,
+     "none_select": true
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_eyelink_calibration": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "screen_size": {
+     "gui": "ArrayGui",
+     "default": null,
+     "none_select": true
+    },
+    "screen_distance": {
+     "gui": "FloatGui",
+     "default": null,
+     "none_select": true
+    },
+    "screen_resolution": {
+     "gui": "ArrayGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.preprocessing.eyetracking"
+  },
+  "read_fiducials": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.io"
+  },
+  "read_fine_calibration": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.preprocessing"
+  },
+  "read_forward_solution": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "include": {
+     "gui": "ListGui",
+     "default": []
+    },
+    "exclude": {
+     "gui": "ListGui",
+     "default": []
+    },
+    "ordered": {
+     "gui": "BoolGui",
+     "default": true
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_head_pos": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.chpi"
+  },
+  "read_ica": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.preprocessing"
+  },
+  "read_ica_eeglab": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "montage_units": {
+     "gui": "StringGui",
+     "default": "auto"
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.preprocessing"
+  },
+  "read_info": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.io"
+  },
+  "read_inverse_operator": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.minimum_norm"
+  },
+  "read_label": {
+   "parameters": {
+    "filename": {
+     "gui": "StringGui",
+     "default": ""
+    },
+    "color": {
+     "gui": "ColorGui",
+     "default": null,
+     "none_select": true
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_lta": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_mrk": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.io.kit"
+  },
+  "read_polhemus_fastscan": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "unit": {
+     "gui": "ComboGui",
+     "options": [
+      "m",
+      "cm",
+      "mm"
+     ],
+     "default": "mm"
+    },
+    "on_header_missing": {
+     "gui": "StringGui",
+     "default": "raise"
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.channels"
+  },
+  "read_proj": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_reject_parameters": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_source_estimate": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_source_morph": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_source_spaces": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "patch_stats": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_spectrum": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.time_frequency"
+  },
+  "read_spoc": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.decoding"
+  },
+  "read_ssd": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.decoding"
+  },
+  "read_surface": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "read_metadata": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "return_dict": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "file_format": {
+     "gui": "ComboGui",
+     "options": [
+      "auto",
+      "freesurfer",
+      "obj"
+     ],
+     "default": "auto"
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_tfrs": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "condition": {
+     "types": [
+      "int",
+      "str",
+      "list"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency"
+  },
+  "read_trans": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "return_all": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_tri": {
+   "parameters": {
+    "fname_in": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "swap": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "read_xdawn_transformer": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.decoding"
+  },
+  "write_bem_solution": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "write_bem_surfaces": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "write_cov": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "write_events": {
+   "parameters": {
+    "filename": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "write_evokeds": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "on_mismatch": {
+     "gui": "ComboGui",
+     "options": [
+      "raise",
+      "warn",
+      "ignore"
+     ],
+     "default": "raise"
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "write_fiducials": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "coord_frame": {
+     "types": [
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": "unknown"
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.io"
+  },
+  "write_fine_calibration": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.preprocessing"
+  },
+  "write_forward_solution": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "write_head_pos": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    }
+   },
+   "module_name": "mne.chpi"
+  },
+  "write_info": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "data_type": {
+     "gui": "IntGui",
+     "default": null,
+     "none_select": true
+    },
+    "reset_range": {
+     "gui": "BoolGui",
+     "default": true
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.io"
+  },
+  "write_inverse_operator": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.minimum_norm"
+  },
+  "write_label": {
+   "parameters": {
+    "filename": {
+     "gui": "StringGui",
+     "default": ""
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "write_proj": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "write_source_spaces": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  },
+  "write_tfrs": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne.time_frequency"
+  },
+  "write_trans": {
+   "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
+    "overwrite": {
+     "gui": "BoolGui",
+     "default": false
+    },
+    "verbose": {
+     "types": [
+      "bool",
+      "str",
+      "int"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    }
+   },
+   "module_name": "mne"
+  }
+ }
+}
