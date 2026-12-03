@@ -333,6 +333,7 @@ def get_param_config(param, sig, obj_config):
         return
     # Get default from inspection signature
     default = sig.parameters[param.arg_name].default  # type: ignore
+    optional = default is not inspect.Parameter.empty
     parsed = parse_docstring_type(param.type_name)  # type: ignore
     types = parsed["types"]
     options = parsed["options"]
@@ -374,7 +375,7 @@ def get_param_config(param, sig, obj_config):
                 *hard_aliases.get(param.arg_name.lower(), []),
                 *_accepted_names_from_types(types),
             ),
-            "optional": default is not inspect.Parameter.empty,
+            "optional": optional,
         }
         obj_config["inputs"][param.arg_name] = input_config  # type: ignore
         return

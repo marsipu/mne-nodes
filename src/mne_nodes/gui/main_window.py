@@ -36,7 +36,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
 from mne_nodes.gui.gui_utils import center, is_function_import_mime, set_ratio_geometry
-from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, NodeViewer
+from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, MissingInputError, NodeViewer
 from mne_nodes.gui.widget_registry import widget_registry
 
 DOCUMENTATION_URL = "https://marsipu.github.io/mne-nodes/"
@@ -518,7 +518,11 @@ class MainWindow(QMainWindow):
         if self.viewer.input_node is None:
             raise_user_attention("There is no pipeline code to export.", parent=self)
             return None
-        node_sequence = self.viewer.get_node_sequence(self.viewer.input_node)
+        try:
+            node_sequence = self.viewer.get_node_sequence(self.viewer.input_node)
+        except MissingInputError as error:
+            raise_user_attention(str(error), message_type="warning", parent=self)
+            return None
         self.controller.flush()
         return node_sequence
 

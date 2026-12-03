@@ -330,7 +330,7 @@ class BaseNode(QGraphicsItem):
                 logger.debug(
                     f"Port '{name}' already exists for '{port_type}'. Returning existing port."
                 )
-            return self.port(port_name=name)
+            return self.port(port_type=port_type, port_name=name)
         # Create port
         port = Port(
             self,
@@ -789,6 +789,10 @@ class BaseNode(QGraphicsItem):
         radius = 4.0
         painter.setBrush(QColor(*self.color))
         painter.drawRoundedRect(rect, radius, radius)
+
+        if any(port.missing_connection for port in self.inputs):
+            painter.setBrush(QColor(*defaults["nodes"]["missing_input_color"]))
+            painter.drawRoundedRect(rect, radius, radius)
 
         # light overlay on background when selected.
         if self.isSelected():

@@ -174,6 +174,23 @@ def test_text_plugin_save_preserves_module(qtbot, importer_input, tmp_path):
     importer.close()
 
 
+def test_optional_input_reanalysis(qtbot, importer_input):
+    """A default argument moved to inputs remains optional after reanalysis."""
+    importer = FunctionImporter(code=CODE)
+    qtbot.addWidget(importer)
+    importer.move_item("scale")
+    assert importer.func_config["transform"]["inputs"]["scale"]["optional"]
+    importer.reanalyze()
+    assert importer.func_config["transform"]["inputs"]["scale"]["optional"]
+    importer.editors["transform"].setPlainText(
+        importer.editors["transform"].toPlainText().replace("scale=2", "scale")
+    )
+    importer.reanalyze()
+    assert not importer.func_config["transform"]["inputs"]["scale"]["optional"]
+    importer.func_config.clear()
+    importer.close()
+
+
 def test_invalid_reanalysis_preserves_editor(qtbot, importer_input, errors):
     importer = FunctionImporter(code=CODE)
     qtbot.addWidget(importer)

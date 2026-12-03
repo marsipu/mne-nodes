@@ -229,6 +229,11 @@ class Port(QGraphicsItem):
     def connection_highlight(self):
         return self._connection_highlight
 
+    @property
+    def missing_connection(self) -> bool:
+        """Whether a required input has no connection."""
+        return self.port_type == "in" and not self.optional and not self.connected_ports
+
     # --------------------------------------------------------------------------------------
     # Qt methods
     # --------------------------------------------------------------------------------------
@@ -283,6 +288,9 @@ class Port(QGraphicsItem):
         elif len(self.connected_pipes) > 0:
             color = QColor(*self.active_color)
             border_color = QColor(*self.active_border_color)
+        elif self.missing_connection:
+            color = QColor(*defaults["ports"]["reject_color"])
+            border_color = QColor(*defaults["ports"]["reject_border_color"])
         else:
             color = QColor(*self.color)
             border_color = QColor(*self.border_color)
@@ -525,6 +533,7 @@ class Port(QGraphicsItem):
         # Emit Signal
         self.node.viewer.PortConnected.emit(input_port, output_port)
 
+        input_port.node.update()
         self.update()
         target_port.update()
         logger.debug(
@@ -563,6 +572,7 @@ class Port(QGraphicsItem):
         else:
             self.node.viewer.PortDisconnected.emit(target_port, self)
 
+        (self if self.port_type == "in" else target_port).node.update()
         self.update()
         target_port.update()
         logger.debug(

@@ -30,8 +30,9 @@ is given.
 
 Names must resolve to callables exposed by the plugin. Widget names refer to
 classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express
-connection compatibility. Do not confuse these definitions with a pipeline's
-saved parameter values.
+connection compatibility. An input is required unless `"optional": true` is
+specified; use it for an input argument with a default value. Do not confuse
+these definitions with a pipeline's saved parameter values.
 
 ### Loading and saving data
 
