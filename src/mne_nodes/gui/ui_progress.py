@@ -3,7 +3,14 @@
 from functools import partial
 
 from qtpy.QtCore import QEvent, QEventLoop, QObject, Qt, QTimer, Signal, Slot
-from qtpy.QtWidgets import QApplication, QHBoxLayout, QLabel, QProgressBar, QWidget
+from qtpy.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QProgressBar,
+    QSizePolicy,
+    QWidget,
+)
 
 from mne_nodes.backend.execution import Worker
 from mne_nodes.gui.widget_registry import dialog_parent, get_widget
@@ -39,11 +46,14 @@ class UIProgress(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._tasks: list[UIWorker] = []
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 0, 0, 0)
         self.label = QLabel()
-        self.label.setMinimumWidth(150)
         self.label.setMaximumWidth(320)
+        self.label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         layout.addWidget(self.label)
         self.progress_bar = QProgressBar()
         self.progress_bar.setFixedWidth(120)
@@ -74,8 +84,11 @@ class UIProgress(QWidget):
 
     @Slot()
     def _refresh(self) -> None:
-        task = self._tasks[-1] if self._tasks else None
-        text = f"UI: {task.title}" if task else "UI ready"
+        self.setVisible(bool(self._tasks))
+        if not self._tasks:
+            return
+        task = self._tasks[-1]
+        text = f"UI: {task.title}"
         if len(self._tasks) > 1:
             text = f"UI ({len(self._tasks)}): {task.title}"
         self.label.setText(
@@ -83,15 +96,10 @@ class UIProgress(QWidget):
                 text, Qt.TextElideMode.ElideRight, self.label.maximumWidth()
             )
         )
-        self.setToolTip(
-            "\n".join(f"{job.title}: {job.text}" for job in self._tasks)
-            if task
-            else "UI-response tasks only. Pipeline progress is shown in the console."
-        )
-        self.progress_bar.setEnabled(task is not None)
-        self.progress_bar.setRange(0, task.maximum if task else 1)
-        self.progress_bar.setValue(task.value if task else 0)
-        self.progress_bar.setTextVisible(task is not None and task.maximum > 0)
+        self.setToolTip("\n".join(f"{job.title}: {job.text}" for job in self._tasks))
+        self.progress_bar.setRange(0, task.maximum)
+        self.progress_bar.setValue(task.value)
+        self.progress_bar.setTextVisible(task.maximum > 0)
 
 
 class UIWorker(QObject):
