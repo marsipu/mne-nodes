@@ -113,9 +113,10 @@ class CodeGenerator:
             fields["extension"] = extension or match.extension
         return match, fields, load_name
 
-    def _resolve_write(self, func_name, output_name, node_info, func_inputs):
+    @staticmethod
+    def resolve_write(controller, func_name, output_name, node_info, func_inputs):
         """Resolve write function and BIDSPath fields for an output."""
-        output_meta = self.ct.get_output_meta(func_name, output_name)
+        output_meta = controller.get_output_meta(func_name, output_name)
         write_meta = output_meta.get("write")
         suffix_meta = output_meta.get("suffix")
         accepted_ports = output_meta.get("accepted_ports") or []
@@ -139,7 +140,7 @@ class CodeGenerator:
                 for c in dict.fromkeys(candidates + accepted_ports)
                 if isinstance(c, str) and own_ports & {c, c.rstrip("s"), c + "s"}
             ]
-        match = self.ct.find_io("write", candidates, write_meta)
+        match = controller.find_io("write", candidates, write_meta)
         if match is None:
             if write_meta is not None:
                 logger.warning(
@@ -149,17 +150,19 @@ class CodeGenerator:
             return None, None
 
         write_port = match.port or output_name
-        suffix, _ = self._match_port(suffix_meta, [write_port, output_name])
+        suffix, _ = match_port(suffix_meta, [write_port, output_name])
         suffix = (
             suffix
             or match.suffix
             or suffix_for_ports([write_port, output_name])
             or output_name
         )
-        extension, _ = self._match_port(
+        extension, _ = match_port(
             output_meta.get("extension"), [write_port, output_name]
         )
-        fields = self._bids_fields(suffix, extension or match.extension)
+        fields = {"suffix": re.sub(r"[^a-zA-Z0-9]", "", suffix)}
+        if extension or match.extension:
+            fields["extension"] = extension or match.extension
         return match, fields
 
     @staticmethod
@@ -386,9 +389,12 @@ class CodeGenerator:
         Data per condition is saved to one file per condition, which has the
         entity ``desc-<condition>``.
         """
-        write_match, bids_fields = self._resolve_write(name, op, node_info, func_inputs)
+        write_match, fields = self.resolve_write(
+            self.ct, name, op, node_info, func_inputs
+        )
         if write_match is None:
             return ""
+        bids_fields = self._bids_fields(fields["suffix"], fields.get("extension"))
         data = op
         condition = ""
         base_bids_fields = bids_fields
@@ -449,7 +455,7 @@ class CodeGenerator:
         save += (
             f"_prov.write_sidecar({op!r}, data_path, {name!r}, "
             f"ct.func_parameters({name!r}){condition}, "
-            f"configuration={write_configuration})\n"
+            f"configuration={write_configuration}, artifacts=artifact_paths)\n"
         )
         code += self._indent(save)
         if self.rich_output:
@@ -520,7 +526,7 @@ class CodeGenerator:
             add_notebook_cell("markdown", f"## Target: {target}\n")
             for selection_type in [
                 key
-                for key, items in self.ct.get("selected_inputs").items()
+                for key, items in self.ct.execution_inputs().items()
                 if len(items) > 0 and key not in self.ct.non_selectable_datatypes
             ]:
                 if (selection_type in self.ct.scopes and target == "file") or (
@@ -536,7 +542,7 @@ class CodeGenerator:
                 body += f"# Selection-Type: {selection_type}\n"
                 if target == "group":
                     body += f"group = ct.get_group_by('{selection_type}')\n"
-                body += f"_items = ct.get('selected_inputs')['{selection_type}']\n"
+                body += f"_items = ct.execution_inputs()['{selection_type}']\n"
                 add_notebook_cell("markdown", f"### Selection: {selection_type}\n")
                 if target == "group":
                     add_notebook_cell(
@@ -897,10 +903,16 @@ class CodeGenerator:
                         subject_data.difference_update(n["outputs"])
                     if n["outputs"]:
                         # Results are identified by the call that produced them.
+                        context_info = {
+                            key: n.get(key, {})
+                            for key in ("inputs", "input_ports", "dataset_inputs")
+                        }
                         body += self._indent(
                             f"_prov.compute({[*n['outputs']]!r}, {name!r}, "
                             f"{fingerprint_parameters}, "
-                            f"{sorted(supplied_values)!r})\n",
+                            f"{sorted(supplied_values)!r}, "
+                            f"context=ct.processing_context({name!r}, "
+                            f"{context_info!r}, {source}))\n",
                             1,
                         )
                     # Save outputs (if enabled)
@@ -920,7 +932,7 @@ class CodeGenerator:
                     if node_code:
                         notebook_node_codes.append((name, node_code))
 
-                selected_items = self.ct.get("selected_inputs")[selection_type]
+                selected_items = self.ct.execution_inputs()[selection_type]
                 for item_index, item in enumerate(selected_items, 1):
                     add_notebook_cell("markdown", f"#### Item {item_index}: `{item}`\n")
                     item_setup = f"item = {item!r}\n"

@@ -4,9 +4,11 @@ import qtawesome as qta
 from qtpy.QtCore import QRectF, Signal
 from qtpy.QtGui import QColor, QPainter, QPen
 from qtpy.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QGroupBox,
     QHBoxLayout,
+    QLabel,
     QPushButton,
     QStyle,
     QStyleOptionTabWidgetFrame,
@@ -16,6 +18,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.gui.colors import (
     ACCENT_OPACITY,
     ACTIVE_ACCENT_OPACITY,
@@ -23,6 +26,7 @@ from mne_nodes.gui.colors import (
     datatype_color,
 )
 from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
+from mne_nodes.gui.dialogs.parameter_history_dialog import ParameterHistoryDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widgets.list_widgets import CheckListProgress
@@ -120,14 +124,31 @@ class InputWidget(QWidget):
         self.group_layout.addWidget(self.group_cmbx)
 
         run_box = QGroupBox("Run pipeline")
-        run_layout = QHBoxLayout(run_box)
+        run_layout = QVBoxLayout(run_box)
+        self.allow_mixed_checkbox = QCheckBox("Allow different parameter histories")
+        self.allow_mixed_checkbox.setChecked(self.ct.get("allow_mixed_parameters"))
+        self.allow_mixed_checkbox.setToolTip(
+            "Off by default: enforce current parameters for all selected recordings. "
+            "Enable explicitly to reuse saved results with different parameters. "
+            "Unselected recordings are never changed."
+        )
+        self.allow_mixed_checkbox.toggled.connect(self._parameter_policy_changed)
+        run_layout.addWidget(self.allow_mixed_checkbox)
+        self.policy_label = QLabel()
+        self.policy_label.setWordWrap(True)
+        run_layout.addWidget(self.policy_label)
+        self.history_button = QPushButton("Saved parameter history")
+        self.history_button.clicked.connect(self.show_parameter_history)
+        run_layout.addWidget(self.history_button)
+        buttons = QHBoxLayout()
+        run_layout.addLayout(buttons)
         self.run_button = QPushButton("Run everything")
         self.run_button.setIcon(qta.icon("fa6s.play"))
         self.run_button.setToolTip(
             "Run the entire connected pipeline for the selected inputs."
         )
         self.run_button.clicked.connect(self.runRequested.emit)
-        run_layout.addWidget(self.run_button)
+        buttons.addWidget(self.run_button)
         self.update_button = QPushButton("Update changed")
         self.update_button.setIcon(qta.icon("fa6s.arrows-rotate"))
         self.update_button.setToolTip(
@@ -136,7 +157,7 @@ class InputWidget(QWidget):
         )
         self.update_button.clicked.connect(self.updateRequested.emit)
         self.update_button.setEnabled(False)
-        run_layout.addWidget(self.update_button)
+        buttons.addWidget(self.update_button)
         layout.addWidget(run_box)
 
         self.update_widgets()
@@ -144,6 +165,12 @@ class InputWidget(QWidget):
     def update_run_controls(self, enabled: bool, pending: int) -> None:
         """Indicate pending parameter changes and respect input selection."""
         self.run_button.setEnabled(enabled)
+        self.history_button.setEnabled(enabled)
+        self.policy_label.setText(
+            "Different saved parameters are allowed (selected recordings only)."
+            if self.ct.get("allow_mixed_parameters")
+            else "Enforcing current parameters on all selected recordings."
+        )
         self.update_button.setEnabled(enabled and pending > 0)
         self.update_button.setText(
             f"Update changed ({pending})" if pending else "Update changed"
@@ -155,7 +182,27 @@ class InputWidget(QWidget):
             else ""
         )
 
+    def _parameter_policy_changed(self, allow_mixed: bool) -> None:
+        self.ct.set("allow_mixed_parameters", allow_mixed)
+        self.ct.flush()
+        self.ct.check_selection_enable()
+
+    def show_parameter_history(self) -> None:
+        """Show actual saved parameters beside the current expected configuration."""
+        viewer = self.ct.viewer
+        if viewer is not None:
+            with gui_error():
+                dialog = ParameterHistoryDialog(
+                    viewer.parameter_history(),
+                    allow_mixed=self.ct.get("allow_mixed_parameters"),
+                    parent=viewer,
+                )
+                dialog.open()
+
     def update_widgets(self):
+        self.allow_mixed_checkbox.blockSignals(True)
+        self.allow_mixed_checkbox.setChecked(self.ct.get("allow_mixed_parameters"))
+        self.allow_mixed_checkbox.blockSignals(False)
         self.ct.discard_legacy_segmentation_checks()
         self.selected_inputs = self.ct.get("selected_inputs")
         inventory = self.ct.get_all_datatype_items()

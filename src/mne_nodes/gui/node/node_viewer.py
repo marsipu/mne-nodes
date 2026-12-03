@@ -30,7 +30,12 @@ from qtpy.QtWidgets import (
 
 from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
-from mne_nodes.backend.provenance import condition_paths
+from mne_nodes.backend.provenance import (
+    SavedParameterHistory,
+    condition_paths,
+    inspect_parameter_history,
+    saved_result_exists,
+)
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.gui_utils import invert_rgb_color, is_function_import_mime
 from mne_nodes.gui.node.base_node import BaseNode
@@ -523,6 +528,8 @@ class NodeViewer(QGraphicsView):
             raise ValueError("Function node name cannot be None.")
         self.function_nodes[function_name] = node
         self.add_node(node, pos=pos, connected=connected)
+        if node.checkbox_widget is not None:
+            node.checkbox_widget.toggled.connect(self._update_run_controls)
 
         return node
 
@@ -1022,11 +1029,110 @@ class NodeViewer(QGraphicsView):
             for node in self.downstream_nodes([self._input_node])
             if isinstance(node, FunctionNode) and node.dirty
         ]
+        if not self.ct.get("allow_mixed_parameters"):
+            changed.extend(
+                self.function_nodes[report.node]
+                for report in self.parameter_history()
+                if report.state != "current"
+            )
         return [
             node
             for node in self.downstream_nodes(changed, include_start=True)
             if isinstance(node, FunctionNode)
         ]
+
+    def _node_target(self, node: FunctionNode) -> str:
+        target = node.get_description()[1]
+        if any(
+            ancestor.get_description()[1] == "group"
+            for ancestor in self.upstream_nodes([node])
+        ):
+            target = "group"
+        return target
+
+    def _expected_parameter_history(
+        self, node: FunctionNode, recordings: list[BIDSPath], item: str
+    ) -> list[dict]:
+        entries = []
+        for ancestor in self.upstream_nodes([node], include_start=True):
+            if not isinstance(ancestor, FunctionNode):
+                continue
+            description, _ = ancestor.get_description()
+            items = (
+                [(item, recordings)]
+                if self._node_target(ancestor) == "group"
+                else [(recording.basename, [recording]) for recording in recordings]
+            )
+            for name, sources in items:
+                entries.append(
+                    {
+                        "Item": name,
+                        "Node": ancestor.name,
+                        "Context": self.ct.processing_context(
+                            ancestor.name, description, sources
+                        ),
+                    }
+                )
+        return entries
+
+    def parameter_history(self) -> list[SavedParameterHistory]:
+        """Inspect saved outputs for selected recordings without loading MNE data."""
+        if self._input_node is None:
+            return []
+        recordings = self.ct.selected_recordings()
+        if not recordings:
+            return []
+        root = self.ct.deriv_root
+        if root is None:
+            root = self.ct.ensure_bids_root(False) / "derivatives" / "mne-nodes"
+        groups = [
+            (name, self.ct.get_group_by(scope)[name])
+            for scope, names in self.ct.get("selected_inputs").items()
+            if scope in self.ct.scopes
+            for name in names
+        ]
+        reports = []
+        for node in self.downstream_nodes([self._input_node]):
+            if not isinstance(node, FunctionNode) or not node.isChecked():
+                continue
+            target = self._node_target(node)
+            items = (
+                groups
+                if target == "group"
+                else [(recording.basename, [recording]) for recording in recordings]
+            )
+            description, _ = node.get_description()
+            loaded = [
+                connected.name
+                for port in node.inputs
+                for connected in port.connected_ports
+            ]
+            func_inputs, _ = self.ct.func_inputs(node.name, loaded)
+            for item, sources in items:
+                if not sources:
+                    continue
+                expected = self._expected_parameter_history(node, sources, item)
+                for output in node.outputs:
+                    match, fields = CodeGenerator.resolve_write(
+                        self.ct, node.name, output.name, description, func_inputs
+                    )
+                    if match is None or fields is None:
+                        continue
+                    if target == "group":
+                        fields = {**fields, "subject": item}
+                    path = (
+                        sources[0].copy().update(**fields, root=root, check=False).fpath
+                    )
+                    reports.append(
+                        inspect_parameter_history(
+                            path,
+                            expected,
+                            item=item,
+                            node=node.name,
+                            per_condition=node.produces_conditions(),
+                        )
+                    )
+        return reports
 
     def _can_load_upstream(
         self,
@@ -1041,6 +1147,7 @@ class NodeViewer(QGraphicsView):
             in {"raw", "raw_er", "event_id", "info", "anat", "subject", "trans"}
             or len(port.connected_ports) != 1
             or upstream.dirty
+            or self.ct.deriv_root is None
             or not upstream.isChecked()
             or upstream.get_description()[1] != "file"
             or any(
@@ -1061,23 +1168,36 @@ class NodeViewer(QGraphicsView):
                 .update(**fields, root=self.ct.deriv_root, check=False)
                 .fpath
             )
-            if port.name in description.get("condition_inputs", []):
-                paths = condition_paths(path)
-                if not paths or not all(file.is_file() for file in paths.values()):
+            per_condition = port.name in description.get("condition_inputs", [])
+            if not self.ct.get("allow_mixed_parameters"):
+                expected = self._expected_parameter_history(
+                    upstream, [recording], recording.basename
+                )
+                report = inspect_parameter_history(
+                    path,
+                    expected,
+                    item=recording.basename,
+                    node=upstream.name,
+                    per_condition=per_condition,
+                )
+                if report.state != "current":
                     return False
-            elif not path.is_file():
+            elif per_condition:
+                paths = condition_paths(path)
+                if not paths or not all(
+                    saved_result_exists(file) for file in paths.values()
+                ):
+                    return False
+            elif not saved_result_exists(path):
                 return False
         return True
 
-    def update_changed_nodes(self) -> dict[str, list]:
-        """Run changed branches, including dependencies without saved results."""
-        changed = self.changed_nodes()
-        if not changed:
-            logger.info("No parameter changes pending; no update started.")
-            return {"file": [], "group": []}
-        selected = set(changed)
+    def _include_required_dependencies(
+        self, selected: set[FunctionNode]
+    ) -> list[FunctionNode]:
         recordings = self.ct.selected_recordings()
         pending = list(selected)
+        added = []
         while pending:
             node = pending.pop()
             for port in node.inputs:
@@ -1091,12 +1211,34 @@ class NodeViewer(QGraphicsView):
                         )
                     ):
                         selected.add(upstream)
+                        added.append(upstream)
                         pending.append(upstream)
+        return added
+
+    def update_changed_nodes(self) -> dict[str, list]:
+        """Update selected inputs according to their parameter-history policy."""
+        changed = self.changed_nodes()
+        if not changed:
+            logger.info("No parameter changes pending; no update started.")
+            return {"file": [], "group": []}
+        selected = set(changed)
+        self._include_required_dependencies(selected)
         return self.start_nodes([self.input_node], execution_nodes=selected)
 
     def start_nodes(self, nodes, *, execution_nodes=None):
         """Run the selected nodes and their downstream nodes."""
         node_sequence = self.get_node_sequence(nodes, execution_nodes=execution_nodes)
+        if not self.ct.get("allow_mixed_parameters"):
+            selected = {
+                self.function_nodes[description["name"]]
+                for descriptions in node_sequence.values()
+                for description in descriptions
+            }
+            added = self._include_required_dependencies(selected)
+            if added:
+                node_sequence = self.get_node_sequence(
+                    [*nodes, *added], execution_nodes=selected
+                )
         executed_nodes = {
             self.function_nodes[description["name"]]
             for descriptions in node_sequence.values()

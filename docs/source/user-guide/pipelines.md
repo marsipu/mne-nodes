@@ -54,11 +54,38 @@ Both buttons require selected inputs. The console shows progress and errors;
 press `C` to show or hide it. Update indicators clear only after a successful run;
 changes made during a run remain pending.
 
+### Parameter policy
+
+By default, current parameters are enforced for **all selected recordings**.
+Updates also check each recording's saved upstream history, including after
+changing the selection or reopening a pipeline. Different, missing or unverifiable
+saved histories require recomputation. Unselected recordings are never changed.
+Selected groups include their member recordings when dependencies need rerunning.
+
+To intentionally use results produced with different parameters, explicitly check
+**Allow different parameter histories**. Updates can then reuse those saved
+upstream results. For example, recordings filtered with different cutoffs can
+share a later averaging step. This does not invent per-recording parameter
+overrides: every step actually executed uses its current parameters.
+**Run everything** always recomputes the selected pipeline using current parameters.
+The policy is saved with the pipeline.
+
+Use **Saved parameter history** to inspect saved parameters and upstream steps
+for each selected recording or group, alongside the current pipeline.
+Different histories are allowed in mixed mode, not errors. Older results without
+complete histories are shown as unknown; enforcement recomputes them rather than
+assuming that they match. An update uses one shared execution plan for the
+selection, so a mismatch in one recording can rerun that step for all selected
+recordings.
+
+![Saved recording history alongside the current pipeline](../_static/screenshots/linux/parameter-history.png)
+
 ![The input node's run controls, a pending update and the console](../_static/screenshots/linux/run-pipeline.png)
 
 To run only a part, select nodes, right-click the canvas, and choose
-**Start selected nodes**. These nodes and everything after them run. Results
-they need from earlier nodes must have been [saved](derivatives.md).
+**Start selected nodes**. These nodes and everything after them run. With parameter
+enforcement, earlier dependencies also run if their saved histories do not match.
+In mixed mode, skipped upstream results must have been [saved](derivatives.md).
 
 ![The canvas menu with Start selected nodes](../_static/screenshots/linux/start-selected.png)
 

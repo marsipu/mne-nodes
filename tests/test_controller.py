@@ -272,7 +272,11 @@ def test_codegen_conditions(ct, monkeypatch):
 def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
     import numpy as np
 
-    from mne_nodes.backend.provenance import Provenance, sidecar_path
+    from mne_nodes.backend.provenance import (
+        Provenance,
+        inspect_parameter_history,
+        sidecar_path,
+    )
 
     provenance = Provenance("sub-01", [], None, None)
     provenance.compute(["result"], "process", {}, [])
@@ -313,10 +317,258 @@ def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
     source_estimate.save(source_path, overwrite=True)
     assert all(path.is_file() for path in artifacts)
     provenance.compute(["source"], "process", {}, [])
-    provenance.write_sidecar("source", source_path, "write", {})
+    provenance.write_sidecar("source", source_path, "write", {}, artifacts=artifacts)
     assert not provenance.needs_saving(
         "source", source_path, False, artifacts=artifacts
     )
+    assert (
+        inspect_parameter_history(
+            source_path, provenance.histories["source"], item="sub-01", node="process"
+        ).state
+        == "current"
+    )
+    artifacts[0].unlink()
+    assert (
+        inspect_parameter_history(
+            source_path, provenance.histories["source"], item="sub-01", node="process"
+        ).state
+        == "missing"
+    )
+
+
+def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
+    """Mixed histories stay truthful; enforcement reconciles selected inputs only."""
+    from types import SimpleNamespace
+
+    from mne_bids import get_bids_path_from_fname
+    from qtpy.QtCore import QObject, QProcess, Signal
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.provenance import sidecar_path
+    from mne_nodes.gui.node.node_viewer import NodeViewer
+
+    class Process(QObject):
+        allFinished = Signal(int, QProcess.ExitStatus)
+
+    ct.settings.set("keep_plots_open", False)
+    ct.ensure_deriv_root(False)
+    assert not ct.get("allow_mixed_parameters")
+    first = ct.recording_path(ct.get_datatype_items("eeg")[0])
+    recordings = [first]
+    for subject in ("02", "03"):
+        recording = first.copy().update(subject=subject)
+        recording.directory.mkdir(parents=True, exist_ok=True)
+        recording.fpath.touch()
+        recordings.append(recording)
+
+    def meta(inputs=None, parameters=None, outputs=None):
+        return {
+            "inputs": inputs or {},
+            "parameters": parameters or {},
+            "outputs": outputs or {},
+            "class_name": None,
+            "plugin": "history_plugin",
+            "target": "file",
+        }
+
+    port = {
+        "accepted_ports": ["epochs"],
+        "suffix": "epo",
+        "extension": ".txt",
+        "read": "history_read",
+        "write": "history_write",
+    }
+    ct.function_meta.update(
+        {
+            "history_source": meta(
+                inputs={"raw": {"accepted_ports": ["raw"]}},
+                parameters={"scale": {"gui": "IntGui", "default": 1}},
+                outputs={"epochs": port},
+            ),
+            "history_step": meta(
+                inputs={"epochs": port},
+                parameters={"gain": {"gui": "IntGui", "default": 0}},
+                outputs={
+                    "evoked": {**port, "accepted_ports": ["evoked"], "suffix": "ave"}
+                },
+            ),
+            "history_group": {
+                **meta(
+                    inputs={
+                        "evoked": {
+                            **port,
+                            "accepted_ports": ["evoked"],
+                            "suffix": "ave",
+                        }
+                    },
+                    outputs={
+                        "summary": {
+                            **port,
+                            "accepted_ports": ["summary"],
+                            "suffix": "summary",
+                        }
+                    },
+                ),
+                "target": "group",
+            },
+            "history_read": meta(),
+            "history_write": meta(),
+        }
+    )
+    ct.plugins["history_plugin"] = SimpleNamespace(
+        history_source=lambda raw, scale: scale,
+        history_step=lambda epochs, gain: epochs + gain,
+        history_group=lambda evoked: sum(evoked),
+        history_read=lambda path: int(Path(path).read_text()),
+        history_write=lambda path, value: Path(path).write_text(str(value)),
+    )
+    monkeypatch.setattr(ct, "load_raw", lambda path: (path.basename, {}))
+    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    input_node = viewer.add_input_node()
+    source = viewer.add_function_node("history_source")
+    step = viewer.add_function_node("history_step")
+    input_node.output(port_name="eeg").connect_to(source.input(port_name="raw"))
+    source.output(port_name="epochs").connect_to(step.input(port_name="epochs"))
+    source.setChecked(True)
+    step.setChecked(True)
+    processes = []
+
+    def execute(sequence):
+        namespace = {
+            "ct": ct,
+            "get_bids_path_from_fname": get_bids_path_from_fname,
+            CodeGenerator._plugin_namespace("history_plugin"): ct.plugins[
+                "history_plugin"
+            ],
+        }
+        exec(  # noqa: S102 - Exercise generated execution and saved provenance.
+            compile(
+                CodeGenerator(ct, sequence, rich_output=False).code, "<history>", "exec"
+            ),
+            namespace,
+        )
+        process = Process()
+        processes.append(process)
+        return process
+
+    def finish():
+        processes[-1].allFinished.emit(0, QProcess.ExitStatus.NormalExit)
+
+    def output(recording, suffix):
+        return (
+            recording.copy()
+            .update(root=ct.deriv_root, suffix=suffix, extension=".txt", check=False)
+            .fpath
+        )
+
+    monkeypatch.setattr(ct, "start", execute)
+    for recording, scale in zip(recordings, (1, 2, 7)):
+        ct.set("selected_inputs", {"eeg": [recording.basename]})
+        source.parameter_guis["scale"].value = scale
+        viewer.start_nodes([input_node])
+        finish()
+    untouched = output(recordings[2], "ave")
+    untouched_bytes = (untouched.read_bytes(), sidecar_path(untouched).read_bytes())
+
+    ct.set_parameter("scale", 1, source.name)
+    ct.set(
+        "selected_inputs", {"eeg": [recording.basename for recording in recordings[:2]]}
+    )
+    assert any(report.state == "different" for report in viewer.parameter_history())
+    assert source in viewer.changed_nodes()
+    ct.set("allow_mixed_parameters", True)
+    ct.flush()
+    ct.load()
+    assert ct.get("allow_mixed_parameters")
+    assert not viewer.changed_nodes()
+
+    step.parameter_guis["gain"].value = 1
+    sequence = viewer.update_changed_nodes()
+    assert [node["name"] for node in sequence["file"]] == ["history_step"]
+    finish()
+    assert [output(recording, "ave").read_text() for recording in recordings[:2]] == [
+        "2",
+        "3",
+    ]
+    second_history = json.loads(sidecar_path(output(recordings[1], "ave")).read_text())
+    entries = second_history["MNENodes"]["ProcessingHistory"]
+    assert (
+        next(entry for entry in entries if entry["Node"] == source.name)["Context"][
+            "Parameters"
+        ]["scale"]
+        == 2
+    )
+    assert any(report.state == "different" for report in viewer.parameter_history())
+
+    ct.set("allow_mixed_parameters", False)
+    sequence = viewer.update_changed_nodes()
+    assert [node["name"] for node in sequence["file"]] == [
+        "history_source",
+        "history_step",
+    ]
+    finish()
+    assert [output(recording, "ave").read_text() for recording in recordings[:2]] == [
+        "2",
+        "2",
+    ]
+    assert all(report.state == "current" for report in viewer.parameter_history())
+    assert not viewer.changed_nodes()
+    assert (
+        untouched.read_bytes(),
+        sidecar_path(untouched).read_bytes(),
+    ) == untouched_bytes
+
+    # Legacy checkpoints cannot bypass enforcement when starting a later node.
+    legacy = sidecar_path(output(recordings[1], "epo"))
+    fields = json.loads(legacy.read_text())
+    del fields["MNENodes"]["ProcessingHistory"]
+    legacy.write_text(json.dumps(fields))
+    assert any(report.state == "unknown" for report in viewer.parameter_history())
+    sequence = viewer.start_nodes([step])
+    assert [node["name"] for node in sequence["file"]] == [
+        "history_source",
+        "history_step",
+    ]
+    finish()
+    assert all(report.state == "current" for report in viewer.parameter_history())
+
+    # A selected group enforces its member recordings, not the rest of the dataset.
+    group = viewer.add_function_node("history_group")
+    step.output(port_name="evoked").connect_to(group.input(port_name="evoked"))
+    group.setChecked(True)
+    ct.set(
+        "custom_groups",
+        {"cohort": [recording.basename for recording in recordings[:2]]},
+    )
+    ct.set("selected_inputs", {"custom": ["cohort"]})
+    ct.set_parameter("scale", 3, source.name)
+    sequence = viewer.start_nodes([group])
+    assert [node["name"] for node in sequence["file"]] == [
+        "history_source",
+        "history_step",
+    ]
+    assert [node["name"] for node in sequence["group"]] == ["history_group"]
+    finish()
+    summary = (
+        recordings[0]
+        .copy()
+        .update(
+            root=ct.deriv_root,
+            subject="cohort",
+            suffix="summary",
+            extension=".txt",
+            check=False,
+        )
+        .fpath
+    )
+    assert summary.read_text() == "8"
+    assert all(report.state == "current" for report in viewer.parameter_history())
+    assert (
+        untouched.read_bytes(),
+        sidecar_path(untouched).read_bytes(),
+    ) == untouched_bytes
 
 
 @pytest.mark.parametrize("grouped", [False, True])

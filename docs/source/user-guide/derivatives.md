@@ -21,6 +21,13 @@ input data changed. Otherwise, the existing file is kept. To overwrite the
 results of a node on every run, check the overwrite box with the file icon next
 to **Save**.
 
+Sidecars also retain the actual processing history of upstream results, including
+parameters from other runs when those results are reused. The input node's
+**Saved parameter history** viewer compares that history with the current
+pipeline. The [parameter policy](pipelines.md#parameter-policy) determines whether
+different saved histories may be reused; the policy does not relabel old results
+as if they had been produced with current parameters.
+
 ## Where results go
 
 Results are stored in `<BIDS-root>/derivatives/mne-nodes`, which mne-nodes
@@ -33,6 +40,8 @@ moved. Coregistration transformations are stored in the same folder.
 When you run only part of a pipeline with **Start selected nodes**, the results
 of the skipped nodes are read from this folder. That requires that they were
 saved before and that they can be loaded, as described above.
+By default, differing or unknown upstream parameter histories cause those
+dependencies to be recomputed instead.
 
 !!! warning
     Pipelines that share a results folder can overwrite each other's files.

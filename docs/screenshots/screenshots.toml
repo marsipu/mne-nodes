@@ -129,7 +129,7 @@ position = "top"
 [[screenshots]]
 name = "select-recordings"
 capture = "viewer"
-window_size = [1000, 560]
+window_size = [1100, 700]
 steps = [
     { call = "viewer.zoom_to_nodes", args = [["@node:input"]] },
 ]
@@ -208,7 +208,7 @@ position = "bottom"
 
 [[screenshots]]
 name = "run-pipeline"
-window_size = [1200, 600]
+window_size = [1350, 750]
 steps = [
     { run = ["input"], timeout = 120 },
     { resize = "window.console_dock", width = 460 },
@@ -229,6 +229,12 @@ color = "#ef6c00"
 position = "bottom"
 
 [[screenshots.highlights]]
+target = "node:input.input_widget.allow_mixed_checkbox"
+text = "Mixed histories require opt-in"
+color = "#1e88e5"
+position = "left"
+
+[[screenshots.highlights]]
 target = "window.console_dock"
 text = "Progress and errors"
 color = "#1e88e5"
@@ -243,6 +249,18 @@ steps = [
     { select = "node:create_epochs" },
     { call = "viewer.zoom_to_nodes", args = [["@node:example_filter", "@node:create_epochs"]] },
     { menu = "viewer", offset = [20, 90], item = "Start selected nodes" },
+]
+
+[[screenshots]]
+name = "parameter-history"
+capture = "history"
+size = [1100, 650]
+steps = [
+    { call = "node:create_epochs.setChecked", args = [true] },
+    { run = ["input"], timeout = 120 },
+    { set = "node:example_filter.parameter_guis.lowpass.value", value = 40 },
+    { call = "viewer.parameter_history", store = "saved_history" },
+    { create = "mne_nodes.gui.dialogs.parameter_history_dialog.ParameterHistoryDialog", args = ["@saved_history"], kwargs = { allow_mixed = false, parent = "@window" }, store = "history" },
 ]
 
 [[screenshots]]

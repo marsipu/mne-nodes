@@ -455,6 +455,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
         return process
 
     monkeypatch.setattr(ct, "start", start)
+    ct.set("allow_mixed_parameters", True)
     viewer = NodeViewer(ct)
     qtbot.addWidget(viewer)
     _add_complex_nodes(viewer)

@@ -40,6 +40,7 @@ from mne_nodes.backend.conditions import (
     call_per_condition,
     condition_label,
     condition_names,
+    condition_parameter,
     condition_sets,
     recording_conditions,
     recording_event_id,
@@ -104,6 +105,7 @@ default_config = {
     "conditions": [],
     # Parameters
     "parameters": {},
+    "allow_mixed_parameters": False,
     # Pipelined Configuration
     "show_plots": True,
     "save_plots": True,
@@ -828,6 +830,59 @@ class Controller:
         """Return the provenance record of a pipeline item from ``sources``."""
         return Provenance(item, sources, self.bids_root, self.deriv_root)
 
+    def processing_context(self, name: str, node_info: dict, recordings) -> dict:
+        """Describe the parameters and graph that actually produce a node result."""
+        recordings = recordings if isinstance(recordings, list) else [recordings]
+        meta = self.get_function_meta(name)
+        parameters = self.func_parameters(name)
+        condition = condition_parameter(meta)
+        if condition is not None:
+            parameters[condition] = self.selected_conditions(
+                name, condition, recordings
+            )
+        dataset_inputs = node_info.get("dataset_inputs", [])
+        io_keys = (
+            "accepted_ports",
+            "read",
+            "write",
+            "suffix",
+            "extension",
+            "read_kwargs",
+            "write_kwargs",
+            "all_conditions",
+        )
+        return {
+            "Function": {
+                key: meta.get(key)
+                for key in (
+                    "module_name",
+                    "class_name",
+                    "callable_name",
+                    "plugin",
+                    "command",
+                    "uses_freesurfer",
+                )
+            },
+            "Parameters": parameters,
+            "Inputs": {
+                port: ["dataset"] if port in dataset_inputs else sources
+                for port, sources in node_info.get("inputs", {}).items()
+            },
+            "InputPorts": node_info.get("input_ports", {}),
+            "IO": {
+                direction: {
+                    port: {key: value for key, value in info.items() if key in io_keys}
+                    for port, info in meta.get(direction, {}).items()
+                }
+                for direction in ("inputs", "outputs")
+            },
+            "Recordings": [recording.basename for recording in recordings],
+            "EventIDs": [
+                recording_event_id(self.condition_sets(), recording)
+                for recording in recordings
+            ],
+        }
+
     def ensure_plot_root(self, interactive: bool = True) -> Path:
         """Require an explicitly configured optional plot root without prompting."""
         root = self.plot_root
@@ -1197,7 +1252,7 @@ class Controller:
                 f"No empty-room association for {recording.basename}: "
                 "select a participant MEG recording."
             )
-        empty_room = recording.find_empty_room()
+        empty_room = recording.find_empty_room(verbose=False)
         if empty_room is None:
             raise FileNotFoundError(
                 f"No associated empty-room recording for {recording.basename}."
@@ -1279,6 +1334,15 @@ class Controller:
                     path = path.copy().update(root=self.bids_root)
                     recordings[str(path.fpath)] = path
         return list(recordings.values())
+
+    def execution_inputs(self) -> dict[str, list[str]]:
+        """Include selected group members in file-level dependency execution."""
+        selected = deepcopy(self.get("selected_inputs"))
+        for recording in self.selected_recordings():
+            names = selected.setdefault(recording.datatype, [])
+            if recording.basename not in names:
+                names.append(recording.basename)
+        return selected
 
     def resolve_recording_subject(
         self, recording: BIDSPath, *, available: list[str] | None = None
@@ -2859,6 +2923,8 @@ class Controller:
             wait_for_plots()
 
     def start(self, node_sequence):
+        self.ensure_ready(interactive=False)
+        self.flush()
         # Generate code file
         code = CodeGenerator(self, node_sequence).code
         run_file_path = self.run_script_folder / f"{self.name}_code.py"

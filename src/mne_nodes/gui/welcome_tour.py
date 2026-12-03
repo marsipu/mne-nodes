@@ -1261,9 +1261,13 @@ def build_welcome_steps(
         },
         {
             "widget": input_widget,
-            "text": "Click Run everything in the input node's Run pipeline area "
-            "to process the selected "
-            "input files through the connected pipeline.",
+            "text": "Run everything uses current parameters on selected recordings; "
+            "unselected ones stay untouched. By default, Update changed also "
+            "reconciles saved histories with current parameters. Explicitly enable "
+            "Allow different parameter histories to reuse results from earlier "
+            "runs with different settings. Saved parameter history shows actual "
+            "parameters, including upstream steps. Click Run everything to "
+            "process the selected recordings.",
             "requires_completion": True,
             "interactive_views": [viewer],
             "interactive_items": lambda: proxies(start_button) + proxies(input_widget),

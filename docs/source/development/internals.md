@@ -72,7 +72,23 @@ Other fields of an existing sidecar are kept. On the first save, the
 derivatives folder gets a `dataset_description.json` with `DatasetType`
 `derivative`, `GeneratedBy` and the link of `raw` to the BIDS root.
 JSON outputs use a separate `.provenance.json` sidecar, and bilateral source
-estimates track both hemisphere files when deciding whether to save again.
+estimates record both hemisphere files in `MNENodes.Artifacts` when saving.
+History inspection and checkpoint reuse require every recorded artifact to exist.
+
+Sidecars also carry `MNENodes.ProcessingHistory`: per-item, per-node snapshots of
+parameters, function identity, connections, I/O configuration and condition
+definitions. Computation appends its own context to the actual histories of its
+inputs. Loading derivatives propagates their stored histories, not snapshots of
+the current graph; missing histories propagate through `UnverifiedSources`.
+History changes also invalidate a saved output's metadata.
+
+The pipeline option `allow_mixed_parameters` defaults to false. The viewer checks
+each selected recording's saved ancestry against that recording's current
+context, not against other recordings' fingerprints. Enforced partial runs add
+dependencies with mismatching or unknown histories. Mixed mode permits historical
+checkpoints, while executed nodes still use current parameters. Updates use the
+union of required nodes across the selection; selected groups include member
+recordings in file-level dependency execution.
 
 ## Subject-only execution
 
