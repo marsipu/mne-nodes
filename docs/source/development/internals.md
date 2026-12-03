@@ -113,6 +113,21 @@ Group discovery scans the dataset once per scope; history analysis reuses each
 node/recording context across saved outputs rather than rebuilding the graph
 for every recording.
 
+`UIWorker` reports selection checks, run planning, JSON loading and dialog-data
+discovery in the main window's permanent right-hand `UIProgress` status-bar area.
+It forwards worker progress on the GUI thread, retains action/close guards until
+completion, and returns failures explicitly. Concurrent tasks keep independent
+state; the most recent task is displayed, then earlier work resumes its display.
+Synchronous UI callers wait using a Qt event loop so timers and progress continue
+to update.
+JSON loading emits progress only when its integer percentage changes, avoiding
+a queued GUI event for every parsed token. Callers that guard their own controls
+can keep cooperative cancellation available without enabling conflicting edits.
+This mechanism does not generate code, launch pipeline processes or intercept
+their output. Pipeline execution keeps its separate process consoles and progress.
+Long-running explicit operations, such as downloads and automatic coregistration,
+retain their dedicated dialogs.
+
 ## Subject-only execution
 
 The code generator tracks subject-only values separately from loaded values.

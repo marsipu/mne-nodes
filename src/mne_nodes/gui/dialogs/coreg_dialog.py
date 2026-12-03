@@ -26,6 +26,7 @@ from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
 from mne_nodes.gui.dialogs.run_dialogs import WorkerDialog
 from mne_nodes.gui.dialogs.user_interaction import ask_user, warning_message
+from mne_nodes.gui.ui_progress import UIWorker
 from mne_nodes.gui.widgets.list_widgets import MarkList
 
 
@@ -69,7 +70,12 @@ class CoregDialog(QDialog):
         layout.addLayout(subject_layout)
         self.status = QLabel()
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        status_layout = QHBoxLayout()
+        status_layout.addWidget(self.status, 1)
+        self.cancel_scan_button = QPushButton("Cancel scan")
+        self.cancel_scan_button.clicked.connect(self._cancel_scan)
+        status_layout.addWidget(self.cancel_scan_button)
+        layout.addLayout(status_layout)
         buttons = QHBoxLayout()
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(self.update_widgets)
@@ -120,20 +126,38 @@ class CoregDialog(QDialog):
             self.mri_subject.blockSignals(False)
             self.status.setText(f"FreeSurfer subjects: {subjects_dir}")
             self._start_worker(
-                discover_coreg_groups, self._discovered, controller=self.ct
+                discover_coreg_groups,
+                self._discovered,
+                ui_response=True,
+                controller=self.ct,
             )
 
-    def _start_worker(self, function, callback, **kwargs) -> None:
-        self._worker = WorkerDialog(
-            self,
-            function,
-            show_buttons=True,
-            return_exception=True,
-            title="Coregistration",
-            **kwargs,
-        )
+    def _start_worker(
+        self, function, callback, *, ui_response: bool = False, **kwargs
+    ) -> None:
+        if ui_response:
+            self._worker = UIWorker(
+                self,
+                function,
+                title="Checking coregistration data",
+                guard_input=False,
+                **kwargs,
+            )
+        else:
+            self._worker = WorkerDialog(
+                self,
+                function,
+                show_buttons=True,
+                return_exception=True,
+                title="Coregistration",
+                **kwargs,
+            )
         self._worker.thread_finished.connect(partial(self._worker_finished, callback))
         self._update_buttons()
+
+    def _cancel_scan(self) -> None:
+        self._worker.cancel()
+        self.cancel_scan_button.setEnabled(False)
 
     def _worker_finished(self, callback, result) -> None:
         self._worker = None
@@ -237,6 +261,10 @@ class CoregDialog(QDialog):
 
     def _update_buttons(self) -> None:
         available = self._worker is None and self._manual is None
+        self.cancel_scan_button.setEnabled(
+            isinstance(self._worker, UIWorker)
+            and not self._worker.worker.signals.was_canceled
+        )
         group = self._current_group()
         usable = available and group is not None and not group.recordings[0].error
         self.refresh_button.setEnabled(available)
@@ -384,6 +412,10 @@ class CoregDialog(QDialog):
             self._manual_files.cleanup()
             self._manual_files = None
         self._update_buttons()
+
+    def reject(self) -> None:
+        """Apply the running-operation close guard to Escape."""
+        self.close()
 
     def closeEvent(self, event) -> None:
         """Keep worker and manual-GUI resources alive until their operations finish."""

@@ -126,20 +126,16 @@ class ErrorDialog(QDialog):
         report = "### Error\n\n" + anonymize_report(text)
         if self.include_diagnostics.isChecked():
             # Execution imports the error dialogs, so defer this import.
-            from mne_nodes.gui.dialogs.run_dialogs import WorkerDialog
+            from mne_nodes.gui.ui_progress import UIWorker
 
             main_window = get_widget("main_window")
             controller = getattr(main_window, "controller", None)
             self.issue_bt.setEnabled(False)
-            self._diagnostics_worker = WorkerDialog(
+            self._diagnostics_worker = UIWorker(
                 self,
                 partial(collect_diagnostics, controller),
-                return_exception=True,
                 title="Collecting diagnostics…",
             )
-            self._diagnostics_worker.setWindowTitle("Collecting diagnostics")
-            self._diagnostics_worker.progress_bar.setRange(0, 0)
-            self._diagnostics_worker.progress_bar.show()
             self._diagnostics_worker.thread_finished.connect(
                 partial(self._schedule_diagnostics_collected, report)
             )

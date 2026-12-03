@@ -27,8 +27,8 @@ from mne_nodes.backend.events import discover_recording_event_ids
 from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.gui.dialogs import ErrorDialog
-from mne_nodes.gui.dialogs.run_dialogs import WorkerDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
+from mne_nodes.gui.ui_progress import UIWorker
 from mne_nodes.gui.widgets.dict_widgets import EditDict
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.gui.widgets.recording_selection_widget import RecordingSelectionWidget
@@ -218,11 +218,10 @@ class ConditionsDialog(QDialog):
         super().showEvent(event)
         if self._worker is None and not self._loaded:
             # Reading many events.tsv files takes a while.
-            self._worker = WorkerDialog(
+            self._worker = UIWorker(
                 self,
                 discover_recording_event_ids,
                 controller=self.ct,
-                return_exception=True,
                 title="Events and conditions",
             )
             self._worker.thread_finished.connect(self._discovered)

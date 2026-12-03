@@ -61,8 +61,11 @@ not hash raw recordings or external resources. If you change those outside
 mne-nodes, use the overwrite box on the first affected node.
 
 When selections or parameters change, the plan and input-data availability are
-checked in background workers with progress dialogs, keeping the interface
-responsive. Run checks the plan again before starting.
+checked in background workers, keeping the interface responsive. Their progress
+appears in the dedicated **UI** area at the right end of the status bar, without
+opening progress dialogs. This is separate from generated pipeline execution:
+the console continues to show progress and errors from processing subprocesses.
+Run checks the plan again before starting.
 
 Run requires selected inputs. The console shows progress and errors;
 press `C` to show or hide it. Indicators clear only after a successful run;

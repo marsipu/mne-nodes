@@ -15,6 +15,7 @@ from mne_nodes.backend.io import (
     TypedJSONEncoder,
     date_format,
     datetime_format,
+    load_json,
     load_json_progress,
     time_format,
     type_json_hook,
@@ -149,7 +150,8 @@ def _assert_no_none_keys(value):
             _assert_no_none_keys(nested)
 
 
-def test_load_json_progress(tmp_path):
+@pytest.mark.parametrize("gui_loading", [False, True])
+def test_load_json_progress(tmp_path, qtbot, monkeypatch, gui_loading):
     """Native JSON values (incl. nulls) and typed special values are restored."""
     native = {
         "int": 7,
@@ -179,9 +181,13 @@ def test_load_json_progress(tmp_path):
     file_path.write_text(json.dumps(native | special), encoding="utf-8")
 
     progress_values = []
-    loaded = load_json_progress(file_path, progress_values.append)
-
-    assert progress_values[-1] == 100
+    if gui_loading:
+        monkeypatch.setattr("mne_nodes.gui_mode", True)
+        loaded = load_json(file_path)
+    else:
+        loaded = load_json_progress(file_path, progress_values.append)
+        assert progress_values[-1] == 100
+        assert len(progress_values) <= 101
     _assert_no_none_keys(loaded)
     for key, value in native.items():
         assert loaded[key] == value

@@ -37,6 +37,7 @@ from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
 from mne_nodes.gui.gui_utils import center, is_function_import_mime, set_ratio_geometry
 from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, NodeViewer
+from mne_nodes.gui.ui_progress import UIProgress
 from mne_nodes.gui.widget_registry import widget_registry
 
 DOCUMENTATION_URL = "https://marsipu.github.io/mne-nodes/"
@@ -61,6 +62,9 @@ class MainWindow(QMainWindow):
         self.settings = controller.settings
         self.settings_dialog = None
         self.setAcceptDrops(True)
+        self.ui_progress = UIProgress(self.statusBar())
+        self.statusBar().addPermanentWidget(self.ui_progress)
+        widget_registry().register("ui_progress", self.ui_progress)
 
         # Initialize properties
         # Console/Error management moved into ConsoleDock
@@ -848,6 +852,7 @@ class MainWindow(QMainWindow):
         # Persist screen info
         self.settings.set("screen_name", self.screen().name())
         widget_registry().unregister("main_window", self)
+        widget_registry().unregister("ui_progress", self.ui_progress)
         widget_registry().unregister("viewer", self.viewer)
         self.controller.set("node_config", self.viewer.to_dict())
         self.controller.flush()

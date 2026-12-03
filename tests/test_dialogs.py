@@ -115,17 +115,14 @@ def test_error_dialog_layout(qtbot):
     assert dialog.copy_bt.width() < dialog.width() / 2
 
 
-@pytest.mark.parametrize("dismiss_worker", [False, True])
-def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, dismiss_worker):
-    from mne_nodes.gui.dialogs import run_dialogs
-    from mne_nodes.gui.dialogs.run_dialogs import WorkerDialog
+@pytest.mark.parametrize("close_during_work", [False, True])
+def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, close_during_work):
+    from mne_nodes.gui.ui_progress import UIWorker
 
     started = Event()
     release = Event()
     threads = []
     reports = []
-    worker_titles = []
-    warnings = []
     main_thread = get_ident()
 
     def collect(controller):
@@ -140,9 +137,6 @@ def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, dismiss_work
     dialog.include_diagnostics.setChecked(True)
     monkeypatch.setattr(error_dialog, "collect_diagnostics", collect)
     monkeypatch.setattr(
-        run_dialogs, "warning_message", lambda *args, **kwargs: warnings.append(args)
-    )
-    monkeypatch.setattr(
         IssueReportDialog,
         "exec",
         lambda self: reports.append(self.report_edit.toPlainText()),
@@ -151,19 +145,14 @@ def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, dismiss_work
     def check_progress():
         if not started.is_set():
             return
-        workers = dialog.findChildren(WorkerDialog)
+        workers = dialog.findChildren(UIWorker)
         if not workers:
             return
         worker = workers[0]
-        worker_titles.append(worker.windowTitle())
-        assert worker.isVisible()
-        assert worker.progress_bar.isVisible()
-        assert worker.progress_bar.maximum() == 0
         assert get_ident() == main_thread
-        if dismiss_worker:
-            worker.reject()
-            assert worker.isVisible()
-            assert warnings
+        if close_during_work:
+            assert not dialog.close()
+            assert not worker.is_finished
             assert not reports
             assert not dialog.issue_bt.isEnabled()
         release.set()
@@ -178,7 +167,6 @@ def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, dismiss_work
     qtbot.waitUntil(lambda: len(reports) == 1, timeout=6000)
     timer.stop()
     assert threads and threads[0] != main_thread
-    assert worker_titles == ["Collecting diagnostics"]
     assert len(reports) == 1
     assert reports[0].endswith("### Diagnostics\n\nWorker diagnostics")
     assert dialog.issue_bt.isEnabled()

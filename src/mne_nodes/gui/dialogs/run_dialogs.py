@@ -17,22 +17,15 @@ from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.backend.execution import Process, Worker
 from mne_nodes.gui.console import ConsoleWidget, MainConsoleWidget
 from mne_nodes.gui.dialogs.user_interaction import warning_message
-from mne_nodes.gui.widget_registry import dialog_parent
+from mne_nodes.gui.ui_progress import UIWorker
 
 
 def run_analysis(function, *, parent=None, title: str, **kwargs):
-    """Run backend analysis with modal progress, propagating errors to the caller."""
+    """Run UI analysis with status progress, propagating errors to the caller."""
     if not mne_nodes.gui_mode:
         return function(**kwargs)
-    dialog = WorkerDialog(
-        dialog_parent(parent),
-        function,
-        title=title,
-        blocking=True,
-        return_exception=True,
-        **kwargs,
-    )
-    result = dialog.return_value
+    worker = UIWorker(parent, function, title=title, **kwargs)
+    result = worker.wait()
     if isinstance(result, ExceptionTuple):
         raise result[1]
     return result

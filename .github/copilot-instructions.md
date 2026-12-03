@@ -71,6 +71,10 @@ The user reviews changes first, then asks the assistant to commit them (e.g.
   scans and redundant computation; move potentially slow analysis or I/O to a
   worker with visible progress. Workers must not access Qt widgets; apply their
   results on the GUI thread.
+- Report UI-response work (selection checks, planning and dialog-data discovery)
+  through `UIWorker` in the right-hand status-bar area, not progress dialogs.
+  Keep this separate from code generation, pipeline subprocesses and their console
+  progress; long-running user operations can retain their dedicated dialogs.
 - Do not open dialogs with a parent inside the node graph, where they would be
   drawn into the canvas. Use `dialog_parent(widget)`, `SimpleDialog` or the
   helpers in `gui/dialogs/user_interaction.py`, which choose a suitable parent.
