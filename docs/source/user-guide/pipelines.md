@@ -67,6 +67,10 @@ opening progress dialogs. This is separate from generated pipeline execution:
 the console continues to show progress and errors from processing subprocesses.
 Run checks the plan again before starting.
 
+If several saved steps write the same derivative filename, the last step owns
+that checkpoint. Earlier results are recomputed when needed, rather than loaded
+from the later step's file.
+
 Run requires selected inputs. The console shows progress and errors;
 press `C` to show or hide it. Indicators clear only after a successful run;
 changes made during a run remain pending.

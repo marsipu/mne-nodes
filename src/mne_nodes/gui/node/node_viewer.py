@@ -1110,7 +1110,7 @@ class NodeViewer(QGraphicsView):
     def _history_nodes(self) -> list[HistoryNode]:
         nodes = []
         connected = self.downstream_nodes([self._input_node])
-        for node in self.upstream_nodes(connected, include_start=True):
+        for node in self.resolve_execution_order([self._input_node]):
             if not isinstance(node, FunctionNode):
                 continue
             description, _ = node.get_description()
@@ -1135,7 +1135,7 @@ class NodeViewer(QGraphicsView):
 
     def run_plan(self) -> RunPlan:
         """Preview saved derivative changes and the exact per-recording run scope."""
-        if self._input_node is None:
+        if self._input_node is None or not any(self.ct.get("selected_inputs").values()):
             return RunPlan()
         return run_analysis(
             plan_run,

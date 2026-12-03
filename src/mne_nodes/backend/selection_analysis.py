@@ -31,7 +31,10 @@ def inspect_selection_history(
     recordings: list[BIDSPath] | None = None,
     worker_signals=None,
 ) -> list[SavedParameterHistory]:
-    """Inspect saved checkpoints without accessing any Qt objects."""
+    """Inspect saved checkpoints without accessing any Qt objects.
+
+    Nodes must follow execution order: later saves own shared derivative paths.
+    """
     if worker_signals is not None:
         worker_signals.pgbar_max.emit(0)
         worker_signals.pgbar_text.emit("Finding selected recordings...")
@@ -50,7 +53,7 @@ def inspect_selection_history(
                 groups.extend((name, available[name]) for name in names)
     by_name = {node.name: node for node in nodes}
     contexts = {}
-    reports = []
+    reports = {}
     total = sum(
         len(groups if node.target == "group" else recordings) * len(node.outputs)
         for node in nodes
@@ -118,11 +121,12 @@ def inspect_selection_history(
                         per_condition=node.per_condition,
                     )
                     report.output = output
-                    reports.append(report)
+                    # A later save replaces this checkpoint, not a second file.
+                    reports[path] = report
                 completed += 1
                 if worker_signals is not None:
                     worker_signals.pgbar_n.emit(completed)
-    return reports
+    return list(reports.values())
 
 
 @dataclass

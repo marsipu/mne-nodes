@@ -718,6 +718,31 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
         sidecar_path(untouched).read_bytes(),
     ) == untouched_bytes
 
+    # Sequential saves to the same derivative leave only the final checkpoint.
+    ct.set("selected_inputs", {"eeg": [recording.basename for recording in recordings]})
+    source.setChecked(True)
+    ct.function_meta["history_step"]["outputs"]["evoked"]["suffix"] = "epo"
+    step.parameter_guis["gain"].value = 3
+    viewer.run_pipeline()
+    finish()
+    assert not viewer.parameter_conflicts()
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (0, 0, 3)
+    source_calls.clear()
+    step.parameter_guis["gain"].value = 4
+    viewer.run_pipeline()
+    finish()
+    assert source_calls == [recording.basename for recording in recordings]
+    assert [output(recording, "epo").read_text() for recording in recordings] == [
+        "7",
+        "7",
+        "7",
+    ]
+    assert not viewer.parameter_conflicts()
+    started = len(processes)
+    assert not any(viewer.run_pipeline().values())
+    assert len(processes) == started
+
 
 @pytest.mark.parametrize("grouped", [False, True])
 def test_load_recording_metadata(ct, grouped):
