@@ -1,9 +1,11 @@
 import math
 import re
 from collections import OrderedDict
+from itertools import pairwise
 from typing import TypeGuard
 
 import qtpy
+from mne_bids import BIDSPath
 from qtpy.QtCore import (
     QMimeData,
     QPoint,
@@ -28,6 +30,19 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes import debug_mode
+from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.provenance import ParameterConflict, SavedParameterHistory
+from mne_nodes.backend.provenance import (
+    parameter_conflicts as summarize_parameter_conflicts,
+)
+from mne_nodes.backend.selection_analysis import (
+    HistoryNode,
+    RunPlan,
+    inspect_selection_history,
+    plan_run,
+    stale_recordings,
+)
+from mne_nodes.gui.dialogs.run_dialogs import run_analysis
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.gui_utils import invert_rgb_color, is_function_import_mime
 from mne_nodes.gui.node.base_node import BaseNode
@@ -99,6 +114,9 @@ class NodeViewer(QGraphicsView):
         self._input_node: InputNode | None = None
         self._function_nodes: dict[str, FunctionNode] = {}
         self._dirty_revisions: dict[FunctionNode, int] = {}
+        self._execution_connections_cache = None
+        self._previous_execution_connections = None
+        self._canvas_order_changed = False
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
@@ -212,6 +230,15 @@ class NodeViewer(QGraphicsView):
         if debug_mode():
             self._update_coord_axes()
             self._set_grid_visible(True)
+        self._execution_refresh_timer = QTimer(self)
+        self._execution_refresh_timer.setSingleShot(True)
+        self._execution_refresh_timer.setInterval(150)
+        self._execution_refresh_timer.timeout.connect(self._update_run_controls)
+        self.PortConnected.connect(self.invalidate_execution_connections)
+        self.PortDisconnected.connect(self.invalidate_execution_connections)
+        self.MovedNodes.connect(self._update_run_controls)
+        self.PortConnected.connect(self._queue_run_controls_refresh)
+        self.PortDisconnected.connect(self._queue_run_controls_refresh)
 
     ####################################################################################
     # Properties
@@ -472,6 +499,7 @@ class NodeViewer(QGraphicsView):
             node = InputNode(ct=self.ct, **kwargs)
         self.input_node = node
         self.add_node(node, pos=pos, connected=connected)
+        self.ct.check_selection_enable()
 
         return node
 
@@ -521,6 +549,10 @@ class NodeViewer(QGraphicsView):
             raise ValueError("Function node name cannot be None.")
         self.function_nodes[function_name] = node
         self.add_node(node, pos=pos, connected=connected)
+        if node.checkbox_widget is not None:
+            node.checkbox_widget.toggled.connect(self._update_run_controls)
+        if node.overwrite_widget is not None:
+            node.overwrite_widget.toggled.connect(self._update_run_controls)
 
         return node
 
@@ -561,6 +593,7 @@ class NodeViewer(QGraphicsView):
             self._input_node = None
         # Ensure all node internals are explicitly torn down.
         node.delete()
+        self._update_run_controls()
 
     def node(self, node_idx=None, node_name=None, node_id=None, old_id=None):
         """Get a node from the node graph based on either its index, name, or
@@ -845,6 +878,89 @@ class NodeViewer(QGraphicsView):
         for node in list(self.nodes.values()):
             self.remove_node(node, force=True)
 
+    def invalidate_execution_connections(self, *_args, canvas_change=False):
+        """Invalidate derived data flow after connection or canvas-order changes."""
+        if self._execution_connections_cache is not None:
+            self._previous_execution_connections = self._execution_connections_cache
+        self._execution_connections_cache = None
+        self._canvas_order_changed |= canvas_change
+
+    def execution_connections(self):
+        """Resolve direct same-type fan-out/fan-in as top-to-bottom transforms."""
+        if self._execution_connections_cache is not None:
+            return self._execution_connections_cache
+        inputs = {
+            port: list(port.connected_ports)
+            for node in self.nodes.values()
+            for port in node.inputs
+        }
+        resolved = {port: list(sources) for port, sources in inputs.items()}
+        chains = {}
+        for sink, sources in inputs.items():
+            groups = {}
+            for output in sources:
+                if not isinstance(output.node, FunctionNode):
+                    continue
+                candidates = []
+                for port in output.node.inputs:
+                    if len(inputs.get(port, [])) != 1:
+                        continue
+                    upstream = inputs[port][0]
+                    datatype = upstream.name
+                    if getattr(upstream.node, "provides_dataset", False) and (
+                        datatype in self.ct.raw_types or datatype == "raw_er"
+                    ):
+                        datatype = "raw"
+                    if datatype == output.name and (
+                        port.name == output.name or port._accepts(output)
+                    ):
+                        candidates.append(port)
+                if len(candidates) == 1:
+                    port = candidates[0]
+                    groups.setdefault((inputs[port][0], output.name), []).append(
+                        (port, output)
+                    )
+            for group in groups.values():
+                if len(group) < 2:
+                    continue
+                group.sort(
+                    key=lambda pair: (*reversed(pair[0].node.xy_pos), pair[0].node.name)
+                )
+                signature = tuple(output for _, output in group)
+                for port, _ in group:
+                    if port in chains and chains[port] != signature:
+                        raise ValueError(
+                            "Overlapping convergence groups are ambiguous. "
+                            "Connect these transforms sequentially explicitly."
+                        )
+                    chains[port] = signature
+                for (_, previous), (port, _) in pairwise(group):
+                    resolved[port] = [previous]
+                outputs = {output for _, output in group}
+                resolved[sink] = [
+                    source for source in resolved[sink] if source not in outputs
+                ] + [group[-1][1]]
+        connections = {port: [] for node in self.nodes.values() for port in node.ports}
+        for port, sources in resolved.items():
+            connections[port] = sources
+            for source in sources:
+                connections[source].append(port)
+        self._execution_connections_cache = connections
+        previous, self._previous_execution_connections = (
+            self._previous_execution_connections,
+            None,
+        )
+        check_order, self._canvas_order_changed = self._canvas_order_changed, False
+        if check_order and previous is not None:
+            changed = {
+                port.node
+                for port in inputs
+                if port in previous and previous[port] != connections[port]
+            }
+            for node in changed:
+                self.mark_dirty(node, refresh=False)
+        return connections
+
     @staticmethod
     def _neighbor_nodes(node, direction):
         """Return unique connected nodes upstream ("in") or downstream ("out").
@@ -853,50 +969,59 @@ class NodeViewer(QGraphicsView):
         port) so that the resulting execution order is deterministic.
         """
         ports = node.inputs if direction == "in" else node.outputs
-        neighbors = []
-        seen = set()
-        for port in ports:
-            for cp in port.connected_ports:
-                if cp.node is node or cp.node.id in seen:
-                    continue
-                seen.add(cp.node.id)
-                neighbors.append(cp.node)
-        return neighbors
+        neighbors = dict.fromkeys(
+            cp.node
+            for port in ports
+            for cp in port.execution_connected_ports
+            if cp.node is not node
+        )
+        return list(neighbors)
 
-    def _collect_nodes(self, start_nodes, direction, include_start=True):
-        """Collect all nodes reachable from start_nodes in discovery order."""
-        collected = OrderedDict()
+    def _collect_nodes(self, start_nodes, direction, include_start):
+        """Collect all nodes reachable from start_nodes in depth-first order."""
+        collected = {}
         stack = list(reversed(start_nodes))
         while stack:
             node = stack.pop()
-            if node.id in collected:
+            if node in collected:
                 continue
-            collected[node.id] = node
+            collected[node] = None
             # Reverse so that the first neighbor is visited first (DFS order).
             stack.extend(reversed(self._neighbor_nodes(node, direction)))
         if not include_start:
             for node in start_nodes:
-                collected.pop(node.id, None)
-        return collected
+                collected.pop(node, None)
+        return list(collected)
 
-    def resolve_execution_order(self, node):
-        """Resolve the nodes to execute when starting from ``node``.
+    def upstream_nodes(self, nodes, include_start=False):
+        """Return all nodes upstream of ``nodes`` in depth-first discovery order."""
+        return self._collect_nodes(nodes, "in", include_start)
 
-        The selection includes ``node`` itself, every node downstream of it
-        and every upstream dependency of those downstream nodes, which is
-        not already an upstream dependency of ``node`` (data from those is
-        loaded from disk, as it is for ``node`` itself).
+    def downstream_nodes(self, nodes, include_start=False):
+        """Return all nodes downstream of ``nodes`` in depth-first discovery order."""
+        return self._collect_nodes(nodes, "out", include_start)
+
+    def resolve_execution_order(self, nodes):
+        """Resolve the nodes to execute when starting from ``nodes``.
+
+        Nodes downstream of another node in ``nodes`` are executed as its
+        descendants. The execution starts from the remaining start nodes and
+        includes every node downstream of them and every upstream dependency
+        of those downstream nodes, which is not already an upstream dependency
+        of a start node (data from those is loaded from disk, as it is for
+        the start nodes themselves).
 
         The selected nodes are ordered topologically, which guarantees that
         a node is only executed after all of its connected (and selected)
         upstream nodes. Among independent branches, the order follows the
-        depth-first discovery order downstream from ``node``, with nodes
-        without output ports preferred so side-effect-only branches run first.
+        depth-first discovery order downstream from the start nodes, with
+        nodes without output ports preferred so side-effect-only branches run
+        first.
 
         Parameters
         ----------
-        node : BaseNode
-            The node to start the execution from.
+        nodes : list of BaseNode
+            The nodes to start the execution from.
 
         Returns
         -------
@@ -909,53 +1034,55 @@ class NodeViewer(QGraphicsView):
         RuntimeError
             If the connections between the selected nodes contain a cycle.
         """
-        return self._resolve_execution_order([node])
 
-    def _resolve_execution_order(self, start_nodes):
-        downstream = self._collect_nodes(start_nodes, "out")
-        start_ancestors = self._collect_nodes(start_nodes, "in", include_start=False)
-        dependencies = self._collect_nodes(list(downstream.values()), "in")
-        selected = OrderedDict(downstream)
-        for node_id, dep_node in dependencies.items():
-            if node_id not in selected and node_id not in start_ancestors:
-                selected[node_id] = dep_node
+        def cycle_error(*cycle_nodes):
+            names = ", ".join(f"'{node.name}'" for node in cycle_nodes)
+            return RuntimeError(
+                f"The node connections contain a cycle involving {names}, "
+                "the execution order can not be resolved."
+            )
+
+        given = set(nodes)
+        start_nodes = [
+            node for node in nodes if given.isdisjoint(self.upstream_nodes([node]))
+        ]
+        downstream = self.downstream_nodes(start_nodes, include_start=True)
+        start_ancestors = set(self.upstream_nodes(start_nodes))
+        selected = dict.fromkeys(downstream)
+        selected.update(
+            dict.fromkeys(
+                node
+                for node in self.upstream_nodes(downstream)
+                if node not in start_ancestors
+            )
+        )
 
         # Depth-first topological sort (upstream nodes first) with cycle check.
-        order = []
-        state = {}  # node_id -> "visiting" | "done"
-        roots = sorted(selected.values(), key=lambda candidate: bool(candidate.outputs))
-        for root in roots:
-            if root.id in state:
-                continue
-            stack = [(root, iter(self._neighbor_nodes(root, "in")))]
-            state[root.id] = "visiting"
-            while stack:
-                current, upstream_iter = stack[-1]
-                for up_node in upstream_iter:
-                    if up_node.id not in selected:
-                        continue
-                    up_state = state.get(up_node.id)
-                    if up_state == "visiting":
-                        raise RuntimeError(
-                            "The node connections contain a cycle involving "
-                            f"'{up_node.name}' and '{current.name}', "
-                            "the execution order can not be resolved."
-                        )
-                    if up_state is None:
-                        state[up_node.id] = "visiting"
-                        stack.append(
-                            (up_node, iter(self._neighbor_nodes(up_node, "in")))
-                        )
-                        break
-                else:
-                    state[current.id] = "done"
-                    order.append(current)
-                    stack.pop()
+        order = {}
+        visiting = set()
 
-        return order
+        def visit(node):
+            visiting.add(node)
+            for up_node in self._neighbor_nodes(node, "in"):
+                if up_node in visiting:
+                    raise cycle_error(up_node, node)
+                if up_node in selected and up_node not in order:
+                    visit(up_node)
+            visiting.discard(node)
+            order[node] = None
 
-    def get_node_sequence(self, node):
-        """Start from a node and create an execution order.
+        for node in sorted(selected, key=lambda candidate: bool(candidate.outputs)):
+            if node not in order:
+                visit(node)
+        # Given nodes are only missing, if each of them has a given ancestor.
+        missing = [node for node in nodes if node not in order]
+        if missing:
+            raise cycle_error(*missing)
+
+        return list(order)
+
+    def get_node_sequence(self, nodes, *, execution_nodes=None):
+        """Create the execution sequence when starting from ``nodes``.
 
         See :meth:`resolve_execution_order` for which nodes are executed in
         which order. The nodes are split by their target ("file" or
@@ -965,10 +1092,15 @@ class NodeViewer(QGraphicsView):
         not vice versa), all file-level nodes can be executed before the
         group-level nodes. Handling of different node types and
         activated/deactivated nodes should be done in Controller.
+        If ``execution_nodes`` is supplied, only those nodes are emitted, while
+        execution order and inherited group targets are resolved for the graph.
         """
-        return self._get_node_sequence(self.resolve_execution_order(node))
+        if isinstance(nodes, BaseNode):
+            nodes = [nodes]
+        execution_order = self.resolve_execution_order(nodes)
+        return self._get_node_sequence(execution_order, execution_nodes=execution_nodes)
 
-    def _get_node_sequence(self, execution_order):
+    def _get_node_sequence(self, execution_order, *, execution_nodes=None):
         missing = [
             f"{node.name}: {port.name}"
             for node in execution_order
@@ -982,82 +1114,316 @@ class NodeViewer(QGraphicsView):
                 + "\n".join(missing)
             )
         node_sequence = {"file": [], "group": []}
-        effective_targets = {}
-        for exec_node in execution_order:
-            description, target = exec_node.get_description()
-            upstream_group = any(
-                effective_targets.get(up_node.id) == "group"
-                or up_node.get_description()[1] == "group"
-                for up_node in self._neighbor_nodes(exec_node, "in")
+        targets = {}
+        for node in execution_order:
+            description, target = node.get_description()
+            # Nodes outside the execution order contribute their own target.
+            upstream_targets = (
+                targets[up] if up in targets else up.get_description()[1]
+                for up in self._neighbor_nodes(node, "in")
             )
-            if target and upstream_group:
+            if target and "group" in upstream_targets:
                 target = "group"
-            effective_targets[exec_node.id] = target
-            if target:
+            targets[node] = target
+            if target and (execution_nodes is None or node in execution_nodes):
                 node_sequence[target].append(description)
 
         return node_sequence
 
     def get_selected_node_sequence(self, nodes=None):
         """Build a combined execution sequence for selected nodes and descendants."""
-        nodes = list(nodes if nodes is not None else self.selected_nodes())
-        self._resolve_execution_order(nodes)
-        selected = set(nodes)
-        roots = []
-        for node in nodes:
-            pending = [
-                upstream
-                for connected in node.connected_input_nodes().values()
-                for upstream in connected
-            ]
-            visited = set()
-            has_selected_ancestor = False
-            while pending:
-                upstream = pending.pop()
-                if upstream in visited:
-                    continue
-                visited.add(upstream)
-                if upstream in selected:
-                    has_selected_ancestor = True
-                    break
-                pending.extend(
-                    ancestor
-                    for connected in upstream.connected_input_nodes().values()
-                    for ancestor in connected
-                )
-            if not has_selected_ancestor:
-                roots.append(node)
+        if nodes is None:
+            nodes = self.selected_nodes()
+        return self.get_node_sequence(nodes)
 
-        execution_order = self._resolve_execution_order(roots)
-        return self._get_node_sequence(execution_order)
-
-    def mark_dirty(self, node):
+    def mark_dirty(self, node, *, refresh=True):
         """Mark a node and all of its downstream function nodes for rerun."""
-        pending = [node]
-        visited = set()
-        while pending:
-            current = pending.pop()
-            if current in visited:
-                continue
-            visited.add(current)
+        for current in self.downstream_nodes([node], include_start=True):
             if isinstance(current, FunctionNode):
                 current.dirty = True
                 self._dirty_revisions[current] = (
                     self._dirty_revisions.get(current, 0) + 1
                 )
-            pending.extend(
-                downstream
-                for connected in current.connected_output_nodes().values()
-                for downstream in connected
-            )
+        if refresh:
+            self._update_run_controls()
 
-    def start_nodes(self, nodes):
+    def _update_run_controls(self) -> None:
+        if self._input_node is not None:
+            self._input_node.update_run_controls()
+
+    def _queue_run_controls_refresh(self, *_args) -> None:
+        self._execution_refresh_timer.start()
+
+    def changed_nodes(self) -> list[FunctionNode]:
+        """Return connected function nodes affected by pending parameter changes."""
+        if self._input_node is None:
+            return []
+        changed = [
+            node
+            for node in self.downstream_nodes([self._input_node])
+            if isinstance(node, FunctionNode) and node.dirty
+        ]
+        if not self.ct.get("allow_mixed_parameters"):
+            changed.extend(
+                self.function_nodes[report.node]
+                for report in self.parameter_history()
+                if report.state != "current"
+            )
+        return [
+            node
+            for node in self.downstream_nodes(changed, include_start=True)
+            if isinstance(node, FunctionNode)
+        ]
+
+    def _node_target(self, node: FunctionNode) -> str:
+        target = node.get_description()[1]
+        if any(
+            ancestor.get_description()[1] == "group"
+            for ancestor in self.upstream_nodes([node])
+        ):
+            target = "group"
+        return target
+
+    def parameter_history(
+        self, recordings: list[BIDSPath] | None = None
+    ) -> list[SavedParameterHistory]:
+        """Inspect selected inputs, or explicit recordings without selected groups."""
+        if self._input_node is None:
+            return []
+        nodes = self._history_nodes()
+        if not any(node.inspect_output for node in nodes):
+            return []
+        return run_analysis(
+            inspect_selection_history,
+            parent=self,
+            title="Checking saved parameters",
+            controller=self.ct.analysis_copy(),
+            nodes=nodes,
+            recordings=recordings,
+        )
+
+    def _history_nodes(self) -> list[HistoryNode]:
+        nodes = []
+        connected = self.downstream_nodes([self._input_node])
+        for node in self.resolve_execution_order([self._input_node]):
+            if not isinstance(node, FunctionNode):
+                continue
+            description, _ = node.get_description()
+            description["dirty"] = node.dirty
+            nodes.append(
+                HistoryNode(
+                    node.name,
+                    description,
+                    self._node_target(node),
+                    [
+                        ancestor.name
+                        for ancestor in self.upstream_nodes([node], include_start=True)
+                        if isinstance(ancestor, FunctionNode)
+                    ],
+                    [port.name for port in node.outputs],
+                    node.produces_conditions(),
+                    node in connected and node.isChecked(),
+                    node in connected,
+                )
+            )
+        return nodes
+
+    def run_plan(self) -> RunPlan:
+        """Preview saved derivative changes and the exact per-recording run scope."""
+        if self._input_node is None or not any(self.ct.get("selected_inputs").values()):
+            return RunPlan()
+        return run_analysis(
+            plan_run,
+            parent=self,
+            title="Planning derivative updates",
+            controller=self.ct.analysis_copy(),
+            nodes=self._history_nodes(),
+        )
+
+    def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list]:
+        """Create missing derivatives and update changed results, reusing the rest."""
+        plan = self.run_plan()
+        sequence = self.get_node_sequence([self.input_node])
+        for target, descriptions in sequence.items():
+            sequence[target] = [
+                {
+                    **description,
+                    "run_items": plan.runs[description["name"]],
+                    "save_outputs_by_item": plan.writes.get(description["name"], {}),
+                }
+                for description in descriptions
+                if description["name"] in plan.runs
+                and (not recording_only or target == "file")
+            ]
+        if not any(sequence.values()):
+            logger.info("All selected derivatives are unchanged; nothing to run.")
+            return sequence
+        return self._start_sequence(sequence)
+
+    def parameter_conflicts(self) -> list[ParameterConflict]:
+        """Show conflicting settings and all affected downstream processing steps."""
+        conflicts = summarize_parameter_conflicts(self.parameter_history())
+        for conflict in conflicts:
+            node = self.function_nodes.get(conflict.node)
+            if node is not None:
+                conflict.affected_nodes = list(
+                    dict.fromkeys(
+                        [
+                            current.name
+                            for current in self.downstream_nodes(
+                                [node], include_start=True
+                            )
+                            if isinstance(current, FunctionNode)
+                        ]
+                        + conflict.affected_nodes
+                    )
+                )
+        return conflicts
+
+    def recordings_needing_update(self) -> list[BIDSPath]:
+        """Find stale or unverifiable recordings across the whole dataset."""
+        return run_analysis(
+            stale_recordings,
+            parent=self,
+            title="Finding recordings to update",
+            controller=self.ct.analysis_copy(),
+            nodes=self._history_nodes(),
+            dirty={
+                node.name
+                for node in self.downstream_nodes([self.input_node])
+                if isinstance(node, FunctionNode) and node.dirty
+            },
+        )
+
+    def set_parameter_policy(self, allow_mixed: bool) -> None:
+        """Switch policy; enabling enforcement selects stale recordings, not a run."""
+        self.ct.set("allow_mixed_parameters", allow_mixed)
+        if not allow_mixed:
+            self.ct.set_selected_recordings(self.recordings_needing_update())
+        self.ct.flush()
+        self._update_run_controls()
+
+    def apply_parameters(self, recordings: list[BIDSPath]) -> dict[str, list]:
+        """Apply current parameters to exactly the chosen recording-level results."""
+        if self.ct.get("allow_mixed_parameters"):
+            raise ValueError("Enable parameter enforcement before applying parameters.")
+        if not recordings:
+            raise ValueError("Select at least one recording to apply parameters.")
+        self.ct.set_selected_recordings(recordings)
+        return self.run_pipeline(recording_only=True)
+
+    def _can_load_upstream(
+        self,
+        node: FunctionNode,
+        port: Port,
+        upstream: FunctionNode,
+        recordings: list[BIDSPath],
+        history_reports: list[SavedParameterHistory],
+    ) -> bool:
+        # These inputs are loaded from the dataset, not derivatives, by codegen.
+        if (
+            port.name
+            in {"raw", "raw_er", "event_id", "info", "anat", "subject", "trans"}
+            or len(port.execution_connected_ports) != 1
+            or upstream.dirty
+            or self.ct.deriv_root is None
+            or not upstream.isChecked()
+            or upstream.get_description()[1] != "file"
+            or any(
+                ancestor.get_description()[1] == "group"
+                for ancestor in self.upstream_nodes([upstream])
+            )
+        ):
+            return False
+        description, _ = node.get_description()
+        match, fields, _ = CodeGenerator.resolve_read(
+            self.ct, node.name, port.name, description
+        )
+        if match is None or fields is None or not recordings:
+            return False
+        for recording in recordings:
+            path = (
+                recording.copy()
+                .update(**fields, root=self.ct.deriv_root, check=False)
+                .fpath
+            )
+            report = next(
+                (
+                    report
+                    for report in history_reports
+                    if report.path == path and report.item == recording.basename
+                ),
+                None,
+            )
+            if (
+                report is None
+                or report.node != upstream.name
+                or not report.exists
+                or not report.history_readable
+                or report.state == "missing"
+            ):
+                return False
+            if not self.ct.get("allow_mixed_parameters") and report.state != "current":
+                return False
+        return True
+
+    def _include_required_dependencies(
+        self, selected: set[FunctionNode]
+    ) -> list[FunctionNode]:
+        recordings = self.ct.selected_recordings()
+        history_reports = self.parameter_history(recordings) if recordings else []
+        pending = list(selected)
+        added = []
+        while pending:
+            node = pending.pop()
+            for port in node.inputs:
+                for connected in port.execution_connected_ports:
+                    upstream = connected.node
+                    if (
+                        isinstance(upstream, FunctionNode)
+                        and upstream not in selected
+                        and not self._can_load_upstream(
+                            node, port, upstream, recordings, history_reports
+                        )
+                    ):
+                        selected.add(upstream)
+                        added.append(upstream)
+                        pending.append(upstream)
+        return added
+
+    def update_changed_nodes(self) -> dict[str, list]:
+        """Update selected inputs according to their parameter-history policy."""
+        changed = self.changed_nodes()
+        if not changed:
+            logger.info("No parameter changes pending; no update started.")
+            return {"file": [], "group": []}
+        selected = set(changed)
+        self._include_required_dependencies(selected)
+        return self.start_nodes([self.input_node], execution_nodes=selected)
+
+    def start_nodes(self, nodes, *, execution_nodes=None):
         """Run the selected nodes and their downstream nodes."""
         try:
-            node_sequence = self.get_selected_node_sequence(nodes)
+            node_sequence = self.get_node_sequence(
+                nodes, execution_nodes=execution_nodes
+            )
         except MissingInputError as error:
             raise_user_attention(str(error), message_type="warning", parent=self)
             return None
+        if not self.ct.get("allow_mixed_parameters"):
+            selected = {
+                self.function_nodes[description["name"]]
+                for descriptions in node_sequence.values()
+                for description in descriptions
+            }
+            added = self._include_required_dependencies(selected)
+            if added:
+                node_sequence = self.get_node_sequence(
+                    [*nodes, *added], execution_nodes=selected
+                )
+        return self._start_sequence(node_sequence)
+
+    def _start_sequence(self, node_sequence):
         executed_nodes = {
             self.function_nodes[description["name"]]
             for descriptions in node_sequence.values()
@@ -1089,6 +1455,7 @@ class NodeViewer(QGraphicsView):
             if isinstance(node, FunctionNode):
                 for parameter_name in node.parameter_frames:
                     node.set_parameter_dirty(parameter_name, False)
+        self._update_run_controls()
 
     ####################################################################################
     # Frontend
@@ -2103,39 +2470,6 @@ class NodeViewer(QGraphicsView):
             y += offset[1]
         group.setPos(x, y)
         self.scene().destroyItemGroup(group)
-
-    def get_pipes_from_nodes(self, nodes=None):
-        """Get pipes connected between the specified nodes.
-
-        Parameters
-        ----------
-        nodes : list of AbstractNodeItem, optional
-            Nodes to get pipes from. If None, uses selected nodes.
-
-        Returns
-        -------
-        list of Pipe
-            Pipes connecting the specified nodes.
-        """
-        nodes = nodes or self.selected_nodes()
-        if not nodes:
-            return
-        pipes = []
-        for node in nodes:
-            n_inputs = node.inputs
-            n_outputs = node.outputs
-
-            for port in n_inputs:
-                for pipe in port.connected_pipes.values():
-                    connected_node = pipe.output_port.node
-                    if connected_node in nodes:
-                        pipes.append(pipe)
-            for port in n_outputs:
-                for pipe in port.connected_pipes.values():
-                    connected_node = pipe.input_port.node
-                    if connected_node in nodes:
-                        pipes.append(pipe)
-        return pipes
 
     def center_selection(self, nodes=None):
         """Center on the given nodes or all nodes by default.

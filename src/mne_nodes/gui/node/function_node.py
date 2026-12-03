@@ -139,7 +139,7 @@ class FunctionNode(BaseNode):
             for port in self.inputs
             if any(
                 getattr(cp.node, "produces_conditions", lambda _memo: False)(memo)
-                for cp in port.connected_ports
+                for cp in port.execution_connected_ports
             )
         ]
 

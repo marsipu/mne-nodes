@@ -1,0 +1,334 @@
+"""Backend-only snapshots and analysis for responsive recording selections."""
+
+from dataclasses import dataclass, field
+
+from mne_bids import BIDSPath
+
+from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.provenance import (
+    SavedParameterHistory,
+    inspect_parameter_history,
+)
+
+
+@dataclass
+class HistoryNode:
+    """Graph information captured on the GUI thread before inspecting recordings."""
+
+    name: str
+    description: dict
+    target: str
+    ancestors: list[str]
+    outputs: list[str]
+    per_condition: bool
+    inspect_output: bool
+    connected: bool = True
+
+
+def inspect_selection_history(
+    controller,
+    nodes: list[HistoryNode],
+    recordings: list[BIDSPath] | None = None,
+    worker_signals=None,
+) -> list[SavedParameterHistory]:
+    """Inspect saved checkpoints without accessing any Qt objects.
+
+    Nodes must follow execution order: later saves own shared derivative paths.
+    """
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(0)
+        worker_signals.pgbar_text.emit("Finding selected recordings...")
+    include_groups = recordings is None
+    recordings = controller.selected_recordings() if recordings is None else recordings
+    if not recordings:
+        return []
+    root = controller.deriv_root
+    if root is None:
+        root = controller.bids_root / "derivatives" / "mne-nodes"
+    groups = []
+    if include_groups:
+        for scope, names in controller.get("selected_inputs").items():
+            if names and scope in controller.scopes:
+                available = controller.get_group_by(scope)
+                groups.extend(((scope, name), name, available[name]) for name in names)
+    by_name = {node.name: node for node in nodes}
+    contexts = {}
+    reports = {}
+    report_owners = {}
+    total = sum(
+        len(groups if node.target == "group" else recordings) * len(node.outputs)
+        for node in nodes
+        if node.inspect_output
+    )
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(total)
+    completed = 0
+    for node in nodes:
+        if not node.inspect_output:
+            continue
+        items = (
+            groups
+            if node.target == "group"
+            else [
+                (recording.basename, recording.basename, [recording])
+                for recording in recordings
+            ]
+        )
+        # Connected data types decide the output file, as in code generation.
+        inputs = {
+            param: "raw" if ports[0] in controller.raw_types else ports[0]
+            for param, ports in node.description["input_ports"].items()
+            if ports
+        }
+        writes = [
+            CodeGenerator.resolve_write(
+                controller, node.name, output, node.description, inputs
+            )
+            for output in node.outputs
+        ]
+        for item_key, item, sources in items:
+            if not sources:
+                continue
+            if worker_signals is not None:
+                worker_signals.pgbar_text.emit(
+                    f"Checking saved parameters: {item} / {node.name}"
+                )
+            expected = []
+            for name in node.ancestors:
+                ancestor = by_name[name]
+                entries = (
+                    [(item_key, item, sources)]
+                    if ancestor.target == "group"
+                    else [
+                        (recording.basename, recording.basename, [recording])
+                        for recording in sources
+                    ]
+                )
+                for entry_key, entry_item, recordings_for_entry in entries:
+                    key = (entry_key, name)
+                    if key not in contexts:
+                        contexts[key] = {
+                            "Item": entry_item,
+                            "Node": name,
+                            "Context": controller.processing_context(
+                                name, ancestor.description, recordings_for_entry
+                            ),
+                        }
+                    expected.append(contexts[key])
+            for output, (match, fields) in zip(node.outputs, writes, strict=True):
+                if match is not None and fields is not None:
+                    if node.target == "group":
+                        fields = {**fields, "subject": item}
+                    path = (
+                        sources[0].copy().update(**fields, root=root, check=False).fpath
+                    )
+                    if isinstance(item_key, tuple):
+                        owner = report_owners.get(path)
+                        if owner is not None and owner != item_key:
+                            raise ValueError(
+                                f"Selected groups {owner!r} and {item_key!r} write "
+                                f"to the same output path: {path}"
+                            )
+                        report_owners[path] = item_key
+                    report = inspect_parameter_history(
+                        path,
+                        expected,
+                        item=item,
+                        node=node.name,
+                        per_condition=node.per_condition,
+                    )
+                    report.output = output
+                    report.scope = item_key[0] if isinstance(item_key, tuple) else None
+                    # A later save replaces this checkpoint, not a second file.
+                    reports[path] = report
+                completed += 1
+                if worker_signals is not None:
+                    worker_signals.pgbar_n.emit(completed)
+    return list(reports.values())
+
+
+@dataclass
+class RunPlan:
+    """Per-item execution and derivative writes shared by preview and Run."""
+
+    runs: dict[str, list[str | tuple[str, str]]] = field(default_factory=dict)
+    writes: dict[str, dict[str | tuple[str, str], list[str]]] = field(
+        default_factory=dict
+    )
+    updated: int = 0
+    created: int = 0
+    skipped: int = 0
+
+
+def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPlan:
+    """Plan only needed work, preserving unchanged saved outputs per recording."""
+    reports = inspect_selection_history(
+        controller, nodes, worker_signals=worker_signals
+    )
+    recordings = controller.selected_recordings()
+    files = {recording.basename: [recording] for recording in recordings}
+    groups = {}
+    for scope, names in controller.get("selected_inputs").items():
+        if names and scope in controller.scopes:
+            available = controller.get_group_by(scope)
+            groups.update(((scope, name), available[name]) for name in names)
+    by_name = {node.name: node for node in nodes}
+    by_item_node = {}
+    for report in reports:
+        by_item_node.setdefault((report.scope, report.item, report.node), []).append(
+            report
+        )
+    allow_mixed = controller.get("allow_mixed_parameters")
+    plan = RunPlan()
+    statuses = {}
+    for report in reports:
+        node = by_name[report.node]
+        reusable = report.state == "current" or (
+            allow_mixed
+            and not node.description.get("dirty")
+            and report.exists
+            and report.history_readable
+            and report.state in ("different", "unknown")
+        )
+        key = (report.scope, report.item, report.node, report.output)
+        statuses[key] = (
+            "skipped"
+            if reusable
+            and not any(
+                by_name[name].description.get("force_overwrite")
+                and by_name[name].description["checked"]
+                for name in node.ancestors
+            )
+            else "updated"
+            if report.exists
+            else "created"
+        )
+    scheduled = set()
+    visiting = set()
+    reads = {}
+    root = controller.deriv_root
+
+    def can_load(node, port, upstream, item, source):
+        if (
+            port in {"raw", "raw_er", "event_id", "info", "anat", "subject", "trans"}
+            or upstream.target == "group"
+            or not upstream.inspect_output
+            or len(node.description["inputs"][port]) != 1
+        ):
+            return False
+        key = (node.name, port)
+        if key not in reads:
+            reads[key] = CodeGenerator.resolve_read(
+                controller, node.name, port, node.description
+            )
+        match, fields, _ = reads[key]
+        if match is None or fields is None:
+            return False
+        if root is None:
+            return False
+        path = source[0].copy().update(**fields, root=root, check=False).fpath
+        scope, name = item if isinstance(item, tuple) else (None, item)
+        return any(
+            report.node == upstream.name
+            and report.scope == scope
+            and report.item == name
+            and report.path == path
+            and statuses[(report.scope, report.item, report.node, report.output)]
+            == "skipped"
+            for report in by_item_node.get((scope, name, upstream.name), [])
+        )
+
+    def require(name, item, source):
+        key = (name, item)
+        if key in scheduled:
+            return
+        if key in visiting:
+            raise RuntimeError(f"Pipeline contains a cycle at {name}.")
+        visiting.add(key)
+        node = by_name[name]
+        for port, upstream_names in node.description["inputs"].items():
+            for upstream_name in upstream_names:
+                upstream = by_name.get(upstream_name)
+                if upstream is None:
+                    continue
+                entries = (
+                    [(item, source)]
+                    if upstream.target == "group"
+                    else [(recording.basename, [recording]) for recording in source]
+                )
+                for upstream_item, upstream_source in entries:
+                    if not can_load(
+                        node, port, upstream, upstream_item, upstream_source
+                    ):
+                        require(upstream_name, upstream_item, upstream_source)
+        visiting.remove(key)
+        scheduled.add(key)
+        plan.runs.setdefault(name, []).append(item)
+
+    for node in nodes:
+        items = groups if node.target == "group" else files
+        terminal = node.connected and not any(node.description["outputs"].values())
+        for item, source in items.items():
+            if not source:
+                continue
+            needs_write = any(
+                statuses.get(
+                    (
+                        item[0] if isinstance(item, tuple) else None,
+                        item[1] if isinstance(item, tuple) else item,
+                        node.name,
+                        output,
+                    ),
+                    "skipped",
+                )
+                != "skipped"
+                for output in node.outputs
+            )
+            scope, name = item if isinstance(item, tuple) else (None, item)
+            if needs_write or (
+                terminal and (scope, name, node.name) not in by_item_node
+            ):
+                require(node.name, item, source)
+    for (scope, item, name, output), status in statuses.items():
+        if status != "skipped":
+            plan.writes.setdefault(name, {}).setdefault(
+                (scope, item) if scope is not None else item, []
+            ).append(output)
+    plan.updated = sum(status == "updated" for status in statuses.values())
+    plan.created = sum(status == "created" for status in statuses.values())
+    plan.skipped = sum(status == "skipped" for status in statuses.values())
+    return plan
+
+
+def stale_recordings(controller, nodes, dirty, worker_signals=None) -> list[BIDSPath]:
+    """Find dataset-wide stale recordings without accessing the node graph."""
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(0)
+        worker_signals.pgbar_text.emit("Finding dataset recordings...")
+    recordings = controller.available_recordings()
+    reports = inspect_selection_history(
+        controller, nodes, recordings, worker_signals=worker_signals
+    )
+    covered = {entry["Node"] for report in reports for entry in report.expected}
+    if dirty - covered:
+        return recordings
+    stale = {report.item for report in reports if report.state != "current"}
+    return [recording for recording in recordings if recording.basename in stale]
+
+
+def inspect_input_availability(
+    controller, outputs: list[str], empty_rooms=None, worker_signals=None
+):
+    """Discover available inputs and associations off the GUI thread."""
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(0)
+        worker_signals.pgbar_text.emit("Finding available input data...")
+    if empty_rooms is None:
+        empty_rooms = controller.get_datatype_items("emptyroom")
+    subjects = controller.get_datatype_items("subject")
+    inventory = {name: [] for name in outputs}
+    inventory.update(subject=subjects, raw_er=empty_rooms)
+    unavailable = controller.input_output_availability(
+        inventory=inventory, worker_signals=worker_signals
+    )
+    return unavailable, subjects, empty_rooms

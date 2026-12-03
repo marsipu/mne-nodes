@@ -33,16 +33,20 @@ class RecordingSelectionWidget(QWidget):
         The stored form of a ``RecordingSelection``, which is edited in place.
     parent : QWidget | None
         The parent widget.
+    expand : bool
+        Let recording lists fill available space instead of limiting their height.
     """
 
     selectionChanged = Signal(dict)
 
-    def __init__(self, recordings, selection, parent=None):
+    def __init__(self, recordings, selection, parent=None, *, expand: bool = False):
         super().__init__(parent)
+        self.expand = expand
         self.recordings = recordings
         self.selection = selection
         self.selection.setdefault("mode", "entities")
         layout = QVBoxLayout(self)
+        self._layout = layout
         layout.setContentsMargins(0, 0, 0, 0)
         form = QFormLayout()
         layout.addLayout(form)
@@ -64,7 +68,8 @@ class RecordingSelectionWidget(QWidget):
         layout.addWidget(self.count_label)
         self.matches = []
         self.match_list = SimpleList(self.matches)
-        self.match_list.setMaximumHeight(140)
+        if not self.expand:
+            self.match_list.setMaximumHeight(140)
         layout.addWidget(self.match_list)
 
         self.mode_cmbx.setCurrentIndex([*SELECTION_MODES].index(selection["mode"]))
@@ -75,7 +80,8 @@ class RecordingSelectionWidget(QWidget):
         names = [recording.basename for recording in self.recordings]
         checked = self.selection.setdefault("recordings", [])
         self.recording_list = CheckList(names, checked, ui_button_pos="bottom")
-        self.recording_list.setMaximumHeight(220)
+        if not self.expand:
+            self.recording_list.setMaximumHeight(220)
         self.recording_list.checkedChanged.connect(self._update)
         return self.recording_list
 
@@ -140,6 +146,9 @@ class RecordingSelectionWidget(QWidget):
         self.pages.adjustSize()
         # Recordings checked by hand are shown in their own list.
         self.match_list.setVisible(mode != "recordings")
+        if self.expand:
+            self._layout.setStretchFactor(self.pages, int(mode == "recordings"))
+            self._layout.setStretchFactor(self.match_list, int(mode != "recordings"))
         self._update()
 
     def _show_entity(self, *_args):

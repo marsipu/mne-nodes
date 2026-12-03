@@ -115,17 +115,14 @@ def test_error_dialog_layout(qtbot):
     assert dialog.copy_bt.width() < dialog.width() / 2
 
 
-@pytest.mark.parametrize("dismiss_worker", [False, True])
-def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, dismiss_worker):
-    from mne_nodes.gui.dialogs import run_dialogs
-    from mne_nodes.gui.dialogs.run_dialogs import WorkerDialog
+@pytest.mark.parametrize("close_during_work", [False, True])
+def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, close_during_work):
+    from mne_nodes.gui.ui_progress import UIWorker
 
     started = Event()
     release = Event()
     threads = []
     reports = []
-    worker_titles = []
-    warnings = []
     main_thread = get_ident()
 
     def collect(controller):
@@ -140,9 +137,6 @@ def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, dismiss_work
     dialog.include_diagnostics.setChecked(True)
     monkeypatch.setattr(error_dialog, "collect_diagnostics", collect)
     monkeypatch.setattr(
-        run_dialogs, "warning_message", lambda *args, **kwargs: warnings.append(args)
-    )
-    monkeypatch.setattr(
         IssueReportDialog,
         "exec",
         lambda self: reports.append(self.report_edit.toPlainText()),
@@ -151,19 +145,14 @@ def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, dismiss_work
     def check_progress():
         if not started.is_set():
             return
-        workers = dialog.findChildren(WorkerDialog)
+        workers = dialog.findChildren(UIWorker)
         if not workers:
             return
         worker = workers[0]
-        worker_titles.append(worker.windowTitle())
-        assert worker.isVisible()
-        assert worker.progress_bar.isVisible()
-        assert worker.progress_bar.maximum() == 0
         assert get_ident() == main_thread
-        if dismiss_worker:
-            worker.reject()
-            assert worker.isVisible()
-            assert warnings
+        if close_during_work:
+            assert not dialog.close()
+            assert not worker.is_finished
             assert not reports
             assert not dialog.issue_bt.isEnabled()
         release.set()
@@ -178,7 +167,6 @@ def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, dismiss_work
     qtbot.waitUntil(lambda: len(reports) == 1, timeout=6000)
     timer.stop()
     assert threads and threads[0] != main_thread
-    assert worker_titles == ["Collecting diagnostics"]
     assert len(reports) == 1
     assert reports[0].endswith("### Diagnostics\n\nWorker diagnostics")
     assert dialog.issue_bt.isEnabled()
@@ -360,6 +348,43 @@ def test_diagnostic_failures_do_not_obscure_original_error(monkeypatch):
     assert "Private" not in report
     report = issue_reporting.collect_diagnostics(SimpleNamespace())
     assert "Pipeline information unavailable" in report
+
+
+def test_apply_parameters_discovers_recordings_with_analysis_copy(qtbot, monkeypatch):
+    from types import SimpleNamespace
+
+    from mne_nodes.gui.dialogs import parameter_history_dialog
+
+    recordings = ["available"]
+
+    class AnalysisController:
+        def available_recordings(self):
+            return recordings
+
+    analysis_controller = AnalysisController()
+    controller = SimpleNamespace(
+        selected_recordings=list, analysis_copy=lambda: analysis_controller
+    )
+    viewer = QWidget()
+    viewer.ct = controller
+    called = {}
+
+    def run_analysis(function, **kwargs):
+        called["controller"] = function.__self__
+        called["parent"] = kwargs["parent"]
+        return function()
+
+    monkeypatch.setattr(parameter_history_dialog, "run_analysis", run_analysis)
+    monkeypatch.setattr(
+        parameter_history_dialog,
+        "RecordingSelectionWidget",
+        lambda *args, **kwargs: QWidget(),
+    )
+    dialog = parameter_history_dialog.ApplyParametersDialog(viewer)
+    qtbot.addWidget(dialog)
+
+    assert called == {"controller": analysis_controller, "parent": viewer}
+    assert dialog.selector is not None
 
 
 def test_dialog_exports_and_progress(qtbot):

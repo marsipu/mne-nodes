@@ -10,7 +10,6 @@ from typing import Any
 import ijson
 import numpy as np
 import pandas as pd
-from qtpy.QtWidgets import QApplication
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import Progress
@@ -156,7 +155,7 @@ def load_json_progress(
     path : str
         JSON file path.
     progress_callback : callable
-        Receives int in percentage (assumes max value is 100).
+        Receives int when the percentage changes (assumes max value is 100).
 
     Returns
     -------
@@ -173,6 +172,7 @@ def load_json_progress(
         stack = []
         current_key = None
         root = {}
+        last_percentage = -1
 
         def _attach_to_parent(value: Any, key: Any) -> None:
             nonlocal root
@@ -187,8 +187,10 @@ def load_json_progress(
                 parent[key] = value
 
         for _, event, value in parser:
-            # progress update
-            progress_callback(int(f.tell() / file_size * 100))
+            percentage = int(f.tell() / file_size * 100)
+            if percentage != last_percentage:
+                progress_callback(percentage)
+                last_percentage = percentage
 
             if event == "start_map":
                 stack.append({"value": {}, "key": current_key})
@@ -224,12 +226,13 @@ def load_json_progress(
                         parent[current_key] = value
                 current_key = None
 
-        progress_callback(100)
+        if last_percentage != 100:
+            progress_callback(100)
         return root
 
 
-def json_load_dialog(file_path, parent=None) -> dict:
-    """Load a JSON file with a progress dialog.
+def load_json_ui(file_path, parent=None) -> dict:
+    """Load a JSON file in a UI-response worker with status-bar progress.
 
     Parameters
     ----------
@@ -241,18 +244,21 @@ def json_load_dialog(file_path, parent=None) -> dict:
     dict or list
         The loaded JSON data.
     """
-    from mne_nodes.gui.dialogs import ProgressDialog
+    from mne_nodes.gui.dialogs.run_dialogs import run_analysis
 
-    progress_dialog = ProgressDialog(
-        f"Loading JSON file '{Path(file_path).name}'...", parent=parent
+    def read(worker_signals=None):
+        if worker_signals is not None:
+            worker_signals.pgbar_max.emit(100)
+        return load_json_progress(
+            file_path,
+            worker_signals.pgbar_n.emit
+            if worker_signals is not None
+            else lambda value: None,
+        )
+
+    return run_analysis(
+        read, parent=parent, title=f"Loading JSON: {Path(file_path).name}"
     )
-    progress_dialog.show()
-    QApplication.processEvents()
-
-    data = load_json_progress(file_path, progress_dialog.set_value)
-
-    progress_dialog.close()
-    return data
 
 
 def load_json_console(file_path: os.PathLike) -> dict:
@@ -288,6 +294,6 @@ def load_json(file_path: os.PathLike | str, no_gui: bool = False) -> dict:
     from mne_nodes import gui_mode
 
     if gui_mode and not no_gui:
-        return json_load_dialog(file_path)
+        return load_json_ui(file_path)
     else:
         return load_json_console(file_path)

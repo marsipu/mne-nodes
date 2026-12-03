@@ -3,6 +3,7 @@ import json
 import re
 import textwrap
 import zipfile
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -68,9 +69,10 @@ class CodeGenerator:
 
     _match_port = staticmethod(match_port)
 
-    def _resolve_read(self, func_name, input_name, node_info):
+    @staticmethod
+    def resolve_read(controller, func_name, input_name, node_info):
         """Resolve read function, BIDSPath fields and variable name."""
-        input_meta = self.ct.get_input_meta(func_name, input_name)
+        input_meta = controller.get_input_meta(func_name, input_name)
         suffix_meta = input_meta.get("suffix")
         accepted_ports = input_meta.get("accepted_ports") or []
         connected_ports = node_info.get("input_ports", {}).get(input_name) or [
@@ -85,7 +87,7 @@ class CodeGenerator:
         else:
             candidates = [input_name] + accepted_ports
 
-        match = self.ct.find_io("read", candidates, input_meta.get("read"))
+        match = controller.find_io("read", candidates, input_meta.get("read"))
         if match is None:
             logger.warning(
                 f"No read function found for input '{input_name}' in "
@@ -97,24 +99,25 @@ class CodeGenerator:
             connected_ports[0] if connected_ports else input_name
         )
 
-        suffix, _ = self._match_port(
-            suffix_meta, [load_name, input_name] + connected_ports
-        )
+        suffix, _ = match_port(suffix_meta, [load_name, input_name] + connected_ports)
         suffix = (
             suffix
             or match.suffix
             or suffix_for_ports([load_name, input_name] + connected_ports)
             or load_name
         )
-        extension, _ = self._match_port(
+        extension, _ = match_port(
             input_meta.get("extension"), [load_name, input_name] + connected_ports
         )
-        fields = self._bids_fields(suffix, extension or match.extension)
+        fields = {"suffix": re.sub(r"[^a-zA-Z0-9]", "", suffix)}
+        if extension or match.extension:
+            fields["extension"] = extension or match.extension
         return match, fields, load_name
 
-    def _resolve_write(self, func_name, output_name, node_info, func_inputs):
+    @staticmethod
+    def resolve_write(controller, func_name, output_name, node_info, func_inputs):
         """Resolve write function and BIDSPath fields for an output."""
-        output_meta = self.ct.get_output_meta(func_name, output_name)
+        output_meta = controller.get_output_meta(func_name, output_name)
         write_meta = output_meta.get("write")
         suffix_meta = output_meta.get("suffix")
         accepted_ports = output_meta.get("accepted_ports") or []
@@ -138,7 +141,7 @@ class CodeGenerator:
                 for c in dict.fromkeys(candidates + accepted_ports)
                 if isinstance(c, str) and own_ports & {c, c.rstrip("s"), c + "s"}
             ]
-        match = self.ct.find_io("write", candidates, write_meta)
+        match = controller.find_io("write", candidates, write_meta)
         if match is None:
             if write_meta is not None:
                 logger.warning(
@@ -148,17 +151,19 @@ class CodeGenerator:
             return None, None
 
         write_port = match.port or output_name
-        suffix, _ = self._match_port(suffix_meta, [write_port, output_name])
+        suffix, _ = match_port(suffix_meta, [write_port, output_name])
         suffix = (
             suffix
             or match.suffix
             or suffix_for_ports([write_port, output_name])
             or output_name
         )
-        extension, _ = self._match_port(
+        extension, _ = match_port(
             output_meta.get("extension"), [write_port, output_name]
         )
-        fields = self._bids_fields(suffix, extension or match.extension)
+        fields = {"suffix": re.sub(r"[^a-zA-Z0-9]", "", suffix)}
+        if extension or match.extension:
+            fields["extension"] = extension or match.extension
         return match, fields
 
     @staticmethod
@@ -385,9 +390,12 @@ class CodeGenerator:
         Data per condition is saved to one file per condition, which has the
         entity ``desc-<condition>``.
         """
-        write_match, bids_fields = self._resolve_write(name, op, node_info, func_inputs)
+        write_match, fields = self.resolve_write(
+            self.ct, name, op, node_info, func_inputs
+        )
         if write_match is None:
             return ""
+        bids_fields = self._bids_fields(fields["suffix"], fields.get("extension"))
         data = op
         condition = ""
         base_bids_fields = bids_fields
@@ -448,7 +456,7 @@ class CodeGenerator:
         save += (
             f"_prov.write_sidecar({op!r}, data_path, {name!r}, "
             f"ct.func_parameters({name!r}){condition}, "
-            f"configuration={write_configuration})\n"
+            f"configuration={write_configuration}, artifacts=artifact_paths)\n"
         )
         code += self._indent(save)
         if self.rich_output:
@@ -465,9 +473,89 @@ class CodeGenerator:
             )
         return self._indent(f"# Save {op}\n" + code, 1)
 
+    def _execution_batches(self):
+        """Group items sharing one smart plan, so skipped values are loaded safely."""
+        for target, nodes in self.node_sequence.items():
+            if not any("run_items" in node for node in nodes):
+                yield target, nodes, None
+                continue
+            run_items = [set(node.get("run_items", [])) for node in nodes]
+            for scope, items in self.ct.execution_inputs().items():
+                if (scope in self.ct.scopes) != (target == "group"):
+                    continue
+                batches = {}
+                for item in dict.fromkeys(items):
+                    plan_item = (scope, item) if target == "group" else item
+                    signature = tuple(
+                        (
+                            index,
+                            tuple(
+                                node.get("save_outputs_by_item", {}).get(plan_item, [])
+                            ),
+                        )
+                        for index, node in enumerate(nodes)
+                        if plan_item in run_items[index]
+                    )
+                    if signature:
+                        batches.setdefault(signature, []).append(item)
+                for signature, selected in batches.items():
+                    planned_nodes = [
+                        {
+                            **nodes[index],
+                            "save_outputs": list(outputs),
+                            "force_overwrite": bool(outputs),
+                        }
+                        for index, outputs in signature
+                    ]
+                    yield target, planned_nodes, {scope: selected}
+
+    def _input_source(self, node, parameter, descriptions):
+        sources = node["inputs"][parameter]
+        if len(sources) != 1:
+            raise ValueError(
+                f"Input {node['name']}/{parameter} has multiple producers. "
+                "Connect a same-type shared-source chain or an explicit merge step."
+            )
+        producer = sources[0]
+        dataset = parameter in node.get("dataset_inputs", []) or producer.startswith(
+            "Input-"
+        )
+        upstream = descriptions.get(producer)
+        if upstream is None:
+            base = self.base_func_name(producer)
+            if base in self.ct.function_meta:
+                outputs = self.ct.get_function_meta(producer).get("outputs", {})
+            else:
+                outputs = {}
+                dataset = True
+        else:
+            outputs = upstream["outputs"]
+        ports = node.get("input_ports", {}).get(parameter, [])
+        candidates = [
+            parameter,
+            *(
+                self.ct.get_input_meta(node["name"], parameter).get("accepted_ports")
+                or []
+            ),
+        ]
+        port = (
+            ports[0]
+            if ports
+            else next(
+                (candidate for candidate in candidates if candidate in outputs),
+                parameter,
+            )
+        )
+        return (producer, port), dataset
+
     def generate_code(self):
         """Convert a list of instructions to a Python code string."""
         self.ct.discard_legacy_segmentation_checks()
+        descriptions = {
+            node["name"]: node
+            for nodes in self.node_sequence.values()
+            for node in nodes
+        }
         notebook_cells = [
             {
                 "cell_type": "markdown",
@@ -512,14 +600,17 @@ class CodeGenerator:
         body += "\n"
         notebook_prelude = body
         # Iterate nodes
-        for target, nodes in self.node_sequence.items():
+        for target, nodes, planned_inputs in self._execution_batches():
             if len(nodes) == 0:
                 continue
             body += f"# Target: {target}\n"
             add_notebook_cell("markdown", f"## Target: {target}\n")
+            execution_inputs = (
+                self.ct.execution_inputs() if planned_inputs is None else planned_inputs
+            )
             for selection_type in [
                 key
-                for key, items in self.ct.get("selected_inputs").items()
+                for key, items in execution_inputs.items()
                 if len(items) > 0 and key not in self.ct.non_selectable_datatypes
             ]:
                 if (selection_type in self.ct.scopes and target == "file") or (
@@ -530,12 +621,25 @@ class CodeGenerator:
                     continue
                 loaded_data = set()
                 subject_data = set()
+                stored_data = {}
+                remaining = Counter(
+                    producer
+                    for node in nodes
+                    for producer in {
+                        source
+                        for sources in node["inputs"].values()
+                        for source in sources
+                    }
+                )
                 # Variables holding data per condition, see conditions.py
                 condition_vars = set()
                 body += f"# Selection-Type: {selection_type}\n"
                 if target == "group":
                     body += f"group = ct.get_group_by('{selection_type}')\n"
-                body += f"_items = ct.get('selected_inputs')['{selection_type}']\n"
+                if planned_inputs is None:
+                    body += f"_items = ct.execution_inputs()['{selection_type}']\n"
+                else:
+                    body += f"_items = {execution_inputs[selection_type]!r}\n"
                 add_notebook_cell("markdown", f"### Selection: {selection_type}\n")
                 if target == "group":
                     add_notebook_cell(
@@ -560,7 +664,9 @@ class CodeGenerator:
                 else:
                     item_sources = "[]"
                 # Fingerprints and source files of the item's data, see provenance.py
-                prov_setup = f"_prov = ct.provenance(item, {item_sources})\n"
+                prov_setup = (
+                    f"_prov = ct.provenance(item, {item_sources})\n_node_data = {{}}\n"
+                )
                 body += self._indent(prov_setup, 1)
                 for n in nodes:
                     node_start = len(body)
@@ -574,27 +680,29 @@ class CodeGenerator:
                     )
                     if func_meta["class_name"] is None and not external:
                         import_function_names.add(base_name)
-                    # Check which inputs are already satisfied (incl. via accepted_ports)
-                    # before deciding what still needs to be loaded from disk.
-                    func_inputs, loading_needed = self.ct.func_inputs(name, loaded_data)
-                    func_inputs = {
-                        param: value
-                        for param, value in func_inputs.items()
-                        if not func_meta["inputs"][param].get("optional", False)
-                        or n["inputs"].get(param)
+                    # Inputs are taken from the connected producer's stored data or
+                    # loaded from disk. Matching earlier results by name would mix up
+                    # branches, e.g. processed raw data and empty-room recordings.
+                    func_inputs: dict[str, str] = {}
+                    loading_needed = list(func_meta["inputs"])
+                    input_sources = {
+                        parameter: self._input_source(n, parameter, descriptions)
+                        for parameter, sources in n["inputs"].items()
+                        if sources
                     }
+                    for parameter, (key, _) in input_sources.items():
+                        if key in stored_data:
+                            func_inputs[parameter] = f"_node_data[{key!r}]"
+                            if parameter in loading_needed:
+                                loading_needed.remove(parameter)
                     # Inputs fed with results per condition in the node graph
                     condition_inputs = set(n.get("condition_inputs", []))
                     # Inputs connected to the input node, which provides the data
                     # of the dataset. Its name is that of the dataset.
-                    dataset_inputs = set(n.get("dataset_inputs", [])) | {
-                        param
-                        for param, sources in n.get("inputs", {}).items()
-                        if sources
-                        and all(
-                            isinstance(source, str) and source.startswith("Input-")
-                            for source in sources
-                        )
+                    dataset_inputs = {
+                        parameter
+                        for parameter, (_, dataset) in input_sources.items()
+                        if dataset
                     }
                     empty_room_inputs = {
                         param
@@ -617,10 +725,6 @@ class CodeGenerator:
                         for param, ports in n.get("input_ports", {}).items()
                         if any(port in self.ct.raw_types for port in ports)
                     } & dataset_inputs
-                    for param in empty_room_inputs | recording_inputs | event_inputs:
-                        func_inputs.pop(param, None)
-                        if param not in loading_needed:
-                            loading_needed.append(param)
                     # Only load inputs that are actually connected to something.
                     # Unconnected (optional) inputs are simply omitted from the call.
                     # A connected-but-unloaded input means the pipeline is being
@@ -628,7 +732,9 @@ class CodeGenerator:
                     inputs = [ip for ip in loading_needed if n["inputs"].get(ip)]
                     # Bids-path(s) to pass to the controller loading-methods
                     for ip in inputs:
-                        if ip == "raw_er" or ip in empty_room_inputs:
+                        if (
+                            ip == "raw_er" and ip in dataset_inputs
+                        ) or ip in empty_room_inputs:
                             if "raw_er" not in loaded_data:
                                 body += self._indent(
                                     self._logged_call(
@@ -664,23 +770,24 @@ class CodeGenerator:
                                 continue
                             func_inputs[ip] = "_recording_raw"
                             continue
-                        if ip in loaded_data:
-                            func_inputs[ip] = ip
-                            continue
                         # Load selected data-types (if not already loaded)
-                        if ip in ("raw", "event_id"):
-                            body += self._indent(
-                                self._logged_call(
-                                    "loading",
-                                    "raw",
-                                    f"raw, event_id = ct.load_raw({source})",
-                                ),
-                                1,
+                        if ip in ("raw", "event_id") and ip in dataset_inputs:
+                            if "_recording_raw" not in loaded_data:
+                                body += self._indent(
+                                    self._logged_call(
+                                        "loading",
+                                        "raw",
+                                        f"_recording_raw, event_id = ct.load_raw({source})",
+                                    ),
+                                    1,
+                                )
+                                loaded_data.update({"_recording_raw", "event_id"})
+                            func_inputs[ip] = (
+                                "_recording_raw" if ip == "raw" else "event_id"
                             )
-                            body += self._indent("_recording_raw = raw\n", 1)
-                            loaded_data.add("_recording_raw")
-                            loaded_data.update({"raw", "event_id"})
-                        elif ip == "anat" or ip in anatomy_inputs:
+                        elif (
+                            ip == "anat" and ip in dataset_inputs
+                        ) or ip in anatomy_inputs:
                             body += self._indent(
                                 self._logged_call(
                                     "loading", "anat", f"anat = ct.load_anat({source})"
@@ -692,8 +799,12 @@ class CodeGenerator:
                             loaded_data.add("anat")
                             subject_data.add("anat")
                             func_inputs[ip] = "anat"
-                        elif ip == "info":
-                            raw_arg = "raw" if "raw" in loaded_data else "None"
+                        elif ip == "info" and ip in dataset_inputs:
+                            raw_arg = (
+                                "_recording_raw"
+                                if "_recording_raw" in loaded_data
+                                else "None"
+                            )
                             body += self._indent(
                                 self._logged_call(
                                     "loading",
@@ -703,7 +814,7 @@ class CodeGenerator:
                                 1,
                             )
                             loaded_data.add("info")
-                        elif ip == "subject":
+                        elif ip == "subject" and ip in dataset_inputs:
                             body += self._indent(
                                 self._logged_call(
                                     "loading",
@@ -715,7 +826,7 @@ class CodeGenerator:
                             )
                             loaded_data.add("subject")
                             subject_data.add("subject")
-                        elif ip == "trans":
+                        elif ip == "trans" and ip in dataset_inputs:
                             body += self._indent(
                                 self._logged_call(
                                     "loading",
@@ -727,11 +838,15 @@ class CodeGenerator:
                             loaded_data.add("trans")
                         else:
                             # Load data from derivatives
-                            read_match, bids_fields, load_name = self._resolve_read(
-                                name, ip, n
+                            read_match, fields, load_name = self.resolve_read(
+                                self.ct, name, ip, n
                             )
                             if read_match is None:
+                                input_sources.pop(ip)
                                 continue
+                            bids_fields = self._bids_fields(
+                                fields["suffix"], fields.get("extension")
+                            )
 
                             read_call = self._qualified_call(
                                 read_match.function,
@@ -793,9 +908,85 @@ class CodeGenerator:
                             )
                             loaded_data.add(load_name)
                             func_inputs[ip] = load_name
-                        # A loaded port's variable is named after itself.
-                        if ip in loaded_data:
+                        if ip not in func_inputs and ip in loaded_data:
                             func_inputs[ip] = ip
+                    provenance_inputs = []
+                    condition_parameters = set()
+                    subject_parameters = set()
+                    io_inputs = {}
+                    for parameter, (key, dataset) in input_sources.items():
+                        variable = func_inputs[parameter]
+                        provenance_name = ":".join(key)
+                        if key not in stored_data:
+                            body += self._indent(
+                                f"_node_data[{key!r}] = {variable}\n", 1
+                            )
+                            if dataset:
+                                sources = (
+                                    "()"
+                                    if key[1] in {"subject", "anat"}
+                                    else "_prov.sources"
+                                )
+                                body += self._indent(
+                                    f"_prov.add({provenance_name!r}, {sources})\n", 1
+                                )
+                            else:
+                                body += self._indent(
+                                    f"_prov.alias({provenance_name!r}, {variable!r})\n",
+                                    1,
+                                )
+                            stored_data[key] = (
+                                variable in subject_data,
+                                variable in condition_vars
+                                or parameter in condition_inputs,
+                            )
+                        subject_only_input, condition_input = stored_data[key]
+                        if subject_only_input:
+                            subject_parameters.add(parameter)
+                        if condition_input:
+                            condition_parameters.add(parameter)
+                        func_inputs[parameter] = f"_node_data[{key!r}]"
+                        provenance_inputs.append(provenance_name)
+                        io_inputs[parameter] = (
+                            "raw" if key[1] in self.ct.raw_types else key[1]
+                        )
+                    arguments = ", ".join(
+                        f"{parameter!r}: {variable}"
+                        for parameter, variable in func_inputs.items()
+                    )
+                    if func_inputs:
+                        clone = bool(dataset_inputs) or any(
+                            remaining[key[0]] > 1 for key, _ in input_sources.values()
+                        )
+                        arguments = f"{{{arguments}}}"
+                        if clone:
+                            arguments = f"deepcopy({arguments})"
+                        body += self._indent(f"_inputs = {arguments}\n", 1)
+                        func_inputs = {
+                            parameter: f"_inputs[{parameter!r}]"
+                            for parameter in func_inputs
+                        }
+                    for tracked in (subject_data, condition_vars):
+                        tracked.difference_update(
+                            value
+                            for value in list(tracked)
+                            if value.startswith("_inputs[")
+                        )
+                    subject_data.update(func_inputs[p] for p in subject_parameters)
+                    condition_vars.update(func_inputs[p] for p in condition_parameters)
+                    for producer in {key[0] for key, _ in input_sources.values()}:
+                        remaining[producer] -= 1
+                        for key in list(stored_data):
+                            if (
+                                key[0] == producer
+                                and remaining[producer] == 0
+                                and not any(
+                                    dataset and source_key == key
+                                    for source_key, dataset in input_sources.values()
+                                )
+                            ):
+                                body += self._indent(f"del _node_data[{key!r}]\n", 1)
+                                del stored_data[key]
                     body += self._indent(f"# Execute function {name}\n", 1)
                     outputs = ", ".join([*n["outputs"]])
                     func_line = ""
@@ -894,25 +1085,50 @@ class CodeGenerator:
                     else:
                         body += self._indent(self._timed_call(name, func_line), 1)
                         # Other live values may alias inputs mutated by this call.
-                        if supplied_values & (subject_data - {"subject"}):
+                        immutable_subjects = {
+                            func_inputs[p]
+                            for p, (key, _) in input_sources.items()
+                            if key[1] == "subject" and p in func_inputs
+                        }
+                        if supplied_values & (
+                            subject_data - {"subject", *immutable_subjects}
+                        ):
                             subject_data.intersection_update({"subject"})
                         subject_data.difference_update(n["outputs"])
                     if n["outputs"]:
                         # Results are identified by the call that produced them.
+                        context_info = {
+                            key: n.get(key, {})
+                            for key in ("inputs", "input_ports", "dataset_inputs")
+                        }
                         body += self._indent(
                             f"_prov.compute({[*n['outputs']]!r}, {name!r}, "
                             f"{fingerprint_parameters}, "
-                            f"{sorted(supplied_values)!r})\n",
+                            f"{sorted(provenance_inputs)!r}, "
+                            f"context=ct.processing_context({name!r}, "
+                            f"{context_info!r}, {source}))\n",
                             1,
                         )
+                        if remaining[name]:
+                            for output in n["outputs"]:
+                                key = (name, output)
+                                stored_data[key] = (
+                                    output in subject_data,
+                                    output in condition_vars,
+                                )
+                                body += self._indent(
+                                    f"_node_data[{key!r}] = {output}\n"
+                                    f"_prov.alias({':'.join(key)!r}, {output!r})\n",
+                                    1,
+                                )
                     # Save outputs (if enabled)
                     if n["checked"]:
-                        for op in n["outputs"]:
+                        for op in n.get("save_outputs", n["outputs"]):
                             body += self._save_code(
                                 name,
                                 op,
                                 n,
-                                func_inputs,
+                                io_inputs,
                                 target,
                                 import_function_names,
                                 per_condition=op in condition_vars,
@@ -922,7 +1138,7 @@ class CodeGenerator:
                     if node_code:
                         notebook_node_codes.append((name, node_code))
 
-                selected_items = self.ct.get("selected_inputs")[selection_type]
+                selected_items = execution_inputs[selection_type]
                 for item_index, item in enumerate(selected_items, 1):
                     add_notebook_cell("markdown", f"#### Item {item_index}: `{item}`\n")
                     item_setup = f"item = {item!r}\n"

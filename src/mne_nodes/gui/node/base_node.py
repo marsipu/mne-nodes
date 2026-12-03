@@ -83,7 +83,9 @@ class BaseNode(QGraphicsItem):
         # Initialize QGraphicsItem
         super().__init__()
         self.setFlags(
-            self.GraphicsItemFlag.ItemIsSelectable | self.GraphicsItemFlag.ItemIsMovable
+            self.GraphicsItemFlag.ItemIsSelectable
+            | self.GraphicsItemFlag.ItemIsMovable
+            | self.GraphicsItemFlag.ItemSendsGeometryChanges
         )
         self.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
         self.setZValue(1)
@@ -529,113 +531,36 @@ class BaseNode(QGraphicsItem):
         """Get output port by the name, index, id, or old id as in port()."""
         return self.port(port_type="out", **port_kwargs)
 
-    def connected_nodes(self, port_id=None):
-        """Returns all nodes connected to the node.
-
-        Parameters
-        ----------
-        port_id : int, None
-            If None, returns all connected nodes from all ports.
-
-        Returns
-        -------
-        dict
-            List of nodes connected to the node. If port_id is provided,
-            returns nodes connected to the specified port.
-        """
-        nodes = OrderedDict()
-        if port_id is None:
-            # Return all connected nodes from all ports
-            for port in self.inputs + self.outputs:
-                nodes[port.id] = [cp.node for cp in port.connected_ports]
-            return nodes
-        else:
-            port = self.port(port_id=port_id)
-            nodes[port.id] = [cp.node for cp in port.connected_ports]
-
-        return nodes
-
-    def connected_input_nodes(self):
-        """Returns all nodes connected from the input ports.
-
-        Returns:
-        --------
-        dict or list
-            dict: {<input_port_id>: <node_list>}
-            Returns a dictionary with input port ids as keys and lists of connected nodes
-        """
-        nodes = OrderedDict()
-        for p in self.inputs:
-            nodes[p.id] = [cp.node for cp in p.connected_ports]
-
-        return nodes
-
-    def connected_output_nodes(self):
-        """Returns all nodes connected from the output ports.
-
-        Returns:
-        --------
-        dict or list
-            dict: {<output_port_id>: <node_list>}
-            Returns a dictionary with output port ids as keys and lists of connected nodes
-        """
-        nodes = OrderedDict()
-        for p in self.outputs:
-            nodes[p.id] = [cp.node for cp in p.connected_ports]
-
-        return nodes
-
-    def downstream_node_dict(self, port_id=None):
-        """Returns all nodes downstream from the nodes."""
-        down_dict = OrderedDict()
-        if port_id is None:
-            connected_nodes = self.connected_output_nodes()
-        else:
-            connected_nodes = self.connected_nodes(port_id=port_id)
-        for connected_port_id, nodes in connected_nodes.items():
-            down_dict[connected_port_id] = {}
-            for node in nodes:
-                down_dict[connected_port_id][node.id] = node.downstream_node_dict()
-
-        return down_dict
-
-    def upstream_node_dict(self, port_id=None):
-        """Returns all nodes upstream from the nodes."""
-        up_dict = OrderedDict()
-        if port_id is None:
-            connected_nodes = self.connected_input_nodes()
-        else:
-            connected_nodes = self.connected_nodes(port_id=port_id)
-        for connected_port_id, nodes in connected_nodes.items():
-            up_dict[connected_port_id] = {}
-            for node in nodes:
-                up_dict[connected_port_id][node.id] = node.upstream_node_dict()
-
-        return up_dict
-
     def connected_inputs(self):
         """Returns connected inputs by name."""
         inputs = {
-            p.name: [cp.node.name for cp in p.connected_ports] for p in self.inputs
+            p.name: [cp.node.name for cp in p.execution_connected_ports]
+            for p in self.inputs
         }
 
         return inputs
 
     def connected_input_ports(self):
         """Returns connected input ports mapping input port name to list of connected upstream port names."""
-        return {p.name: [cp.name for cp in p.connected_ports] for p in self.inputs}
+        return {
+            p.name: [cp.name for cp in p.execution_connected_ports] for p in self.inputs
+        }
 
     def connected_outputs(self):
         """Returns connected outputs by name."""
         outputs = {
-            p.name: [cp.node.name for cp in p.connected_ports] for p in self.outputs
+            p.name: [cp.node.name for cp in p.execution_connected_ports]
+            for p in self.outputs
         }
 
         return outputs
 
     def connected_output_ports(self):
         """Returns connected output ports mapping output port name to list of connected downstream port names."""
-        return {p.name: [cp.name for cp in p.connected_ports] for p in self.outputs}
+        return {
+            p.name: [cp.name for cp in p.execution_connected_ports]
+            for p in self.outputs
+        }
 
     def get_description(self):
         """Returns node description."""
@@ -647,10 +572,10 @@ class BaseNode(QGraphicsItem):
             "dataset_inputs": [
                 port.name
                 for port in self.inputs
-                if port.connected_ports
+                if port.execution_connected_ports
                 and all(
                     getattr(cp.node, "provides_dataset", False)
-                    for cp in port.connected_ports
+                    for cp in port.execution_connected_ports
                 )
             ],
             "outputs": self.connected_outputs(),
@@ -876,6 +801,11 @@ class BaseNode(QGraphicsItem):
         value : Any
             New value.
         """
+        if change == self.GraphicsItemChange.ItemPositionHasChanged and self.scene():
+            viewer = self.viewer
+            viewer.invalidate_execution_connections(canvas_change=True)
+            if not viewer._nodes_moving:
+                viewer._execution_refresh_timer.start()
         if change == self.GraphicsItemChange.ItemSelectedChange and self.scene():
             self.reset_pipes()
             if value:

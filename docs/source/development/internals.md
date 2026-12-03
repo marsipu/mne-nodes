@@ -72,7 +72,71 @@ Other fields of an existing sidecar are kept. On the first save, the
 derivatives folder gets a `dataset_description.json` with `DatasetType`
 `derivative`, `GeneratedBy` and the link of `raw` to the BIDS root.
 JSON outputs use a separate `.provenance.json` sidecar, and bilateral source
-estimates track both hemisphere files when deciding whether to save again.
+estimates record both hemisphere files in `MNENodes.Artifacts` when saving.
+History inspection and checkpoint reuse require every recorded artifact to exist.
+
+Sidecars also carry `MNENodes.ProcessingHistory`: per-item, per-node snapshots of
+parameters, function identity, connections, I/O configuration and condition
+definitions. Computation appends its own context to the actual histories of its
+inputs. Loading derivatives propagates their stored histories, not snapshots of
+the current graph; missing histories propagate through `UnverifiedSources`.
+History changes also invalidate a saved output's metadata.
+
+Execution connections resolve direct same-source, same-datatype transforms that
+converge on one input into a top-to-bottom chain without changing the displayed
+pipes. Graph traversal, condition propagation, planning and processing contexts
+use these effective connections. Canvas-order changes invalidate this graph and
+mark affected chains for rerun, including when mixed parameters are allowed.
+Generated scripts retain values and provenance by producer and output port,
+rather than treating a reused variable name as a dependency. Dataset inputs stay
+pristine; shared producer arguments are copied before branching, while the last
+consumer can reuse its input. Consumed intermediate values are released.
+
+The pipeline option `allow_mixed_parameters` defaults to false. The viewer checks
+each selected recording's saved ancestry against that recording's current
+context, not against other recordings' fingerprints. Enforced partial runs add
+dependencies with mismatching or unknown histories. Mixed mode permits historical
+checkpoints, while executed nodes still use current parameters. The input node's
+single Run action uses a per-item plan shared with its derivative-count preview.
+The planner distinguishes missing outputs from existing outputs requiring
+updates, preserves current checkpoints and includes unreadable or unsaved
+dependencies. Selected groups include member recordings in file-level execution.
+Code generation batches items with identical node sequences and output-write
+masks, with independent loaded-variable tracking for each batch. This avoids
+referencing variables from skipped nodes. Only planned outputs are written;
+recomputing a dependency never rewrites an output counted as skipped. Scripts and
+notebooks use the same batches. Forced overwrites include affected downstream
+outputs. Counts treat a condition or hemisphere collection as one logical output.
+
+Enabling enforcement explicitly selects stale or unverifiable recordings across
+the dataset without executing them. The Apply dialog reuses
+`RecordingSelectionWidget`; confirmation replaces the run selection with exactly
+those recordings and updates recording-level steps, excluding group selections.
+The conflict summary deduplicates changed upstream settings across saved outputs
+and includes affected downstream nodes, without displaying raw provenance.
+
+Selection analysis captures plain graph descriptions on the GUI thread and
+inspects recordings in workers with progress reporting. Each worker uses a
+controller copy with independent configuration and metadata, without automatic
+pipeline reloads or writes. Only the GUI thread updates widgets from the results.
+Group discovery scans the dataset once per scope; history analysis reuses each
+node/recording context across saved outputs rather than rebuilding the graph
+for every recording.
+
+`UIWorker` reports selection checks, run planning, JSON loading and dialog-data
+discovery in the main window's permanent right-hand `UIProgress` status-bar area.
+It forwards worker progress on the GUI thread, retains action/close guards until
+completion, and returns failures explicitly. Concurrent tasks keep independent
+state; the most recent task is displayed, then earlier work resumes its display.
+Synchronous UI callers wait using a Qt event loop so timers and progress continue
+to update.
+JSON loading emits progress only when its integer percentage changes, avoiding
+a queued GUI event for every parsed token. Callers that guard their own controls
+can keep cooperative cancellation available without enabling conflicting edits.
+This mechanism does not generate code, launch pipeline processes or intercept
+their output. Pipeline execution keeps its separate process consoles and progress.
+Long-running explicit operations, such as downloads and automatic coregistration,
+retain their dedicated dialogs.
 
 ## Subject-only execution
 

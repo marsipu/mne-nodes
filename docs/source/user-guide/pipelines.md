@@ -36,6 +36,16 @@ right away.
 
 ![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu.png)
 
+Branches normally keep independent data objects. There is one implicit chaining
+rule: if same-datatype transforms take the same source output and their outputs
+converge on the same input port, they run sequentially from top to bottom on the
+canvas. For example, average referencing above filtering feeds the referenced raw
+data into the filter, then passes the filtered result to the common epoching
+input. Moving these nodes changes that order. This does not chain branches with
+different sources, output datatypes or destination inputs.
+For overlapping groups of converging transforms, connect the intended sequence
+explicitly to avoid ambiguous shared steps.
+
 ## 4. Set parameters
 
 Edit parameters directly in the node. A changed parameter gets an orange frame,
@@ -45,14 +55,82 @@ and the node and everything after it are outlined until they have run again.
 
 ## 5. Run
 
-Click the start button of the input node. The console shows progress and
-errors; press `C` to show or hide it.
+Use the **Run pipeline** area at the bottom of the input node:
 
-![The start button and the console after a finished run](../_static/screenshots/linux/run-pipeline.png)
+**Run** creates missing derivatives, updates changed results and skips unchanged
+saved outputs, reusing readable upstream results rather than computing them again.
+Dependencies that cannot be loaded are rerun as needed. Each recording has its
+own plan: a stale result for one recording does not rerun other current recordings.
+
+The label previews saved outputs **to update**, **new** and **skipped**. Counts
+are per recording and distinct saved checkpoint, not per node. Group
+outputs are counted per selected group; a condition or hemisphere collection
+counts as one output. Unsaved processing and plotting steps are not counted, but
+still run when needed. The button is outlined in orange when derivatives need
+creating or updating. Use a node's [overwrite box](derivatives.md#when-results-are-overwritten)
+to force its results and affected downstream outputs to update.
+
+The preview compares saved processing histories and checks output files; it does
+not hash raw recordings or external resources. If you change those outside
+mne-nodes, use the overwrite box on the first affected node.
+
+When selections or parameters change, the plan and input-data availability are
+checked in background workers, keeping the interface responsive. Their progress
+appears in the dedicated **UI** area at the right end of the status bar, without
+opening progress dialogs. This is separate from generated pipeline execution:
+the console continues to show progress and errors from processing subprocesses.
+Run checks the plan again before starting.
+
+If several saved steps write the same derivative filename, the last step owns
+that checkpoint. Earlier results are recomputed when needed, rather than loaded
+from the later step's file.
+
+Run requires selected inputs. The console shows progress and errors;
+press `C` to show or hide it. Indicators clear only after a successful run;
+changes made during a run remain pending.
+
+### Parameter policy
+
+By default, current parameters are enforced for **all selected recordings**.
+Run checks each recording's saved upstream history, including after
+changing the selection or reopening a pipeline. Different, missing or unverifiable
+saved histories require recomputation. Unselected recordings are never changed.
+Selected groups include their member recordings when dependencies need rerunning.
+
+To intentionally use results produced with different parameters, explicitly check
+**Allow mixed parameters**. Run can then reuse those saved
+upstream results. For example, recordings filtered with different cutoffs can
+share a later averaging step. This does not invent per-recording parameter
+overrides: every step actually executed uses its current parameters.
+The policy is saved with the pipeline.
+
+Switching from mixed parameters back to enforcement automatically replaces the
+run selection with **all recordings needing an update**, across the dataset.
+It does not start processing. Use **Apply...** to review or narrow this selection
+with the recording selector (individual recordings, BIDS entities or a regular
+expression). **Apply and run** recomputes affected recording-level steps for
+exactly that selection; it does not include group processing. Recordings outside
+the confirmed selection are unchanged. Cancel closes the dialog without starting
+a run or changing the selection shown before opening it.
+
+![Choose recordings before applying current parameters](../_static/screenshots/linux/apply-parameters.png)
+
+Use **Conflicts** to see only the settings that differ, grouped by recording,
+with saved and current values and all affected downstream nodes. Matching settings
+and internal provenance details are omitted. Different histories are allowed in
+mixed mode, not errors. Older results without complete histories are shown as
+unknown; enforcement recomputes them rather than assuming that they match.
+Only recordings with affected results are updated; unchanged saved outputs and
+their provenance sidecars are left untouched, even when needed as dependencies.
+
+![Conflicting parameters and affected nodes](../_static/screenshots/linux/parameter-history.png)
+
+![The input node's run controls, a pending update and the console](../_static/screenshots/linux/run-pipeline.png)
 
 To run only a part, select nodes, right-click the canvas, and choose
-**Start selected nodes**. These nodes and everything after them run. Results
-they need from earlier nodes must have been [saved](derivatives.md).
+**Start selected nodes**. These nodes and everything after them run. With parameter
+enforcement, earlier dependencies also run if their saved histories do not match.
+In mixed mode, skipped upstream results must have been [saved](derivatives.md).
 
 ![The canvas menu with Start selected nodes](../_static/screenshots/linux/start-selected.png)
 

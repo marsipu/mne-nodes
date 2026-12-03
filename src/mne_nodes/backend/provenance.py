@@ -10,15 +10,16 @@ folder is described as a BIDS derivative dataset.
 import hashlib
 import json
 import os
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from importlib.metadata import PackageNotFoundError, version
 from os import PathLike
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from mne_bids.config import BIDS_VERSION
 
-from mne_nodes.backend.io import TypedJSONEncoder
+from mne_nodes.backend.io import TypedJSONEncoder, type_json_hook
+from mne_nodes.logger import logger
 
 # Name of the raw dataset in BIDS URIs of the derivatives, e.g. "bids:raw:sub-01/..."
 RAW_DATASET = "raw"
@@ -65,11 +66,289 @@ def _read_sidecar(path: str | PathLike) -> dict:
     sidecar = sidecar_path(path)
     if not sidecar.is_file():
         return {}
-    return json.loads(sidecar.read_text(encoding="utf-8"))
+    fields = json.loads(sidecar.read_text(encoding="utf-8"))
+    if not isinstance(fields, dict) or not isinstance(
+        fields.get(SIDECAR_KEY, {}), dict
+    ):
+        raise TypeError(f"Invalid provenance object in {sidecar}.")
+    return fields
 
 
 def _sidecar_fingerprint(path: str | PathLike) -> str | None:
     return _read_sidecar(path).get(SIDECAR_KEY, {}).get("Fingerprint")
+
+
+def _unique_history(entries: list[dict]) -> list[dict]:
+    return list(
+        {fingerprint("history", entry, []): entry for entry in entries}.values()
+    )
+
+
+def _processing_history(fields: dict) -> list[dict]:
+    history = fields.get("ProcessingHistory", [])
+    if not isinstance(history, list) or not all(
+        isinstance(entry, dict)
+        and isinstance(entry.get("Item"), str)
+        and isinstance(entry.get("Node"), str)
+        and isinstance(entry.get("Context"), dict)
+        for entry in history
+    ):
+        raise ValueError("Invalid processing history in provenance sidecar.")
+    unverified = fields.get("UnverifiedSources", [])
+    if not isinstance(unverified, list) or not all(
+        isinstance(path, str) for path in unverified
+    ):
+        raise ValueError("Invalid unverified sources in provenance sidecar.")
+    return history
+
+
+def _saved_artifacts(path: Path, fields: dict) -> list[Path]:
+    artifacts = fields.get("Artifacts")
+    if artifacts is None:
+        return [path]
+    if (
+        not isinstance(artifacts, list)
+        or not artifacts
+        or not all(isinstance(artifact, str) for artifact in artifacts)
+    ):
+        raise ValueError(f"Invalid saved artifacts in {sidecar_path(path)}.")
+    return [path.parent / artifact for artifact in artifacts]
+
+
+def saved_result_exists(path: str | PathLike) -> bool:
+    """Check all saved artifacts, including paired source-estimate files."""
+    path = _file_path(path)
+    fields = _read_sidecar(path).get(SIDECAR_KEY, {})
+    return all(artifact.is_file() for artifact in _saved_artifacts(path, fields))
+
+
+@dataclass
+class SavedParameterHistory:
+    """The actual processing history of one saved output and its current match."""
+
+    item: str
+    node: str
+    path: Path
+    state: Literal["current", "different", "unknown", "missing"]
+    explanation: str
+    recorded: list[dict]
+    expected: list[dict]
+    output: str = ""
+    exists: bool = False
+    history_readable: bool = True
+    scope: str | None = None
+
+
+@dataclass
+class ParameterConflict:
+    """A readable setting difference and the processing nodes it affects."""
+
+    item: str
+    node: str
+    setting: str
+    saved: str
+    current: str
+    affected_nodes: list[str]
+
+
+def _setting_value(value) -> str:
+    if isinstance(value, dict):
+        value = type_json_hook(value)
+    if value is None:
+        return "None"
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, dict):
+        return (
+            "; ".join(f"{key}: {_setting_value(item)}" for key, item in value.items())
+            or "(empty)"
+        )
+    if isinstance(value, list):
+        return ", ".join(_setting_value(item) for item in value) or "(empty)"
+    return str(value)
+
+
+def _setting_changes(saved: dict, current: dict, prefix: str = ""):
+    for key in sorted(saved.keys() | current.keys()):
+        setting = f"{prefix}.{key}" if prefix else key
+        if key not in saved:
+            yield setting, "Not recorded", _setting_value(current[key])
+        elif key not in current:
+            yield setting, _setting_value(saved[key]), "Not used"
+        elif (
+            isinstance(saved[key], dict)
+            and isinstance(current[key], dict)
+            and isinstance(type_json_hook(saved[key]), dict)
+            and isinstance(type_json_hook(current[key]), dict)
+        ):
+            yield from _setting_changes(saved[key], current[key], setting)
+        elif json.dumps(saved[key], sort_keys=True) != json.dumps(
+            current[key], sort_keys=True
+        ):
+            yield setting, _setting_value(saved[key]), _setting_value(current[key])
+
+
+def parameter_conflicts(
+    reports: list[SavedParameterHistory],
+) -> list[ParameterConflict]:
+    """Summarize only differing settings, deduplicating repeated upstream history."""
+    conflicts: dict[tuple[str, ...], ParameterConflict] = {}
+
+    def add(item, node, setting, saved, current, affected):
+        key = (item, node, setting, saved, current)
+        conflict = conflicts.setdefault(
+            key, ParameterConflict(item, node, setting, saved, current, [])
+        )
+        if affected not in conflict.affected_nodes:
+            conflict.affected_nodes.append(affected)
+
+    labels = {
+        "Parameters": "Parameter",
+        "Function": "Function",
+        "Inputs": "Connection",
+        "InputPorts": "Input type",
+        "IO": "Storage",
+        "Recordings": "Recordings",
+        "EventIDs": "Event IDs",
+    }
+    for report in reports:
+        if report.state == "current":
+            continue
+        if report.state in ("missing", "unknown"):
+            add(
+                report.item,
+                report.node,
+                "Saved result" if report.state == "missing" else "Upstream history",
+                "Missing" if report.state == "missing" else "Unknown",
+                "Recompute with current parameters",
+                report.node,
+            )
+        expected = {(entry["Item"], entry["Node"]): entry for entry in report.expected}
+        recorded_keys = set()
+        for entry in report.recorded:
+            key = (entry["Item"], entry["Node"])
+            recorded_keys.add(key)
+            if key not in expected:
+                add(*key, "Pipeline step", "Previously used", "Removed", report.node)
+                continue
+            # Match the JSON representation stored in sidecars, including typed values.
+            current = json.loads(
+                json.dumps(_plain(expected[key]["Context"]), cls=TypedJSONEncoder)
+            )
+            for setting, saved, value in _setting_changes(entry["Context"], current):
+                category, _, name = setting.partition(".")
+                label = labels.get(category, category)
+                setting = f"{label}: {name}" if name else label
+                add(*key, setting, saved, value, report.node)
+        if report.state == "different":
+            for item, node in expected.keys() - recorded_keys:
+                add(
+                    item, node, "Pipeline step", "Not recorded", "Required", report.node
+                )
+    return list(conflicts.values())
+
+
+def _inspect_parameter_history(
+    path: str | PathLike,
+    expected: list[dict],
+    *,
+    item: str,
+    node: str,
+    per_condition: bool = False,
+) -> SavedParameterHistory:
+    """Compare a recording's saved ancestry with its own current configuration."""
+    path = _file_path(path)
+    paths = list(condition_paths(path).values()) if per_condition else [path]
+    saved_fields = [(file, _read_sidecar(file).get(SIDECAR_KEY, {})) for file in paths]
+    recorded = []
+    state = "current"
+    explanation = "Saved parameters and upstream history match the current pipeline."
+    expected_keys = {(entry["Item"], entry["Node"]) for entry in expected}
+    artifact_sets = [
+        (file, fields, _saved_artifacts(file, fields)) for file, fields in saved_fields
+    ]
+    exists = any(
+        artifact.is_file()
+        for _, _, artifacts in artifact_sets
+        for artifact in artifacts
+    )
+    missing_file = next(
+        (
+            file
+            for file, _, artifacts in artifact_sets
+            if not all(artifact.is_file() for artifact in artifacts)
+        ),
+        None,
+    )
+    if missing_file is not None:
+        state = "missing"
+        explanation = f"Saved result is missing: {missing_file}"
+    for file, fields, artifacts in artifact_sets:
+        if state == "missing":
+            break
+        history = _processing_history(fields)
+        if not history or fields.get("UnverifiedSources"):
+            state = "unknown"
+            explanation = (
+                "Saved upstream parameter history is incomplete or unavailable."
+            )
+            if history:
+                recorded.extend(history)
+            break
+        recorded.extend(history)
+        actual_keys = {(entry["Item"], entry["Node"]) for entry in history}
+        expected_fingerprints = {
+            (entry["Item"], entry["Node"]): fingerprint("history", entry, [])
+            for entry in expected
+        }
+        if actual_keys != expected_keys or any(
+            fingerprint("history", entry, [])
+            != expected_fingerprints.get((entry["Item"], entry["Node"]))
+            for entry in history
+        ):
+            state = "different"
+            explanation = "Saved parameters or upstream configuration differ."
+    if not paths:
+        state = "missing"
+        explanation = "No saved condition results were found."
+    return SavedParameterHistory(
+        item,
+        node,
+        path,
+        state,
+        explanation,
+        _unique_history(recorded),
+        expected,
+        exists=exists,
+    )
+
+
+def inspect_parameter_history(
+    path: str | PathLike,
+    expected: list[dict],
+    *,
+    item: str,
+    node: str,
+    per_condition: bool = False,
+) -> SavedParameterHistory:
+    """Report unverifiable histories explicitly instead of assuming they match."""
+    try:
+        return _inspect_parameter_history(
+            path, expected, item=item, node=node, per_condition=per_condition
+        )
+    except (OSError, ValueError, TypeError) as error:
+        logger.warning("Cannot verify parameter history for %s: %s", path, error)
+        return SavedParameterHistory(
+            item,
+            node,
+            _file_path(path),
+            "unknown",
+            str(error),
+            [],
+            expected,
+            exists=_file_path(path).is_file(),
+            history_readable=False,
+        )
 
 
 def read_fingerprint(path: str | PathLike) -> str:
@@ -187,6 +466,8 @@ class Provenance(dict):
         self.sources = [Path(bids_root or "") / _file_path(src) for src in sources]
         roots = {"": deriv_root, RAW_DATASET: bids_root}
         self.roots = {name: Path(root) for name, root in roots.items() if root}
+        self.histories: dict[str, list[dict]] = {}
+        self.unverified_sources: dict[str, list[str]] = {}
 
     def _get(self, name):
         return self.get(name, (self.item, self.sources))
@@ -194,6 +475,12 @@ class Provenance(dict):
     def add(self, name, sources=()):
         """Record data, which is identified by the item, e.g. a subject."""
         self[name] = (self.item, [_file_path(source) for source in sources])
+
+    def alias(self, name, source):
+        """Retain a producer's provenance independently of reused script variables."""
+        self[name] = self._get(source)
+        self.histories[name] = self.histories.get(source, [])
+        self.unverified_sources[name] = self.unverified_sources.get(source, [])
 
     def load(self, name, paths, function_name=None, parameters=None):
         """Record data loaded from one derivative file or a list of them."""
@@ -203,6 +490,18 @@ class Provenance(dict):
             # Data saved per condition
             files += [*condition_paths(path).values()] or [_file_path(path)]
         prints = [read_fingerprint(path) for path in files]
+        history = []
+        unverified = []
+        for path in files:
+            fields = _read_sidecar(path).get(SIDECAR_KEY, {})
+            saved = _processing_history(fields)
+            if saved:
+                history.extend(saved)
+            else:
+                unverified.append(str(path))
+            unverified.extend(fields.get("UnverifiedSources", []))
+        self.histories[name] = _unique_history(history)
+        self.unverified_sources[name] = list(dict.fromkeys(unverified))
         data_fingerprint = prints[0] if len(prints) == 1 else prints
         if function_name is not None:
             data_fingerprint = fingerprint(
@@ -210,12 +509,33 @@ class Provenance(dict):
             )
         self[name] = (data_fingerprint, files)
 
-    def compute(self, outputs, function_name, parameters, inputs):
+    def compute(self, outputs, function_name, parameters, inputs, *, context=None):
         """Record the outputs of a function called with the named inputs."""
         known = [self._get(name) for name in inputs]
         data_fingerprint = fingerprint(function_name, parameters, [k[0] for k in known])
         sources = list(dict.fromkeys(path for _, paths in known for path in paths))
         self.update(dict.fromkeys(outputs, (data_fingerprint, sources)))
+        history = [entry for name in inputs for entry in self.histories.get(name, [])]
+        history.append(
+            {
+                "Item": self.item,
+                "Node": function_name,
+                "Context": _plain(context)
+                if context is not None
+                else {"Parameters": _plain(parameters)},
+            }
+        )
+        history = _unique_history(history)
+        unverified = list(
+            dict.fromkeys(
+                path
+                for name in inputs
+                for path in self.unverified_sources.get(name, [])
+            )
+        )
+        for output in outputs:
+            self.histories[output] = history
+            self.unverified_sources[output] = unverified
 
     @staticmethod
     def artifact_paths(data, path, function_name, parameters):
@@ -236,12 +556,37 @@ class Provenance(dict):
 
     def needs_saving(self, name, path, force, configuration=None, artifacts=None):
         """Whether the data of ``name`` has to be (over)written to ``path``."""
+        if force:
+            return True
         data_fingerprint = self._get(name)[0]
         if configuration is not None:
             data_fingerprint = fingerprint(
                 "write", _plain(configuration), [data_fingerprint]
             )
-        return needs_saving(path, data_fingerprint, force, artifacts=artifacts)
+        fields = _read_sidecar(path).get(SIDECAR_KEY, {})
+        if artifacts is not None and _saved_artifacts(_file_path(path), fields) != [
+            _file_path(artifact) for artifact in artifacts
+        ]:
+            return True
+        saved_history = {
+            "ProcessingHistory": fields.get("ProcessingHistory", []),
+            "UnverifiedSources": fields.get("UnverifiedSources", []),
+        }
+        return needs_saving(
+            path, data_fingerprint, force, artifacts=artifacts
+        ) or fingerprint("history", saved_history, []) != self._history_fingerprint(
+            name
+        )
+
+    def _history_fingerprint(self, name: str) -> str:
+        return fingerprint(
+            "history",
+            {
+                "ProcessingHistory": self.histories.get(name, []),
+                "UnverifiedSources": self.unverified_sources.get(name, []),
+            },
+            [],
+        )
 
     def write_condition_manifest(self, path, condition_paths):
         """Record the condition files that belong to the current saved result."""
@@ -275,7 +620,14 @@ class Provenance(dict):
         return None
 
     def write_sidecar(
-        self, name, path, function_name, parameters, condition=None, configuration=None
+        self,
+        name,
+        path,
+        function_name,
+        parameters,
+        condition=None,
+        configuration=None,
+        artifacts=None,
     ):
         """Write the BIDS sidecar of the data of ``name`` saved to ``path``.
 
@@ -293,9 +645,18 @@ class Provenance(dict):
             "Function": function_name,
             "Parameters": _plain(parameters),
             "Fingerprint": data_fingerprint,
+            "ProcessingHistory": self.histories.get(name, []),
+            "UnverifiedSources": self.unverified_sources.get(name, []),
         }
         if configuration is not None:
             fields["IO"] = _plain(configuration)
+        if artifacts is not None:
+            fields["Artifacts"] = [
+                Path(
+                    os.path.relpath(_file_path(artifact), _file_path(path).parent)
+                ).as_posix()
+                for artifact in artifacts
+            ]
         if condition is not None:
             description += f" for the condition {condition}"
             fields["Condition"] = condition

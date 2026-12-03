@@ -272,10 +272,17 @@ def test_codegen_conditions(ct, monkeypatch):
 def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
     import numpy as np
 
-    from mne_nodes.backend.provenance import Provenance, sidecar_path
+    from mne_nodes.backend.provenance import (
+        Provenance,
+        inspect_parameter_history,
+        parameter_conflicts,
+        sidecar_path,
+    )
 
     provenance = Provenance("sub-01", [], None, None)
-    provenance.compute(["result"], "process", {}, [])
+    provenance.compute(
+        ["result"], "process", {"window": np.array([1, 2]), "folder": tmp_path}, []
+    )
 
     json_path = tmp_path / "result.json"
     json_path.write_text('{"result": true}', encoding="utf-8")
@@ -283,6 +290,30 @@ def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
     provenance.write_sidecar(
         "result", json_path, "write", {}, configuration=configuration
     )
+    report = inspect_parameter_history(
+        json_path,
+        [
+            {
+                "Item": "sub-01",
+                "Node": "process",
+                "Context": {
+                    "Parameters": {
+                        "window": np.array([2, 3]),
+                        "folder": tmp_path / "new",
+                    }
+                },
+            }
+        ],
+        item="sub-01",
+        node="process",
+    )
+    assert {
+        conflict.setting: (conflict.saved, conflict.current)
+        for conflict in parameter_conflicts([report])
+    } == {
+        "Parameter: folder": (str(tmp_path), str(tmp_path / "new")),
+        "Parameter: window": ("[1 2]", "[2 3]"),
+    }
     assert json_path.read_text(encoding="utf-8") == '{"result": true}'
     assert sidecar_path(json_path) != json_path
     assert not provenance.needs_saving(
@@ -313,10 +344,701 @@ def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
     source_estimate.save(source_path, overwrite=True)
     assert all(path.is_file() for path in artifacts)
     provenance.compute(["source"], "process", {}, [])
-    provenance.write_sidecar("source", source_path, "write", {})
+    provenance.write_sidecar("source", source_path, "write", {}, artifacts=artifacts)
     assert not provenance.needs_saving(
         "source", source_path, False, artifacts=artifacts
     )
+    assert (
+        inspect_parameter_history(
+            source_path, provenance.histories["source"], item="sub-01", node="process"
+        ).state
+        == "current"
+    )
+    artifacts[0].unlink()
+    assert (
+        inspect_parameter_history(
+            source_path, provenance.histories["source"], item="sub-01", node="process"
+        ).state
+        == "missing"
+    )
+
+    sidecar = json.loads(sidecar_path(json_path).read_text(encoding="utf-8"))
+    sidecar["MNENodes"]["Artifacts"] = []
+    sidecar_path(json_path).write_text(json.dumps(sidecar), encoding="utf-8")
+    assert provenance.needs_saving("result", json_path, True, artifacts=[json_path])
+
+    condition_base = tmp_path / "conditional-ave.fif"
+    first_condition = tmp_path / "legacy-ave.fif"
+    first_condition.touch()
+    sidecar_path(first_condition).write_text(
+        json.dumps({"MNENodes": {}}), encoding="utf-8"
+    )
+    sidecar_path(condition_base).write_text(
+        json.dumps(
+            {
+                "MNENodes": {
+                    "Conditions": {
+                        "legacy": first_condition.name,
+                        "missing": "missing-ave.fif",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = inspect_parameter_history(
+        condition_base, [], item="sub-01", node="process", per_condition=True
+    )
+    assert report.state == "missing"
+    assert report.exists
+
+
+@pytest.mark.parametrize("same_name", [False, True])
+def test_group_run_plan_preserves_scope_and_rejects_path_collisions(
+    tmp_path, monkeypatch, same_name
+):
+    from types import SimpleNamespace
+
+    from mne_bids import BIDSPath
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.selection_analysis import HistoryNode, plan_run
+
+    recording = BIDSPath(
+        root=tmp_path,
+        subject="01",
+        session="01",
+        task="rest",
+        datatype="eeg",
+        suffix="eeg",
+        extension=".vhdr",
+    )
+    selected = {"subject": ["same"], "session": ["same" if same_name else "other"]}
+    groups = {
+        "subject": {"same": [recording]},
+        "session": {
+            "same": [recording],
+            "other": [recording.copy().update(session="02")],
+        },
+    }
+    config = {"selected_inputs": selected, "allow_mixed_parameters": False}
+    controller = SimpleNamespace(
+        get=config.__getitem__,
+        scopes={"subject", "session"},
+        raw_types={"eeg"},
+        selected_recordings=lambda: [recording],
+        deriv_root=tmp_path / "derivatives",
+        bids_root=tmp_path,
+        get_group_by=lambda scope: groups[scope],
+        processing_context=lambda *args: {},
+        execution_inputs=lambda: selected,
+    )
+    monkeypatch.setattr(
+        CodeGenerator,
+        "resolve_write",
+        staticmethod(lambda *args: (object(), {"suffix": "ave", "extension": ".fif"})),
+    )
+    node = HistoryNode(
+        name="writer",
+        description={"input_ports": {}, "inputs": {}, "outputs": {}},
+        target="group",
+        ancestors=[],
+        outputs=["result"],
+        per_condition=False,
+        inspect_output=True,
+    )
+
+    if same_name:
+        with pytest.raises(ValueError, match="same output path"):
+            plan_run(controller, [node])
+        return
+
+    plan = plan_run(controller, [node])
+    assert set(plan.runs["writer"]) == {("subject", "same"), ("session", "other")}
+    assert set(plan.writes["writer"]) == {("subject", "same"), ("session", "other")}
+
+    generator = object.__new__(CodeGenerator)
+    generator.ct = controller
+    generator.node_sequence = {
+        "group": [
+            {
+                "name": "writer",
+                "run_items": plan.runs["writer"],
+                "save_outputs_by_item": plan.writes["writer"],
+            }
+        ]
+    }
+    batches = list(generator._execution_batches())
+    assert {
+        (
+            tuple((scope, tuple(items)) for scope, items in planned_inputs.items()),
+            tuple(nodes[0]["save_outputs"]),
+        )
+        for _, nodes, planned_inputs in batches
+    } == {
+        ((("subject", ("same",)),), ("result",)),
+        ((("session", ("other",)),), ("result",)),
+    }
+
+
+def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
+    """Mixed histories stay truthful; enforcement reconciles selected inputs only."""
+    from types import SimpleNamespace
+
+    from mne_bids import get_bids_path_from_fname
+    from qtpy.QtCore import QObject, QProcess, Signal
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.provenance import sidecar_path
+    from mne_nodes.gui.node.node_viewer import NodeViewer
+
+    class Process(QObject):
+        allFinished = Signal(int, QProcess.ExitStatus)
+
+    ct.settings.set("keep_plots_open", False)
+    ct.ensure_deriv_root(False)
+    assert not ct.get("allow_mixed_parameters")
+    first = ct.recording_path(ct.get_datatype_items("eeg")[0])
+    recordings = [first]
+    for subject in ("02", "03"):
+        recording = first.copy().update(subject=subject)
+        recording.directory.mkdir(parents=True, exist_ok=True)
+        recording.fpath.touch()
+        recordings.append(recording)
+
+    def meta(inputs=None, parameters=None, outputs=None):
+        return {
+            "inputs": inputs or {},
+            "parameters": parameters or {},
+            "outputs": outputs or {},
+            "class_name": None,
+            "plugin": "history_plugin",
+            "target": "file",
+        }
+
+    port = {
+        "accepted_ports": ["epochs"],
+        "suffix": "epo",
+        "extension": ".txt",
+        "read": "history_read",
+        "write": "history_write",
+    }
+    ct.function_meta.update(
+        {
+            "history_source": meta(
+                inputs={"raw": {"accepted_ports": ["raw"]}},
+                parameters={"scale": {"gui": "IntGui", "default": 1}},
+                outputs={"epochs": port},
+            ),
+            "history_step": meta(
+                inputs={"epochs": port},
+                parameters={"gain": {"gui": "IntGui", "default": 0}},
+                outputs={
+                    "evoked": {**port, "accepted_ports": ["evoked"], "suffix": "ave"}
+                },
+            ),
+            "history_group": {
+                **meta(
+                    inputs={
+                        "evoked": {
+                            **port,
+                            "accepted_ports": ["evoked"],
+                            "suffix": "ave",
+                        }
+                    },
+                    outputs={
+                        "summary": {
+                            **port,
+                            "accepted_ports": ["summary"],
+                            "suffix": "summary",
+                        }
+                    },
+                ),
+                "target": "group",
+            },
+            "history_read": meta(),
+            "history_write": meta(),
+        }
+    )
+    source_calls = []
+
+    def history_source(raw, scale):
+        source_calls.append(raw)
+        return scale
+
+    ct.plugins["history_plugin"] = SimpleNamespace(
+        history_source=history_source,
+        history_step=lambda epochs, gain: epochs + gain,
+        history_group=lambda evoked: sum(evoked),
+        history_read=lambda path: int(Path(path).read_text()),
+        history_write=lambda path, value: Path(path).write_text(str(value)),
+    )
+    monkeypatch.setattr(ct, "load_raw", lambda path: (path.basename, {}))
+    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    input_node = viewer.add_input_node()
+    source = viewer.add_function_node("history_source")
+    step = viewer.add_function_node("history_step")
+    input_node.output(port_name="eeg").connect_to(source.input(port_name="raw"))
+    source.output(port_name="epochs").connect_to(step.input(port_name="epochs"))
+    source.setChecked(True)
+    step.setChecked(True)
+    processes = []
+    notebook_mode = False
+
+    def execute(sequence):
+        namespace = {
+            "ct": ct,
+            "get_bids_path_from_fname": get_bids_path_from_fname,
+            CodeGenerator._plugin_namespace("history_plugin"): ct.plugins[
+                "history_plugin"
+            ],
+        }
+        generator = CodeGenerator(ct, sequence, rich_output=False)
+        codes = (
+            [
+                "".join(cell["source"])
+                for cell in json.loads(generator.jupyter_notebook)["cells"]
+                if cell["cell_type"] == "code"
+            ]
+            if notebook_mode
+            else [generator.code]
+        )
+        for code in codes:
+            exec(  # noqa: S102 - Exercise generated execution and saved provenance.
+                compile(code, "<history>", "exec"), namespace
+            )
+        process = Process()
+        processes.append(process)
+        return process
+
+    def finish():
+        processes[-1].allFinished.emit(0, QProcess.ExitStatus.NormalExit)
+
+    def output(recording, suffix):
+        return (
+            recording.copy()
+            .update(root=ct.deriv_root, suffix=suffix, extension=".txt", check=False)
+            .fpath
+        )
+
+    monkeypatch.setattr(ct, "start", execute)
+    for recording, scale in zip(recordings, (1, 2, 7)):
+        ct.set("selected_inputs", {"eeg": [recording.basename]})
+        source.parameter_guis["scale"].value = scale
+        viewer.start_nodes([input_node])
+        finish()
+    untouched = output(recordings[2], "ave")
+    untouched_bytes = (untouched.read_bytes(), sidecar_path(untouched).read_bytes())
+
+    ct.set_parameter("scale", 1, source.name)
+    ct.set(
+        "selected_inputs", {"eeg": [recording.basename for recording in recordings[:2]]}
+    )
+    assert any(report.state == "different" for report in viewer.parameter_history())
+    assert source in viewer.changed_nodes()
+    ct.set("allow_mixed_parameters", True)
+    ct.flush()
+    ct.load()
+    assert ct.get("allow_mixed_parameters")
+    assert not viewer.changed_nodes()
+
+    step.parameter_guis["gain"].value = 1
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (2, 0, 2)
+    sequence = viewer.run_pipeline()
+    assert [node["name"] for node in sequence["file"]] == ["history_step"]
+    finish()
+    assert [output(recording, "ave").read_text() for recording in recordings[:2]] == [
+        "2",
+        "3",
+    ]
+    second_history = json.loads(sidecar_path(output(recordings[1], "ave")).read_text())
+    entries = second_history["MNENodes"]["ProcessingHistory"]
+    assert (
+        next(entry for entry in entries if entry["Node"] == source.name)["Context"][
+            "Parameters"
+        ]["scale"]
+        == 2
+    )
+    assert any(report.state == "different" for report in viewer.parameter_history())
+
+    conflicts = viewer.parameter_conflicts()
+    assert len(conflicts) == 1
+    conflict = conflicts[0]
+    assert (conflict.item, conflict.node, conflict.setting) == (
+        recordings[1].basename,
+        source.name,
+        "Parameter: scale",
+    )
+    assert (conflict.saved, conflict.current) == ("2", "1")
+    assert conflict.affected_nodes == [source.name, step.name]
+
+    started = len(processes)
+    viewer.set_parameter_policy(False)
+    assert len(processes) == started
+    assert [recording.basename for recording in ct.selected_recordings()] == [
+        recording.basename for recording in recordings[1:]
+    ]
+    # Apply may narrow the automatic dataset-wide selection without touching others.
+    ct.set("custom_groups", {"all": [recording.basename for recording in recordings]})
+    ct.set("selected_inputs", {"custom": ["all"]})
+    sequence = viewer.apply_parameters(recordings[:2])
+    assert not ct.get("selected_inputs").get("custom")
+    assert [node["name"] for node in sequence["file"]] == [
+        "history_source",
+        "history_step",
+    ]
+    finish()
+    assert [output(recording, "ave").read_text() for recording in recordings[:2]] == [
+        "2",
+        "2",
+    ]
+    assert all(report.state == "current" for report in viewer.parameter_history())
+    assert not viewer.changed_nodes()
+    assert (
+        untouched.read_bytes(),
+        sidecar_path(untouched).read_bytes(),
+    ) == untouched_bytes
+
+    # Legacy checkpoints cannot bypass enforcement when starting a later node.
+    legacy = sidecar_path(output(recordings[1], "epo"))
+    fields = json.loads(legacy.read_text())
+    del fields["MNENodes"]["ProcessingHistory"]
+    legacy.write_text(json.dumps(fields))
+    assert any(report.state == "unknown" for report in viewer.parameter_history())
+    assert any(conflict.saved == "Unknown" for conflict in viewer.parameter_conflicts())
+    sequence = viewer.start_nodes([step])
+    assert [node["name"] for node in sequence["file"]] == [
+        "history_source",
+        "history_step",
+    ]
+    finish()
+    assert all(report.state == "current" for report in viewer.parameter_history())
+
+    # A selected group enforces its member recordings, not the rest of the dataset.
+    group = viewer.add_function_node("history_group")
+    step.output(port_name="evoked").connect_to(group.input(port_name="evoked"))
+    group.setChecked(True)
+    ct.set(
+        "custom_groups",
+        {"cohort": [recording.basename for recording in recordings[:2]]},
+    )
+    ct.set("selected_inputs", {"custom": ["cohort"]})
+    ct.set_parameter("scale", 3, source.name)
+    sequence = viewer.start_nodes([group])
+    assert [node["name"] for node in sequence["file"]] == [
+        "history_source",
+        "history_step",
+    ]
+    assert [node["name"] for node in sequence["group"]] == ["history_group"]
+    finish()
+    summary = (
+        recordings[0]
+        .copy()
+        .update(
+            root=ct.deriv_root,
+            subject="cohort",
+            suffix="summary",
+            extension=".txt",
+            check=False,
+        )
+        .fpath
+    )
+    assert summary.read_text() == "8"
+    assert all(report.state == "current" for report in viewer.parameter_history())
+    assert (
+        untouched.read_bytes(),
+        sidecar_path(untouched).read_bytes(),
+    ) == untouched_bytes
+
+    # One smart run updates stale recordings, creates missing outputs and leaves
+    # current outputs byte-for-byte unchanged, rather than rerunning the union.
+    ct.set("selected_inputs", {"eeg": [recordings[0].basename]})
+    ct.set_parameter("scale", 4, source.name)
+    viewer.start_nodes([input_node])
+    finish()
+    ct.set_parameter("scale", 3, source.name)
+    ct.set(
+        "selected_inputs", {"eeg": [recording.basename for recording in recordings[:2]]}
+    )
+    missing = output(recordings[1], "ave")
+    missing.unlink()
+    sidecar_path(missing).unlink()
+    unchanged = output(recordings[1], "epo")
+    unchanged_bytes = (unchanged.read_bytes(), sidecar_path(unchanged).read_bytes())
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (2, 1, 1)
+    assert plan.runs[source.name] == [recordings[0].basename]
+    source_calls.clear()
+    sequence = viewer.run_pipeline()
+    assert sequence["file"][0]["run_items"] == [recordings[0].basename]
+    finish()
+    assert source_calls == [recordings[0].basename]
+    assert [output(recording, "ave").read_text() for recording in recordings[:2]] == [
+        "4",
+        "4",
+    ]
+    assert (
+        unchanged.read_bytes(),
+        sidecar_path(unchanged).read_bytes(),
+    ) == unchanged_bytes
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (0, 0, 4)
+    started = len(processes)
+    assert not any(viewer.run_pipeline().values())
+    assert len(processes) == started
+    assert source_calls == [recordings[0].basename]
+
+    # Forced writes also invalidate dependent group results. Notebook execution
+    # observes the same per-item plan as generated scripts.
+    ct.set("selected_inputs", {"custom": ["cohort"]})
+    source.overwrite_widget.setChecked(True)
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (5, 0, 0)
+    notebook_mode = True
+    viewer.run_pipeline()
+    finish()
+    source.overwrite_widget.setChecked(False)
+    assert summary.read_text() == "8"
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (0, 0, 5)
+
+    # Unsaved dependencies must still execute, without writing their old outputs.
+    ct.set(
+        "selected_inputs", {"eeg": [recording.basename for recording in recordings[:2]]}
+    )
+    saved_sources = {
+        path: (path.read_bytes(), sidecar_path(path).read_bytes())
+        for recording in recordings[:2]
+        for path in [output(recording, "epo")]
+    }
+    source.setChecked(False)
+    step.parameter_guis["gain"].value = 2
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (2, 0, 0)
+    assert set(plan.runs[source.name]) == {
+        recording.basename for recording in recordings[:2]
+    }
+    viewer.run_pipeline()
+    finish()
+    assert [output(recording, "ave").read_text() for recording in recordings[:2]] == [
+        "5",
+        "5",
+    ]
+    assert all(
+        (path.read_bytes(), sidecar_path(path).read_bytes()) == contents
+        for path, contents in saved_sources.items()
+    )
+    assert (
+        untouched.read_bytes(),
+        sidecar_path(untouched).read_bytes(),
+    ) == untouched_bytes
+
+    # Sequential saves to the same derivative leave only the final checkpoint.
+    ct.set("selected_inputs", {"eeg": [recording.basename for recording in recordings]})
+    source.setChecked(True)
+    ct.function_meta["history_step"]["outputs"]["evoked"]["suffix"] = "epo"
+    step.parameter_guis["gain"].value = 3
+    viewer.run_pipeline()
+    finish()
+    assert not viewer.parameter_conflicts()
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (0, 0, 3)
+    source_calls.clear()
+    step.parameter_guis["gain"].value = 4
+    viewer.run_pipeline()
+    finish()
+    assert source_calls == [recording.basename for recording in recordings]
+    assert [output(recording, "epo").read_text() for recording in recordings] == [
+        "7",
+        "7",
+        "7",
+    ]
+    assert not viewer.parameter_conflicts()
+    started = len(processes)
+    assert not any(viewer.run_pipeline().values())
+    assert len(processes) == started
+
+    ct.set("allow_mixed_parameters", True)
+    ct.flush()
+    source_calls.clear()
+    step.parameter_guis["gain"].value = 5
+    sequence = viewer.update_changed_nodes()
+    assert [node["name"] for node in sequence["file"]] == [
+        "history_source",
+        "history_step",
+    ]
+    finish()
+    assert source_calls == [recording.basename for recording in recordings]
+    assert [output(recording, "epo").read_text() for recording in recordings] == [
+        "8",
+        "8",
+        "8",
+    ]
+
+
+@pytest.mark.parametrize("converged", [False, True])
+def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
+    """Only converging same-source transforms chain; other branches stay isolated."""
+    from types import SimpleNamespace
+
+    from mne_bids import get_bids_path_from_fname
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.gui.node.node_viewer import NodeViewer
+
+    ct.settings.set("keep_plots_open", False)
+
+    def meta(outputs):
+        return {
+            "inputs": {"raw": {"accepted_ports": ["raw"]}},
+            "outputs": outputs,
+            "parameters": {},
+            "class_name": None,
+            "plugin": "branch_plugin",
+            "target": "file",
+        }
+
+    for name in ("branch_first", "branch_second"):
+        ct.function_meta[name] = meta({"raw": {"accepted_ports": ["raw"]}})
+    ct.function_meta["branch_first"]["inputs"] = {
+        "inst": {"accepted_ports": ["raw", "epochs", "eeg"]}
+    }
+    ct.function_meta["branch_sink"] = meta({"epochs": {"accepted_ports": ["epochs"]}})
+    results = []
+    originals = []
+
+    def first(inst):
+        inst.append("first")
+        return inst
+
+    def second(raw):
+        return [*raw, "second"]
+
+    def sink(raw):
+        results.append(list(raw))
+        return raw
+
+    def load(_path):
+        raw = ["dataset"]
+        originals.append(raw)
+        return raw, {}
+
+    ct.plugins["branch_plugin"] = SimpleNamespace(
+        branch_first=first, branch_second=second, branch_sink=sink
+    )
+    monkeypatch.setattr(ct, "load_raw", load)
+    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
+    ct.set("selected_inputs", {"eeg": [ct.get_datatype_items("eeg")[0]]})
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    source = viewer.input_node.output(port_name="eeg")
+    first_node = viewer.add_function_node("branch_first")
+    second_node = viewer.add_function_node("branch_second")
+    first_sink = viewer.add_function_node("branch_sink")
+    second_sink = first_sink if converged else viewer.add_function_node("branch_sink")
+    first_node.xy_pos = [300, -500]
+    second_node.xy_pos = [300, 500]
+    # Connect in the opposite order to the requested canvas order.
+    for node, target in ((second_node, second_sink), (first_node, first_sink)):
+        source.connect_to(node.inputs[0])
+        node.output(port_name="raw").connect_to(target.input(port_name="raw"))
+
+    def execute(*, notebook=False):
+        namespace = {
+            "ct": ct,
+            "get_bids_path_from_fname": get_bids_path_from_fname,
+            "branch_plugin": ct.plugins["branch_plugin"],
+        }
+        generator = CodeGenerator(
+            ct, viewer.get_node_sequence([viewer.input_node]), rich_output=False
+        )
+        blocks = (
+            [
+                "".join(cell["source"])
+                for cell in json.loads(generator.jupyter_notebook)["cells"]
+                if cell["cell_type"] == "code"
+            ]
+            if notebook
+            else [generator.code]
+        )
+        for code in blocks:
+            exec(compile(code, "<branch flow>", "exec"), namespace)  # noqa: S102
+        return namespace["_prov"]
+
+    provenance = execute()
+    assert originals == [["dataset"]]
+    if converged:
+        assert results == [["dataset", "first", "second"]]
+        assert {entry["Node"] for entry in provenance.histories["epochs"]} == {
+            first_node.name,
+            second_node.name,
+            first_sink.name,
+        }
+        results.clear()
+        execute(notebook=True)
+        assert results == [["dataset", "first", "second"]]
+        viewer._mark_sequence_clean(
+            {
+                node: viewer._dirty_revisions.get(node, 0)
+                for node in (first_node, second_node, first_sink)
+            }
+        )
+        ct.set("allow_mixed_parameters", True)
+        second_node.xy_pos = [300, -1000]
+        results.clear()
+        execute()
+        assert results == [["dataset", "second", "first"]]
+        assert {first_node, second_node} <= set(viewer.changed_nodes())
+        from qtpy.QtCore import QSignalBlocker
+
+        third_node = viewer.add_function_node("branch_second")
+        other_sink = viewer.add_function_node("branch_sink")
+        source.connect_to(third_node.input(port_name="raw"))
+        second_node.output(port_name="raw").connect_to(
+            other_sink.input(port_name="raw")
+        )
+        output = third_node.output(port_name="raw")
+        target = other_sink.input(port_name="raw")
+        with QSignalBlocker(viewer):
+            output.connect_to(target)
+            viewer.invalidate_execution_connections()
+            with pytest.raises(ValueError, match="Overlapping convergence"):
+                viewer.get_node_sequence([viewer.input_node])
+            output.disconnect_from(target)
+            viewer.invalidate_execution_connections()
+        ct.function_meta["branch_convert"] = {
+            **ct.function_meta["branch_first"],
+            "outputs": {"epochs": {"accepted_ports": ["epochs"]}},
+        }
+        converters = [
+            viewer.add_function_node("branch_convert"),
+            viewer.add_function_node("branch_convert"),
+        ]
+        collector = viewer.add_function_node("branch_first")
+        for node in converters:
+            source.connect_to(node.input(port_name="inst"))
+            node.output(port_name="epochs").connect_to(
+                collector.input(port_name="inst")
+            )
+        assert all(
+            node.input(port_name="inst").execution_connected_ports == [source]
+            for node in converters
+        )
+    else:
+        assert sorted(results) == [["dataset", "first"], ["dataset", "second"]]
+        source.disconnect_from(second_node.input(port_name="raw"))
+        first_node.output(port_name="raw").connect_to(
+            second_node.input(port_name="raw")
+        )
+        second_node.output(port_name="raw").connect_to(
+            first_sink.input(port_name="raw")
+        )
+        with pytest.raises(ValueError, match="multiple producers"):
+            execute()
+    assert all(raw == ["dataset"] for raw in originals)
 
 
 @pytest.mark.parametrize("grouped", [False, True])
@@ -573,7 +1295,19 @@ def test_codegen_reuses_subject_derivatives_within_run(
         return {
             "name": name,
             "function_meta": metadata,
-            "inputs": {key: ["input"] for key in inputs},
+            "inputs": {
+                key: [
+                    {
+                        "surfs": "make_model",
+                        "surfaces": "make_model",
+                        "surface_alias": "make_model",
+                        "bem": "solve_model",
+                    }.get(key, "input")
+                ]
+                for key in inputs
+            },
+            "input_ports": {key: [aliases[0]] for key, aliases in inputs.items()},
+            "dataset_inputs": [key for key in inputs if key in {"subject", "info"}],
             "outputs": {key: [] for key in outputs},
             "checked": False,
         }
@@ -642,9 +1376,9 @@ def test_codegen_reuses_subject_derivatives_within_run(
 
     run()
     assert make_model.call_count == 4  # Two subjects, two independent nodes.
-    assert solve_model.call_count == (3 if mutate_before_solve else 2)
+    assert solve_model.call_count == 2
     assert forward.call_count == 3
-    extra = ["recording-dependent", "solved"] if mutate_before_solve else ["solved"]
+    extra = ["solved"]
     assert [item[0] for item in seen] == [
         ["shared-mri", 4, *extra],
         ["shared-mri", 4, *extra],
@@ -653,7 +1387,7 @@ def test_codegen_reuses_subject_derivatives_within_run(
     assert [
         item[1].basename if target == "file" else item[1][0].basename for item in seen
     ] == [path.basename for path in paths]
-    assert aliases == [item[0] for item in seen]
+    assert aliases == [["shared-mri", 4], ["shared-mri", 4], ["other-mri", 4]]
     assert sorted(call.kwargs["ico"] for call in make_model.call_args_list) == [
         4,
         4,
@@ -662,7 +1396,7 @@ def test_codegen_reuses_subject_derivatives_within_run(
     ]
     run()
     assert make_model.call_count == 8
-    assert solve_model.call_count == (6 if mutate_before_solve else 4)
+    assert solve_model.call_count == 4
     assert forward.call_count == 6
 
 
@@ -826,6 +1560,7 @@ def test_codegen_raw_method_uses_connected_receiver(
     )
     monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
     monkeypatch.setattr(ct, "func_parameters", lambda _name: {})
+    calls = []
 
     class Recording:
         def __init__(self):
@@ -833,13 +1568,12 @@ def test_codegen_raw_method_uses_connected_receiver(
 
         def filter(self, **_kwargs):
             self.filter_calls += 1
+            calls.append(self)
 
     code = CodeGenerator(ct, {"file": nodes}).code
     recording = Recording()
 
-    receiver = "_recording_raw" if port == "eeg" else "raw_er"
     if from_dataset:
-        assert f"{receiver}.filter(" in code
         assert (
             "ct.load_raw(bp)" in code if port == "eeg" else "ct.load_raw_er(bp)" in code
         )
@@ -848,7 +1582,6 @@ def test_codegen_raw_method_uses_connected_receiver(
         else:
             monkeypatch.setattr(ct, "load_raw_er", lambda _bp: recording)
     else:
-        assert f"{port}.filter(" in code
         assert "ct.load_raw(" not in code
         assert "ct.load_raw_er(" not in code
     namespace = {"ct": ct, "get_bids_path_from_fname": get_bids_path_from_fname}
@@ -857,7 +1590,10 @@ def test_codegen_raw_method_uses_connected_receiver(
             make_recording=lambda **_kwargs: recording
         )
     exec(compile(code, "<generated raw method>", "exec"), namespace)  # noqa: S102
-    assert recording.filter_calls == 1
+    assert len(calls) == 1
+    assert (calls[0] is recording) == (not from_dataset)
+    assert calls[0].filter_calls == 1
+    assert recording.filter_calls == int(not from_dataset)
 
 
 def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):
@@ -1662,35 +2398,35 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
     ct.set("selected_inputs", {"eeg": [eeg_files[0].name]})
     ct.flush()
 
-    node_sequence = viewer.get_node_sequence(viewer.input_node)
+    node_sequence = viewer.get_node_sequence([viewer.input_node])
     for sequence in node_sequence.values():
         for node in sequence:
             node["checked"] = storage != "memory"
 
-    generated_code = CodeGenerator(ct, node_sequence, rich_output=rich_output).code
-    assert ("process_log" in generated_code) == rich_output
-    assert ("_log." in generated_code) == rich_output
     validation_config_path = Path(__file__).parent / "validation_functions_config.json"
-    generated_code = generated_code.replace(
-        "# Load controller\n",
-        "# Load controller\nController.load_recent_plugins = lambda self: self.plugins\n",
-        1,
-    )
-    generated_code = generated_code.replace(
-        "\n\n# Inject plugins into global namespace\n",
-        (
-            f"\nct.load_plugin_path('{validation_config_path.as_posix()}')\n\n"
-            "# Inject plugins into global namespace\n"
-        ),
-        1,
-    )
     script_path = tmp_path / "generated_pipeline.py"
-    script_path.write_text(generated_code, encoding="utf-8")
 
     env = os.environ.copy()
     env["MPLBACKEND"] = "Agg"
 
-    def run_pipeline():
+    def run_pipeline(sequence=node_sequence):
+        generated_code = CodeGenerator(ct, sequence, rich_output=rich_output).code
+        assert ("process_log" in generated_code) == rich_output
+        assert ("_log." in generated_code) == rich_output
+        generated_code = generated_code.replace(
+            "# Load controller\n",
+            "# Load controller\nController.load_recent_plugins = lambda self: self.plugins\n",
+            1,
+        )
+        generated_code = generated_code.replace(
+            "\n\n# Inject plugins into global namespace\n",
+            (
+                f"\nct.load_plugin_path('{validation_config_path.as_posix()}')\n\n"
+                "# Inject plugins into global namespace\n"
+            ),
+            1,
+        )
+        script_path.write_text(generated_code, encoding="utf-8")
         completed = subprocess.run(
             [sys.executable, str(script_path)],
             capture_output=True,
@@ -1739,6 +2475,19 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
         ct.flush()
         run_pipeline()
         assert epochs_path.stat().st_mtime_ns != saved
+        saved = epochs_path.stat().st_mtime_ns
+        viewer.node(node_name="test_epochs").checkbox_widget.setChecked(True)
+        evokeds = viewer.node(node_name="test_evokeds")
+        evokeds.parameter_guis["conditions"].value = [
+            next(iter(mne.read_epochs(epochs_path).event_id))
+        ]
+        monkeypatch.setattr(ct, "start", run_pipeline)
+        sequence = viewer.update_changed_nodes()
+        assert [node["name"] for node in sequence["file"]] == [
+            "test_evokeds",
+            "test_plot_evokeds",
+        ]
+        assert epochs_path.stat().st_mtime_ns == saved
 
 
 # ToDo: add a test about accessing config-variables with .get from Base-Widgets with permanent reference
@@ -1960,14 +2709,14 @@ def test_codegen_multi_type_read_write(ct, caplog):
         "accepted_ports": ["evoked"],
         "optional": True,
     }
+    # Unconnected optional inputs are omitted from the call, connected ones passed.
     node["inputs"] = {"all_inst": ["test_evokeds"], "extra": []}
     node["input_ports"] = {"all_inst": ["evoked"], "extra": []}
-    node_sequence["group"].append(dict(node))
     code = CodeGenerator(ct, node_sequence).code
-    assert "extra=evoked" not in code
-    node_sequence["group"][1]["inputs"] = {
-        "all_inst": ["test_evokeds"],
-        "extra": ["test_evokeds"],
-    }
+    assert "grand_average(all_inst=_inputs['all_inst'], **" in code
+    node["inputs"]["extra"] = ["test_evokeds"]
+    node["input_ports"]["extra"] = ["evoked"]
     code = CodeGenerator(ct, node_sequence).code
-    assert "extra=evoked" in code
+    assert (
+        "grand_average(all_inst=_inputs['all_inst'], extra=_inputs['extra'], **" in code
+    )

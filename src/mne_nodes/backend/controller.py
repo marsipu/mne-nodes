@@ -6,7 +6,7 @@ import os
 import re
 import sys
 from collections.abc import Callable
-from copy import deepcopy
+from copy import copy, deepcopy
 from functools import partial
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
@@ -40,6 +40,7 @@ from mne_nodes.backend.conditions import (
     call_per_condition,
     condition_label,
     condition_names,
+    condition_parameter,
     condition_sets,
     recording_conditions,
     recording_event_id,
@@ -104,6 +105,7 @@ default_config = {
     "conditions": [],
     # Parameters
     "parameters": {},
+    "allow_mixed_parameters": False,
     # Pipelined Configuration
     "show_plots": True,
     "save_plots": True,
@@ -828,6 +830,67 @@ class Controller:
         """Return the provenance record of a pipeline item from ``sources``."""
         return Provenance(item, sources, self.bids_root, self.deriv_root)
 
+    def processing_context(self, name: str, node_info: dict, recordings) -> dict:
+        """Describe the parameters and graph that actually produce a node result."""
+        recordings = recordings if isinstance(recordings, list) else [recordings]
+        meta = self.get_function_meta(name)
+        parameters = self.func_parameters(name)
+        condition = condition_parameter(meta)
+        if condition is not None:
+            parameters[condition] = self.selected_conditions(
+                name, condition, recordings
+            )
+        dataset_inputs = node_info.get("dataset_inputs", [])
+        io_keys = (
+            "accepted_ports",
+            "read",
+            "write",
+            "suffix",
+            "extension",
+            "read_kwargs",
+            "write_kwargs",
+            "all_conditions",
+        )
+        return {
+            "Function": {
+                key: meta.get(key)
+                for key in (
+                    "module_name",
+                    "class_name",
+                    "callable_name",
+                    "plugin",
+                    "command",
+                    "uses_freesurfer",
+                )
+            },
+            "Parameters": parameters,
+            "Inputs": {
+                port: ["dataset"] if port in dataset_inputs else sources
+                for port, sources in node_info.get("inputs", {}).items()
+            },
+            "InputPorts": node_info.get("input_ports", {}),
+            "IO": {
+                direction: {
+                    port: {key: value for key, value in info.items() if key in io_keys}
+                    for port, info in meta.get(direction, {}).items()
+                }
+                for direction in ("inputs", "outputs")
+            },
+            "Recordings": [recording.basename for recording in recordings],
+            "EventIDs": [
+                recording_event_id(self.condition_sets(), recording)
+                for recording in recordings
+            ],
+        }
+
+    def analysis_copy(self) -> "Controller":
+        """Snapshot backend state for workers without config reloads or writes."""
+        snapshot = copy(self)
+        snapshot._config = deepcopy(self._config)
+        snapshot.function_meta = deepcopy(self.function_meta)
+        snapshot._config_path = None
+        return snapshot
+
     def ensure_plot_root(self, interactive: bool = True) -> Path:
         """Require an explicitly configured optional plot root without prompting."""
         root = self.plot_root
@@ -1095,21 +1158,17 @@ class Controller:
                 for k, v in self.get("custom_groups").items()
             }
         else:
-            vals = get_entity_vals(self.bids_root, group_by)
-            # ToDo: This might need to get generalized when adapting to other formats
-            data = {
-                v: [
-                    bp
-                    for bp in BIDSPath(**{group_by: v, "root": self.bids_root}).match(
-                        ignore_json=True, ignore_nosub=True
-                    )
-                    if bp.datatype in self.raw_types
-                    and bp.suffix == bp.datatype
-                    and bp.extension in ALLOWED_DATATYPE_EXTENSIONS[bp.datatype]
-                    and not self.is_empty_room(bp)
-                ]
-                for v in vals
-            }
+            root = self.bids_root
+            data = {value: [] for value in get_entity_vals(root, group_by)}
+            for path in BIDSPath(root=root).match(ignore_json=True, ignore_nosub=True):
+                if (
+                    path.datatype in self.raw_types
+                    and path.suffix == path.datatype
+                    and path.extension in ALLOWED_DATATYPE_EXTENSIONS[path.datatype]
+                    and not self.is_empty_room(path)
+                    and (value := getattr(path, group_by)) in data
+                ):
+                    data[value].append(path)
 
         return data
 
@@ -1197,7 +1256,7 @@ class Controller:
                 f"No empty-room association for {recording.basename}: "
                 "select a participant MEG recording."
             )
-        empty_room = recording.find_empty_room()
+        empty_room = recording.find_empty_room(verbose=False)
         if empty_room is None:
             raise FileNotFoundError(
                 f"No associated empty-room recording for {recording.basename}."
@@ -1260,6 +1319,7 @@ class Controller:
     def selected_recordings(self) -> list[BIDSPath]:
         """Return the raw recordings selected directly or through groups."""
         recordings: dict[str, BIDSPath] = {}
+        root = self.bids_root
         for datatype, selected in self.get("selected_inputs").items():
             if not selected:
                 continue
@@ -1276,9 +1336,41 @@ class Controller:
                     and path.suffix == path.datatype
                     and not self.is_empty_room(path)
                 ):
-                    path = path.copy().update(root=self.bids_root)
+                    path = path.copy().update(root=root)
                     recordings[str(path.fpath)] = path
         return list(recordings.values())
+
+    def available_recordings(self) -> list[BIDSPath]:
+        """Return selectable raw recordings, excluding auxiliary and noise data."""
+        return [
+            self.recording_path(name)
+            for datatype in self.raw_types
+            for name in self.get_datatype_items(datatype)
+        ]
+
+    def set_selected_recordings(self, recordings: list[BIDSPath]) -> None:
+        """Replace the run selection with exactly these recordings, not groups."""
+        selected: dict[str, list[str]] = {}
+        for recording in recordings:
+            names = selected.setdefault(recording.datatype, [])
+            if recording.basename not in names:
+                names.append(recording.basename)
+        self.set("selected_inputs", selected)
+        self.flush()
+        viewer = self.viewer
+        if viewer is not None and viewer._input_node is not None:
+            viewer.input_node.input_widget.update_widgets()
+        self.check_selection_enable()
+        self.refresh_input_outputs(selection_only=True)
+
+    def execution_inputs(self) -> dict[str, list[str]]:
+        """Include selected group members in file-level dependency execution."""
+        selected = deepcopy(self.get("selected_inputs"))
+        for recording in self.selected_recordings():
+            names = selected.setdefault(recording.datatype, [])
+            if recording.basename not in names:
+                names.append(recording.basename)
+        return selected
 
     def resolve_recording_subject(
         self, recording: BIDSPath, *, available: list[str] | None = None
@@ -1298,7 +1390,7 @@ class Controller:
         )
 
     def input_output_availability(
-        self, *, inventory: dict[str, list[str]] | None = None
+        self, *, inventory: dict[str, list[str]] | None = None, worker_signals=None
     ) -> dict[str, str]:
         """Map unavailable input-node outputs to explanatory messages."""
         recordings = self.selected_recordings()
@@ -1338,6 +1430,9 @@ class Controller:
             else inventory["raw_er"]
         )
         resolved_subjects: dict[str, str] = {}
+        deriv_root = self.deriv_root
+        other_roots = self.other_derivative_roots()
+        configured_conditions = self.condition_sets()
 
         def resolve_subject(recording: BIDSPath) -> str:
             name = recording.basename
@@ -1347,7 +1442,11 @@ class Controller:
                 )
             return resolved_subjects[name]
 
-        for recording in recordings:
+        if worker_signals is not None:
+            worker_signals.pgbar_max.emit(len(recordings))
+        for index, recording in enumerate(recordings, 1):
+            if worker_signals is not None:
+                worker_signals.pgbar_text.emit(f"Checking inputs: {recording.basename}")
             if not recording.fpath.exists():
                 affected = self.non_selectable_datatypes + ["subject"]
                 if recording.datatype is not None:
@@ -1362,11 +1461,18 @@ class Controller:
                 except FileNotFoundError as error:
                     unavailable["subject"] = str(error)
             # Events can also be found later, e.g. with mne.find_events.
-            if "events" not in unavailable and not read_event_id(recording):
+            events = (
+                read_event_id(recording)
+                if "events" not in unavailable or "event_id" not in unavailable
+                else {}
+            )
+            if "events" not in unavailable and not events:
                 unavailable["events"] = (
                     f"No events with trial types in {recording.basename}."
                 )
-            if "event_id" not in unavailable and not self.event_id(recording):
+            if "event_id" not in unavailable and not (
+                events or recording_event_id(configured_conditions, recording)
+            ):
                 unavailable["event_id"] = (
                     f"No event IDs for {recording.basename}: add them in "
                     "BIDS > Events and conditions."
@@ -1385,12 +1491,14 @@ class Controller:
                     unavailable["raw_er"] = str(error)
             if "trans" not in unavailable:
                 try:
-                    if self.find_recording_trans(recording) is None:
+                    if find_trans(recording, deriv_root, other_roots) is None:
                         unavailable["trans"] = (
                             f"No transformation for {recording.basename}."
                         )
                 except (OSError, ValueError, RuntimeError) as error:
                     unavailable["trans"] = str(error)
+            if worker_signals is not None:
+                worker_signals.pgbar_n.emit(index)
         anatomy_candidates = self._get_datatype_candidates("anat")
         if "anat" not in unavailable:
             for recording in recordings:
@@ -1705,38 +1813,6 @@ class Controller:
             parameters[function_name] = {}
         parameters[function_name][parameter_name] = value
         self.set("parameters", parameters)
-
-    def func_inputs(
-        self, function_name: str, loaded_data: list
-    ) -> tuple[dict[str, str], list[str]]:
-        """Get the inputs to pass to a function from the loaded data.
-
-        Returns
-        -------
-        tuple[dict[str, str], list[str]]
-            - Mapping of function parameter name to the loaded variable name
-              to pass for it. Parameter and variable name differ when the
-              loaded data matches via ``accepted_ports`` instead of the
-              parameter name itself (e.g. parameter ``all_inst`` accepting a
-              loaded ``evoked``).
-            - Parameter names not yet satisfied by ``loaded_data``, which
-              still need to be loaded (e.g. from disk) under their own name.
-        """
-        func_meta = self.get_function_meta(function_name)
-        input_map = {}
-        loading_needed = []
-        for i, v in func_meta.get("inputs", {}).items():
-            if i in loaded_data:
-                input_map[i] = i
-                continue
-            matched = next(
-                (a for a in v.get("accepted_ports") or [] if a in loaded_data), None
-            )
-            if matched is not None:
-                input_map[i] = matched
-            else:
-                loading_needed.append(i)
-        return input_map, loading_needed
 
     def find_io(
         self, kind: str, candidates: list[str], override: Any = None
@@ -2859,6 +2935,8 @@ class Controller:
             wait_for_plots()
 
     def start(self, node_sequence):
+        self.ensure_ready(interactive=False)
+        self.flush()
         # Generate code file
         code = CodeGenerator(self, node_sequence).code
         run_file_path = self.run_script_folder / f"{self.name}_code.py"

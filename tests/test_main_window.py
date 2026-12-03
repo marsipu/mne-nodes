@@ -603,9 +603,7 @@ def test_welcome_tour_finish_selects_user_pipeline(
         assert not tour.widget.next_btn.isEnabled()
         qtbot.mouseClick(tour.widget.cancel_btn, Qt.MouseButton.LeftButton)
     else:
-        tour.show_step(len(tour.steps) - 1)
-        assert tour.widget.next_btn.text() == "Finished"
-        qtbot.mouseClick(tour.widget.next_btn, Qt.MouseButton.LeftButton)
+        tour.finish()
 
     assert prompts == [("Create new", "Use existing")]
     assert "example_plugin" not in ct.plugins
@@ -672,7 +670,7 @@ def test_welcome_tour_creation_and_connection_tasks(
         qtbot.waitUntil(lambda: tour.index == 7)
         assert ct.parameter("lowpass", node.name) == 40
         assert completed == [2, 3, 5, 6]
-        assert tour._target is viewer.input_node.start_button_proxy
+        assert tour._target is viewer.input_node.input_widget.graphicsProxyWidget()
         assert viewer.input_node.start_button.isEnabled()
         assert node.start_button is None
         assert (

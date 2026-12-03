@@ -19,7 +19,18 @@ standard. When you run the pipeline again, a saved file is only
 overwritten if a parameter of its node or of a previous node changed, or if its
 input data changed. Otherwise, the existing file is kept. To overwrite the
 results of a node on every run, check the overwrite box with the file icon next
-to **Save**.
+to **Save**; the input node's smart Run also updates affected downstream outputs.
+Its [run preview](pipelines.md#5-run) counts new, updated and skipped saved outputs.
+Unchanged saved outputs are reused without computation where possible and are
+not rewritten when a dependency has to be computed again.
+
+Sidecars also retain the actual processing history of upstream results, including
+parameters from other runs when those results are reused. The input node's
+**Conflicts** viewer shows which saved settings differ from the current pipeline
+and which nodes they affect. The [parameter policy](pipelines.md#parameter-policy)
+determines whether
+different saved histories may be reused; the policy does not relabel old results
+as if they had been produced with current parameters.
 
 ## Where results go
 
@@ -33,6 +44,8 @@ moved. Coregistration transformations are stored in the same folder.
 When you run only part of a pipeline with **Start selected nodes**, the results
 of the skipped nodes are read from this folder. That requires that they were
 saved before and that they can be loaded, as described above.
+By default, differing or unknown upstream parameter histories cause those
+dependencies to be recomputed instead.
 
 !!! warning
     Pipelines that share a results folder can overwrite each other's files.
