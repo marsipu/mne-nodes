@@ -83,7 +83,9 @@ class BaseNode(QGraphicsItem):
         # Initialize QGraphicsItem
         super().__init__()
         self.setFlags(
-            self.GraphicsItemFlag.ItemIsSelectable | self.GraphicsItemFlag.ItemIsMovable
+            self.GraphicsItemFlag.ItemIsSelectable
+            | self.GraphicsItemFlag.ItemIsMovable
+            | self.GraphicsItemFlag.ItemSendsGeometryChanges
         )
         self.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
         self.setZValue(1)
@@ -532,26 +534,33 @@ class BaseNode(QGraphicsItem):
     def connected_inputs(self):
         """Returns connected inputs by name."""
         inputs = {
-            p.name: [cp.node.name for cp in p.connected_ports] for p in self.inputs
+            p.name: [cp.node.name for cp in p.execution_connected_ports]
+            for p in self.inputs
         }
 
         return inputs
 
     def connected_input_ports(self):
         """Returns connected input ports mapping input port name to list of connected upstream port names."""
-        return {p.name: [cp.name for cp in p.connected_ports] for p in self.inputs}
+        return {
+            p.name: [cp.name for cp in p.execution_connected_ports] for p in self.inputs
+        }
 
     def connected_outputs(self):
         """Returns connected outputs by name."""
         outputs = {
-            p.name: [cp.node.name for cp in p.connected_ports] for p in self.outputs
+            p.name: [cp.node.name for cp in p.execution_connected_ports]
+            for p in self.outputs
         }
 
         return outputs
 
     def connected_output_ports(self):
         """Returns connected output ports mapping output port name to list of connected downstream port names."""
-        return {p.name: [cp.name for cp in p.connected_ports] for p in self.outputs}
+        return {
+            p.name: [cp.name for cp in p.execution_connected_ports]
+            for p in self.outputs
+        }
 
     def get_description(self):
         """Returns node description."""
@@ -563,10 +572,10 @@ class BaseNode(QGraphicsItem):
             "dataset_inputs": [
                 port.name
                 for port in self.inputs
-                if port.connected_ports
+                if port.execution_connected_ports
                 and all(
                     getattr(cp.node, "provides_dataset", False)
-                    for cp in port.connected_ports
+                    for cp in port.execution_connected_ports
                 )
             ],
             "outputs": self.connected_outputs(),
@@ -788,6 +797,11 @@ class BaseNode(QGraphicsItem):
         value : Any
             New value.
         """
+        if change == self.GraphicsItemChange.ItemPositionHasChanged and self.scene():
+            viewer = self.viewer
+            viewer.invalidate_execution_connections(canvas_change=True)
+            if not viewer._nodes_moving:
+                viewer._execution_refresh_timer.start()
         if change == self.GraphicsItemChange.ItemSelectedChange and self.scene():
             self.reset_pipes()
             if value:

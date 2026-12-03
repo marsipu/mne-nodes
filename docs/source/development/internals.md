@@ -82,6 +82,16 @@ inputs. Loading derivatives propagates their stored histories, not snapshots of
 the current graph; missing histories propagate through `UnverifiedSources`.
 History changes also invalidate a saved output's metadata.
 
+Execution connections resolve direct same-source, same-datatype transforms that
+converge on one input into a top-to-bottom chain without changing the displayed
+pipes. Graph traversal, condition propagation, planning and processing contexts
+use these effective connections. Canvas-order changes invalidate this graph and
+mark affected chains for rerun, including when mixed parameters are allowed.
+Generated scripts retain values and provenance by producer and output port,
+rather than treating a reused variable name as a dependency. Dataset inputs stay
+pristine; shared producer arguments are copied before branching, while the last
+consumer can reuse its input. Consumed intermediate values are released.
+
 The pipeline option `allow_mixed_parameters` defaults to false. The viewer checks
 each selected recording's saved ancestry against that recording's current
 context, not against other recordings' fingerprints. Enforced partial runs add

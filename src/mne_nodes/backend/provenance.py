@@ -463,6 +463,12 @@ class Provenance(dict):
         """Record data, which is identified by the item, e.g. a subject."""
         self[name] = (self.item, [_file_path(source) for source in sources])
 
+    def alias(self, name, source):
+        """Retain a producer's provenance independently of reused script variables."""
+        self[name] = self._get(source)
+        self.histories[name] = self.histories.get(source, [])
+        self.unverified_sources[name] = self.unverified_sources.get(source, [])
+
     def load(self, name, paths, function_name=None, parameters=None):
         """Record data loaded from one derivative file or a list of them."""
         paths = paths if isinstance(paths, list) else [paths]

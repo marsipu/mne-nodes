@@ -532,6 +532,14 @@ class Port(QGraphicsItem):
             f"{target_port.node.name}/{target_port.name}"
         )
 
+    @property
+    def execution_connected_ports(self):
+        """Return effective execution edges without changing the displayed pipes."""
+        viewer = self.node.viewer
+        if viewer is None:
+            return self.connected_ports
+        return viewer.execution_connections().get(self, self.connected_ports)
+
     def disconnect_from(self, target_port=None):
         """Disconnect from the specified port.
 

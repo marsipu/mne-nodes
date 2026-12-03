@@ -1,6 +1,7 @@
 import math
 import re
 from collections import OrderedDict
+from itertools import pairwise
 from typing import TypeGuard
 
 import qtpy
@@ -115,6 +116,9 @@ class NodeViewer(QGraphicsView):
         self._input_node: InputNode | None = None
         self._function_nodes: dict[str, FunctionNode] = {}
         self._dirty_revisions: dict[FunctionNode, int] = {}
+        self._execution_connections_cache = None
+        self._previous_execution_connections = None
+        self._canvas_order_changed = False
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
@@ -228,6 +232,13 @@ class NodeViewer(QGraphicsView):
         if debug_mode():
             self._update_coord_axes()
             self._set_grid_visible(True)
+        self._execution_refresh_timer = QTimer(self)
+        self._execution_refresh_timer.setSingleShot(True)
+        self._execution_refresh_timer.setInterval(150)
+        self._execution_refresh_timer.timeout.connect(self._update_run_controls)
+        self.PortConnected.connect(self.invalidate_execution_connections)
+        self.PortDisconnected.connect(self.invalidate_execution_connections)
+        self.MovedNodes.connect(self._update_run_controls)
         self.PortConnected.connect(self._update_run_controls)
         self.PortDisconnected.connect(self._update_run_controls)
 
@@ -869,6 +880,89 @@ class NodeViewer(QGraphicsView):
         for node in list(self.nodes.values()):
             self.remove_node(node, force=True)
 
+    def invalidate_execution_connections(self, *_args, canvas_change=False):
+        """Invalidate derived data flow after connection or canvas-order changes."""
+        if self._execution_connections_cache is not None:
+            self._previous_execution_connections = self._execution_connections_cache
+        self._execution_connections_cache = None
+        self._canvas_order_changed |= canvas_change
+
+    def execution_connections(self):
+        """Resolve direct same-type fan-out/fan-in as top-to-bottom transforms."""
+        if self._execution_connections_cache is not None:
+            return self._execution_connections_cache
+        inputs = {
+            port: list(port.connected_ports)
+            for node in self.nodes.values()
+            for port in node.inputs
+        }
+        resolved = {port: list(sources) for port, sources in inputs.items()}
+        chains = {}
+        for sink, sources in inputs.items():
+            groups = {}
+            for output in sources:
+                if not isinstance(output.node, FunctionNode):
+                    continue
+                candidates = []
+                for port in output.node.inputs:
+                    if len(inputs.get(port, [])) != 1:
+                        continue
+                    upstream = inputs[port][0]
+                    datatype = upstream.name
+                    if getattr(upstream.node, "provides_dataset", False) and (
+                        datatype in self.ct.raw_types or datatype == "raw_er"
+                    ):
+                        datatype = "raw"
+                    if datatype == output.name and (
+                        port.name == output.name or port._accepts(output)
+                    ):
+                        candidates.append(port)
+                if len(candidates) == 1:
+                    port = candidates[0]
+                    groups.setdefault((inputs[port][0], output.name), []).append(
+                        (port, output)
+                    )
+            for group in groups.values():
+                if len(group) < 2:
+                    continue
+                group.sort(
+                    key=lambda pair: (*reversed(pair[0].node.xy_pos), pair[0].node.name)
+                )
+                signature = tuple(output for _, output in group)
+                for port, _ in group:
+                    if port in chains and chains[port] != signature:
+                        raise ValueError(
+                            "Overlapping convergence groups are ambiguous. "
+                            "Connect these transforms sequentially explicitly."
+                        )
+                    chains[port] = signature
+                for (_, previous), (port, _) in pairwise(group):
+                    resolved[port] = [previous]
+                outputs = {output for _, output in group}
+                resolved[sink] = [
+                    source for source in resolved[sink] if source not in outputs
+                ] + [group[-1][1]]
+        connections = {port: [] for node in self.nodes.values() for port in node.ports}
+        for port, sources in resolved.items():
+            connections[port] = sources
+            for source in sources:
+                connections[source].append(port)
+        self._execution_connections_cache = connections
+        previous, self._previous_execution_connections = (
+            self._previous_execution_connections,
+            None,
+        )
+        check_order, self._canvas_order_changed = self._canvas_order_changed, False
+        if check_order and previous is not None:
+            changed = {
+                port.node
+                for port in inputs
+                if port in previous and previous[port] != connections[port]
+            }
+            for node in changed:
+                self.mark_dirty(node, refresh=False)
+        return connections
+
     @staticmethod
     def _neighbor_nodes(node, direction):
         """Return unique connected nodes upstream ("in") or downstream ("out").
@@ -880,7 +974,7 @@ class NodeViewer(QGraphicsView):
         neighbors = dict.fromkeys(
             cp.node
             for port in ports
-            for cp in port.connected_ports
+            for cp in port.execution_connected_ports
             if cp.node is not node
         )
         return list(neighbors)
@@ -1020,7 +1114,7 @@ class NodeViewer(QGraphicsView):
 
         return node_sequence
 
-    def mark_dirty(self, node):
+    def mark_dirty(self, node, *, refresh=True):
         """Mark a node and all of its downstream function nodes for rerun."""
         for current in self.downstream_nodes([node], include_start=True):
             if isinstance(current, FunctionNode):
@@ -1028,7 +1122,8 @@ class NodeViewer(QGraphicsView):
                 self._dirty_revisions[current] = (
                     self._dirty_revisions.get(current, 0) + 1
                 )
-        self._update_run_controls()
+        if refresh:
+            self._update_run_controls()
 
     def _update_run_controls(self) -> None:
         if self._input_node is not None:
@@ -1228,7 +1323,7 @@ class NodeViewer(QGraphicsView):
         if (
             port.name
             in {"raw", "raw_er", "event_id", "info", "anat", "subject", "trans"}
-            or len(port.connected_ports) != 1
+            or len(port.execution_connected_ports) != 1
             or upstream.dirty
             or self.ct.deriv_root is None
             or not upstream.isChecked()
@@ -1284,7 +1379,7 @@ class NodeViewer(QGraphicsView):
         while pending:
             node = pending.pop()
             for port in node.inputs:
-                for connected in port.connected_ports:
+                for connected in port.execution_connected_ports:
                     upstream = connected.node
                     if (
                         isinstance(upstream, FunctionNode)

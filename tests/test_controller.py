@@ -744,6 +744,168 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     assert len(processes) == started
 
 
+@pytest.mark.parametrize("converged", [False, True])
+def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
+    """Only converging same-source transforms chain; other branches stay isolated."""
+    from types import SimpleNamespace
+
+    from mne_bids import get_bids_path_from_fname
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.gui.node.node_viewer import NodeViewer
+
+    ct.settings.set("keep_plots_open", False)
+
+    def meta(outputs):
+        return {
+            "inputs": {"raw": {"accepted_ports": ["raw"]}},
+            "outputs": outputs,
+            "parameters": {},
+            "class_name": None,
+            "plugin": "branch_plugin",
+            "target": "file",
+        }
+
+    for name in ("branch_first", "branch_second"):
+        ct.function_meta[name] = meta({"raw": {"accepted_ports": ["raw"]}})
+    ct.function_meta["branch_first"]["inputs"] = {
+        "inst": {"accepted_ports": ["raw", "epochs", "eeg"]}
+    }
+    ct.function_meta["branch_sink"] = meta({"epochs": {"accepted_ports": ["epochs"]}})
+    results = []
+    originals = []
+
+    def first(inst):
+        inst.append("first")
+        return inst
+
+    def second(raw):
+        return [*raw, "second"]
+
+    def sink(raw):
+        results.append(list(raw))
+        return raw
+
+    def load(_path):
+        raw = ["dataset"]
+        originals.append(raw)
+        return raw, {}
+
+    ct.plugins["branch_plugin"] = SimpleNamespace(
+        branch_first=first, branch_second=second, branch_sink=sink
+    )
+    monkeypatch.setattr(ct, "load_raw", load)
+    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
+    ct.set("selected_inputs", {"eeg": [ct.get_datatype_items("eeg")[0]]})
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    source = viewer.input_node.output(port_name="eeg")
+    first_node = viewer.add_function_node("branch_first")
+    second_node = viewer.add_function_node("branch_second")
+    first_sink = viewer.add_function_node("branch_sink")
+    second_sink = first_sink if converged else viewer.add_function_node("branch_sink")
+    first_node.xy_pos = [300, -500]
+    second_node.xy_pos = [300, 500]
+    # Connect in the opposite order to the requested canvas order.
+    for node, target in ((second_node, second_sink), (first_node, first_sink)):
+        source.connect_to(node.inputs[0])
+        node.output(port_name="raw").connect_to(target.input(port_name="raw"))
+
+    def execute(*, notebook=False):
+        namespace = {
+            "ct": ct,
+            "get_bids_path_from_fname": get_bids_path_from_fname,
+            "branch_plugin": ct.plugins["branch_plugin"],
+        }
+        generator = CodeGenerator(
+            ct, viewer.get_node_sequence([viewer.input_node]), rich_output=False
+        )
+        blocks = (
+            [
+                "".join(cell["source"])
+                for cell in json.loads(generator.jupyter_notebook)["cells"]
+                if cell["cell_type"] == "code"
+            ]
+            if notebook
+            else [generator.code]
+        )
+        for code in blocks:
+            exec(compile(code, "<branch flow>", "exec"), namespace)  # noqa: S102
+        return namespace["_prov"]
+
+    provenance = execute()
+    assert originals == [["dataset"]]
+    if converged:
+        assert results == [["dataset", "first", "second"]]
+        assert {entry["Node"] for entry in provenance.histories["epochs"]} == {
+            first_node.name,
+            second_node.name,
+            first_sink.name,
+        }
+        results.clear()
+        execute(notebook=True)
+        assert results == [["dataset", "first", "second"]]
+        viewer._mark_sequence_clean(
+            {
+                node: viewer._dirty_revisions.get(node, 0)
+                for node in (first_node, second_node, first_sink)
+            }
+        )
+        ct.set("allow_mixed_parameters", True)
+        second_node.xy_pos = [300, -1000]
+        results.clear()
+        execute()
+        assert results == [["dataset", "second", "first"]]
+        assert {first_node, second_node} <= set(viewer.changed_nodes())
+        from qtpy.QtCore import QSignalBlocker
+
+        third_node = viewer.add_function_node("branch_second")
+        other_sink = viewer.add_function_node("branch_sink")
+        source.connect_to(third_node.input(port_name="raw"))
+        second_node.output(port_name="raw").connect_to(
+            other_sink.input(port_name="raw")
+        )
+        output = third_node.output(port_name="raw")
+        target = other_sink.input(port_name="raw")
+        with QSignalBlocker(viewer):
+            output.connect_to(target)
+            viewer.invalidate_execution_connections()
+            with pytest.raises(ValueError, match="Overlapping convergence"):
+                viewer.get_node_sequence([viewer.input_node])
+            output.disconnect_from(target)
+            viewer.invalidate_execution_connections()
+        ct.function_meta["branch_convert"] = {
+            **ct.function_meta["branch_first"],
+            "outputs": {"epochs": {"accepted_ports": ["epochs"]}},
+        }
+        converters = [
+            viewer.add_function_node("branch_convert"),
+            viewer.add_function_node("branch_convert"),
+        ]
+        collector = viewer.add_function_node("branch_first")
+        for node in converters:
+            source.connect_to(node.input(port_name="inst"))
+            node.output(port_name="epochs").connect_to(
+                collector.input(port_name="inst")
+            )
+        assert all(
+            node.input(port_name="inst").execution_connected_ports == [source]
+            for node in converters
+        )
+    else:
+        assert sorted(results) == [["dataset", "first"], ["dataset", "second"]]
+        source.disconnect_from(second_node.input(port_name="raw"))
+        first_node.output(port_name="raw").connect_to(
+            second_node.input(port_name="raw")
+        )
+        second_node.output(port_name="raw").connect_to(
+            first_sink.input(port_name="raw")
+        )
+        with pytest.raises(ValueError, match="multiple producers"):
+            execute()
+    assert all(raw == ["dataset"] for raw in originals)
+
+
 @pytest.mark.parametrize("grouped", [False, True])
 def test_load_recording_metadata(ct, grouped):
     """Load info, shared transformations and MRI associations for selected data."""
@@ -998,7 +1160,19 @@ def test_codegen_reuses_subject_derivatives_within_run(
         return {
             "name": name,
             "function_meta": metadata,
-            "inputs": {key: ["input"] for key in inputs},
+            "inputs": {
+                key: [
+                    {
+                        "surfs": "make_model",
+                        "surfaces": "make_model",
+                        "surface_alias": "make_model",
+                        "bem": "solve_model",
+                    }.get(key, "input")
+                ]
+                for key in inputs
+            },
+            "input_ports": {key: [aliases[0]] for key, aliases in inputs.items()},
+            "dataset_inputs": [key for key in inputs if key in {"subject", "info"}],
             "outputs": {key: [] for key in outputs},
             "checked": False,
         }
@@ -1067,9 +1241,9 @@ def test_codegen_reuses_subject_derivatives_within_run(
 
     run()
     assert make_model.call_count == 4  # Two subjects, two independent nodes.
-    assert solve_model.call_count == (3 if mutate_before_solve else 2)
+    assert solve_model.call_count == 2
     assert forward.call_count == 3
-    extra = ["recording-dependent", "solved"] if mutate_before_solve else ["solved"]
+    extra = ["solved"]
     assert [item[0] for item in seen] == [
         ["shared-mri", 4, *extra],
         ["shared-mri", 4, *extra],
@@ -1078,7 +1252,7 @@ def test_codegen_reuses_subject_derivatives_within_run(
     assert [
         item[1].basename if target == "file" else item[1][0].basename for item in seen
     ] == [path.basename for path in paths]
-    assert aliases == [item[0] for item in seen]
+    assert aliases == [["shared-mri", 4], ["shared-mri", 4], ["other-mri", 4]]
     assert sorted(call.kwargs["ico"] for call in make_model.call_args_list) == [
         4,
         4,
@@ -1087,7 +1261,7 @@ def test_codegen_reuses_subject_derivatives_within_run(
     ]
     run()
     assert make_model.call_count == 8
-    assert solve_model.call_count == (6 if mutate_before_solve else 4)
+    assert solve_model.call_count == 4
     assert forward.call_count == 6
 
 
@@ -1251,6 +1425,7 @@ def test_codegen_raw_method_uses_connected_receiver(
     )
     monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
     monkeypatch.setattr(ct, "func_parameters", lambda _name: {})
+    calls = []
 
     class Recording:
         def __init__(self):
@@ -1258,13 +1433,12 @@ def test_codegen_raw_method_uses_connected_receiver(
 
         def filter(self, **_kwargs):
             self.filter_calls += 1
+            calls.append(self)
 
     code = CodeGenerator(ct, {"file": nodes}).code
     recording = Recording()
 
-    receiver = "_recording_raw" if port == "eeg" else "raw_er"
     if from_dataset:
-        assert f"{receiver}.filter(" in code
         assert (
             "ct.load_raw(bp)" in code if port == "eeg" else "ct.load_raw_er(bp)" in code
         )
@@ -1273,7 +1447,6 @@ def test_codegen_raw_method_uses_connected_receiver(
         else:
             monkeypatch.setattr(ct, "load_raw_er", lambda _bp: recording)
     else:
-        assert f"{port}.filter(" in code
         assert "ct.load_raw(" not in code
         assert "ct.load_raw_er(" not in code
     namespace = {"ct": ct, "get_bids_path_from_fname": get_bids_path_from_fname}
@@ -1282,7 +1455,10 @@ def test_codegen_raw_method_uses_connected_receiver(
             make_recording=lambda **_kwargs: recording
         )
     exec(compile(code, "<generated raw method>", "exec"), namespace)  # noqa: S102
-    assert recording.filter_calls == 1
+    assert len(calls) == 1
+    assert (calls[0] is recording) == (not from_dataset)
+    assert calls[0].filter_calls == 1
+    assert recording.filter_calls == int(not from_dataset)
 
 
 def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):

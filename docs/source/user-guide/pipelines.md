@@ -32,6 +32,16 @@ right away.
 
 ![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu.png)
 
+Branches normally keep independent data objects. There is one implicit chaining
+rule: if same-datatype transforms take the same source output and their outputs
+converge on the same input port, they run sequentially from top to bottom on the
+canvas. For example, average referencing above filtering feeds the referenced raw
+data into the filter, then passes the filtered result to the common epoching
+input. Moving these nodes changes that order. This does not chain branches with
+different sources, output datatypes or destination inputs.
+For overlapping groups of converging transforms, connect the intended sequence
+explicitly to avoid ambiguous shared steps.
+
 ## 4. Set parameters
 
 Edit parameters directly in the node. A changed parameter gets an orange frame,
@@ -49,7 +59,7 @@ Dependencies that cannot be loaded are rerun as needed. Each recording has its
 own plan: a stale result for one recording does not rerun other current recordings.
 
 The label previews saved outputs **to update**, **new** and **skipped**. Counts
-are per recording and saved node output, not per node or physical file. Group
+are per recording and distinct saved checkpoint, not per node. Group
 outputs are counted per selected group; a condition or hemisphere collection
 counts as one output. Unsaved processing and plotting steps are not counted, but
 still run when needed. The button is outlined in orange when derivatives need
