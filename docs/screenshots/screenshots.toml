@@ -212,14 +212,21 @@ window_size = [1200, 600]
 steps = [
     { run = ["input"], timeout = 120 },
     { resize = "window.console_dock", width = 460 },
+    { set = "node:example_filter.parameter_guis.lowpass.value", value = 40 },
     { wait = 200 },
     { call = "viewer.zoom_to_nodes", args = [["@node:input", "@node:prepare_eeg"]] },
 ]
 
 [[screenshots.highlights]]
 target = "node:input.start_button"
-text = "Start"
+text = "Run everything"
 position = "top"
+
+[[screenshots.highlights]]
+target = "node:input.input_widget.update_button"
+text = "Update after parameter changes"
+color = "#ef6c00"
+position = "bottom"
 
 [[screenshots.highlights]]
 target = "window.console_dock"

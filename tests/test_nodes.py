@@ -437,9 +437,24 @@ def test_selected_node_sequence(qtbot, ct):
             viewer.get_node_sequence(selected_nodes)
 
 
-def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct):
+def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
+    from qtpy.QtCore import QObject, QProcess, Signal
+
+    from mne_nodes.backend.code_generation import CodeGenerator
     from mne_nodes.gui.node.node_viewer import NodeViewer
 
+    class Process(QObject):
+        allFinished = Signal(int, QProcess.ExitStatus)
+
+    process = Process()
+    sequences = []
+
+    def start(sequence):
+        compile(CodeGenerator(ct, sequence).code, "<update>", "exec")
+        sequences.append(sequence)
+        return process
+
+    monkeypatch.setattr(ct, "start", start)
     viewer = NodeViewer(ct)
     qtbot.addWidget(viewer)
     _add_complex_nodes(viewer)
@@ -448,6 +463,11 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct):
     epochs_node = viewer.node(node_name="test_epochs")
     evokeds_node = viewer.node(node_name="test_evokeds")
     plot_node = viewer.node(node_name="test_plot_evokeds")
+    unrelated = viewer.add_function_node("test_filter")
+    viewer.input_node.output(port_idx=0).connect_to(unrelated.input(port_name="raw"))
+
+    assert viewer.update_changed_nodes() == {"file": [], "group": []}
+    assert not sequences
 
     filter_node.parameter_guis["l_freq"].value = 0.5
 
@@ -458,15 +478,12 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct):
     assert not any(
         frame.styleSheet() for frame in epochs_node.parameter_frames.values()
     )
-
     executed_revisions = {
         node: viewer._dirty_revisions[node]
         for node in (filter_node, epochs_node, evokeds_node, plot_node)
     }
     viewer._mark_sequence_clean(executed_revisions)
-    assert not any(
-        node.dirty for node in (filter_node, epochs_node, evokeds_node, plot_node)
-    )
+    assert not viewer.changed_nodes()
     assert not filter_node.parameter_frames["l_freq"].styleSheet()
 
     filter_node.parameter_guis["l_freq"].value = 1.0
@@ -479,7 +496,60 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct):
     assert all(
         node.dirty for node in (filter_node, epochs_node, evokeds_node, plot_node)
     )
-    assert filter_node.parameter_frames["l_freq"].styleSheet()
+
+    # A saved checkpoint lets an update omit the unchanged preprocessing chain.
+    epochs_node.checkbox_widget.setChecked(True)
+    recording = ct.get_datatype_items("eeg")[0]
+    ct.input_selection_changed([recording], "eeg")
+    path = (
+        ct.selected_recordings()[0]
+        .copy()
+        .update(
+            root=ct.ensure_deriv_root(False),
+            suffix="epo",
+            extension=".fif",
+            check=False,
+        )
+        .fpath
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+    viewer._mark_sequence_clean(
+        {node: viewer._dirty_revisions[node] for node in viewer.changed_nodes()}
+    )
+    evokeds_node.parameter_guis["conditions"].value = ["a"]
+    sequence = viewer.update_changed_nodes()
+    assert [node["name"] for node in sequence["file"]] == [
+        "test_evokeds",
+        "test_plot_evokeds",
+    ]
+    process.allFinished.emit(1, QProcess.ExitStatus.NormalExit)
+    assert evokeds_node.dirty
+    process.allFinished.emit(0, QProcess.ExitStatus.NormalExit)
+    assert not viewer.changed_nodes()
+
+    # Missing checkpoints and unchecked Save both require upstream recomputation.
+    for saved in (False, True):
+        epochs_node.checkbox_widget.setChecked(saved)
+        if saved:
+            path.unlink()
+        evokeds_node.parameter_guis["conditions"].value = [str(saved)]
+        sequence = viewer.update_changed_nodes()
+        assert [node["name"] for node in sequence["file"]] == [
+            "test_filter",
+            "test_epochs",
+            "test_evokeds",
+            "test_plot_evokeds",
+        ]
+        assert unrelated.name not in {node["name"] for node in sequence["file"]}
+        process.allFinished.emit(0, QProcess.ExitStatus.NormalExit)
+
+    evokeds_node.parameter_guis["conditions"].value = ["full"]
+    sequence = viewer.start_nodes([viewer.input_node])
+    assert unrelated.name in {node["name"] for node in sequence["file"]}
+    evokeds_node.parameter_guis["conditions"].value = ["newer"]
+    process.allFinished.emit(0, QProcess.ExitStatus.NormalExit)
+    assert evokeds_node.dirty
 
 
 def test_multiple_func_nodes(nodeviewer):

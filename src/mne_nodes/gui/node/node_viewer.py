@@ -4,6 +4,7 @@ from collections import OrderedDict
 from typing import TypeGuard
 
 import qtpy
+from mne_bids import BIDSPath
 from qtpy.QtCore import (
     QMimeData,
     QPoint,
@@ -28,6 +29,8 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes import debug_mode
+from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.provenance import condition_paths
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.gui_utils import invert_rgb_color, is_function_import_mime
 from mne_nodes.gui.node.base_node import BaseNode
@@ -208,6 +211,8 @@ class NodeViewer(QGraphicsView):
         if debug_mode():
             self._update_coord_axes()
             self._set_grid_visible(True)
+        self.PortConnected.connect(self._update_run_controls)
+        self.PortDisconnected.connect(self._update_run_controls)
 
     ####################################################################################
     # Properties
@@ -468,6 +473,7 @@ class NodeViewer(QGraphicsView):
             node = InputNode(ct=self.ct, **kwargs)
         self.input_node = node
         self.add_node(node, pos=pos, connected=connected)
+        self.ct.check_selection_enable()
 
         return node
 
@@ -557,6 +563,7 @@ class NodeViewer(QGraphicsView):
             self._input_node = None
         # Ensure all node internals are explicitly torn down.
         node.delete()
+        self._update_run_controls()
 
     def node(self, node_idx=None, node_name=None, node_id=None, old_id=None):
         """Get a node from the node graph based on either its index, name, or
@@ -961,7 +968,7 @@ class NodeViewer(QGraphicsView):
 
         return list(order)
 
-    def get_node_sequence(self, nodes):
+    def get_node_sequence(self, nodes, *, execution_nodes=None):
         """Create the execution sequence when starting from ``nodes``.
 
         See :meth:`resolve_execution_order` for which nodes are executed in
@@ -972,6 +979,8 @@ class NodeViewer(QGraphicsView):
         not vice versa), all file-level nodes can be executed before the
         group-level nodes. Handling of different node types and
         activated/deactivated nodes should be done in Controller.
+        If ``execution_nodes`` is supplied, only those nodes are emitted, while
+        execution order and inherited group targets are resolved for the graph.
         """
         node_sequence = {"file": [], "group": []}
         targets = {}
@@ -985,7 +994,7 @@ class NodeViewer(QGraphicsView):
             if target and "group" in upstream_targets:
                 target = "group"
             targets[node] = target
-            if target:
+            if target and (execution_nodes is None or node in execution_nodes):
                 node_sequence[target].append(description)
 
         return node_sequence
@@ -998,10 +1007,96 @@ class NodeViewer(QGraphicsView):
                 self._dirty_revisions[current] = (
                     self._dirty_revisions.get(current, 0) + 1
                 )
+        self._update_run_controls()
 
-    def start_nodes(self, nodes):
+    def _update_run_controls(self) -> None:
+        if self._input_node is not None:
+            self._input_node.update_run_controls()
+
+    def changed_nodes(self) -> list[FunctionNode]:
+        """Return connected function nodes affected by pending parameter changes."""
+        if self._input_node is None:
+            return []
+        changed = [
+            node
+            for node in self.downstream_nodes([self._input_node])
+            if isinstance(node, FunctionNode) and node.dirty
+        ]
+        return [
+            node
+            for node in self.downstream_nodes(changed, include_start=True)
+            if isinstance(node, FunctionNode)
+        ]
+
+    def _can_load_upstream(
+        self,
+        node: FunctionNode,
+        port: Port,
+        upstream: FunctionNode,
+        recordings: list[BIDSPath],
+    ) -> bool:
+        # These inputs are loaded from the dataset, not derivatives, by codegen.
+        if (
+            port.name
+            in {"raw", "raw_er", "event_id", "info", "anat", "subject", "trans"}
+            or len(port.connected_ports) != 1
+            or upstream.dirty
+            or not upstream.isChecked()
+            or upstream.get_description()[1] != "file"
+            or any(
+                ancestor.get_description()[1] == "group"
+                for ancestor in self.upstream_nodes([upstream])
+            )
+        ):
+            return False
+        description, _ = node.get_description()
+        match, fields, _ = CodeGenerator.resolve_read(
+            self.ct, node.name, port.name, description
+        )
+        if match is None or fields is None or not recordings:
+            return False
+        for recording in recordings:
+            path = (
+                recording.copy()
+                .update(**fields, root=self.ct.deriv_root, check=False)
+                .fpath
+            )
+            if port.name in description.get("condition_inputs", []):
+                paths = condition_paths(path)
+                if not paths or not all(file.is_file() for file in paths.values()):
+                    return False
+            elif not path.is_file():
+                return False
+        return True
+
+    def update_changed_nodes(self) -> dict[str, list]:
+        """Run changed branches, including dependencies without saved results."""
+        changed = self.changed_nodes()
+        if not changed:
+            logger.info("No parameter changes pending; no update started.")
+            return {"file": [], "group": []}
+        selected = set(changed)
+        recordings = self.ct.selected_recordings()
+        pending = list(selected)
+        while pending:
+            node = pending.pop()
+            for port in node.inputs:
+                for connected in port.connected_ports:
+                    upstream = connected.node
+                    if (
+                        isinstance(upstream, FunctionNode)
+                        and upstream not in selected
+                        and not self._can_load_upstream(
+                            node, port, upstream, recordings
+                        )
+                    ):
+                        selected.add(upstream)
+                        pending.append(upstream)
+        return self.start_nodes([self.input_node], execution_nodes=selected)
+
+    def start_nodes(self, nodes, *, execution_nodes=None):
         """Run the selected nodes and their downstream nodes."""
-        node_sequence = self.get_node_sequence(nodes)
+        node_sequence = self.get_node_sequence(nodes, execution_nodes=execution_nodes)
         executed_nodes = {
             self.function_nodes[description["name"]]
             for descriptions in node_sequence.values()
@@ -1033,6 +1128,7 @@ class NodeViewer(QGraphicsView):
             if isinstance(node, FunctionNode):
                 for parameter_name in node.parameter_frames:
                     node.set_parameter_dirty(parameter_name, False)
+        self._update_run_controls()
 
     ####################################################################################
     # Frontend

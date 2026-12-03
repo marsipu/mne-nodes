@@ -1,9 +1,11 @@
 from copy import deepcopy
 
-from qtpy.QtCore import QRectF
+import qtawesome as qta
+from qtpy.QtCore import QRectF, Signal
 from qtpy.QtGui import QColor, QPainter, QPen
 from qtpy.QtWidgets import (
     QComboBox,
+    QGroupBox,
     QHBoxLayout,
     QPushButton,
     QStyle,
@@ -82,6 +84,11 @@ class DatatypeTabWidget(QTabWidget):
 
 
 class InputWidget(QWidget):
+    """Dataset selection and pipeline run controls, exclusive to the input node."""
+
+    runRequested = Signal()
+    updateRequested = Signal()
+
     def __init__(self, ct, **kwargs):
         super().__init__(**kwargs)
         self.ct = ct
@@ -112,7 +119,41 @@ class InputWidget(QWidget):
         self.group_cmbx.currentTextChanged.connect(self.cmbx_changed)
         self.group_layout.addWidget(self.group_cmbx)
 
+        run_box = QGroupBox("Run pipeline")
+        run_layout = QHBoxLayout(run_box)
+        self.run_button = QPushButton("Run everything")
+        self.run_button.setIcon(qta.icon("fa6s.play"))
+        self.run_button.setToolTip(
+            "Run the entire connected pipeline for the selected inputs."
+        )
+        self.run_button.clicked.connect(self.runRequested.emit)
+        run_layout.addWidget(self.run_button)
+        self.update_button = QPushButton("Update changed")
+        self.update_button.setIcon(qta.icon("fa6s.arrows-rotate"))
+        self.update_button.setToolTip(
+            "Run changed nodes and their downstream steps. Reuse saved upstream "
+            "results where possible; rerun dependencies that cannot be loaded."
+        )
+        self.update_button.clicked.connect(self.updateRequested.emit)
+        self.update_button.setEnabled(False)
+        run_layout.addWidget(self.update_button)
+        layout.addWidget(run_box)
+
         self.update_widgets()
+
+    def update_run_controls(self, enabled: bool, pending: int) -> None:
+        """Indicate pending parameter changes and respect input selection."""
+        self.run_button.setEnabled(enabled)
+        self.update_button.setEnabled(enabled and pending > 0)
+        self.update_button.setText(
+            f"Update changed ({pending})" if pending else "Update changed"
+        )
+        self.update_button.setObjectName("pendingUpdate" if pending else "")
+        self.update_button.setStyleSheet(
+            "QPushButton#pendingUpdate { border: 2px solid #ff7828; }"
+            if pending
+            else ""
+        )
 
     def update_widgets(self):
         self.ct.discard_legacy_segmentation_checks()
@@ -219,8 +260,9 @@ class InputNode(BaseNode):
     provides_dataset = True
 
     def __init__(self, **kwargs):
-        super().__init__(startable=True, deletable=False, **kwargs)
+        super().__init__(startable=False, deletable=False, **kwargs)
         self.input_widget = None
+        self._run_enabled = False
         self._empty_rooms: list[str] | None = None
         self.update_widgets()
 
@@ -244,6 +286,9 @@ class InputNode(BaseNode):
         # Add input widget
         if self.input_widget is None:
             self.input_widget = InputWidget(self.ct)
+            self.start_button = self.input_widget.run_button
+            self.input_widget.runRequested.connect(self.start_clicked)
+            self.input_widget.updateRequested.connect(self.update_clicked)
             self.add_widget(self.input_widget)
         else:
             self.input_widget.update_widgets()
@@ -290,6 +335,23 @@ class InputNode(BaseNode):
         self.update_output_availability()
         if self.scene() is not None:
             self.draw_node()
+
+    def enable_start(self, enable: bool = True) -> None:
+        """Enable the dedicated run controls when inputs are selected."""
+        self._run_enabled = enable
+        self.update_run_controls()
+
+    def update_run_controls(self) -> None:
+        """Refresh the pending-update indicator without rebuilding the node."""
+        if self.input_widget is not None:
+            viewer = self.viewer
+            pending = len(viewer.changed_nodes()) if viewer is not None else 0
+            self.input_widget.update_run_controls(self._run_enabled, pending)
+
+    def update_clicked(self) -> None:
+        """Update changed parts of the pipeline and their required dependencies."""
+        if self.viewer is not None:
+            self.viewer.update_changed_nodes()
 
     def update_output_availability(self, *, selection_only: bool = False) -> None:
         """Disable unavailable outputs while retaining their existing connections."""

@@ -672,7 +672,7 @@ def test_welcome_tour_creation_and_connection_tasks(
         qtbot.waitUntil(lambda: tour.index == 7)
         assert ct.parameter("lowpass", node.name) == 40
         assert completed == [2, 3, 5, 6]
-        assert tour._target is viewer.input_node.start_button_proxy
+        assert tour._target is viewer.input_node.input_widget.graphicsProxyWidget()
         assert viewer.input_node.start_button.isEnabled()
         assert node.start_button is None
         assert (

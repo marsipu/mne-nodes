@@ -68,9 +68,10 @@ class CodeGenerator:
 
     _match_port = staticmethod(match_port)
 
-    def _resolve_read(self, func_name, input_name, node_info):
+    @staticmethod
+    def resolve_read(controller, func_name, input_name, node_info):
         """Resolve read function, BIDSPath fields and variable name."""
-        input_meta = self.ct.get_input_meta(func_name, input_name)
+        input_meta = controller.get_input_meta(func_name, input_name)
         suffix_meta = input_meta.get("suffix")
         accepted_ports = input_meta.get("accepted_ports") or []
         connected_ports = node_info.get("input_ports", {}).get(input_name) or [
@@ -85,7 +86,7 @@ class CodeGenerator:
         else:
             candidates = [input_name] + accepted_ports
 
-        match = self.ct.find_io("read", candidates, input_meta.get("read"))
+        match = controller.find_io("read", candidates, input_meta.get("read"))
         if match is None:
             logger.warning(
                 f"No read function found for input '{input_name}' in "
@@ -97,19 +98,19 @@ class CodeGenerator:
             connected_ports[0] if connected_ports else input_name
         )
 
-        suffix, _ = self._match_port(
-            suffix_meta, [load_name, input_name] + connected_ports
-        )
+        suffix, _ = match_port(suffix_meta, [load_name, input_name] + connected_ports)
         suffix = (
             suffix
             or match.suffix
             or suffix_for_ports([load_name, input_name] + connected_ports)
             or load_name
         )
-        extension, _ = self._match_port(
+        extension, _ = match_port(
             input_meta.get("extension"), [load_name, input_name] + connected_ports
         )
-        fields = self._bids_fields(suffix, extension or match.extension)
+        fields = {"suffix": re.sub(r"[^a-zA-Z0-9]", "", suffix)}
+        if extension or match.extension:
+            fields["extension"] = extension or match.extension
         return match, fields, load_name
 
     def _resolve_write(self, func_name, output_name, node_info, func_inputs):
@@ -721,11 +722,14 @@ class CodeGenerator:
                             loaded_data.add("trans")
                         else:
                             # Load data from derivatives
-                            read_match, bids_fields, load_name = self._resolve_read(
-                                name, ip, n
+                            read_match, fields, load_name = self.resolve_read(
+                                self.ct, name, ip, n
                             )
                             if read_match is None:
                                 continue
+                            bids_fields = self._bids_fields(
+                                fields["suffix"], fields.get("extension")
+                            )
 
                             read_call = self._qualified_call(
                                 read_match.function,

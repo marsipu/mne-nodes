@@ -1260,8 +1260,9 @@ def build_welcome_steps(
             "interactive_widgets": lambda: as_list(parameter_box),
         },
         {
-            "widget": start_button,
-            "text": "Click the input node's start button to process the selected "
+            "widget": input_widget,
+            "text": "Click Run everything in the input node's Run pipeline area "
+            "to process the selected "
             "input files through the connected pipeline.",
             "requires_completion": True,
             "interactive_views": [viewer],

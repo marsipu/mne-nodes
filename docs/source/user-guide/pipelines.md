@@ -41,10 +41,20 @@ and the node and everything after it are outlined until they have run again.
 
 ## 5. Run
 
-Click the start button of the input node. The console shows progress and
-errors; press `C` to show or hide it.
+Use the **Run pipeline** area at the bottom of the input node:
 
-![The start button and the console after a finished run](../_static/screenshots/linux/run-pipeline.png)
+- **Run everything** runs the entire connected pipeline for the selected inputs.
+- **Update changed** runs nodes affected by parameter changes and their downstream
+  steps. It reuses saved, readable upstream results where possible and reruns
+  dependencies whose results cannot be loaded. Unrelated branches are left alone.
+  The button is outlined in orange and shows the number of affected nodes when
+  an update is needed. It is disabled when there are no pending changes.
+
+Both buttons require selected inputs. The console shows progress and errors;
+press `C` to show or hide it. Update indicators clear only after a successful run;
+changes made during a run remain pending.
+
+![The input node's run controls, a pending update and the console](../_static/screenshots/linux/run-pipeline.png)
 
 To run only a part, select nodes, right-click the canvas, and choose
 **Start selected nodes**. These nodes and everything after them run. Results

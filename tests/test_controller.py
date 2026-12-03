@@ -1667,30 +1667,30 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
         for node in sequence:
             node["checked"] = storage != "memory"
 
-    generated_code = CodeGenerator(ct, node_sequence, rich_output=rich_output).code
-    assert ("process_log" in generated_code) == rich_output
-    assert ("_log." in generated_code) == rich_output
     validation_config_path = Path(__file__).parent / "validation_functions_config.json"
-    generated_code = generated_code.replace(
-        "# Load controller\n",
-        "# Load controller\nController.load_recent_plugins = lambda self: self.plugins\n",
-        1,
-    )
-    generated_code = generated_code.replace(
-        "\n\n# Inject plugins into global namespace\n",
-        (
-            f"\nct.load_plugin_path('{validation_config_path.as_posix()}')\n\n"
-            "# Inject plugins into global namespace\n"
-        ),
-        1,
-    )
     script_path = tmp_path / "generated_pipeline.py"
-    script_path.write_text(generated_code, encoding="utf-8")
 
     env = os.environ.copy()
     env["MPLBACKEND"] = "Agg"
 
-    def run_pipeline():
+    def run_pipeline(sequence=node_sequence):
+        generated_code = CodeGenerator(ct, sequence, rich_output=rich_output).code
+        assert ("process_log" in generated_code) == rich_output
+        assert ("_log." in generated_code) == rich_output
+        generated_code = generated_code.replace(
+            "# Load controller\n",
+            "# Load controller\nController.load_recent_plugins = lambda self: self.plugins\n",
+            1,
+        )
+        generated_code = generated_code.replace(
+            "\n\n# Inject plugins into global namespace\n",
+            (
+                f"\nct.load_plugin_path('{validation_config_path.as_posix()}')\n\n"
+                "# Inject plugins into global namespace\n"
+            ),
+            1,
+        )
+        script_path.write_text(generated_code, encoding="utf-8")
         completed = subprocess.run(
             [sys.executable, str(script_path)],
             capture_output=True,
@@ -1739,6 +1739,19 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
         ct.flush()
         run_pipeline()
         assert epochs_path.stat().st_mtime_ns != saved
+        saved = epochs_path.stat().st_mtime_ns
+        viewer.node(node_name="test_epochs").checkbox_widget.setChecked(True)
+        evokeds = viewer.node(node_name="test_evokeds")
+        evokeds.parameter_guis["conditions"].value = [
+            next(iter(mne.read_epochs(epochs_path).event_id))
+        ]
+        monkeypatch.setattr(ct, "start", run_pipeline)
+        sequence = viewer.update_changed_nodes()
+        assert [node["name"] for node in sequence["file"]] == [
+            "test_evokeds",
+            "test_plot_evokeds",
+        ]
+        assert epochs_path.stat().st_mtime_ns == saved
 
 
 # ToDo: add a test about accessing config-variables with .get from Base-Widgets with permanent reference
