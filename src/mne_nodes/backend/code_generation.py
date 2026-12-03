@@ -679,9 +679,7 @@ class CodeGenerator:
                         import_function_names.add(base_name)
                     # Check which inputs are already satisfied (incl. via accepted_ports)
                     # before deciding what still needs to be loaded from disk.
-                    func_inputs, loading_needed = self.ct.func_inputs(
-                        name, loaded_data
-                    )
+                    func_inputs, loading_needed = self.ct.func_inputs(name, loaded_data)
                     func_inputs = {
                         param: value
                         for param, value in func_inputs.items()

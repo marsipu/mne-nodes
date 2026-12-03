@@ -36,11 +36,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
 from mne_nodes.gui.gui_utils import center, is_function_import_mime, set_ratio_geometry
-from mne_nodes.gui.node.node_viewer import (
-    PIPE_LAYOUTS,
-    MissingInputError,
-    NodeViewer,
-)
+from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, MissingInputError, NodeViewer
 from mne_nodes.gui.ui_progress import UIProgress
 from mne_nodes.gui.widget_registry import widget_registry
 
