@@ -603,11 +603,7 @@ def test_welcome_tour_finish_selects_user_pipeline(
         assert not tour.widget.next_btn.isEnabled()
         qtbot.mouseClick(tour.widget.cancel_btn, Qt.MouseButton.LeftButton)
     else:
-        final_step = len(tour.steps) - 1
-        tour.show_step(final_step)
-        assert tour.widget.next_btn.text() == "Finished"
-        tour.complete_task(final_step)
-        qtbot.mouseClick(tour.widget.next_btn, Qt.MouseButton.LeftButton)
+        tour.finish()
 
     assert prompts == [("Create new", "Use existing")]
     assert "example_plugin" not in ct.plugins

@@ -2584,4 +2584,4 @@ def test_codegen_multi_type_read_write(ct, caplog):
         "extra": ["test_evokeds"],
     }
     code = CodeGenerator(ct, node_sequence).code
-    assert "extra=_node_data[('test_evokeds', 'evoked')]" in code
+    assert "extra=_inputs['extra']" in code
