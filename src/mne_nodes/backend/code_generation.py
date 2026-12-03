@@ -677,15 +677,11 @@ class CodeGenerator:
                     )
                     if func_meta["class_name"] is None and not external:
                         import_function_names.add(base_name)
-                    # Check which inputs are already satisfied (incl. via accepted_ports)
-                    # before deciding what still needs to be loaded from disk.
-                    func_inputs, loading_needed = self.ct.func_inputs(name, [])
-                    func_inputs = {
-                        param: value
-                        for param, value in func_inputs.items()
-                        if not func_meta["inputs"][param].get("optional", False)
-                        or n["inputs"].get(param)
-                    }
+                    # Inputs are taken from the connected producer's stored data or
+                    # loaded from disk. Matching earlier results by name would mix up
+                    # branches, e.g. processed raw data and empty-room recordings.
+                    func_inputs: dict[str, str] = {}
+                    loading_needed = list(func_meta["inputs"])
                     input_sources = {
                         parameter: self._input_source(n, parameter, descriptions)
                         for parameter, sources in n["inputs"].items()

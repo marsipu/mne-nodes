@@ -1814,38 +1814,6 @@ class Controller:
         parameters[function_name][parameter_name] = value
         self.set("parameters", parameters)
 
-    def func_inputs(
-        self, function_name: str, loaded_data: list
-    ) -> tuple[dict[str, str], list[str]]:
-        """Get the inputs to pass to a function from the loaded data.
-
-        Returns
-        -------
-        tuple[dict[str, str], list[str]]
-            - Mapping of function parameter name to the loaded variable name
-              to pass for it. Parameter and variable name differ when the
-              loaded data matches via ``accepted_ports`` instead of the
-              parameter name itself (e.g. parameter ``all_inst`` accepting a
-              loaded ``evoked``).
-            - Parameter names not yet satisfied by ``loaded_data``, which
-              still need to be loaded (e.g. from disk) under their own name.
-        """
-        func_meta = self.get_function_meta(function_name)
-        input_map = {}
-        loading_needed = []
-        for i, v in func_meta.get("inputs", {}).items():
-            if i in loaded_data:
-                input_map[i] = i
-                continue
-            matched = next(
-                (a for a in v.get("accepted_ports") or [] if a in loaded_data), None
-            )
-            if matched is not None:
-                input_map[i] = matched
-            else:
-                loading_needed.append(i)
-        return input_map, loading_needed
-
     def find_io(
         self, kind: str, candidates: list[str], override: Any = None
     ) -> IOMatch | None:

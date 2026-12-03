@@ -70,10 +70,12 @@ def inspect_selection_history(
             if node.target == "group"
             else [(recording.basename, [recording]) for recording in recordings]
         )
-        loaded = [
-            port for ports in node.description["input_ports"].values() for port in ports
-        ]
-        inputs, _ = controller.func_inputs(node.name, loaded)
+        # Connected data types decide the output file, as in code generation.
+        inputs = {
+            param: "raw" if ports[0] in controller.raw_types else ports[0]
+            for param, ports in node.description["input_ports"].items()
+            if ports
+        }
         writes = [
             CodeGenerator.resolve_write(
                 controller, node.name, output, node.description, inputs
