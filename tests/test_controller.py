@@ -2574,14 +2574,14 @@ def test_codegen_multi_type_read_write(ct, caplog):
         "accepted_ports": ["evoked"],
         "optional": True,
     }
+    # Unconnected optional inputs are omitted from the call, connected ones passed.
     node["inputs"] = {"all_inst": ["test_evokeds"], "extra": []}
     node["input_ports"] = {"all_inst": ["evoked"], "extra": []}
-    node_sequence["group"].append(dict(node))
     code = CodeGenerator(ct, node_sequence).code
-    assert "'extra':" not in code
-    node_sequence["group"][1]["inputs"] = {
-        "all_inst": ["test_evokeds"],
-        "extra": ["test_evokeds"],
-    }
+    assert "grand_average(all_inst=_inputs['all_inst'], **" in code
+    node["inputs"]["extra"] = ["test_evokeds"]
+    node["input_ports"]["extra"] = ["evoked"]
     code = CodeGenerator(ct, node_sequence).code
-    assert "'extra':" in code
+    assert (
+        "grand_average(all_inst=_inputs['all_inst'], extra=_inputs['extra'], **" in code
+    )
