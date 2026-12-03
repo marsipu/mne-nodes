@@ -6,7 +6,7 @@ import os
 import re
 import sys
 from collections.abc import Callable
-from copy import deepcopy
+from copy import copy, deepcopy
 from functools import partial
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
@@ -883,6 +883,14 @@ class Controller:
             ],
         }
 
+    def analysis_copy(self) -> "Controller":
+        """Snapshot backend state for workers without config reloads or writes."""
+        snapshot = copy(self)
+        snapshot._config = deepcopy(self._config)
+        snapshot.function_meta = deepcopy(self.function_meta)
+        snapshot._config_path = None
+        return snapshot
+
     def ensure_plot_root(self, interactive: bool = True) -> Path:
         """Require an explicitly configured optional plot root without prompting."""
         root = self.plot_root
@@ -1150,21 +1158,17 @@ class Controller:
                 for k, v in self.get("custom_groups").items()
             }
         else:
-            vals = get_entity_vals(self.bids_root, group_by)
-            # ToDo: This might need to get generalized when adapting to other formats
-            data = {
-                v: [
-                    bp
-                    for bp in BIDSPath(**{group_by: v, "root": self.bids_root}).match(
-                        ignore_json=True, ignore_nosub=True
-                    )
-                    if bp.datatype in self.raw_types
-                    and bp.suffix == bp.datatype
-                    and bp.extension in ALLOWED_DATATYPE_EXTENSIONS[bp.datatype]
-                    and not self.is_empty_room(bp)
-                ]
-                for v in vals
-            }
+            root = self.bids_root
+            data = {value: [] for value in get_entity_vals(root, group_by)}
+            for path in BIDSPath(root=root).match(ignore_json=True, ignore_nosub=True):
+                if (
+                    path.datatype in self.raw_types
+                    and path.suffix == path.datatype
+                    and path.extension in ALLOWED_DATATYPE_EXTENSIONS[path.datatype]
+                    and not self.is_empty_room(path)
+                    and (value := getattr(path, group_by)) in data
+                ):
+                    data[value].append(path)
 
         return data
 
@@ -1315,6 +1319,7 @@ class Controller:
     def selected_recordings(self) -> list[BIDSPath]:
         """Return the raw recordings selected directly or through groups."""
         recordings: dict[str, BIDSPath] = {}
+        root = self.bids_root
         for datatype, selected in self.get("selected_inputs").items():
             if not selected:
                 continue
@@ -1331,9 +1336,32 @@ class Controller:
                     and path.suffix == path.datatype
                     and not self.is_empty_room(path)
                 ):
-                    path = path.copy().update(root=self.bids_root)
+                    path = path.copy().update(root=root)
                     recordings[str(path.fpath)] = path
         return list(recordings.values())
+
+    def available_recordings(self) -> list[BIDSPath]:
+        """Return selectable raw recordings, excluding auxiliary and noise data."""
+        return [
+            self.recording_path(name)
+            for datatype in self.raw_types
+            for name in self.get_datatype_items(datatype)
+        ]
+
+    def set_selected_recordings(self, recordings: list[BIDSPath]) -> None:
+        """Replace the run selection with exactly these recordings, not groups."""
+        selected: dict[str, list[str]] = {}
+        for recording in recordings:
+            names = selected.setdefault(recording.datatype, [])
+            if recording.basename not in names:
+                names.append(recording.basename)
+        self.set("selected_inputs", selected)
+        self.flush()
+        viewer = self.viewer
+        if viewer is not None and viewer._input_node is not None:
+            viewer.input_node.input_widget.update_widgets()
+        self.check_selection_enable()
+        self.refresh_input_outputs(selection_only=True)
 
     def execution_inputs(self) -> dict[str, list[str]]:
         """Include selected group members in file-level dependency execution."""
@@ -1362,7 +1390,7 @@ class Controller:
         )
 
     def input_output_availability(
-        self, *, inventory: dict[str, list[str]] | None = None
+        self, *, inventory: dict[str, list[str]] | None = None, worker_signals=None
     ) -> dict[str, str]:
         """Map unavailable input-node outputs to explanatory messages."""
         recordings = self.selected_recordings()
@@ -1402,6 +1430,9 @@ class Controller:
             else inventory["raw_er"]
         )
         resolved_subjects: dict[str, str] = {}
+        deriv_root = self.deriv_root
+        other_roots = self.other_derivative_roots()
+        configured_conditions = self.condition_sets()
 
         def resolve_subject(recording: BIDSPath) -> str:
             name = recording.basename
@@ -1411,7 +1442,11 @@ class Controller:
                 )
             return resolved_subjects[name]
 
-        for recording in recordings:
+        if worker_signals is not None:
+            worker_signals.pgbar_max.emit(len(recordings))
+        for index, recording in enumerate(recordings, 1):
+            if worker_signals is not None:
+                worker_signals.pgbar_text.emit(f"Checking inputs: {recording.basename}")
             if not recording.fpath.exists():
                 affected = self.non_selectable_datatypes + ["subject"]
                 if recording.datatype is not None:
@@ -1426,11 +1461,18 @@ class Controller:
                 except FileNotFoundError as error:
                     unavailable["subject"] = str(error)
             # Events can also be found later, e.g. with mne.find_events.
-            if "events" not in unavailable and not read_event_id(recording):
+            events = (
+                read_event_id(recording)
+                if "events" not in unavailable or "event_id" not in unavailable
+                else {}
+            )
+            if "events" not in unavailable and not events:
                 unavailable["events"] = (
                     f"No events with trial types in {recording.basename}."
                 )
-            if "event_id" not in unavailable and not self.event_id(recording):
+            if "event_id" not in unavailable and not (
+                events or recording_event_id(configured_conditions, recording)
+            ):
                 unavailable["event_id"] = (
                     f"No event IDs for {recording.basename}: add them in "
                     "BIDS > Events and conditions."
@@ -1449,12 +1491,14 @@ class Controller:
                     unavailable["raw_er"] = str(error)
             if "trans" not in unavailable:
                 try:
-                    if self.find_recording_trans(recording) is None:
+                    if find_trans(recording, deriv_root, other_roots) is None:
                         unavailable["trans"] = (
                             f"No transformation for {recording.basename}."
                         )
                 except (OSError, ValueError, RuntimeError) as error:
                     unavailable["trans"] = str(error)
+            if worker_signals is not None:
+                worker_signals.pgbar_n.emit(index)
         anatomy_candidates = self._get_datatype_candidates("anat")
         if "anat" not in unavailable:
             for recording in recordings:

@@ -188,6 +188,60 @@ def test_input_output_availability_tracks_all_selected_recordings(nodeviewer):
     assert not node.output(port_name="info").isEnabled()
 
 
+def test_selection_analysis_keeps_gui_responsive(nodeviewer, monkeypatch):
+    """Selection analysis runs off-thread on isolated state while Qt stays live."""
+    from threading import Event, get_ident
+
+    from qtpy.QtCore import QTimer
+
+    import mne_nodes
+    from mne_nodes.backend.controller import Controller
+
+    ct = nodeviewer.ct
+    nodeviewer.node(node_name="test_filter").setChecked(True)
+    recording = ct.get_datatype_items("eeg")[0]
+    main_thread = get_ident()
+    entered = {name: Event() for name in ("history", "availability")}
+    released = {name: Event() for name in entered}
+    calls = set()
+
+    def wrap(name, function):
+        def analyze(controller, *args, **kwargs):
+            assert get_ident() != main_thread
+            assert controller is not ct and controller._config is not ct._config
+            controller.set("analysis_test", True)
+            entered[name].set()
+            assert released[name].wait(5), (
+                "GUI stopped processing events during analysis"
+            )
+            calls.add(name)
+            return function(controller, *args, **kwargs)
+
+        return analyze
+
+    monkeypatch.setattr(
+        Controller, "processing_context", wrap("history", Controller.processing_context)
+    )
+    monkeypatch.setattr(
+        Controller,
+        "input_output_availability",
+        wrap("availability", Controller.input_output_availability),
+    )
+    monkeypatch.setattr(mne_nodes, "gui_mode", True)
+    timer = QTimer()
+    timer.timeout.connect(
+        lambda: [released[name].set() for name in entered if entered[name].is_set()]
+    )
+    timer.start(5)
+    try:
+        ct.input_selection_changed([recording], "eeg")
+    finally:
+        timer.stop()
+    assert calls == {"history", "availability"}
+    assert ct.get("analysis_test") is None
+    assert nodeviewer.input_node.output(port_name="eeg").isEnabled()
+
+
 def test_subject_output_uses_recordings_without_segmentation_tab(nodeviewer):
     """MRI reconstructions are resolved from files and genuine recording groups."""
     from mne_bids import get_bids_path_from_fname

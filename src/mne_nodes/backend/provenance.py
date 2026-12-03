@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 from mne_bids.config import BIDS_VERSION
 
-from mne_nodes.backend.io import TypedJSONEncoder
+from mne_nodes.backend.io import TypedJSONEncoder, type_json_hook
 from mne_nodes.logger import logger
 
 # Name of the raw dataset in BIDS URIs of the derivatives, e.g. "bids:raw:sub-01/..."
@@ -133,6 +133,118 @@ class SavedParameterHistory:
     explanation: str
     recorded: list[dict]
     expected: list[dict]
+    output: str = ""
+    exists: bool = False
+    history_readable: bool = True
+
+
+@dataclass
+class ParameterConflict:
+    """A readable setting difference and the processing nodes it affects."""
+
+    item: str
+    node: str
+    setting: str
+    saved: str
+    current: str
+    affected_nodes: list[str]
+
+
+def _setting_value(value) -> str:
+    if isinstance(value, dict):
+        value = type_json_hook(value)
+    if value is None:
+        return "None"
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, dict):
+        return (
+            "; ".join(f"{key}: {_setting_value(item)}" for key, item in value.items())
+            or "(empty)"
+        )
+    if isinstance(value, list):
+        return ", ".join(_setting_value(item) for item in value) or "(empty)"
+    return str(value)
+
+
+def _setting_changes(saved: dict, current: dict, prefix: str = ""):
+    for key in sorted(saved.keys() | current.keys()):
+        setting = f"{prefix}.{key}" if prefix else key
+        if key not in saved:
+            yield setting, "Not recorded", _setting_value(current[key])
+        elif key not in current:
+            yield setting, _setting_value(saved[key]), "Not used"
+        elif (
+            isinstance(saved[key], dict)
+            and isinstance(current[key], dict)
+            and isinstance(type_json_hook(saved[key]), dict)
+            and isinstance(type_json_hook(current[key]), dict)
+        ):
+            yield from _setting_changes(saved[key], current[key], setting)
+        elif json.dumps(saved[key], sort_keys=True) != json.dumps(
+            current[key], sort_keys=True
+        ):
+            yield setting, _setting_value(saved[key]), _setting_value(current[key])
+
+
+def parameter_conflicts(
+    reports: list[SavedParameterHistory],
+) -> list[ParameterConflict]:
+    """Summarize only differing settings, deduplicating repeated upstream history."""
+    conflicts: dict[tuple[str, ...], ParameterConflict] = {}
+
+    def add(item, node, setting, saved, current, affected):
+        key = (item, node, setting, saved, current)
+        conflict = conflicts.setdefault(
+            key, ParameterConflict(item, node, setting, saved, current, [])
+        )
+        if affected not in conflict.affected_nodes:
+            conflict.affected_nodes.append(affected)
+
+    labels = {
+        "Parameters": "Parameter",
+        "Function": "Function",
+        "Inputs": "Connection",
+        "InputPorts": "Input type",
+        "IO": "Storage",
+        "Recordings": "Recordings",
+        "EventIDs": "Event IDs",
+    }
+    for report in reports:
+        if report.state == "current":
+            continue
+        if report.state in ("missing", "unknown"):
+            add(
+                report.item,
+                report.node,
+                "Saved result" if report.state == "missing" else "Upstream history",
+                "Missing" if report.state == "missing" else "Unknown",
+                "Recompute with current parameters",
+                report.node,
+            )
+        expected = {(entry["Item"], entry["Node"]): entry for entry in report.expected}
+        recorded_keys = set()
+        for entry in report.recorded:
+            key = (entry["Item"], entry["Node"])
+            recorded_keys.add(key)
+            if key not in expected:
+                add(*key, "Pipeline step", "Previously used", "Removed", report.node)
+                continue
+            # Match the JSON representation stored in sidecars, including typed values.
+            current = json.loads(
+                json.dumps(_plain(expected[key]["Context"]), cls=TypedJSONEncoder)
+            )
+            for setting, saved, value in _setting_changes(entry["Context"], current):
+                category, _, name = setting.partition(".")
+                label = labels.get(category, category)
+                setting = f"{label}: {name}" if name else label
+                add(*key, setting, saved, value, report.node)
+        if report.state == "different":
+            for item, node in expected.keys() - recorded_keys:
+                add(
+                    item, node, "Pipeline step", "Not recorded", "Required", report.node
+                )
+    return list(conflicts.values())
 
 
 def _inspect_parameter_history(
@@ -146,12 +258,17 @@ def _inspect_parameter_history(
     """Compare a recording's saved ancestry with its own current configuration."""
     path = _file_path(path)
     paths = list(condition_paths(path).values()) if per_condition else [path]
+    saved_fields = [(file, _read_sidecar(file).get(SIDECAR_KEY, {})) for file in paths]
+    exists = any(
+        artifact.is_file()
+        for file, fields in saved_fields
+        for artifact in _saved_artifacts(file, fields)
+    )
     recorded = []
     state = "current"
     explanation = "Saved parameters and upstream history match the current pipeline."
     expected_keys = {(entry["Item"], entry["Node"]) for entry in expected}
-    for file in paths:
-        fields = _read_sidecar(file).get(SIDECAR_KEY, {})
+    for file, fields in saved_fields:
         if not all(artifact.is_file() for artifact in _saved_artifacts(file, fields)):
             state = "missing"
             explanation = f"Saved result is missing: {file}"
@@ -182,7 +299,14 @@ def _inspect_parameter_history(
         state = "missing"
         explanation = "No saved condition results were found."
     return SavedParameterHistory(
-        item, node, path, state, explanation, _unique_history(recorded), expected
+        item,
+        node,
+        path,
+        state,
+        explanation,
+        _unique_history(recorded),
+        expected,
+        exists=exists,
     )
 
 
@@ -202,7 +326,15 @@ def inspect_parameter_history(
     except (OSError, ValueError, TypeError) as error:
         logger.warning("Cannot verify parameter history for %s: %s", path, error)
         return SavedParameterHistory(
-            item, node, _file_path(path), "unknown", str(error), [], expected
+            item,
+            node,
+            _file_path(path),
+            "unknown",
+            str(error),
+            [],
+            expected,
+            exists=_file_path(path).is_file(),
+            history_readable=False,
         )
 
 

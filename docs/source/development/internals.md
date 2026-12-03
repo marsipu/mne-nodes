@@ -86,9 +86,32 @@ The pipeline option `allow_mixed_parameters` defaults to false. The viewer check
 each selected recording's saved ancestry against that recording's current
 context, not against other recordings' fingerprints. Enforced partial runs add
 dependencies with mismatching or unknown histories. Mixed mode permits historical
-checkpoints, while executed nodes still use current parameters. Updates use the
-union of required nodes across the selection; selected groups include member
-recordings in file-level dependency execution.
+checkpoints, while executed nodes still use current parameters. The input node's
+single Run action uses a per-item plan shared with its derivative-count preview.
+The planner distinguishes missing outputs from existing outputs requiring
+updates, preserves current checkpoints and includes unreadable or unsaved
+dependencies. Selected groups include member recordings in file-level execution.
+Code generation batches items with identical node sequences and output-write
+masks, with independent loaded-variable tracking for each batch. This avoids
+referencing variables from skipped nodes. Only planned outputs are written;
+recomputing a dependency never rewrites an output counted as skipped. Scripts and
+notebooks use the same batches. Forced overwrites include affected downstream
+outputs. Counts treat a condition or hemisphere collection as one logical output.
+
+Enabling enforcement explicitly selects stale or unverifiable recordings across
+the dataset without executing them. The Apply dialog reuses
+`RecordingSelectionWidget`; confirmation replaces the run selection with exactly
+those recordings and updates recording-level steps, excluding group selections.
+The conflict summary deduplicates changed upstream settings across saved outputs
+and includes affected downstream nodes, without displaying raw provenance.
+
+Selection analysis captures plain graph descriptions on the GUI thread and
+inspects recordings in workers with progress reporting. Each worker uses a
+controller copy with independent configuration and metadata, without automatic
+pipeline reloads or writes. Only the GUI thread updates widgets from the results.
+Group discovery scans the dataset once per scope; history analysis reuses each
+node/recording context across saved outputs rather than rebuilding the graph
+for every recording.
 
 ## Subject-only execution
 

@@ -275,11 +275,14 @@ def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
     from mne_nodes.backend.provenance import (
         Provenance,
         inspect_parameter_history,
+        parameter_conflicts,
         sidecar_path,
     )
 
     provenance = Provenance("sub-01", [], None, None)
-    provenance.compute(["result"], "process", {}, [])
+    provenance.compute(
+        ["result"], "process", {"window": np.array([1, 2]), "folder": tmp_path}, []
+    )
 
     json_path = tmp_path / "result.json"
     json_path.write_text('{"result": true}', encoding="utf-8")
@@ -287,6 +290,30 @@ def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
     provenance.write_sidecar(
         "result", json_path, "write", {}, configuration=configuration
     )
+    report = inspect_parameter_history(
+        json_path,
+        [
+            {
+                "Item": "sub-01",
+                "Node": "process",
+                "Context": {
+                    "Parameters": {
+                        "window": np.array([2, 3]),
+                        "folder": tmp_path / "new",
+                    }
+                },
+            }
+        ],
+        item="sub-01",
+        node="process",
+    )
+    assert {
+        conflict.setting: (conflict.saved, conflict.current)
+        for conflict in parameter_conflicts([report])
+    } == {
+        "Parameter: folder": (str(tmp_path), str(tmp_path / "new")),
+        "Parameter: window": ("[1 2]", "[2 3]"),
+    }
     assert json_path.read_text(encoding="utf-8") == '{"result": true}'
     assert sidecar_path(json_path) != json_path
     assert not provenance.needs_saving(
@@ -415,8 +442,14 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
             "history_write": meta(),
         }
     )
+    source_calls = []
+
+    def history_source(raw, scale):
+        source_calls.append(raw)
+        return scale
+
     ct.plugins["history_plugin"] = SimpleNamespace(
-        history_source=lambda raw, scale: scale,
+        history_source=history_source,
         history_step=lambda epochs, gain: epochs + gain,
         history_group=lambda evoked: sum(evoked),
         history_read=lambda path: int(Path(path).read_text()),
@@ -434,6 +467,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     source.setChecked(True)
     step.setChecked(True)
     processes = []
+    notebook_mode = False
 
     def execute(sequence):
         namespace = {
@@ -443,12 +477,20 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
                 "history_plugin"
             ],
         }
-        exec(  # noqa: S102 - Exercise generated execution and saved provenance.
-            compile(
-                CodeGenerator(ct, sequence, rich_output=False).code, "<history>", "exec"
-            ),
-            namespace,
+        generator = CodeGenerator(ct, sequence, rich_output=False)
+        codes = (
+            [
+                "".join(cell["source"])
+                for cell in json.loads(generator.jupyter_notebook)["cells"]
+                if cell["cell_type"] == "code"
+            ]
+            if notebook_mode
+            else [generator.code]
         )
+        for code in codes:
+            exec(  # noqa: S102 - Exercise generated execution and saved provenance.
+                compile(code, "<history>", "exec"), namespace
+            )
         process = Process()
         processes.append(process)
         return process
@@ -485,7 +527,9 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     assert not viewer.changed_nodes()
 
     step.parameter_guis["gain"].value = 1
-    sequence = viewer.update_changed_nodes()
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (2, 0, 2)
+    sequence = viewer.run_pipeline()
     assert [node["name"] for node in sequence["file"]] == ["history_step"]
     finish()
     assert [output(recording, "ave").read_text() for recording in recordings[:2]] == [
@@ -502,8 +546,28 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     )
     assert any(report.state == "different" for report in viewer.parameter_history())
 
-    ct.set("allow_mixed_parameters", False)
-    sequence = viewer.update_changed_nodes()
+    conflicts = viewer.parameter_conflicts()
+    assert len(conflicts) == 1
+    conflict = conflicts[0]
+    assert (conflict.item, conflict.node, conflict.setting) == (
+        recordings[1].basename,
+        source.name,
+        "Parameter: scale",
+    )
+    assert (conflict.saved, conflict.current) == ("2", "1")
+    assert conflict.affected_nodes == [source.name, step.name]
+
+    started = len(processes)
+    viewer.set_parameter_policy(False)
+    assert len(processes) == started
+    assert [recording.basename for recording in ct.selected_recordings()] == [
+        recording.basename for recording in recordings[1:]
+    ]
+    # Apply may narrow the automatic dataset-wide selection without touching others.
+    ct.set("custom_groups", {"all": [recording.basename for recording in recordings]})
+    ct.set("selected_inputs", {"custom": ["all"]})
+    sequence = viewer.apply_parameters(recordings[:2])
+    assert not ct.get("selected_inputs").get("custom")
     assert [node["name"] for node in sequence["file"]] == [
         "history_source",
         "history_step",
@@ -526,6 +590,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     del fields["MNENodes"]["ProcessingHistory"]
     legacy.write_text(json.dumps(fields))
     assert any(report.state == "unknown" for report in viewer.parameter_history())
+    assert any(conflict.saved == "Unknown" for conflict in viewer.parameter_conflicts())
     sequence = viewer.start_nodes([step])
     assert [node["name"] for node in sequence["file"]] == [
         "history_source",
@@ -565,6 +630,89 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     )
     assert summary.read_text() == "8"
     assert all(report.state == "current" for report in viewer.parameter_history())
+    assert (
+        untouched.read_bytes(),
+        sidecar_path(untouched).read_bytes(),
+    ) == untouched_bytes
+
+    # One smart run updates stale recordings, creates missing outputs and leaves
+    # current outputs byte-for-byte unchanged, rather than rerunning the union.
+    ct.set("selected_inputs", {"eeg": [recordings[0].basename]})
+    ct.set_parameter("scale", 4, source.name)
+    viewer.start_nodes([input_node])
+    finish()
+    ct.set_parameter("scale", 3, source.name)
+    ct.set(
+        "selected_inputs", {"eeg": [recording.basename for recording in recordings[:2]]}
+    )
+    missing = output(recordings[1], "ave")
+    missing.unlink()
+    sidecar_path(missing).unlink()
+    unchanged = output(recordings[1], "epo")
+    unchanged_bytes = (unchanged.read_bytes(), sidecar_path(unchanged).read_bytes())
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (2, 1, 1)
+    assert plan.runs[source.name] == [recordings[0].basename]
+    source_calls.clear()
+    sequence = viewer.run_pipeline()
+    assert sequence["file"][0]["run_items"] == [recordings[0].basename]
+    finish()
+    assert source_calls == [recordings[0].basename]
+    assert [output(recording, "ave").read_text() for recording in recordings[:2]] == [
+        "4",
+        "4",
+    ]
+    assert (
+        unchanged.read_bytes(),
+        sidecar_path(unchanged).read_bytes(),
+    ) == unchanged_bytes
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (0, 0, 4)
+    started = len(processes)
+    assert not any(viewer.run_pipeline().values())
+    assert len(processes) == started
+    assert source_calls == [recordings[0].basename]
+
+    # Forced writes also invalidate dependent group results. Notebook execution
+    # observes the same per-item plan as generated scripts.
+    ct.set("selected_inputs", {"custom": ["cohort"]})
+    source.overwrite_widget.setChecked(True)
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (5, 0, 0)
+    notebook_mode = True
+    viewer.run_pipeline()
+    finish()
+    source.overwrite_widget.setChecked(False)
+    assert summary.read_text() == "8"
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (0, 0, 5)
+
+    # Unsaved dependencies must still execute, without writing their old outputs.
+    ct.set(
+        "selected_inputs", {"eeg": [recording.basename for recording in recordings[:2]]}
+    )
+    saved_sources = {
+        path: (path.read_bytes(), sidecar_path(path).read_bytes())
+        for recording in recordings[:2]
+        for path in [output(recording, "epo")]
+    }
+    source.setChecked(False)
+    step.parameter_guis["gain"].value = 2
+    plan = viewer.run_plan()
+    assert (plan.updated, plan.created, plan.skipped) == (2, 0, 0)
+    assert set(plan.runs[source.name]) == {
+        recording.basename for recording in recordings[:2]
+    }
+    viewer.run_pipeline()
+    finish()
+    assert [output(recording, "ave").read_text() for recording in recordings[:2]] == [
+        "5",
+        "5",
+    ]
+    assert all(
+        (path.read_bytes(), sidecar_path(path).read_bytes()) == contents
+        for path, contents in saved_sources.items()
+    )
     assert (
         untouched.read_bytes(),
         sidecar_path(untouched).read_bytes(),

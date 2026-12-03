@@ -472,6 +472,39 @@ class CodeGenerator:
             )
         return self._indent(f"# Save {op}\n" + code, 1)
 
+    def _execution_batches(self):
+        """Group items sharing one smart plan, so skipped values are loaded safely."""
+        for target, nodes in self.node_sequence.items():
+            if not any("run_items" in node for node in nodes):
+                yield target, nodes, None
+                continue
+            run_items = [set(node.get("run_items", [])) for node in nodes]
+            for scope, items in self.ct.execution_inputs().items():
+                if (scope in self.ct.scopes) != (target == "group"):
+                    continue
+                batches = {}
+                for item in dict.fromkeys(items):
+                    signature = tuple(
+                        (
+                            index,
+                            tuple(node.get("save_outputs_by_item", {}).get(item, [])),
+                        )
+                        for index, node in enumerate(nodes)
+                        if item in run_items[index]
+                    )
+                    if signature:
+                        batches.setdefault(signature, []).append(item)
+                for signature, selected in batches.items():
+                    planned_nodes = [
+                        {
+                            **nodes[index],
+                            "save_outputs": list(outputs),
+                            "force_overwrite": bool(outputs),
+                        }
+                        for index, outputs in signature
+                    ]
+                    yield target, planned_nodes, {scope: selected}
+
     def generate_code(self):
         """Convert a list of instructions to a Python code string."""
         self.ct.discard_legacy_segmentation_checks()
@@ -519,14 +552,17 @@ class CodeGenerator:
         body += "\n"
         notebook_prelude = body
         # Iterate nodes
-        for target, nodes in self.node_sequence.items():
+        for target, nodes, planned_inputs in self._execution_batches():
             if len(nodes) == 0:
                 continue
             body += f"# Target: {target}\n"
             add_notebook_cell("markdown", f"## Target: {target}\n")
+            execution_inputs = (
+                self.ct.execution_inputs() if planned_inputs is None else planned_inputs
+            )
             for selection_type in [
                 key
-                for key, items in self.ct.execution_inputs().items()
+                for key, items in execution_inputs.items()
                 if len(items) > 0 and key not in self.ct.non_selectable_datatypes
             ]:
                 if (selection_type in self.ct.scopes and target == "file") or (
@@ -542,7 +578,10 @@ class CodeGenerator:
                 body += f"# Selection-Type: {selection_type}\n"
                 if target == "group":
                     body += f"group = ct.get_group_by('{selection_type}')\n"
-                body += f"_items = ct.execution_inputs()['{selection_type}']\n"
+                if planned_inputs is None:
+                    body += f"_items = ct.execution_inputs()['{selection_type}']\n"
+                else:
+                    body += f"_items = {execution_inputs[selection_type]!r}\n"
                 add_notebook_cell("markdown", f"### Selection: {selection_type}\n")
                 if target == "group":
                     add_notebook_cell(
@@ -917,7 +956,7 @@ class CodeGenerator:
                         )
                     # Save outputs (if enabled)
                     if n["checked"]:
-                        for op in n["outputs"]:
+                        for op in n.get("save_outputs", n["outputs"]):
                             body += self._save_code(
                                 name,
                                 op,
@@ -932,7 +971,7 @@ class CodeGenerator:
                     if node_code:
                         notebook_node_codes.append((name, node_code))
 
-                selected_items = self.ct.execution_inputs()[selection_type]
+                selected_items = execution_inputs[selection_type]
                 for item_index, item in enumerate(selected_items, 1):
                     add_notebook_cell("markdown", f"#### Item {item_index}: `{item}`\n")
                     item_setup = f"item = {item!r}\n"

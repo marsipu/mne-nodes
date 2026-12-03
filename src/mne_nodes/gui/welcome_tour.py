@@ -1261,13 +1261,15 @@ def build_welcome_steps(
         },
         {
             "widget": input_widget,
-            "text": "Run everything uses current parameters on selected recordings; "
-            "unselected ones stay untouched. By default, Update changed also "
-            "reconciles saved histories with current parameters. Explicitly enable "
-            "Allow different parameter histories to reuse results from earlier "
-            "runs with different settings. Saved parameter history shows actual "
-            "parameters, including upstream steps. Click Run everything to "
-            "process the selected recordings.",
+            "text": "Run creates missing derivatives, updates changed results and "
+            "reuses unchanged saved outputs for each selected recording. The label "
+            "previews how many outputs will be updated, created or skipped. "
+            "Current parameters are enforced by default. Allow mixed parameters "
+            "permits older results with different settings. Switching back to "
+            "enforcement selects all recordings needing an update, but does not "
+            "start a run. Apply... lets you choose recordings, then Apply and run "
+            "updates only those recordings. Conflicts shows changed settings "
+            "and affected nodes. Click Run to process the selected recordings.",
             "requires_completion": True,
             "interactive_views": [viewer],
             "interactive_items": lambda: proxies(start_button) + proxies(input_widget),

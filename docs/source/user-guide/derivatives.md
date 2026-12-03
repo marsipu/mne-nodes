@@ -19,12 +19,16 @@ standard. When you run the pipeline again, a saved file is only
 overwritten if a parameter of its node or of a previous node changed, or if its
 input data changed. Otherwise, the existing file is kept. To overwrite the
 results of a node on every run, check the overwrite box with the file icon next
-to **Save**.
+to **Save**; the input node's smart Run also updates affected downstream outputs.
+Its [run preview](pipelines.md#5-run) counts new, updated and skipped saved outputs.
+Unchanged saved outputs are reused without computation where possible and are
+not rewritten when a dependency has to be computed again.
 
 Sidecars also retain the actual processing history of upstream results, including
 parameters from other runs when those results are reused. The input node's
-**Saved parameter history** viewer compares that history with the current
-pipeline. The [parameter policy](pipelines.md#parameter-policy) determines whether
+**Conflicts** viewer shows which saved settings differ from the current pipeline
+and which nodes they affect. The [parameter policy](pipelines.md#parameter-policy)
+determines whether
 different saved histories may be reused; the policy does not relabel old results
 as if they had been produced with current parameters.
 

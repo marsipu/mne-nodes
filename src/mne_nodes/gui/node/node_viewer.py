@@ -31,11 +31,23 @@ from qtpy.QtWidgets import (
 from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.provenance import (
+    ParameterConflict,
     SavedParameterHistory,
     condition_paths,
     inspect_parameter_history,
     saved_result_exists,
 )
+from mne_nodes.backend.provenance import (
+    parameter_conflicts as summarize_parameter_conflicts,
+)
+from mne_nodes.backend.selection_analysis import (
+    HistoryNode,
+    RunPlan,
+    inspect_selection_history,
+    plan_run,
+    stale_recordings,
+)
+from mne_nodes.gui.dialogs.run_dialogs import run_analysis
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.gui_utils import invert_rgb_color, is_function_import_mime
 from mne_nodes.gui.node.base_node import BaseNode
@@ -530,6 +542,8 @@ class NodeViewer(QGraphicsView):
         self.add_node(node, pos=pos, connected=connected)
         if node.checkbox_widget is not None:
             node.checkbox_widget.toggled.connect(self._update_run_controls)
+        if node.overwrite_widget is not None:
+            node.overwrite_widget.toggled.connect(self._update_run_controls)
 
         return node
 
@@ -1075,64 +1089,133 @@ class NodeViewer(QGraphicsView):
                 )
         return entries
 
-    def parameter_history(self) -> list[SavedParameterHistory]:
-        """Inspect saved outputs for selected recordings without loading MNE data."""
+    def parameter_history(
+        self, recordings: list[BIDSPath] | None = None
+    ) -> list[SavedParameterHistory]:
+        """Inspect selected inputs, or explicit recordings without selected groups."""
         if self._input_node is None:
             return []
-        recordings = self.ct.selected_recordings()
-        if not recordings:
+        nodes = self._history_nodes()
+        if not any(node.inspect_output for node in nodes):
             return []
-        root = self.ct.deriv_root
-        if root is None:
-            root = self.ct.ensure_bids_root(False) / "derivatives" / "mne-nodes"
-        groups = [
-            (name, self.ct.get_group_by(scope)[name])
-            for scope, names in self.ct.get("selected_inputs").items()
-            if scope in self.ct.scopes
-            for name in names
-        ]
-        reports = []
-        for node in self.downstream_nodes([self._input_node]):
-            if not isinstance(node, FunctionNode) or not node.isChecked():
+        return run_analysis(
+            inspect_selection_history,
+            parent=self,
+            title="Checking saved parameters",
+            controller=self.ct.analysis_copy(),
+            nodes=nodes,
+            recordings=recordings,
+        )
+
+    def _history_nodes(self) -> list[HistoryNode]:
+        nodes = []
+        connected = self.downstream_nodes([self._input_node])
+        for node in self.upstream_nodes(connected, include_start=True):
+            if not isinstance(node, FunctionNode):
                 continue
-            target = self._node_target(node)
-            items = (
-                groups
-                if target == "group"
-                else [(recording.basename, [recording]) for recording in recordings]
-            )
             description, _ = node.get_description()
-            loaded = [
-                connected.name
-                for port in node.inputs
-                for connected in port.connected_ports
+            description["dirty"] = node.dirty
+            nodes.append(
+                HistoryNode(
+                    node.name,
+                    description,
+                    self._node_target(node),
+                    [
+                        ancestor.name
+                        for ancestor in self.upstream_nodes([node], include_start=True)
+                        if isinstance(ancestor, FunctionNode)
+                    ],
+                    [port.name for port in node.outputs],
+                    node.produces_conditions(),
+                    node in connected and node.isChecked(),
+                    node in connected,
+                )
+            )
+        return nodes
+
+    def run_plan(self) -> RunPlan:
+        """Preview saved derivative changes and the exact per-recording run scope."""
+        if self._input_node is None:
+            return RunPlan()
+        return run_analysis(
+            plan_run,
+            parent=self,
+            title="Planning derivative updates",
+            controller=self.ct.analysis_copy(),
+            nodes=self._history_nodes(),
+        )
+
+    def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list]:
+        """Create missing derivatives and update changed results, reusing the rest."""
+        plan = self.run_plan()
+        sequence = self.get_node_sequence([self.input_node])
+        for target, descriptions in sequence.items():
+            sequence[target] = [
+                {
+                    **description,
+                    "run_items": plan.runs[description["name"]],
+                    "save_outputs_by_item": plan.writes.get(description["name"], {}),
+                }
+                for description in descriptions
+                if description["name"] in plan.runs
+                and (not recording_only or target == "file")
             ]
-            func_inputs, _ = self.ct.func_inputs(node.name, loaded)
-            for item, sources in items:
-                if not sources:
-                    continue
-                expected = self._expected_parameter_history(node, sources, item)
-                for output in node.outputs:
-                    match, fields = CodeGenerator.resolve_write(
-                        self.ct, node.name, output.name, description, func_inputs
+        if not any(sequence.values()):
+            logger.info("All selected derivatives are unchanged; nothing to run.")
+            return sequence
+        return self._start_sequence(sequence)
+
+    def parameter_conflicts(self) -> list[ParameterConflict]:
+        """Show conflicting settings and all affected downstream processing steps."""
+        conflicts = summarize_parameter_conflicts(self.parameter_history())
+        for conflict in conflicts:
+            node = self.function_nodes.get(conflict.node)
+            if node is not None:
+                conflict.affected_nodes = list(
+                    dict.fromkeys(
+                        [
+                            current.name
+                            for current in self.downstream_nodes(
+                                [node], include_start=True
+                            )
+                            if isinstance(current, FunctionNode)
+                        ]
+                        + conflict.affected_nodes
                     )
-                    if match is None or fields is None:
-                        continue
-                    if target == "group":
-                        fields = {**fields, "subject": item}
-                    path = (
-                        sources[0].copy().update(**fields, root=root, check=False).fpath
-                    )
-                    reports.append(
-                        inspect_parameter_history(
-                            path,
-                            expected,
-                            item=item,
-                            node=node.name,
-                            per_condition=node.produces_conditions(),
-                        )
-                    )
-        return reports
+                )
+        return conflicts
+
+    def recordings_needing_update(self) -> list[BIDSPath]:
+        """Find stale or unverifiable recordings across the whole dataset."""
+        return run_analysis(
+            stale_recordings,
+            parent=self,
+            title="Finding recordings to update",
+            controller=self.ct.analysis_copy(),
+            nodes=self._history_nodes(),
+            dirty={
+                node.name
+                for node in self.downstream_nodes([self.input_node])
+                if isinstance(node, FunctionNode) and node.dirty
+            },
+        )
+
+    def set_parameter_policy(self, allow_mixed: bool) -> None:
+        """Switch policy; enabling enforcement selects stale recordings, not a run."""
+        self.ct.set("allow_mixed_parameters", allow_mixed)
+        if not allow_mixed:
+            self.ct.set_selected_recordings(self.recordings_needing_update())
+        self.ct.flush()
+        self._update_run_controls()
+
+    def apply_parameters(self, recordings: list[BIDSPath]) -> dict[str, list]:
+        """Apply current parameters to exactly the chosen recording-level results."""
+        if self.ct.get("allow_mixed_parameters"):
+            raise ValueError("Enable parameter enforcement before applying parameters.")
+        if not recordings:
+            raise ValueError("Select at least one recording to apply parameters.")
+        self.ct.set_selected_recordings(recordings)
+        return self.run_pipeline(recording_only=True)
 
     def _can_load_upstream(
         self,
@@ -1239,6 +1322,9 @@ class NodeViewer(QGraphicsView):
                 node_sequence = self.get_node_sequence(
                     [*nodes, *added], execution_nodes=selected
                 )
+        return self._start_sequence(node_sequence)
+
+    def _start_sequence(self, node_sequence):
         executed_nodes = {
             self.function_nodes[description["name"]]
             for descriptions in node_sequence.values()

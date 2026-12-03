@@ -210,6 +210,9 @@ position = "bottom"
 name = "run-pipeline"
 window_size = [1350, 750]
 steps = [
+    { call = "node:create_epochs.setChecked", args = [true] },
+    { call = "node:average_epochs.setChecked", args = [true] },
+    { call = "node:prepare_eeg.setChecked", args = [true] },
     { run = ["input"], timeout = 120 },
     { resize = "window.console_dock", width = 460 },
     { set = "node:example_filter.parameter_guis.lowpass.value", value = 40 },
@@ -219,14 +222,14 @@ steps = [
 
 [[screenshots.highlights]]
 target = "node:input.start_button"
-text = "Run everything"
-position = "top"
+text = "Run only the needed work"
+position = "bottom"
 
 [[screenshots.highlights]]
-target = "node:input.input_widget.update_button"
-text = "Update after parameter changes"
+target = "node:input.input_widget.run_summary"
+text = "Preview updated, new and skipped outputs"
 color = "#ef6c00"
-position = "bottom"
+position = "right"
 
 [[screenshots.highlights]]
 target = "node:input.input_widget.allow_mixed_checkbox"
@@ -259,8 +262,20 @@ steps = [
     { call = "node:create_epochs.setChecked", args = [true] },
     { run = ["input"], timeout = 120 },
     { set = "node:example_filter.parameter_guis.lowpass.value", value = 40 },
-    { call = "viewer.parameter_history", store = "saved_history" },
-    { create = "mne_nodes.gui.dialogs.parameter_history_dialog.ParameterHistoryDialog", args = ["@saved_history"], kwargs = { allow_mixed = false, parent = "@window" }, store = "history" },
+    { call = "viewer.parameter_conflicts", store = "conflicts" },
+    { create = "mne_nodes.gui.dialogs.parameter_history_dialog.ParameterHistoryDialog", args = ["@conflicts"], kwargs = { allow_mixed = false, parent = "@window" }, store = "history" },
+]
+
+[[screenshots]]
+name = "apply-parameters"
+capture = "apply"
+size = [750, 650]
+steps = [
+    { call = "node:create_epochs.setChecked", args = [true] },
+    { run = ["input"], timeout = 120 },
+    { set = "node:example_filter.parameter_guis.lowpass.value", value = 40 },
+    { call = "viewer.set_parameter_policy", args = [false] },
+    { create = "mne_nodes.gui.dialogs.parameter_history_dialog.ApplyParametersDialog", args = ["@viewer"], store = "apply" },
 ]
 
 [[screenshots]]

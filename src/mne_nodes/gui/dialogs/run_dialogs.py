@@ -12,10 +12,30 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+import mne_nodes
 from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.backend.execution import Process, Worker
 from mne_nodes.gui.console import ConsoleWidget, MainConsoleWidget
 from mne_nodes.gui.dialogs.user_interaction import warning_message
+from mne_nodes.gui.widget_registry import dialog_parent
+
+
+def run_analysis(function, *, parent=None, title: str, **kwargs):
+    """Run backend analysis with modal progress, propagating errors to the caller."""
+    if not mne_nodes.gui_mode:
+        return function(**kwargs)
+    dialog = WorkerDialog(
+        dialog_parent(parent),
+        function,
+        title=title,
+        blocking=True,
+        return_exception=True,
+        **kwargs,
+    )
+    result = dialog.return_value
+    if isinstance(result, ExceptionTuple):
+        raise result[1]
+    return result
 
 
 class _RunDialog(QDialog):

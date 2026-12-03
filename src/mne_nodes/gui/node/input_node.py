@@ -19,6 +19,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.exception_handling import gui_error
+from mne_nodes.backend.selection_analysis import RunPlan, inspect_input_availability
 from mne_nodes.gui.colors import (
     ACCENT_OPACITY,
     ACTIVE_ACCENT_OPACITY,
@@ -26,7 +27,11 @@ from mne_nodes.gui.colors import (
     datatype_color,
 )
 from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
-from mne_nodes.gui.dialogs.parameter_history_dialog import ParameterHistoryDialog
+from mne_nodes.gui.dialogs.parameter_history_dialog import (
+    ApplyParametersDialog,
+    ParameterHistoryDialog,
+)
+from mne_nodes.gui.dialogs.run_dialogs import run_analysis
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widgets.list_widgets import CheckListProgress
@@ -91,7 +96,6 @@ class InputWidget(QWidget):
     """Dataset selection and pipeline run controls, exclusive to the input node."""
 
     runRequested = Signal()
-    updateRequested = Signal()
 
     def __init__(self, ct, **kwargs):
         super().__init__(**kwargs)
@@ -125,78 +129,104 @@ class InputWidget(QWidget):
 
         run_box = QGroupBox("Run pipeline")
         run_layout = QVBoxLayout(run_box)
-        self.allow_mixed_checkbox = QCheckBox("Allow different parameter histories")
+        self.allow_mixed_checkbox = QCheckBox("Allow mixed parameters")
         self.allow_mixed_checkbox.setChecked(self.ct.get("allow_mixed_parameters"))
         self.allow_mixed_checkbox.setToolTip(
-            "Off by default: enforce current parameters for all selected recordings. "
+            "Off by default: enforce current parameters. Switching enforcement on "
+            "selects all recordings needing a rerun, without starting processing. "
             "Enable explicitly to reuse saved results with different parameters. "
-            "Unselected recordings are never changed."
+            "Apply lets you choose which recordings to update."
         )
         self.allow_mixed_checkbox.toggled.connect(self._parameter_policy_changed)
         run_layout.addWidget(self.allow_mixed_checkbox)
         self.policy_label = QLabel()
         self.policy_label.setWordWrap(True)
         run_layout.addWidget(self.policy_label)
-        self.history_button = QPushButton("Saved parameter history")
+        actions = QHBoxLayout()
+        run_layout.addLayout(actions)
+        self.history_button = QPushButton("Conflicts")
+        self.history_button.setIcon(qta.icon("fa6s.list-check"))
+        self.history_button.setToolTip(
+            "Show conflicting saved parameters and affected nodes for selected inputs."
+        )
         self.history_button.clicked.connect(self.show_parameter_history)
-        run_layout.addWidget(self.history_button)
-        buttons = QHBoxLayout()
-        run_layout.addLayout(buttons)
-        self.run_button = QPushButton("Run everything")
+        actions.addWidget(self.history_button)
+        self.apply_button = QPushButton("Apply...")
+        self.apply_button.setIcon(qta.icon("fa6s.check"))
+        self.apply_button.setToolTip(
+            "Choose recordings and apply current parameters by rerunning affected steps."
+        )
+        self.apply_button.clicked.connect(self.show_apply_parameters)
+        actions.addWidget(self.apply_button)
+        self.run_summary = QLabel()
+        self.run_summary.setWordWrap(True)
+        self.run_summary.setToolTip(
+            "Planned saved outputs based on parameter and upstream history, "
+            "per recording or group. "
+            "Each condition or hemisphere collection counts as one output. "
+            "Unsaved processing and plotting steps are not counted."
+        )
+        run_layout.addWidget(self.run_summary)
+        self.run_button = QPushButton("Run")
         self.run_button.setIcon(qta.icon("fa6s.play"))
         self.run_button.setToolTip(
-            "Run the entire connected pipeline for the selected inputs."
+            "Create missing derivatives and update changed results for selected "
+            "inputs. Reuse unchanged saved results."
         )
         self.run_button.clicked.connect(self.runRequested.emit)
-        buttons.addWidget(self.run_button)
-        self.update_button = QPushButton("Update changed")
-        self.update_button.setIcon(qta.icon("fa6s.arrows-rotate"))
-        self.update_button.setToolTip(
-            "Run changed nodes and their downstream steps. Reuse saved upstream "
-            "results where possible; rerun dependencies that cannot be loaded."
-        )
-        self.update_button.clicked.connect(self.updateRequested.emit)
-        self.update_button.setEnabled(False)
-        buttons.addWidget(self.update_button)
+        run_layout.addWidget(self.run_button)
         layout.addWidget(run_box)
 
         self.update_widgets()
 
-    def update_run_controls(self, enabled: bool, pending: int) -> None:
-        """Indicate pending parameter changes and respect input selection."""
+    def update_run_controls(self, enabled: bool, plan: RunPlan) -> None:
+        """Preview derivative changes and respect input selection."""
         self.run_button.setEnabled(enabled)
         self.history_button.setEnabled(enabled)
+        allow_mixed = self.ct.get("allow_mixed_parameters")
+        self.apply_button.setVisible(not allow_mixed)
         self.policy_label.setText(
-            "Different saved parameters are allowed (selected recordings only)."
-            if self.ct.get("allow_mixed_parameters")
-            else "Enforcing current parameters on all selected recordings."
+            "Reuse different saved parameters."
+            if allow_mixed
+            else "Enforce current parameters. Apply chooses recordings."
         )
-        self.update_button.setEnabled(enabled and pending > 0)
-        self.update_button.setText(
-            f"Update changed ({pending})" if pending else "Update changed"
+        self.run_summary.setText(
+            f"{plan.updated} to update | {plan.created} new | {plan.skipped} skipped"
         )
-        self.update_button.setObjectName("pendingUpdate" if pending else "")
-        self.update_button.setStyleSheet(
-            "QPushButton#pendingUpdate { border: 2px solid #ff7828; }"
-            if pending
-            else ""
+        pending = plan.updated + plan.created
+        self.run_button.setObjectName("pendingRun" if pending else "")
+        self.run_button.setStyleSheet(
+            "QPushButton#pendingRun { border: 2px solid #ff7828; }" if pending else ""
         )
 
     def _parameter_policy_changed(self, allow_mixed: bool) -> None:
-        self.ct.set("allow_mixed_parameters", allow_mixed)
-        self.ct.flush()
-        self.ct.check_selection_enable()
+        with gui_error():
+            viewer = self.ct.viewer
+            if viewer is not None:
+                viewer.set_parameter_policy(allow_mixed)
+            else:
+                self.ct.set("allow_mixed_parameters", allow_mixed)
+                self.ct.flush()
+                self.ct.check_selection_enable()
 
     def show_parameter_history(self) -> None:
-        """Show actual saved parameters beside the current expected configuration."""
+        """Show differing settings and their affected processing steps."""
         viewer = self.ct.viewer
         if viewer is not None:
             with gui_error():
                 dialog = ParameterHistoryDialog(
-                    viewer.parameter_history(),
+                    viewer.parameter_conflicts(),
                     allow_mixed=self.ct.get("allow_mixed_parameters"),
                     parent=viewer,
                 )
+                dialog.open()
+
+    def show_apply_parameters(self) -> None:
+        """Choose the recording scope before explicitly applying and running."""
+        viewer = self.ct.viewer
+        if viewer is not None:
+            with gui_error():
+                dialog = ApplyParametersDialog(viewer)
                 dialog.open()
 
     def update_widgets(self):
@@ -335,7 +365,6 @@ class InputNode(BaseNode):
             self.input_widget = InputWidget(self.ct)
             self.start_button = self.input_widget.run_button
             self.input_widget.runRequested.connect(self.start_clicked)
-            self.input_widget.updateRequested.connect(self.update_clicked)
             self.add_widget(self.input_widget)
         else:
             self.input_widget.update_widgets()
@@ -392,26 +421,25 @@ class InputNode(BaseNode):
         """Refresh the pending-update indicator without rebuilding the node."""
         if self.input_widget is not None:
             viewer = self.viewer
-            pending = len(viewer.changed_nodes()) if viewer is not None else 0
-            self.input_widget.update_run_controls(self._run_enabled, pending)
+            plan = viewer.run_plan() if viewer is not None else RunPlan()
+            self.input_widget.update_run_controls(self._run_enabled, plan)
 
-    def update_clicked(self) -> None:
-        """Update changed parts of the pipeline and their required dependencies."""
+    def start_clicked(self) -> None:
+        """Run the current incremental plan for the selected inputs."""
         if self.viewer is not None:
-            self.viewer.update_changed_nodes()
+            self.viewer.run_pipeline()
 
     def update_output_availability(self, *, selection_only: bool = False) -> None:
         """Disable unavailable outputs while retaining their existing connections."""
-        empty_rooms = (
-            self._empty_rooms
-            if selection_only and self._empty_rooms is not None
-            else self.ct.get_datatype_items("emptyroom")
+        unavailable, subjects, empty_rooms = run_analysis(
+            inspect_input_availability,
+            parent=self.ct.viewer,
+            title="Checking selected recordings",
+            controller=self.ct.analysis_copy(),
+            outputs=[port.name for port in self.outputs],
+            empty_rooms=self._empty_rooms if selection_only else None,
         )
         self._empty_rooms = empty_rooms
-        subjects = self.ct.get_datatype_items("subject")
-        inventory = {port.name: [] for port in self.outputs}
-        inventory.update(subject=subjects, raw_er=empty_rooms)
-        unavailable = self.ct.input_output_availability(inventory=inventory)
         associated = {"subject": bool(subjects), "raw_er": bool(empty_rooms)}
         visibility_changed = False
         for port in self.outputs:
