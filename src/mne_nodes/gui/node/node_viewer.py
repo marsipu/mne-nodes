@@ -79,6 +79,10 @@ ARROW_KEY_DIRECTIONS = {
 }
 
 
+class MissingInputError(ValueError):
+    """A function node has an unconnected required input."""
+
+
 class NodeViewer(QGraphicsView):
     """The NodeGraph displays the nodes and connections and manages them.
 
@@ -1097,9 +1101,27 @@ class NodeViewer(QGraphicsView):
         If ``execution_nodes`` is supplied, only those nodes are emitted, while
         execution order and inherited group targets are resolved for the graph.
         """
+        if isinstance(nodes, BaseNode):
+            nodes = [nodes]
+        execution_order = self.resolve_execution_order(nodes)
+        return self._get_node_sequence(execution_order, execution_nodes=execution_nodes)
+
+    def _get_node_sequence(self, execution_order, *, execution_nodes=None):
+        missing = [
+            f"{node.name}: {port.name}"
+            for node in execution_order
+            if isinstance(node, FunctionNode)
+            for port in node.inputs
+            if port.missing_connection
+        ]
+        if missing:
+            raise MissingInputError(
+                "Connect the required input ports before running or exporting:\n"
+                + "\n".join(missing)
+            )
         node_sequence = {"file": [], "group": []}
         targets = {}
-        for node in self.resolve_execution_order(nodes):
+        for node in execution_order:
             description, target = node.get_description()
             # Nodes outside the execution order contribute their own target.
             upstream_targets = (
@@ -1113,6 +1135,12 @@ class NodeViewer(QGraphicsView):
                 node_sequence[target].append(description)
 
         return node_sequence
+
+    def get_selected_node_sequence(self, nodes=None):
+        """Build a combined execution sequence for selected nodes and descendants."""
+        if nodes is None:
+            nodes = self.selected_nodes()
+        return self.get_node_sequence(nodes)
 
     def mark_dirty(self, node, *, refresh=True):
         """Mark a node and all of its downstream function nodes for rerun."""
@@ -1405,7 +1433,13 @@ class NodeViewer(QGraphicsView):
 
     def start_nodes(self, nodes, *, execution_nodes=None):
         """Run the selected nodes and their downstream nodes."""
-        node_sequence = self.get_node_sequence(nodes, execution_nodes=execution_nodes)
+        try:
+            node_sequence = self.get_node_sequence(
+                nodes, execution_nodes=execution_nodes
+            )
+        except MissingInputError as error:
+            raise_user_attention(str(error), message_type="warning", parent=self)
+            return None
         if not self.ct.get("allow_mixed_parameters"):
             selected = {
                 self.function_nodes[description["name"]]

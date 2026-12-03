@@ -484,6 +484,7 @@ class FunctionImporter(QDialog):
         self._plugin_name = plugin_name
         self._source_code = ""
         self._function_lines = {}
+        self._optional_arguments = {}
         self.plugin_config = {}
         self.func_config = {}
         self.current_func = None
@@ -674,6 +675,22 @@ class FunctionImporter(QDialog):
             raise ValueError("The code contains no top-level Python functions.")
         return function_defs
 
+    @staticmethod
+    def _argument_defaults(func: ast.FunctionDef) -> dict[str, ast.expr]:
+        args = func.args.posonlyargs + func.args.args
+        defaults = {
+            arg.arg: default
+            for arg, default in zip(
+                args[len(args) - len(func.args.defaults) :], func.args.defaults
+            )
+        }
+        defaults.update(
+            (arg.arg, default)
+            for arg, default in zip(func.args.kwonlyargs, func.args.kw_defaults)
+            if default is not None
+        )
+        return defaults
+
     def analyze_code(self, code):
         # Analyze the code to extract inputs and parameters
         function_defs = self._parse_functions(code, allow_empty=self.source is not None)
@@ -707,6 +724,7 @@ class FunctionImporter(QDialog):
         }
         self._source_code = code
         self._function_lines = {}
+        self._optional_arguments = {}
         namespace = {}
         if self.allow_exec:
             try:
@@ -749,24 +767,27 @@ class FunctionImporter(QDialog):
 
             # Extract inputs and parameters from function arguments
             args = func.args.args
-            default_args = func.args.defaults
-            num_defaults = len(default_args)
+            num_defaults = len(func.args.defaults)
+            defaults_by_name = self._argument_defaults(func)
+            self._optional_arguments[func.name] = set(defaults_by_name)
 
             # Configure inputs
             input_config = self.func_config[func.name]["inputs"]
             inputs = [
                 a.arg
-                for a in args[: len(args) - num_defaults]
+                for a in args
                 if a.arg not in fixed["parameters"]
+                and (
+                    a.arg not in defaults_by_name
+                    or a.arg in fixed["inputs"]
+                    or a.arg in input_config
+                )
             ]
-            # Add fixed inputs moved from parameters
-            inputs += fixed["inputs"]
             # Add missing input-configurations
             for new_input in [ip for ip in inputs if ip not in input_config]:
-                input_config[new_input] = {
-                    "accepted_ports": [new_input],
-                    "optional": False,
-                }
+                input_config[new_input] = {"accepted_ports": [new_input]}
+            for input_name in inputs:
+                input_config[input_name]["optional"] = input_name in defaults_by_name
             # Remove old input-configurations
             for old_input in [ipc for ipc in input_config if ipc not in inputs]:
                 logger.info(
@@ -777,9 +798,7 @@ class FunctionImporter(QDialog):
             # Configure parameters
             param_config = self.func_config[func.name]["parameters"]
             parameters = [
-                a.arg
-                for a in args[len(args) - num_defaults :]
-                if a.arg not in fixed["inputs"]
+                a.arg for a in args[len(args) - num_defaults :] if a.arg not in inputs
             ]
             # Add fixed parameters moved from inputs
             parameters += fixed["parameters"]
@@ -806,7 +825,7 @@ class FunctionImporter(QDialog):
                 )
 
             # Update parameter configuration
-            for i, p in enumerate(parameters):
+            for p in parameters:
                 if p not in param_config:
                     param_config[p] = {"description": ""}
                 doc_param = doc_params.get(p)
@@ -836,8 +855,8 @@ class FunctionImporter(QDialog):
                     elif len(doc_types) == 1:
                         gui_name = default_type_guis[doc_types[0]].__name__
                 try:
-                    default = ast.literal_eval(default_args[i])
-                except (TypeError, ValueError):
+                    default = ast.literal_eval(defaults_by_name[p])
+                except (KeyError, TypeError, ValueError):
                     logger.warning(
                         f"Could not evaluate default value for parameter '{p}' in function '{func.name}'. Default and the gui type need to be set manually."
                     )
@@ -1024,9 +1043,10 @@ class FunctionImporter(QDialog):
             # Remove from configuration
             self.func_config[self.current_func]["parameters"].pop(item)
             # Add to input configuration
+            optional_args = self._optional_arguments.get(self.current_func, set())
             self.func_config[self.current_func]["inputs"][item] = {
                 "accepted_ports": [item],
-                "optional": False,
+                "optional": item in optional_args,
             }
             if item in self.fixed_categories[self.current_func]["parameters"]:
                 # If changed before from (origin) inputs
@@ -1115,7 +1135,10 @@ class FunctionImporter(QDialog):
             self.tab_widget.addTab(editor, path.name)
             if path == source.script_path:
                 self.source_editor = editor
-        self._parse_functions(self.get_code(), allow_empty=True)
+        functions = self._parse_functions(self.get_code(), allow_empty=True)
+        self._optional_arguments = {
+            func.name: set(self._argument_defaults(func)) for func in functions
+        }
         self._saved_config = json.dumps(
             self.func_config, sort_keys=True, cls=TypedJSONEncoder
         )

@@ -498,6 +498,38 @@ def test_editor_saves_source_configuration_and_package_files(qtbot, source):
     editor.close()
 
 
+def test_editor_uses_signature_defaults_for_moved_inputs(qtbot, source, monkeypatch):
+    monkeypatch.setattr(
+        "mne_nodes.gui.function_widgets.ask_user_custom", lambda *a, **k: False
+    )
+    source.script_path.write_text(
+        "def transform(value, scale=2, *, required, optional=None):\n"
+        "    return value\n",
+        encoding="utf-8",
+    )
+    config = json.loads(source.config_path.read_text(encoding="utf-8"))
+    params = config["transform"]["parameters"]
+    params["required"] = {"gui": "IntGui", "default": 0}
+    params["optional"] = {"gui": "IntGui", "default": 0}
+    config["imported"] = {
+        "module_name": "other",
+        "parameters": {"unknown": {"gui": "IntGui", "default": 0}},
+    }
+    source.config_path.write_text(json.dumps(config), encoding="utf-8")
+    editor = FunctionImporter(source=source)
+    qtbot.addWidget(editor)
+    for name in ("scale", "required", "optional"):
+        editor.move_item(name)
+    inputs = editor.func_config["transform"]["inputs"]
+    assert inputs["scale"]["optional"]
+    assert not inputs["required"]["optional"]
+    assert inputs["optional"]["optional"]
+    editor.function_cmbx.setCurrentText("imported")
+    editor.move_item("unknown")
+    assert not editor.func_config["imported"]["inputs"]["unknown"]["optional"]
+    editor.close()
+
+
 @pytest.mark.parametrize("local_code", ["", CODE.replace("transform", "renamed")])
 def test_editor_keeps_imported_function_configuration(qtbot, source, ct, local_code):
     source.script_path.write_text(

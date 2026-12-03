@@ -679,7 +679,15 @@ class CodeGenerator:
                         import_function_names.add(base_name)
                     # Check which inputs are already satisfied (incl. via accepted_ports)
                     # before deciding what still needs to be loaded from disk.
-                    func_inputs, loading_needed = self.ct.func_inputs(name, [])
+                    func_inputs, loading_needed = self.ct.func_inputs(
+                        name, loaded_data
+                    )
+                    func_inputs = {
+                        param: value
+                        for param, value in func_inputs.items()
+                        if not func_meta["inputs"][param].get("optional", False)
+                        or n["inputs"].get(param)
+                    }
                     input_sources = {
                         parameter: self._input_source(n, parameter, descriptions)
                         for parameter, sources in n["inputs"].items()
@@ -688,7 +696,8 @@ class CodeGenerator:
                     for parameter, (key, _) in input_sources.items():
                         if key in stored_data:
                             func_inputs[parameter] = f"_node_data[{key!r}]"
-                            loading_needed.remove(parameter)
+                            if parameter in loading_needed:
+                                loading_needed.remove(parameter)
                     # Inputs fed with results per condition in the node graph
                     condition_inputs = set(n.get("condition_inputs", []))
                     # Inputs connected to the input node, which provides the data

@@ -2569,3 +2569,19 @@ def test_codegen_multi_type_read_write(ct, caplog):
     with caplog.at_level(logging.WARNING, logger="mne_nodes"):
         CodeGenerator(ct, node_sequence)
     assert any("not valid" in record.message for record in caplog.records)
+
+    ct.function_meta["grand_average"]["inputs"]["extra"] = {
+        "accepted_ports": ["evoked"],
+        "optional": True,
+    }
+    node["inputs"] = {"all_inst": ["test_evokeds"], "extra": []}
+    node["input_ports"] = {"all_inst": ["evoked"], "extra": []}
+    node_sequence["group"].append(dict(node))
+    code = CodeGenerator(ct, node_sequence).code
+    assert "extra=evoked" not in code
+    node_sequence["group"][1]["inputs"] = {
+        "all_inst": ["test_evokeds"],
+        "extra": ["test_evokeds"],
+    }
+    code = CodeGenerator(ct, node_sequence).code
+    assert "extra=evoked" in code
