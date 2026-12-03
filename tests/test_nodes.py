@@ -321,7 +321,10 @@ def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
 
     meta = deepcopy(ct.get_function_meta("test_filter"))
     meta["inputs"]["extra"] = {"accepted_ports": ["raw"], "optional": True}
-    meta["inputs"]["aux"] = {"accepted_ports": ["raw"], "optional": False}
+    meta["inputs"]["aux"] = {
+        "accepted_ports": ["raw", *ct.raw_datatypes],
+        "optional": False,
+    }
     meta["outputs"]["raw"]["optional"] = True
     ct.function_meta["test_optional"] = meta
     viewer = NodeViewer(ct)

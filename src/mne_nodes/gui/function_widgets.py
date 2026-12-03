@@ -675,6 +675,22 @@ class FunctionImporter(QDialog):
             raise ValueError("The code contains no top-level Python functions.")
         return function_defs
 
+    @staticmethod
+    def _argument_defaults(func: ast.FunctionDef) -> dict[str, ast.expr]:
+        args = func.args.posonlyargs + func.args.args
+        defaults = {
+            arg.arg: default
+            for arg, default in zip(
+                args[len(args) - len(func.args.defaults) :], func.args.defaults
+            )
+        }
+        defaults.update(
+            (arg.arg, default)
+            for arg, default in zip(func.args.kwonlyargs, func.args.kw_defaults)
+            if default is not None
+        )
+        return defaults
+
     def analyze_code(self, code):
         # Analyze the code to extract inputs and parameters
         function_defs = self._parse_functions(code, allow_empty=self.source is not None)
@@ -751,12 +767,8 @@ class FunctionImporter(QDialog):
 
             # Extract inputs and parameters from function arguments
             args = func.args.args
-            default_args = func.args.defaults
-            num_defaults = len(default_args)
-            defaults_by_name = {
-                arg.arg: default
-                for arg, default in zip(args[len(args) - num_defaults :], default_args)
-            }
+            num_defaults = len(func.args.defaults)
+            defaults_by_name = self._argument_defaults(func)
             self._optional_arguments[func.name] = set(defaults_by_name)
 
             # Configure inputs
@@ -1029,16 +1041,12 @@ class FunctionImporter(QDialog):
                 self.fixed_categories[self.current_func]["parameters"].append(item)
         elif item in self.func_config[self.current_func]["parameters"]:
             # Remove from configuration
-            param = self.func_config[self.current_func]["parameters"].pop(item)
+            self.func_config[self.current_func]["parameters"].pop(item)
             # Add to input configuration
             optional_args = self._optional_arguments.get(self.current_func, set())
             self.func_config[self.current_func]["inputs"][item] = {
                 "accepted_ports": [item],
-                "optional": (
-                    item in optional_args
-                    if self.current_func in self._optional_arguments
-                    else "default" in param
-                ),
+                "optional": item in optional_args,
             }
             if item in self.fixed_categories[self.current_func]["parameters"]:
                 # If changed before from (origin) inputs
@@ -1127,7 +1135,10 @@ class FunctionImporter(QDialog):
             self.tab_widget.addTab(editor, path.name)
             if path == source.script_path:
                 self.source_editor = editor
-        self._parse_functions(self.get_code(), allow_empty=True)
+        functions = self._parse_functions(self.get_code(), allow_empty=True)
+        self._optional_arguments = {
+            func.name: set(self._argument_defaults(func)) for func in functions
+        }
         self._saved_config = json.dumps(
             self.func_config, sort_keys=True, cls=TypedJSONEncoder
         )
