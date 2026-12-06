@@ -74,6 +74,13 @@ VIEW_INPUT_EVENTS = (
 )
 PAN_BUTTONS = Qt.MouseButton.MiddleButton | Qt.MouseButton.RightButton
 WELCOME_CONFIG_PATH = Path(__file__).parents[1] / "resources" / "Welcome_pipeline.json"
+# Device-wide settings the sample dataset replaces during the tour.
+WELCOME_PATH_SETTINGS = (
+    "bids_root",
+    "deriv_root",
+    "plot_root",
+    "plot_root_is_config_specific",
+)
 WELCOME_CROP_CODE = (
     "def crop_raw(raw, tmin=0.0, tmax=10.0):\n"
     '    """Crop a copy; times are in seconds."""\n'
@@ -297,7 +304,8 @@ class WelcomeTour(QObject):
     necessary, until the target is fully visible.
     An optional ``action`` and ``action_text`` expose a step-specific button.
     Step ``cleanup`` callbacks run on completion or cancellation before the
-    demo plugins and temporary directory are removed.
+    demo plugins and temporary directory are removed and the user's dataset
+    paths are restored.
     """
 
     finished = Signal()
@@ -342,6 +350,7 @@ class WelcomeTour(QObject):
         self.demo_directory: TemporaryDirectory | None = None
         self._cleanup_demo_plugin: Callable[[], None] | None = None
         self._disconnect_process_started: Callable[[], None] | None = None
+        self._restore_user_paths: Callable[[], None] | None = None
 
         self.overlay = WelcomeTourOverlay(main_window)
         self.overlay.resize(main_window.size())
@@ -1016,6 +1025,9 @@ class WelcomeTour(QObject):
         if self.demo_directory is not None:
             self.demo_directory.cleanup()
             self.demo_directory = None
+        if self._restore_user_paths is not None:
+            self._restore_user_paths()
+            self._restore_user_paths = None
         self.deleteLater()
         if notify:
             self.finished.emit()
@@ -1386,9 +1398,17 @@ def _load_welcome_plugin(ct: "Controller") -> Callable[[], None]:
 
 
 def _ensure_welcome_sample(
-    ct: "Controller", main_window: "MainWindow", *, root: Path | None = None
+    ct: "Controller",
+    main_window: "MainWindow",
+    *,
+    root: Path | None = None,
+    activate: bool = True,
 ) -> None:
-    """Reuse sample data or prepare it at an explicitly selected destination."""
+    """Reuse sample data or prepare it at an explicitly selected destination.
+
+    With ``activate=False``, only the device-wide BIDS root is switched, leaving
+    the input selections of the active pipeline untouched.
+    """
 
     def is_sample(root: Path | None) -> bool:
         return (
@@ -1422,10 +1442,32 @@ def _ensure_welcome_sample(
         if not is_sample(root) or not sample_bids_has_anatomy(root):
             raise RuntimeError("Sample BIDS data was not successfully written.")
     ct.settings.set("sample_bids_root", root)
-    if ct.bids_root != root:
+    if not activate:
+        ct.settings.set("bids_root", root)
+    elif ct.bids_root != root:
         ct._activate_bids_root(root)
     else:
         ct.bids_root = root
+
+
+def _remember_user_paths(ct: "Controller") -> Callable[[], None]:
+    """Return a callback restoring the device-wide dataset paths of the user.
+
+    Restoring also marks them as belonging to the user's pipeline again, so
+    reopening that pipeline after the tour neither resets nor re-confirms them.
+    """
+    settings = {key: ct.settings.get(key, None) for key in WELCOME_PATH_SETTINGS}
+    paths_config_path = ct._paths_config_path
+
+    def restore() -> None:
+        if settings["bids_root"] is None:
+            return
+        for key, value in settings.items():
+            ct.settings.set(key, value)
+        ct._paths_config_path = paths_config_path
+        ct._update_subjects_dir_env()
+
+    return restore
 
 
 def start_welcome_tour(
@@ -1441,12 +1483,21 @@ def start_welcome_tour(
     Initially only ``example_plugin`` is available. The hands-on import task
     saves its crop plugin in the same temporary directory. Both demo plugins are
     removed and existing plugins restored on completion or cancellation without
-    changing disabled settings.
+    changing disabled settings. The user's BIDS root and output folders are
+    restored when the tour ends, unless there was no BIDS root before, as on
+    first start, where the sample remains selected.
     Returns None when the user declines.
     """
     if not ask_user("Would you like to start the welcome tour?", parent=main_window):
         return None
-    _ensure_welcome_sample(ct, main_window)
+    # Save pending changes before the demo replaces the user's pipeline.
+    ct.flush()
+    restore_paths = _remember_user_paths(ct)
+    try:
+        _ensure_welcome_sample(ct, main_window, activate=False)
+    except Exception:
+        restore_paths()
+        raise
     demo_directory = TemporaryDirectory(prefix="mne-nodes-welcome-")
     demo_config = Path(demo_directory.name) / WELCOME_CONFIG_PATH.name
     shutil.copyfile(WELCOME_CONFIG_PATH, demo_config)
@@ -1475,9 +1526,11 @@ def start_welcome_tour(
         if cleanup_plugin is not None:
             cleanup_plugin()
         demo_directory.cleanup()
+        restore_paths()
         raise
     tour._cleanup_demo_plugin = cleanup_plugin
     tour.demo_directory = demo_directory
+    tour._restore_user_paths = restore_paths
     start_step = next(
         index
         for index, step in enumerate(tour.steps)
