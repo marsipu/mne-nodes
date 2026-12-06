@@ -56,6 +56,8 @@ if TYPE_CHECKING:
     from mne_nodes.gui.main_window import MainWindow
 
 WELCOME_TOUR_PADDING = 10
+# Narrower panels wrap the step text into too many lines.
+WELCOME_TOUR_MIN_WIDTH = 220
 # Viewport input that is filtered for pannable views outside interactive steps.
 VIEW_INPUT_EVENTS = (
     QEvent.Type.MouseButtonPress,
@@ -490,40 +492,32 @@ class WelcomeTour(QObject):
     def _move_widget_into_window(self, path):
         bounds = self.main_window.rect().adjusted(8, 8, -8, -8)
         target = path.boundingRect().toRect()
-        candidates = self._placement_regions(bounds, target, gap=20)
-        desired_width = max(self.widget.sizeHint().width(), 260)
-        fitting = [
-            (side, region)
-            for side, region in candidates
-            if region.width() >= desired_width
-            and region.height() >= self.widget.size_for_width(desired_width).height()
-        ]
-        if fitting:
-            # Prefer beside the target over above/below when the full panel fits.
-            side, available = min(
-                fitting, key=lambda candidate: candidate[0] not in ("right", "left")
-            )
-        elif candidates:
-            side, available = max(
-                candidates,
-                key=lambda candidate: (
-                    min(desired_width, candidate[1].width())
-                    * min(
-                        self.widget.size_for_width(
-                            min(desired_width, candidate[1].width())
-                        ).height(),
-                        candidate[1].height(),
-                    )
-                ),
+        gap = 20
+        desired_width = min(max(self.widget.sizeHint().width(), 260), bounds.width())
+        placements = []
+        for side, region in self._placement_regions(bounds, target, gap):
+            width = min(desired_width, region.width())
+            height = self.widget.size_for_width(width).height()
+            # A clipped panel hides its text and buttons, so require a full fit.
+            if width >= WELCOME_TOUR_MIN_WIDTH and height <= region.height():
+                # Prefer the full width, then beside the target over above/below.
+                rank = (width < desired_width, side not in ("right", "left"))
+                placements.append((rank, side, region, width, height))
+        if placements:
+            _, side, available, width, height = min(
+                placements, key=lambda placement: placement[0]
             )
         else:
-            side, available = "overlap", bounds
-        width = min(desired_width, available.width())
-        height = min(self.widget.size_for_width(width).height(), available.height())
+            # Targets filling the window, like the viewer, are overlapped near
+            # their bottom edge so the panel stays readable.
+            side, available, width = "overlap", bounds, desired_width
+            height = min(self.widget.size_for_width(width).height(), bounds.height())
         self.widget.resize(width, height)
         x = target.center().x() - width // 2
         y = target.center().y() - height // 2
-        if side == "right":
+        if side == "overlap":
+            y = min(target.bottom(), bounds.bottom()) - gap - height + 1
+        elif side == "right":
             x = available.left()
         elif side == "left":
             x = available.right() - width + 1
