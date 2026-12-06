@@ -508,7 +508,10 @@ class WelcomeTour(QObject):
             width = min(desired_width, region.width())
             height = self.widget.size_for_width(width).height()
             # A clipped panel hides its text and buttons, so require a full fit.
-            if width >= WELCOME_TOUR_MIN_WIDTH and height <= region.height():
+            minimum_width = max(
+                WELCOME_TOUR_MIN_WIDTH, self.widget.minimumSizeHint().width()
+            )
+            if width >= minimum_width and height <= region.height():
                 # Prefer the full width, then beside the target over above/below.
                 rank = (width < desired_width, side not in ("right", "left"))
                 placements.append((rank, side, region, width, height))
@@ -1491,6 +1494,8 @@ def start_welcome_tour(
     if not ask_user("Would you like to start the welcome tour?", parent=main_window):
         return None
     # Save pending changes before the demo replaces the user's pipeline.
+    if main_window.viewer.nodes:
+        ct.set("node_config", main_window.viewer.to_dict())
     ct.flush()
     restore_paths = _remember_user_paths(ct)
     try:

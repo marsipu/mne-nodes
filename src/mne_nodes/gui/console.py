@@ -468,8 +468,14 @@ class ConsoleDock(QDockWidget):
         main_window = self.parentWidget()
         if self.isFloating() or not isinstance(main_window, QMainWindow):
             return
-        size = fit_to_window(self, (CONSOLE_DOCK_SHARE, 1.0), main_window)
-        main_window.resizeDocks([self], [size.width()], Qt.Orientation.Horizontal)
+        bottom = (
+            main_window.dockWidgetArea(self) == Qt.DockWidgetArea.BottomDockWidgetArea
+        )
+        share = (1.0, CONSOLE_DOCK_SHARE) if bottom else (CONSOLE_DOCK_SHARE, 1.0)
+        size = fit_to_window(self, share, main_window)
+        orientation = Qt.Orientation.Vertical if bottom else Qt.Orientation.Horizontal
+        extent = size.height() if bottom else size.width()
+        main_window.resizeDocks([self], [extent], orientation)
 
     def start_process(self, program, arguments):
         widget = QWidget()

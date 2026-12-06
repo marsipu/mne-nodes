@@ -223,7 +223,7 @@ class ConditionsDialog(QDialog):
                 discover_recording_event_ids,
                 controller=self.ct,
                 title="Events and conditions",
-                cancelable=True,
+                dialog=True,
             )
             self._worker.finished.connect(self._discovered)
 
