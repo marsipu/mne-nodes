@@ -1,8 +1,12 @@
+import base64
+import hashlib
 import importlib
 import os
 import shutil
 import sys
+import tempfile
 import tomllib
+import zipfile
 from collections.abc import Iterable
 from importlib import import_module, metadata
 from importlib.util import cache_from_source, find_spec
@@ -63,8 +67,8 @@ def _requested_distribution_names(arguments: tuple[str, ...]) -> set[str]:
     return names
 
 
-def _write_frozen_resolver_files(arguments: tuple[str, ...]) -> tuple[Path, Path]:
-    """Pin bundled and already-installed package versions for plugin installs."""
+def _write_frozen_resolver_files(arguments: tuple[str, ...]) -> Path:
+    """Constrain plugins to bundled versions, including the application version."""
     bundle_dir = Path(sys._MEIPASS)
     versions = {}
     for distribution in metadata.distributions(path=[str(bundle_dir)]):
@@ -88,22 +92,81 @@ def _write_frozen_resolver_files(arguments: tuple[str, ...]) -> tuple[Path, Path
                 name
                 and version
                 and normalized not in versions
+                and normalized != "mne-nodes"
                 and normalized not in requested
             ):
                 versions[normalized] = (name, version)
 
-    constraints = target.parent / "core-constraints.txt"
+    app_distribution = next(
+        (
+            distribution
+            for distribution in metadata.distributions(path=[str(bundle_dir)])
+            if canonicalize_name(distribution.metadata.get("Name", "")) == "mne-nodes"
+        ),
+        None,
+    )
+    if app_distribution is None:
+        raise RuntimeError(
+            "Could not read bundled mne-nodes metadata needed to constrain plugins."
+        )
     target.parent.mkdir(parents=True, exist_ok=True)
+    resolver_dir = Path(tempfile.mkdtemp(prefix=".resolver-", dir=target.parent))
+    constraints = resolver_dir / "constraints.txt"
+    app_version = app_distribution.version
+    app_wheel = resolver_dir / f"mne_nodes-{app_version}-py3-none-any.whl"
+    dist_info = f"mne_nodes-{app_version}.dist-info"
+    # Give uv app metadata to validate against without packaging the app's code.
+    metadata_lines = [
+        "Metadata-Version: 2.1",
+        "Name: mne-nodes",
+        f"Version: {app_version}",
+    ]
+    metadata_lines.extend(
+        f"Provides-Extra: {extra}"
+        for extra in app_distribution.metadata.get_all("Provides-Extra", [])
+    )
+    wheel_files = {
+        f"{dist_info}/METADATA": ("\n".join(metadata_lines) + "\n").encode(),
+        f"{dist_info}/WHEEL": (
+            b"Wheel-Version: 1.0\n"
+            b"Generator: mne-nodes\n"
+            b"Root-Is-Purelib: true\n"
+            b"Tag: py3-none-any\n"
+        ),
+    }
+    record_path = f"{dist_info}/RECORD"
+    records = []
+    with zipfile.ZipFile(app_wheel, "w") as wheel:
+        for path, content in wheel_files.items():
+            wheel.writestr(path, content)
+            digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest())
+            records.append(
+                f"{path},sha256={digest.rstrip(b'=').decode()},{len(content)}"
+            )
+        wheel.writestr(record_path, "\n".join([*records, f"{record_path},,"]) + "\n")
     constraints.write_text(
         "".join(
             f"{name}=={version}\n"
             for name, version in sorted(versions.values(), key=lambda item: item[0])
-        ),
+        )
+        + f"mne-nodes @ {app_wheel.as_uri()}\n",
         encoding="utf-8",
     )
-    excludes = target.parent / "core-excludes.txt"
-    excludes.write_text("mne-nodes\n", encoding="utf-8")
-    return constraints, excludes
+    return constraints
+
+
+def _cleanup_frozen_resolver_files(commands: list[tuple[str, ...]]) -> None:
+    """Remove per-install resolver files after uv has finished using them."""
+    for command in commands:
+        if "--constraint" in command:
+            resolver_dir = Path(command[command.index("--constraint") + 1]).parent
+            if resolver_dir.name.startswith(".resolver-"):
+                try:
+                    shutil.rmtree(resolver_dir)
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    logger.debug("Could not remove resolver files: %s", exc)
 
 
 def package_commands(operation: str, *arguments: str) -> list[tuple[str, ...]]:
@@ -114,7 +177,7 @@ def package_commands(operation: str, *arguments: str) -> list[tuple[str, ...]]:
         python_version = ".".join(map(str, sys.version_info[:3]))
         prefix = (uv, "--no-config", "--no-progress")
         if operation == "install":
-            constraints, excludes = _write_frozen_resolver_files(tuple(arguments))
+            constraints = _write_frozen_resolver_files(tuple(arguments))
             return [
                 (
                     *prefix,
@@ -135,8 +198,6 @@ def package_commands(operation: str, *arguments: str) -> list[tuple[str, ...]]:
                     str(package_dir),
                     "--constraint",
                     str(constraints),
-                    "--excludes",
-                    str(excludes),
                     *arguments,
                 ),
             ]
@@ -227,13 +288,17 @@ def install_pip_packages(
 ) -> ProcessDialog:
     if len(package_names) == 0:
         raise ValueError("No package names provided for installation.")
-    dlg = ProcessDialog(
-        commands=package_commands("install", *package_names),
-        parent=parent,
-        title=f"Installing Packages {', '.join(package_names)}",
-        close_directly=False,
-        blocking=True,
-    )
+    commands = package_commands("install", *package_names)
+    try:
+        dlg = ProcessDialog(
+            commands=commands,
+            parent=parent,
+            title=f"Installing Packages {', '.join(package_names)}",
+            close_directly=False,
+            blocking=True,
+        )
+    finally:
+        _cleanup_frozen_resolver_files(commands)
 
     importlib.invalidate_caches()
     _raise_on_package_failure(dlg, package_names, "installation")
@@ -277,12 +342,16 @@ def uninstall_pip_packages(
 def update_pip_packages(
     package_names: list, parent: QWidget | None = None
 ) -> ProcessDialog:
-    dlg = ProcessDialog(
-        commands=package_commands("install", "--upgrade", *package_names),
-        parent=parent,
-        title=f"Updating Packages {', '.join(package_names)}",
-        blocking=True,
-    )
+    commands = package_commands("install", "--upgrade", *package_names)
+    try:
+        dlg = ProcessDialog(
+            commands=commands,
+            parent=parent,
+            title=f"Updating Packages {', '.join(package_names)}",
+            blocking=True,
+        )
+    finally:
+        _cleanup_frozen_resolver_files(commands)
 
     importlib.invalidate_caches()
     _raise_on_package_failure(dlg, package_names, "update")
@@ -294,13 +363,17 @@ def install_github_package(
     repo_url: str, parent: QWidget | None = None
 ) -> ProcessDialog:
     repo_url = normalize_github_url(repo_url)
-    dlg = ProcessDialog(
-        commands=package_commands("install", f"git+{repo_url}"),
-        parent=parent,
-        title=f"Installing GitHub Package {repo_url}",
-        close_directly=False,
-        blocking=True,
-    )
+    commands = package_commands("install", f"git+{repo_url}")
+    try:
+        dlg = ProcessDialog(
+            commands=commands,
+            parent=parent,
+            title=f"Installing GitHub Package {repo_url}",
+            close_directly=False,
+            blocking=True,
+        )
+    finally:
+        _cleanup_frozen_resolver_files(commands)
 
     importlib.invalidate_caches()
     _raise_on_package_failure(dlg, [repo_url], "installation")

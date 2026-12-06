@@ -9,6 +9,7 @@ import mne_nodes
 
 
 def _restore_child_streams() -> None:
+    """Reconnect PyInstaller's hidden-console streams to the child process pipes."""
     if sys.stdout is not None and sys.stderr is not None:
         return
 
@@ -49,7 +50,6 @@ def _restore_child_streams() -> None:
 
 def main() -> None:
     multiprocessing.freeze_support()
-    _restore_child_streams()
     parser = argparse.ArgumentParser(
         prog="MNE-Nodes", description="A GUI with Nodes for MNE-Python"
     )
@@ -65,6 +65,7 @@ def main() -> None:
     cli_args = parser.parse_args(sys.argv[1:])
 
     if cli_args.run_script is not None:
+        _restore_child_streams()
         if not cli_args.run_script:
             parser.error("--run-script requires a script path")
         from mne_nodes.backend.plugin_runtime import activate_plugin_packages

@@ -6,6 +6,8 @@ import subprocess
 import sys
 import sysconfig
 from dataclasses import replace
+from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 from qtpy.QtWidgets import QDialog, QPushButton
@@ -259,6 +261,11 @@ def test_frozen_package_commands_use_isolated_target(monkeypatch, tmp_path):
     (dist_info / "METADATA").write_text(
         "Metadata-Version: 2.4\nName: mne\nVersion: 1.0\n", encoding="utf-8"
     )
+    app_dist_info = bundle / "mne_nodes-1.0.dist-info"
+    app_dist_info.mkdir()
+    (app_dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.4\nName: mne-nodes\nVersion: 1.0\n", encoding="utf-8"
+    )
     monkeypatch.setenv("MNENODES_SETTINGS_DIR", str(tmp_path / "settings"))
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
@@ -274,16 +281,28 @@ def test_frozen_package_commands_use_isolated_target(monkeypatch, tmp_path):
             f"-{sysconfig.get_platform()}"
         )
     )
-    constraints = plugin_target.parent / "core-constraints.txt"
-    excludes = plugin_target.parent / "core-excludes.txt"
+    constraints = Path(commands[1][commands[1].index("--constraint") + 1])
     assert len(commands) == 2
     assert commands[0][1:4] == ("--no-config", "--no-progress", "python")
     assert commands[1][1:4] == ("--no-config", "--no-progress", "pip")
     assert str(plugin_target) in commands[1]
     assert str(constraints) in commands[1]
     assert "mne==1.0\n" in constraints.read_text(encoding="utf-8")
-    assert str(excludes) in commands[1]
-    assert excludes.read_text(encoding="utf-8") == "mne-nodes\n"
+    constraint_lines = constraints.read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("mne-nodes @ file://") for line in constraint_lines)
+    app_wheel = constraints.parent / "mne_nodes-1.0-py3-none-any.whl"
+    with ZipFile(app_wheel) as wheel:
+        app_metadata = wheel.read("mne_nodes-1.0.dist-info/METADATA").decode()
+    assert "Name: mne-nodes\nVersion: 1.0\n" in app_metadata
+    assert "--excludes" not in commands[1]
+    other_commands = package_commands("install", "another-plugin")
+    other_constraints = Path(
+        other_commands[1][other_commands[1].index("--constraint") + 1]
+    )
+    assert other_constraints != constraints
+    assert "mne==1.0\n" in other_constraints.read_text(encoding="utf-8")
+    shutil.rmtree(constraints.parent)
+    shutil.rmtree(other_constraints.parent)
 
     plugin_target.mkdir()
     activate_plugin_packages()
