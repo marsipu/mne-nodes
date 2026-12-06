@@ -28,21 +28,22 @@ ordinary Python project. Share it in one of these ways:
 
 | Share | The recipient |
 | --- | --- |
-| The project folder | Runs `python -m pip install .` in it, or loads its `_config.json` with **Load Plugin from Path** |
-| A wheel from `dist/` | Runs `python -m pip install <wheel-file>` |
+| The project folder | Runs `uv pip install --python python .` in it, or loads its `_config.json` with **Load Plugin from Path** |
+| A wheel from `dist/` | Runs `uv pip install --python python <wheel-file>` |
 | A GitHub repository | Enters its URL in **Load Plugin from GitHub** |
 
 Build the wheel in the project folder:
 
 ```console
-python -m pip install build twine
+uv pip install --python python build twine
 python -m build
 python -m twine check dist/*
 ```
 
 Before a release, check the name, version, license, and dependencies in
-`pyproject.toml`, and test an installation of the built wheel. Tools such as
-FreeSurfer are not installed by pip and need their own instructions.
+`pyproject.toml`, and test an installation of the built wheel. pip can be used
+instead of uv; see [installation](../installation.md). Tools such as FreeSurfer
+are not installed by either package manager and need their own instructions.
 
 mne-nodes never uploads anything. Publishing to GitHub or PyPI is your own
 step with your own tools.

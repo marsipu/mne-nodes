@@ -14,7 +14,9 @@ All analysis logic should be implemented in separate, importable Python modules/
    terminal: `git clone <url you get from the green clone-button from your forked repository on GitHub>`
 4. Add a remote branch _upstream_ to git for
    updates from the main-branch: `git remote add upstream https://github.com/marsipu/mne-nodes.git`
-5. Install your forked version including development dependencies with pip: `pip install -e .[test,docs]`
+5. Install your forked version including development dependencies with uv:
+   `uv pip install --python python -e ".[test,docs]"`
+   (or with pip: `python -m pip install -e ".[test,docs]"`)
 6. Install the pre-commit hooks with: `pre-commit install`
 7. Start the application with: `python -m mne_nodes`
 
@@ -136,9 +138,12 @@ set a version in `pyproject.toml`. To publish through GitHub's Releases page:
    alone does not mean the package is available on PyPI.
 5. Confirm the workflow succeeded and the version appears on PyPI. Install
    that exact published version in a clean environment, for example
-   `pip install mne-nodes==0.1.0b1`, and smoke-test the GUI before announcing it.
+   `uv pip install --python python mne-nodes==0.1.0b1`, and smoke-test the GUI
+   before announcing it.
 
-Users can opt into pre-releases with `pip install --upgrade --pre mne-nodes`.
+Users can opt into pre-releases with
+`uv pip install --python python --upgrade --prerelease allow mne-nodes`.
+pip remains an alternative for these commands.
 PyPI versions cannot be overwritten: publish a new version (for example
 `v0.1.0b2`) for fixes instead of moving or reusing an existing release tag.
 If fixing a failure requires changing the code, merge the fix, wait
