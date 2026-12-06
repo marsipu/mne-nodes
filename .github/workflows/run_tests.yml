@@ -33,6 +33,7 @@ jobs:
           qt: true
           pyvista: true
       - name: Set up Python
+        id: python
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
@@ -42,10 +43,10 @@ jobs:
       - name: Installation with dependencies
         # Test with PySide6 by default
         run: |
-          uv pip install --python python \
+          uv pip install --system --python "${{ steps.python.outputs.python-path }}" \
             "PySide6<6.12; python_version < '3.12'" \
             "PySide6; python_version >= '3.12'"
-          uv pip install --python python -v ".[test]"
+          uv pip install --system --python "${{ steps.python.outputs.python-path }}" -v ".[test]"
       - name: Get testing version
         run: |
           mkdir -p mne/datasets
