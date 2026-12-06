@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import pyvista
 from mne_bids import BIDSPath, write_raw_bids
-from qtpy.QtCore import QObject, Signal
+from qtpy.QtCore import QObject, Qt, Signal
 from qtpy.QtWidgets import QPushButton
 
 from mne_nodes.backend import coregistration as backend
@@ -410,6 +410,7 @@ def test_automatic_real_mne_fit(tmp_path, monkeypatch):
         assert np.isfinite(trans["trans"]).all()
 
 
+@pytest.mark.native_window
 def test_manual_real_mne_gui(qtbot, tmp_path, monkeypatch):
     """Exercise the installed MNE Qt save and close hooks on a synthetic MRI."""
     ct = make_controller(tmp_path)
@@ -432,6 +433,15 @@ def test_manual_real_mne_gui(qtbot, tmp_path, monkeypatch):
         "mne_nodes.backend.exception_handling.ErrorDialog", CaptureError
     )
     monkeypatch.setattr(pyvista, "OFF_SCREEN", False)
+    coregistration = mne.gui.coregistration
+
+    def hidden_coregistration(*args, **kwargs):
+        ui = coregistration(*args, **kwargs)
+        # VTK needs a native window, but it doesn't have to appear on screen.
+        ui._renderer._window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        return ui
+
+    monkeypatch.setattr(mne.gui, "coregistration", hidden_coregistration)
     dialog._open_manual()
     assert not errors, errors
     ui = dialog._manual
