@@ -11,7 +11,8 @@ MNE-Python.
 - Do not install dependencies or create a new environment unless required to
   complete the task.
 - Run the narrowest relevant test after a change. GUI tests use `pytest-qt` and
-  may require a display or headless-display setup.
+  render offscreen by default (see `tests/conftest.py`). Tests marked
+  `native_window` still require a native display or headless-display setup.
 - The full test suite can download large MNE datasets; allow it to finish.
 - Pre-commit handles formatting and linting. Do not run Ruff separately unless
   the task specifically requires it.

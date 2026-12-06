@@ -366,6 +366,7 @@ def test_apply_parameters_discovers_recordings_with_analysis_copy(qtbot, monkeyp
         selected_recordings=list, analysis_copy=lambda: analysis_controller
     )
     viewer = QWidget()
+    qtbot.addWidget(viewer)
     viewer.ct = controller
     called = {}
 

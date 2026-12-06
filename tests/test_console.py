@@ -1,10 +1,10 @@
 import sys
 import time
 import traceback
+from contextlib import suppress
 from io import StringIO
 from pathlib import Path
 
-import pytest
 import tqdm
 from qtpy.QtCore import QProcess, QTimer
 from rich.console import Console
@@ -159,10 +159,8 @@ def test_formatting(qtbot, monkeypatch, settings):
         assert "\x1b" not in text
 
 
-# Skip until #47 is worked on
-@pytest.mark.skip(reason="temporarily disabled")
-def test_process_formatting(qtbot, tmp_path):
-    """Test that process output formatting works in the console."""
+def test_process_formatting(qtbot):
+    """Progress bars and tracebacks of a real process reach the console."""
 
     with create_console(qtbot, main_std=False) as console:
         test_file = Path(__file__).parent / "_test_process.py"
@@ -175,9 +173,14 @@ def test_process_formatting(qtbot, tmp_path):
             "Test2",
         ]
         process = Process(console=console, self_destruct=False)
-        process.start(sys.executable, [str(test_file)])
-        # Check console content
-        qtbot.wait(1000)
+        with qtbot.waitSignal(process.allFinished, timeout=30000):
+            process.start(sys.executable, [str(test_file)])
+        # Output is converted in a worker; give it time to reach the widget.
+        with suppress(qtbot.TimeoutError):
+            qtbot.waitUntil(
+                lambda: all(e in console.toPlainText() for e in expected_text),
+                timeout=5000,
+            )
         actual = console.toPlainText()
         for expected in expected_text:
             assert expected in actual, f"Expected '{expected}' not in '{actual}'"
