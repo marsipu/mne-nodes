@@ -83,6 +83,17 @@ The user reviews changes first, then asks the assistant to commit them (e.g.
   `gui/gui_utils.py`. It caps them, so on small displays they never open, or
   have a minimum, larger than their share of the main window or screen. Declare
   preferred sizes through `sizeHint` instead of fixed or screen-based minimums.
+- Keep Qt object lifetimes explicit; mistakes crash with a segmentation fault,
+  often much later and in an unrelated test:
+  - Give each widget a Qt parent, or keep a Python reference for as long as Qt
+    uses it. Never let a parent be referenced only by a Python attribute of its
+    own child: deleting the child then deletes the parent, which deletes the
+    child again.
+  - Delete Qt objects with `deleteLater()`, not from within their own signal
+    handlers or destructors.
+  - Stop threads and workers before their signal objects are deleted, and
+    timers that start work when their window closes; they must not emit or
+    start work afterwards.
 
 ## Testing
 
@@ -103,6 +114,9 @@ Keep the test suite small and easy to overview. Write fewer tests, not more.
   dependencies such as PySide or MNE.
 - A bug fix needs at most one regression test, ideally added to an existing
   test. Small or cosmetic changes need no new test.
+- Register the top-level widget of a test with `qtbot.addWidget`. Its children
+  are deleted with it; registering only a child can leave the parent alive
+  until a later test, where its deletion may crash.
 
 
 ## Documentation

@@ -383,7 +383,9 @@ def test_apply_parameters_discovers_recordings_with_analysis_copy(qtbot, monkeyp
         lambda *args, **kwargs: QWidget(),
     )
     dialog = parameter_history_dialog.ApplyParametersDialog(viewer)
-    qtbot.addWidget(dialog)
+    # Delete the parent, not the dialog: deleting the dialog would release its
+    # last reference to the viewer, deleting the dialog again from its parent.
+    qtbot.addWidget(viewer)
 
     assert called == {"controller": analysis_controller, "parent": viewer}
     assert dialog.selector is not None
