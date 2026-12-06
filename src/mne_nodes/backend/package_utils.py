@@ -34,12 +34,19 @@ def _bundled_uv() -> Path:
 
 
 def _requested_distribution_names(arguments: tuple[str, ...]) -> set[str]:
+    from packaging.utils import parse_wheel_filename
+
     names = set()
     for argument in arguments:
         if argument.startswith("-"):
             continue
         try:
-            names.add(canonicalize_name(Requirement(argument).name))
+            candidate = Path(argument)
+            if candidate.suffix.lower() == ".whl" and candidate.is_file():
+                name = parse_wheel_filename(candidate.name)[0]
+            else:
+                name = Requirement(argument).name
+            names.add(canonicalize_name(name))
         except InvalidRequirement:
             candidate = Path(argument)
             project_file = candidate / "pyproject.toml"

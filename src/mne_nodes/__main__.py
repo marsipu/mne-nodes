@@ -56,19 +56,26 @@ def main() -> None:
     parser.add_argument(
         "--nogui", "-n", action="store_true", help="Run headless without GUI"
     )
-    parser.add_argument("--run-script", metavar="PATH", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--run-script",
+        metavar="PATH",
+        nargs=argparse.REMAINDER,
+        help=argparse.SUPPRESS,
+    )
     parser.add_argument(
         "--version", action="version", version=f"MNE-Nodes {version('mne-nodes')}"
     )
-    parser.add_argument("script_args", nargs=argparse.REMAINDER)
     cli_args = parser.parse_args(sys.argv[1:])
 
-    if cli_args.run_script:
+    if cli_args.run_script is not None:
+        if not cli_args.run_script:
+            parser.error("--run-script requires a script path")
         from mne_nodes.backend.plugin_runtime import activate_plugin_packages
 
         activate_plugin_packages()
-        sys.argv = [cli_args.run_script, *cli_args.script_args]
-        runpy.run_path(cli_args.run_script, run_name="__main__")
+        script_path, *script_args = cli_args.run_script
+        sys.argv = [script_path, *script_args]
+        runpy.run_path(script_path, run_name="__main__")
         return
 
     mne_nodes.gui_mode = not cli_args.nogui
