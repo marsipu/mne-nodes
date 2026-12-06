@@ -10,12 +10,13 @@ from html import escape
 from threading import Event
 
 from ansi2html import Ansi2HTMLConverter
-from qtpy.QtCore import QObject, QProcess, QRunnable, Qt, QThreadPool, Signal
+from qtpy.QtCore import QObject, QProcess, QRunnable, QSize, Qt, QThreadPool, Signal
 from qtpy.QtGui import QFont, QTextCursor
 from qtpy.QtWidgets import (
     QDockWidget,
     QHBoxLayout,
     QLabel,
+    QMainWindow,
     QPlainTextEdit,
     QTabBar,
     QTabWidget,
@@ -28,7 +29,11 @@ from mne_nodes.backend.execution import Process
 from mne_nodes.backend.settings import Settings
 from mne_nodes.backend.streams import init_streams
 from mne_nodes.gui.dialogs.user_interaction import ask_user
+from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.logger import logger
+
+# Maximum initial share of the main window, keeping the node canvas usable.
+CONSOLE_DOCK_SHARE = 0.3
 
 
 # ---------------------------------------------------------------------------
@@ -234,6 +239,17 @@ class ConsoleWidget(QPlainTextEdit):
         self.setMaximumBlockCount(60000)
         self.destroyed.connect(lambda _=None: self.stop_streams())
 
+    def sizeHint(self) -> QSize:
+        """Prefer 80 columns and 24 lines, the classic terminal size."""
+        metrics = self.fontMetrics()
+        frame = 2 * self.frameWidth()
+        return QSize(
+            metrics.horizontalAdvance("0" * 80)
+            + self.verticalScrollBar().sizeHint().width()
+            + frame,
+            metrics.lineSpacing() * 24 + frame,
+        )
+
     # Streams ------------------------------------------------------------
     def set_word_wrap(self, enabled: bool) -> None:
         """Wrap long lines at the widget width or scroll horizontally."""
@@ -393,7 +409,6 @@ class ConsoleDock(QDockWidget):
             | Qt.DockWidgetArea.BottomDockWidgetArea
         )
         self.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetFloatable)
-        self.setMinimumWidth(self.screen().availableGeometry().width() // 4)
         self.tab_widget = QTabWidget(self)
         self.tab_widget.setMovable(False)
         self.tab_widget.setDocumentMode(False)
@@ -401,16 +416,26 @@ class ConsoleDock(QDockWidget):
         self.tab_widget.tabCloseRequested.connect(self._close_process)
         self.setWidget(self.tab_widget)
 
+    def showEvent(self, event) -> None:
+        """Open the docked console no wider than its share of the main window."""
+        super().showEvent(event)
+        main_window = self.parentWidget()
+        if self.isFloating() or not isinstance(main_window, QMainWindow):
+            return
+        size = fit_to_window(self, (CONSOLE_DOCK_SHARE, 1.0), main_window)
+        main_window.resizeDocks([self], [size.width()], Qt.Orientation.Horizontal)
+
     def start_process(self, program, arguments):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         console = ConsoleWidget()
         process_idx = self.tab_widget.count()
-        if not self.isVisible():
-            self.setVisible(True)
         layout.addWidget(console)
         self.tab_widget.addTab(widget, f"Process {process_idx}")
         self.tab_widget.setCurrentWidget(widget)
+        # Show after adding the console, so its size hint sizes the dock.
+        if not self.isVisible():
+            self.setVisible(True)
         # Create process
         process = Process(
             proc_id=process_idx,

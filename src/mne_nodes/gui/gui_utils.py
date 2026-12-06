@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from qtpy.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt
+from qtpy.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
 from qtpy.QtGui import QMouseEvent
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import QApplication, QWidget
@@ -46,6 +46,55 @@ def set_ratio_geometry(size_ratio, widget):
     widget.resize(width, height)
 
     return width, height
+
+
+# Dialogs open at their contents' size hint; this only caps contents that
+# would not fit on the screen.
+DIALOG_MAX_SCREEN_SHARE = 0.8
+
+
+def fit_to_window(
+    widget: QWidget,
+    share: float | tuple[float, float],
+    reference: QWidget | None = None,
+) -> QSize:
+    """Size a widget to its contents, capped at a share of the space.
+
+    The widget's ``sizeHint`` and ``minimumSizeHint`` decide its size, so
+    declare preferred sizes there, e.g. a console's 80 columns. The share only
+    caps them, so that on small displays docks and dialogs neither open nor
+    have a minimum larger than their share, leaving room for the rest of the
+    application, such as the node canvas. Users can still enlarge them.
+
+    Parameters
+    ----------
+    widget : QWidget
+        Widget whose ``minimumSizeHint`` and ``sizeHint`` are bounded. Its
+        minimum size is set to the bounded minimum.
+    share : float or tuple of float
+        Maximum share of the reference's width and height. A single float is
+        used for both.
+    reference : QWidget | None
+        Widget providing the available space, e.g. the main window for a dock.
+        None uses the available geometry of the widget's screen.
+
+    Returns
+    -------
+    QSize
+        The bounded preferred size, e.g. for ``resize`` or
+        ``QMainWindow.resizeDocks``.
+    """
+    if not isinstance(share, tuple):
+        share = (share, share)
+    if reference is None:
+        screen = widget.screen() or QApplication.primaryScreen()
+        available = screen.availableGeometry().size()
+    else:
+        available = reference.size()
+    limit = QSize(int(available.width() * share[0]), int(available.height() * share[1]))
+    minimum = widget.minimumSizeHint().expandedTo(widget.minimumSize()).boundedTo(limit)
+    widget.setMinimumSize(minimum)
+    return widget.sizeHint().expandedTo(minimum).boundedTo(limit)
 
 
 def invert_rgb_color(color_tuple):

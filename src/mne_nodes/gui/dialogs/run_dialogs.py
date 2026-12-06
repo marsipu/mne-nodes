@@ -15,6 +15,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.execution import Process
 from mne_nodes.gui.console import ConsoleWidget, MainConsoleWidget
 from mne_nodes.gui.dialogs.user_interaction import warning_message
+from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 
 
 class _RunDialog(QDialog):
@@ -48,6 +49,11 @@ class _RunDialog(QDialog):
 
     def init_content(self, layout):
         raise NotImplementedError
+
+    def showEvent(self, event):
+        """Open no larger than the screen allows, e.g. with a console."""
+        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        super().showEvent(event)
 
     def cancel(self):
         raise NotImplementedError
