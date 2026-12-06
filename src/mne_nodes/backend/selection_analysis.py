@@ -159,6 +159,15 @@ class RunPlan:
     created: int = 0
     skipped: int = 0
 
+    @property
+    def unsaved(self) -> int:
+        """Count planned runs of a node and item that save no outputs."""
+        return sum(
+            item not in self.writes.get(name, {})
+            for name, items in self.runs.items()
+            for item in items
+        )
+
 
 def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPlan:
     """Plan only needed work, preserving unchanged saved outputs per recording."""

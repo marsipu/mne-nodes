@@ -1257,7 +1257,9 @@ def build_welcome_steps(
             "widget": input_widget,
             "text": "Run creates missing derivatives, updates changed results and "
             "reuses unchanged saved outputs for each selected recording. The label "
-            "previews how many outputs will be updated, created or skipped. "
+            "previews how many saved outputs will be updated, created or skipped, "
+            "and how many runs save nothing because a node's Save box is "
+            "unchecked. "
             "Current parameters are enforced by default. Allow mixed parameters "
             "permits older results with different settings. Switching back to "
             "enforcement selects all recordings needing an update, but does not "
