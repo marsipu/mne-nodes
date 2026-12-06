@@ -11,7 +11,8 @@ MNE-Python.
 - Do not install dependencies or create a new environment unless required to
   complete the task.
 - Run the narrowest relevant test after a change. GUI tests use `pytest-qt` and
-  may require a display or headless-display setup.
+  render offscreen by default (see `tests/conftest.py`). Tests marked
+  `native_window` still require a native display or headless-display setup.
 - The full test suite can download large MNE datasets; allow it to finish.
 - Pre-commit handles formatting and linting. Do not run Ruff separately unless
   the task specifically requires it.
@@ -71,13 +72,29 @@ The user reviews changes first, then asks the assistant to commit them (e.g.
   scans and redundant computation; move potentially slow analysis or I/O to a
   worker with visible progress. Workers must not access Qt widgets; apply their
   results on the GUI thread.
-- Report UI-response work (selection checks, planning and dialog-data discovery)
-  through `UIWorker` in the right-hand status-bar area, not progress dialogs.
-  Keep this separate from code generation, pipeline subprocesses and their console
-  progress; long-running user operations can retain their dedicated dialogs.
+- Run GUI background work through `BackgroundTask`. Report brief, frequent
+  UI-response work (selection checks, planning) in the right-hand status-bar
+  area (the default). Use its dialog options (`dialog`, `console`, `cancelable`,
+  `keep_open`) for work the user starts and waits for. Keep this separate from
+  code generation, pipeline subprocesses and their console progress.
 - Do not open dialogs with a parent inside the node graph, where they would be
   drawn into the canvas. Use `dialog_parent(widget)`, `SimpleDialog` or the
   helpers in `gui/dialogs/user_interaction.py`, which choose a suitable parent.
+- Size docks and dialogs to their contents with `fit_to_window` from
+  `gui/gui_utils.py`. It caps them, so on small displays they never open, or
+  have a minimum, larger than their share of the main window or screen. Declare
+  preferred sizes through `sizeHint` instead of fixed or screen-based minimums.
+- Keep Qt object lifetimes explicit; mistakes crash with a segmentation fault,
+  often much later and in an unrelated test:
+  - Give each widget a Qt parent, or keep a Python reference for as long as Qt
+    uses it. Never let a parent be referenced only by a Python attribute of its
+    own child: deleting the child then deletes the parent, which deletes the
+    child again.
+  - Delete Qt objects with `deleteLater()`, not from within their own signal
+    handlers or destructors.
+  - Stop threads and workers before their signal objects are deleted, and
+    timers that start work when their window closes; they must not emit or
+    start work afterwards.
 
 ## Testing
 
@@ -98,6 +115,9 @@ Keep the test suite small and easy to overview. Write fewer tests, not more.
   dependencies such as PySide or MNE.
 - A bug fix needs at most one regression test, ideally added to an existing
   test. Small or cosmetic changes need no new test.
+- Register the top-level widget of a test with `qtbot.addWidget`. Its children
+  are deleted with it; registering only a child can leave the parent alive
+  until a later test, where its deletion may crash.
 
 
 ## Documentation

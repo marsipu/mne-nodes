@@ -123,20 +123,25 @@ Group discovery scans the dataset once per scope; history analysis reuses each
 node/recording context across saved outputs rather than rebuilding the graph
 for every recording.
 
-`UIWorker` reports selection checks, run planning, JSON loading and dialog-data
-discovery in the main window's permanent right-hand `UIProgress` status-bar area.
-It forwards worker progress on the GUI thread, retains action/close guards until
-completion, and returns failures explicitly. Concurrent tasks keep independent
-state; the most recent task is displayed, then earlier work resumes its display.
-Synchronous UI callers wait using a Qt event loop so timers and progress continue
-to update.
+`BackgroundTask` (`gui/background_task.py`) is the single entry point for GUI
+work in worker threads. By default it reports progress in the main window's
+permanent right-hand `UIProgress` status-bar area; this suits brief, frequent
+work such as selection checks, run planning and JSON loading. The `dialog`,
+`console`, `cancelable` and `keep_open` options show a modal `TaskDialog`
+instead, for work the user starts and waits for, such as dataset discovery,
+diagnostics collection, imports and sample downloads. Both modes forward worker
+progress on the GUI thread, refuse closing the owner window until completion,
+and return failures explicitly; the status-bar mode also ignores input to the
+owner window. Concurrent status-bar tasks keep independent state; the most
+recent task is displayed, then earlier work resumes its display.
+`BackgroundTask.run` waits using a Qt event loop so timers and progress continue
+to update, and raises failures.
 JSON loading emits progress only when its integer percentage changes, avoiding
 a queued GUI event for every parsed token. Callers that guard their own controls
 can keep cooperative cancellation available without enabling conflicting edits.
 This mechanism does not generate code, launch pipeline processes or intercept
-their output. Pipeline execution keeps its separate process consoles and progress.
-Long-running explicit operations, such as downloads and automatic coregistration,
-retain their dedicated dialogs.
+their output. Pipeline execution keeps its separate process consoles and progress,
+and `ProcessDialog` runs external commands such as package installation.
 
 ## Subject-only execution
 

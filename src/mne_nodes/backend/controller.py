@@ -354,14 +354,17 @@ class Controller:
 
         from mne_nodes.gui.welcome_tour import start_welcome_tour
 
+        # A pipeline open with a dataset is reopened after the tour, which also
+        # restores the dataset.
+        previous_pipeline = self._config_path if self.bids_root is not None else None
         tour = start_welcome_tour(self, main_window)
         if tour is not None:
             self.welcome_tour = tour
-            tour.finished.connect(self._finish_welcome_tour)
+            tour.finished.connect(partial(self._finish_welcome_tour, previous_pipeline))
         self.settings.set("first_start", False)
 
-    def _finish_welcome_tour(self) -> None:
-        """Discard the demo and prompt for a new or existing user pipeline."""
+    def _finish_welcome_tour(self, previous_pipeline: Path | None = None) -> None:
+        """Discard the demo and reopen the previous pipeline, or prompt for one."""
         self._config_path = None
         self._config_lock = None
         self._config = deepcopy(default_config)
@@ -369,7 +372,10 @@ class Controller:
         self._local_set = False
         self.settings.set("config_path", None)
         self.main_window.viewer.clear()
-        self.config_path = None
+        if previous_pipeline is not None and previous_pipeline.is_file():
+            self.config_path = previous_pipeline
+        else:
+            self.config_path = None
         self.ensure_ready()
         self.main_window.finalize_controller_setup()
 

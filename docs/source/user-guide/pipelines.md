@@ -65,8 +65,9 @@ own plan: a stale result for one recording does not rerun other current recordin
 The label previews saved outputs **to update**, **new** and **skipped**. Counts
 are per recording and distinct saved checkpoint, not per node. Group
 outputs are counted per selected group; a condition or hemisphere collection
-counts as one output. Unsaved processing and plotting steps are not counted, but
-still run when needed. The button is outlined in orange when derivatives need
+counts as one output. Processing and plotting steps without a checked **Save**
+box save nothing; their planned runs per recording or group appear as
+**unsaved** when there are any. The button is outlined in orange when derivatives need
 creating or updating. Use a node's [overwrite box](derivatives.md#when-results-are-overwritten)
 to force its results and affected downstream outputs to update.
 

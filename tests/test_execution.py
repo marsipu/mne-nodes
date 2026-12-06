@@ -7,8 +7,9 @@ import pytest
 from qtpy.QtCore import Qt
 
 from mne_nodes.backend.execution import Process
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.console import ConsoleWidget
-from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog, WorkerDialog
+from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 
 
 def _wait_for_console_output(qtbot, get_text, expected_substrings, timeout_s=5.0):
@@ -79,36 +80,38 @@ def test_process_dialog_waits_for_all_commands(qtbot):
 
 
 @pytest.mark.timeout(10)
-def test_worker_dialog(qtbot):
-    """Test WorkerDialog execution and emitted return value on close."""
+def test_background_task_dialog(qtbot):
+    """Dialog tasks guard their owner, cancel cooperatively and stay open."""
+    from threading import Event
 
-    def work_func(x, y, worker_signals=None):
-        if worker_signals is not None:
-            worker_signals.pgbar_max.emit(1)
-            worker_signals.pgbar_text.emit("Working")
-            worker_signals.pgbar_n.emit(1)
+    from qtpy.QtWidgets import QWidget
+
+    started = Event()
+
+    def work(x, y, worker_signals):
+        worker_signals.pgbar_max.emit(1)
+        started.set()
+        while not worker_signals.was_canceled:
+            time.sleep(0.01)
+        worker_signals.pgbar_n.emit(1)
         return x + y
 
-    dialog = WorkerDialog(
-        parent=None,
-        function=work_func,
-        show_buttons=True,
-        show_console=False,
-        close_directly=False,
-        blocking=False,
-        x=2,
-        y=3,
+    owner = QWidget()
+    qtbot.addWidget(owner)
+    owner.show()
+    task = BackgroundTask(
+        owner, work, title="Adding", cancelable=True, keep_open=True, x=2, y=3
     )
-    qtbot.addWidget(dialog)
-
-    deadline = time.monotonic() + 5.0
-    while not dialog.is_finished and time.monotonic() < deadline:
-        qtbot.wait(20)
-    assert dialog.is_finished, "WorkerDialog did not finish in time"
-
-    with qtbot.waitSignal(dialog.thread_finished, timeout=2000) as finished:
-        qtbot.mouseClick(dialog.close_bt, Qt.MouseButton.LeftButton)
-    assert finished.args[0] == 5
+    dialog = task.dialog
+    qtbot.waitUntil(started.is_set)
+    assert not owner.close()
+    with qtbot.waitSignal(task.finished) as finished:
+        qtbot.mouseClick(dialog.cancel_bt, Qt.MouseButton.LeftButton)
+    assert finished.args == [5]
+    assert dialog.isVisible()
+    qtbot.mouseClick(dialog.close_bt, Qt.MouseButton.LeftButton)
+    assert not dialog.isVisible()
+    assert owner.close()
 
 
 def test_ui_response_workers(qtbot, monkeypatch):
@@ -120,8 +123,7 @@ def test_ui_response_workers(qtbot, monkeypatch):
 
     import mne_nodes
     from mne_nodes.backend.exception_handling import ExceptionTuple
-    from mne_nodes.gui import ui_progress
-    from mne_nodes.gui.dialogs.run_dialogs import run_analysis
+    from mne_nodes.gui import background_task
     from mne_nodes.gui.widget_registry import widget_registry
 
     window = QMainWindow()
@@ -129,11 +131,11 @@ def test_ui_response_workers(qtbot, monkeypatch):
     selection = QLineEdit("original")
     window.setCentralWidget(selection)
     window.show()
-    progress = ui_progress.UIProgress(window.statusBar())
+    progress = background_task.UIProgress(window.statusBar())
     window.statusBar().addPermanentWidget(progress)
     window.statusBar().showMessage("Pipeline running")
     monkeypatch.setattr(
-        ui_progress,
+        background_task,
         "get_widget",
         lambda name: progress if name == "ui_progress" else None,
     )
@@ -149,8 +151,8 @@ def test_ui_response_workers(qtbot, monkeypatch):
             raise ValueError("UI lookup failed")
         return "ready"
 
-    first = ui_progress.UIWorker(window, work, title="Selection", index=0)
-    second = ui_progress.UIWorker(window, work, title="History", index=1)
+    first = background_task.BackgroundTask(window, work, title="Selection", index=0)
+    second = background_task.BackgroundTask(window, work, title="History", index=1)
     try:
         qtbot.waitUntil(lambda: first.value == second.value == 1)
         qtbot.keyClicks(selection, "x")
@@ -158,14 +160,14 @@ def test_ui_response_workers(qtbot, monkeypatch):
         assert not window.close()
         second.cancel()
         assert not first.worker.signals.was_canceled
-        with qtbot.waitSignal(second.thread_finished) as completed:
+        with qtbot.waitSignal(second.finished) as completed:
             releases[1].set()
         assert isinstance(completed.args[0], ExceptionTuple)
         assert isinstance(completed.args[0][1], ValueError)
         assert progress._tasks == [first]
         qtbot.keyClicks(selection, "x")
         assert selection.text() == "original"
-        with qtbot.waitSignal(first.thread_finished) as completed:
+        with qtbot.waitSignal(first.finished) as completed:
             releases[0].set()
         assert completed.args == ["ready"]
         assert not progress._tasks
@@ -179,7 +181,7 @@ def test_ui_response_workers(qtbot, monkeypatch):
             raise ValueError("Cannot plan selection")
 
         with pytest.raises(ValueError, match="Cannot plan selection"):
-            run_analysis(fail, parent=window, title="Planning")
+            background_task.BackgroundTask.run(window, fail, title="Planning")
         assert window.isEnabled()
         assert not progress._tasks
 
@@ -187,7 +189,7 @@ def test_ui_response_workers(qtbot, monkeypatch):
         retired_viewer = QWidget()
         widget_registry().register("viewer", retired_viewer)
         released = Event()
-        task = ui_progress.UIWorker(
+        task = background_task.BackgroundTask(
             None, lambda: released.wait(5), title="Loading UI data"
         )
         QTimer.singleShot(0, retired_viewer.deleteLater)

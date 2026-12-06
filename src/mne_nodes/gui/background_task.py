@@ -1,4 +1,4 @@
-"""Status-bar progress for UI-response workers, separate from pipeline processes."""
+"""Run GUI background work with status-bar or dialog progress."""
 
 from functools import partial
 
@@ -12,7 +12,10 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+import mne_nodes
+from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.backend.execution import Worker
+from mne_nodes.gui.dialogs.run_dialogs import TaskDialog
 from mne_nodes.gui.widget_registry import dialog_parent, get_widget
 
 _INPUT_EVENTS = frozenset(
@@ -45,7 +48,7 @@ class UIProgress(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self._tasks: list[UIWorker] = []
+        self._tasks: list[BackgroundTask] = []
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 0, 0, 0)
@@ -64,15 +67,15 @@ class UIProgress(QWidget):
         self._refresh_timer.timeout.connect(self._refresh)
         self._refresh()
 
-    def add_task(self, task: "UIWorker") -> None:
+    def add_task(self, task: "BackgroundTask") -> None:
         """Track a UI task until completion or destruction."""
         self._tasks.append(task)
         task.progress_changed.connect(self._schedule_refresh)
-        task.thread_finished.connect(partial(self._remove_task, task))
+        task.finished.connect(partial(self._remove_task, task))
         task.destroyed.connect(partial(self._remove_task, task))
         self._refresh()
 
-    def _remove_task(self, task: "UIWorker", _result=None) -> None:
+    def _remove_task(self, task: "BackgroundTask", _result=None) -> None:
         if task in self._tasks:
             self._tasks.remove(task)
             self._refresh()
@@ -102,24 +105,58 @@ class UIProgress(QWidget):
         self.progress_bar.setTextVisible(task.maximum > 0)
 
 
-class UIWorker(QObject):
-    """Run UI-response work with status progress and guarded result application.
+class BackgroundTask(QObject):
+    """Run a function in a worker thread and show its progress to the user.
 
-    Completion returns either the function result or its ExceptionTuple. Callers
-    must handle failures. No pipeline execution or console routing is involved.
-    Set guard_input=False only when the caller guards its own changing controls,
-    for example to leave a cooperative cancellation button available.
+    By default, progress appears in the status bar's UI area and input to the
+    owner window is ignored until the work is done. Any dialog option shows a
+    modal progress dialog instead. The owner window cannot be closed while the
+    work runs. ``finished`` emits the function result or its ExceptionTuple, so
+    callers must handle failures. Use :meth:`run` to wait for the result and
+    raise failures.
+
+    Parameters
+    ----------
+    parent : QWidget | None
+        Widget the work belongs to. None uses the main window.
+    function : callable
+        Function to run. It receives ``worker_signals`` if it accepts them.
+    title : str
+        Short description shown with the progress.
+    dialog : bool
+        Show the progress in a modal dialog instead of the status bar.
+    console : bool
+        Show a console with the application output in the dialog.
+    cancelable : bool
+        Show a Cancel button in the dialog for cooperative cancellation.
+    keep_open : bool
+        Keep the dialog open after completion until the user closes it.
+    guard_input : bool
+        Ignore input to the owner window during status-bar work. Disable only
+        when the caller guards its own controls, e.g. to keep a cancel button.
+    **kwargs
+        Keyword arguments for ``function``.
     """
 
-    thread_finished = Signal(object)
+    finished = Signal(object)
     progress_changed = Signal()
 
     def __init__(
-        self, parent, function, *, title: str, guard_input: bool = True, **kwargs
+        self,
+        parent,
+        function,
+        *,
+        title: str,
+        dialog: bool = False,
+        console: bool = False,
+        cancelable: bool = False,
+        keep_open: bool = False,
+        guard_input: bool = True,
+        **kwargs,
     ) -> None:
         app = QApplication.instance()
         if not isinstance(app, QApplication):
-            raise TypeError("UI workers require a QApplication.")
+            raise TypeError("Background tasks require a QApplication.")
         owner = (
             dialog_parent(parent) if parent is not None else get_widget("main_window")
         )
@@ -138,12 +175,52 @@ class UIWorker(QObject):
         self.worker.signals.pgbar_n.connect(self.set_value)
         self.worker.signals.pgbar_text.connect(self.set_text)
         self._owner = owner.window() if owner is not None else None
-        self._guard_input = guard_input
+        self.dialog = None
+        if dialog or console or cancelable or keep_open:
+            # The modal dialog guards input itself.
+            self._guard_input = False
+            self.dialog = TaskDialog(
+                self, owner, console=console, cancelable=cancelable, keep_open=keep_open
+            )
+        else:
+            self._guard_input = guard_input
+            progress = get_widget("ui_progress")
+            if isinstance(progress, UIProgress):
+                progress.add_task(self)
         self._app.installEventFilter(self)
-        progress = get_widget("ui_progress")
-        if isinstance(progress, UIProgress):
-            progress.add_task(self)
         QTimer.singleShot(0, self.worker.start)
+
+    @classmethod
+    def run(
+        cls,
+        parent,
+        function,
+        *,
+        title: str,
+        dialog: bool = False,
+        console: bool = False,
+        cancelable: bool = False,
+        **kwargs,
+    ):
+        """Wait for ``function`` and return its result or raise its exception.
+
+        Outside GUI mode, the function runs directly in the calling thread.
+        """
+        if not mne_nodes.gui_mode:
+            return function(**kwargs)
+        task = cls(
+            parent,
+            function,
+            title=title,
+            dialog=dialog,
+            console=console,
+            cancelable=cancelable,
+            **kwargs,
+        )
+        result = task.wait()
+        if isinstance(result, ExceptionTuple):
+            raise result[1]
+        return result
 
     def eventFilter(self, watched, event) -> bool:
         """Guard edits without flashing disabled window styles during brief work."""
@@ -173,13 +250,13 @@ class UIWorker(QObject):
 
     @Slot(int)
     def set_value(self, value: int) -> None:
-        """Update completed UI work on the GUI thread."""
+        """Update completed work on the GUI thread."""
         self.value = value
         self.progress_changed.emit()
 
     @Slot(str)
     def set_text(self, text: str) -> None:
-        """Expose detailed progress without resizing the status area."""
+        """Show detailed progress text."""
         self.text = text
         self.progress_changed.emit()
 
@@ -192,11 +269,11 @@ class UIWorker(QObject):
         """Wait for a result while continuing to process Qt progress and timers."""
         if not self.is_finished:
             loop = QEventLoop()
-            self.thread_finished.connect(loop.quit)
+            self.finished.connect(loop.quit)
             self.destroyed.connect(loop.quit)
             loop.exec()
         if not self.is_finished:
-            raise RuntimeError("The UI task owner was destroyed before work completed.")
+            raise RuntimeError("The task owner was destroyed before work completed.")
         return self.return_value
 
     @Slot(object)
@@ -204,5 +281,7 @@ class UIWorker(QObject):
         self.return_value = result
         self.is_finished = True
         self._app.removeEventFilter(self)
-        self.thread_finished.emit(result)
+        if self.dialog is not None:
+            self.dialog.mark_finished()
+        self.finished.emit(result)
         self.deleteLater()

@@ -117,7 +117,7 @@ def test_error_dialog_layout(qtbot):
 
 @pytest.mark.parametrize("close_during_work", [False, True])
 def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, close_during_work):
-    from mne_nodes.gui.ui_progress import UIWorker
+    from mne_nodes.gui.background_task import BackgroundTask
 
     started = Event()
     release = Event()
@@ -145,7 +145,7 @@ def test_diagnostics_worker_keeps_ui_responsive(qtbot, monkeypatch, close_during
     def check_progress():
         if not started.is_set():
             return
-        workers = dialog.findChildren(UIWorker)
+        workers = dialog.findChildren(BackgroundTask)
         if not workers:
             return
         worker = workers[0]
@@ -366,22 +366,27 @@ def test_apply_parameters_discovers_recordings_with_analysis_copy(qtbot, monkeyp
         selected_recordings=list, analysis_copy=lambda: analysis_controller
     )
     viewer = QWidget()
+    qtbot.addWidget(viewer)
     viewer.ct = controller
     called = {}
 
-    def run_analysis(function, **kwargs):
+    def run(parent, function, **kwargs):
         called["controller"] = function.__self__
-        called["parent"] = kwargs["parent"]
+        called["parent"] = parent
         return function()
 
-    monkeypatch.setattr(parameter_history_dialog, "run_analysis", run_analysis)
+    monkeypatch.setattr(
+        parameter_history_dialog, "BackgroundTask", SimpleNamespace(run=run)
+    )
     monkeypatch.setattr(
         parameter_history_dialog,
         "RecordingSelectionWidget",
         lambda *args, **kwargs: QWidget(),
     )
     dialog = parameter_history_dialog.ApplyParametersDialog(viewer)
-    qtbot.addWidget(dialog)
+    # Delete the parent, not the dialog: deleting the dialog would release its
+    # last reference to the viewer, deleting the dialog again from its parent.
+    qtbot.addWidget(viewer)
 
     assert called == {"controller": analysis_controller, "parent": viewer}
     assert dialog.selector is not None

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import codecs
 import queue
 import re
@@ -7,15 +8,16 @@ import sys
 import time
 from functools import wraps
 from html import escape
-from threading import Event
+from threading import Event, Lock
 
 from ansi2html import Ansi2HTMLConverter
-from qtpy.QtCore import QObject, QProcess, QRunnable, Qt, QThreadPool, Signal
+from qtpy.QtCore import QObject, QProcess, QRunnable, QSize, Qt, QThreadPool, Signal
 from qtpy.QtGui import QFont, QTextCursor
 from qtpy.QtWidgets import (
     QDockWidget,
     QHBoxLayout,
     QLabel,
+    QMainWindow,
     QPlainTextEdit,
     QTabBar,
     QTabWidget,
@@ -28,12 +30,26 @@ from mne_nodes.backend.execution import Process
 from mne_nodes.backend.settings import Settings
 from mne_nodes.backend.streams import init_streams
 from mne_nodes.gui.dialogs.user_interaction import ask_user
+from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.logger import logger
+
+# Maximum initial share of the main window, keeping the node canvas usable.
+CONSOLE_DOCK_SHARE = 0.3
 
 
 # ---------------------------------------------------------------------------
 # Stream worker (decoding + progress detection)
 # ---------------------------------------------------------------------------
+_running_workers: set[StreamWorker] = set()
+
+
+@atexit.register
+def _close_running_workers() -> None:
+    """Stop emitting before Python finalization deletes the signal objects."""
+    for worker in list(_running_workers):
+        worker.close(timeout=1.0)
+
+
 class StreamWorkerSignals(QObject):
     text_ready = Signal(str)
     progress_ready = Signal(str, bool)  # progress line + finished flag
@@ -50,6 +66,10 @@ class StreamWorker(QRunnable):
       lines are normal output (emitted AFTER progress update).
     - A newline finishes the current progress line.
     - Queue size is limited to prevent memory issues on massive output bursts.
+
+    ``stop`` finishes after emitting queued output. ``close`` discards it and
+    guarantees that no signal is emitted afterwards, so the signal object can
+    be deleted while the thread is still finishing.
     """
 
     _RE_CONTROL = re.compile(
@@ -77,6 +97,9 @@ class StreamWorker(QRunnable):
         self._progress_kind = None
         self.last_emitted: float = time.monotonic()
         self._stopping = False
+        self._closed = False
+        self._emit_lock = Lock()
+        self._done = Event()
         self._decoders = {
             kind: codecs.getincrementaldecoder("utf-8")(errors="replace")
             for kind in ("stdout", "stderr")
@@ -85,6 +108,7 @@ class StreamWorker(QRunnable):
         self._incomplete = dict.fromkeys(self._decoders, "")
         self._carriage_return = dict.fromkeys(self._decoders, "")
         self._converter = Ansi2HTMLConverter(inline=True)
+        _running_workers.add(self)
         QThreadPool.globalInstance().start(self)
 
     # Public API ---------------------------------------------------------
@@ -103,8 +127,25 @@ class StreamWorker(QRunnable):
                     self._dropped_count += 1
 
     def stop(self):
+        """Finish after emitting the queued output."""
         self._stopping = True
         self._render_ready.set()
+
+    def close(self, timeout: float = 0.0) -> None:
+        """Discard queued output and never emit again.
+
+        Waits up to ``timeout`` seconds for the thread to finish.
+        """
+        with self._emit_lock:
+            self._closed = True
+        self.stop()
+        self._done.wait(timeout)
+
+    def _emit(self, signal_name: str, *args) -> None:
+        # Holding the lock keeps close() from returning during an emit.
+        with self._emit_lock:
+            if not self._closed:
+                getattr(self.signals, signal_name).emit(*args)
 
     # Internal helpers ---------------------------------------------------
     def _emit_chunk(self, force: bool = False):
@@ -118,7 +159,7 @@ class StreamWorker(QRunnable):
             self.chunk = ""
             self.chunk_len = 0
             self._render_ready.clear()
-            self.signals.text_ready.emit(chunk)
+            self._emit("text_ready", chunk)
             self.last_emitted = now
 
     def _wait_for_render(self):
@@ -134,7 +175,7 @@ class StreamWorker(QRunnable):
             self._wait_for_render()
             line, finished = self._pending_progress
             self._render_ready.clear()
-            self.signals.progress_ready.emit(line, finished)
+            self._emit("progress_ready", line, finished)
             self._pending_progress = None
             self.last_emitted = time.monotonic()
 
@@ -155,7 +196,14 @@ class StreamWorker(QRunnable):
 
     # QRunnable run ------------------------------------------------------
     def run(self):
-        while True:
+        try:
+            self._process_queue()
+        finally:
+            _running_workers.discard(self)
+            self._done.set()
+
+    def _process_queue(self):
+        while not self._closed:
             self._wait_for_render()
             try:
                 data, kind = self.queue.get(block=True, timeout=self.flush_s)
@@ -232,7 +280,21 @@ class ConsoleWidget(QPlainTextEdit):
         self.stream_worker.signals.text_ready.connect(self._on_text)
         self.stream_worker.signals.progress_ready.connect(self._on_progress)
         self.setMaximumBlockCount(60000)
-        self.destroyed.connect(lambda _=None: self.stop_streams())
+        # The worker outlives this widget's Python wrapper; it must not emit
+        # into a deleted console.
+        worker = self.stream_worker
+        self.destroyed.connect(lambda *_: worker.close())
+
+    def sizeHint(self) -> QSize:
+        """Prefer 80 columns and 24 lines, the classic terminal size."""
+        metrics = self.fontMetrics()
+        frame = 2 * self.frameWidth()
+        return QSize(
+            metrics.horizontalAdvance("0" * 80)
+            + self.verticalScrollBar().sizeHint().width()
+            + frame,
+            metrics.lineSpacing() * 24 + frame,
+        )
 
     # Streams ------------------------------------------------------------
     def set_word_wrap(self, enabled: bool) -> None:
@@ -393,7 +455,6 @@ class ConsoleDock(QDockWidget):
             | Qt.DockWidgetArea.BottomDockWidgetArea
         )
         self.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetFloatable)
-        self.setMinimumWidth(self.screen().availableGeometry().width() // 4)
         self.tab_widget = QTabWidget(self)
         self.tab_widget.setMovable(False)
         self.tab_widget.setDocumentMode(False)
@@ -401,16 +462,32 @@ class ConsoleDock(QDockWidget):
         self.tab_widget.tabCloseRequested.connect(self._close_process)
         self.setWidget(self.tab_widget)
 
+    def showEvent(self, event) -> None:
+        """Open the docked console no wider than its share of the main window."""
+        super().showEvent(event)
+        main_window = self.parentWidget()
+        if self.isFloating() or not isinstance(main_window, QMainWindow):
+            return
+        bottom = (
+            main_window.dockWidgetArea(self) == Qt.DockWidgetArea.BottomDockWidgetArea
+        )
+        share = (1.0, CONSOLE_DOCK_SHARE) if bottom else (CONSOLE_DOCK_SHARE, 1.0)
+        size = fit_to_window(self, share, main_window)
+        orientation = Qt.Orientation.Vertical if bottom else Qt.Orientation.Horizontal
+        extent = size.height() if bottom else size.width()
+        main_window.resizeDocks([self], [extent], orientation)
+
     def start_process(self, program, arguments):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         console = ConsoleWidget()
         process_idx = self.tab_widget.count()
-        if not self.isVisible():
-            self.setVisible(True)
         layout.addWidget(console)
         self.tab_widget.addTab(widget, f"Process {process_idx}")
         self.tab_widget.setCurrentWidget(widget)
+        # Show after adding the console, so its size hint sizes the dock.
+        if not self.isVisible():
+            self.setVisible(True)
         # Create process
         process = Process(
             proc_id=process_idx,

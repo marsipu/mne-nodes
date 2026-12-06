@@ -140,6 +140,5 @@ file-encoding = "utf-8"
 testpaths = ["tests"]
 addopts = "-v --tb=long -p no:cacheprovider --import-mode=importlib"
 qt_api = "pyside6"
-qt_no_opengl = true
 log_cli = true
 log_cli_level = "INFO"

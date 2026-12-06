@@ -1,5 +1,7 @@
 import faulthandler
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime
 from os import environ, mkdir
 from os.path import isdir
@@ -61,6 +63,8 @@ alternative_test_parameters = {
 }
 
 tiny_bids_root = Path(__file__).parent / "tiny_bids"
+# Set to "1" to show test windows instead of rendering them offscreen.
+NATIVE_WINDOWS = "MNENODES_TEST_NATIVE_WINDOWS"
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -90,8 +94,39 @@ def pytest_configure(config: pytest.Config) -> None:
     environment.setattr(mne_nodes, "gui_mode", False)
     environment.setenv("MNENODES_SETTINGS_DIR", directory.name)
     environment.setenv("MNENODES_DEBUG", "true")
+    config.addinivalue_line(
+        "markers", "native_window: needs native windows, e.g. for VTK rendering"
+    )
+    # Render windows offscreen, also in subprocesses, so tests don't take focus.
+    if environ.get(NATIVE_WINDOWS) != "1" and not environ.get("QT_QPA_PLATFORM"):
+        environment.setenv("QT_QPA_PLATFORM", "offscreen")
     Settings().set("log_file_path", Path(directory.name) / "mne_nodes.log")
     init_logging(debug_mode=True)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> bool | None:
+    """Run native-window tests in a child process with the native Qt platform."""
+    if (
+        pyfuncitem.get_closest_marker("native_window") is None
+        or environ.get("QT_QPA_PLATFORM") != "offscreen"
+    ):
+        return None
+    env = {**environ, NATIVE_WINDOWS: "1"}
+    env.pop("QT_QPA_PLATFORM")
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", pyfuncitem.nodeid],
+        check=False,
+        cwd=pyfuncitem.config.rootpath,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode != 0:
+        pytest.fail(f"Native-window run failed:\n{result.stdout}\n{result.stderr}")
+    return True
 
 
 @pytest.fixture(autouse=True)

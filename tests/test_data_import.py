@@ -229,7 +229,7 @@ def test_clean_input_node_refresh_after_import_or_root_selection(
         "mne_nodes.gui.main_window.get_user_input", lambda *args, **kwargs: target
     )
     if action == "import-new":
-        window.add_sample_bids()  # Real blocking WorkerDialog, not a mocked factory.
+        window.add_sample_bids()  # Real BackgroundTask dialog, not a mocked factory.
     else:
         controller.bids_root = target
     assert controller.bids_root == target

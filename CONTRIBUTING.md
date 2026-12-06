@@ -51,6 +51,14 @@ Tests isolate settings and logs in temporary directories. Subprocesses must
 inherit that isolation or explicitly select their own settings directory.
 Use `monkeypatch.setenv` for test environment overrides.
 
+Tests render Qt windows offscreen (`QT_QPA_PLATFORM=offscreen`), including in
+spawned pipeline processes, so they don't pop up or take focus. Set
+`MNENODES_TEST_NATIVE_WINDOWS=1` to show them instead. Tests that need native
+windows, such as VTK rendering, use `@pytest.mark.native_window`; they then run
+in a child pytest process with the native platform. Keep these windows off the
+screen with `Qt.WidgetAttribute.WA_DontShowOnScreen`. Helpers for visual checks
+belong in `development/`.
+
 Console output uses Rich for logging and progress, and ansi2html for GUI
 rendering. ANSI conversion runs in the stream worker; the GUI receives bounded
 batches rather than an update for every write.

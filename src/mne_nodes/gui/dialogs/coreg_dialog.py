@@ -22,11 +22,10 @@ from mne_nodes.backend.coregistration import (
     trans_path,
 )
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
-from mne_nodes.gui.dialogs.run_dialogs import WorkerDialog
 from mne_nodes.gui.dialogs.user_interaction import ask_user, warning_message
-from mne_nodes.gui.ui_progress import UIWorker
 from mne_nodes.gui.widgets.list_widgets import MarkList
 
 
@@ -135,24 +134,16 @@ class CoregDialog(QDialog):
     def _start_worker(
         self, function, callback, *, ui_response: bool = False, **kwargs
     ) -> None:
-        if ui_response:
-            self._worker = UIWorker(
-                self,
-                function,
-                title="Checking coregistration data",
-                guard_input=False,
-                **kwargs,
-            )
-        else:
-            self._worker = WorkerDialog(
-                self,
-                function,
-                show_buttons=True,
-                return_exception=True,
-                title="Coregistration",
-                **kwargs,
-            )
-        self._worker.thread_finished.connect(partial(self._worker_finished, callback))
+        # Scans show status-bar progress and keep "Cancel scan" available.
+        self._worker = BackgroundTask(
+            self,
+            function,
+            title="Checking coregistration data" if ui_response else "Coregistration",
+            cancelable=not ui_response,
+            guard_input=False,
+            **kwargs,
+        )
+        self._worker.finished.connect(partial(self._worker_finished, callback))
         self._update_buttons()
 
     def _cancel_scan(self) -> None:
@@ -262,7 +253,8 @@ class CoregDialog(QDialog):
     def _update_buttons(self) -> None:
         available = self._worker is None and self._manual is None
         self.cancel_scan_button.setEnabled(
-            isinstance(self._worker, UIWorker)
+            self._worker is not None
+            and self._worker.dialog is None
             and not self._worker.worker.signals.was_canceled
         )
         group = self._current_group()

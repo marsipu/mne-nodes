@@ -46,7 +46,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.data_import import load_sample_bids, sample_bids_has_anatomy
 from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.backend.plugin_package import PluginPackageMetadata, plugin_module_name
-from mne_nodes.gui.dialogs.run_dialogs import WorkerDialog
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.user_interaction import ask_user
 from mne_nodes.gui.gui_theme import WELCOME_TOUR_STYLE
 from mne_nodes.gui.node.node_viewer import ARROW_KEY_DIRECTIONS
@@ -56,6 +56,8 @@ if TYPE_CHECKING:
     from mne_nodes.gui.main_window import MainWindow
 
 WELCOME_TOUR_PADDING = 10
+# Narrower panels wrap the step text into too many lines.
+WELCOME_TOUR_MIN_WIDTH = 220
 # Viewport input that is filtered for pannable views outside interactive steps.
 VIEW_INPUT_EVENTS = (
     QEvent.Type.MouseButtonPress,
@@ -72,6 +74,13 @@ VIEW_INPUT_EVENTS = (
 )
 PAN_BUTTONS = Qt.MouseButton.MiddleButton | Qt.MouseButton.RightButton
 WELCOME_CONFIG_PATH = Path(__file__).parents[1] / "resources" / "Welcome_pipeline.json"
+# Device-wide settings the sample dataset replaces during the tour.
+WELCOME_PATH_SETTINGS = (
+    "bids_root",
+    "deriv_root",
+    "plot_root",
+    "plot_root_is_config_specific",
+)
 WELCOME_CROP_CODE = (
     "def crop_raw(raw, tmin=0.0, tmax=10.0):\n"
     '    """Crop a copy; times are in seconds."""\n'
@@ -295,7 +304,8 @@ class WelcomeTour(QObject):
     necessary, until the target is fully visible.
     An optional ``action`` and ``action_text`` expose a step-specific button.
     Step ``cleanup`` callbacks run on completion or cancellation before the
-    demo plugins and temporary directory are removed.
+    demo plugins and temporary directory are removed and the user's dataset
+    paths are restored.
     """
 
     finished = Signal()
@@ -340,6 +350,7 @@ class WelcomeTour(QObject):
         self.demo_directory: TemporaryDirectory | None = None
         self._cleanup_demo_plugin: Callable[[], None] | None = None
         self._disconnect_process_started: Callable[[], None] | None = None
+        self._restore_user_paths: Callable[[], None] | None = None
 
         self.overlay = WelcomeTourOverlay(main_window)
         self.overlay.resize(main_window.size())
@@ -490,40 +501,35 @@ class WelcomeTour(QObject):
     def _move_widget_into_window(self, path):
         bounds = self.main_window.rect().adjusted(8, 8, -8, -8)
         target = path.boundingRect().toRect()
-        candidates = self._placement_regions(bounds, target, gap=20)
-        desired_width = max(self.widget.sizeHint().width(), 260)
-        fitting = [
-            (side, region)
-            for side, region in candidates
-            if region.width() >= desired_width
-            and region.height() >= self.widget.size_for_width(desired_width).height()
-        ]
-        if fitting:
-            # Prefer beside the target over above/below when the full panel fits.
-            side, available = min(
-                fitting, key=lambda candidate: candidate[0] not in ("right", "left")
+        gap = 20
+        desired_width = min(max(self.widget.sizeHint().width(), 260), bounds.width())
+        placements = []
+        for side, region in self._placement_regions(bounds, target, gap):
+            width = min(desired_width, region.width())
+            height = self.widget.size_for_width(width).height()
+            # A clipped panel hides its text and buttons, so require a full fit.
+            minimum_width = max(
+                WELCOME_TOUR_MIN_WIDTH, self.widget.minimumSizeHint().width()
             )
-        elif candidates:
-            side, available = max(
-                candidates,
-                key=lambda candidate: (
-                    min(desired_width, candidate[1].width())
-                    * min(
-                        self.widget.size_for_width(
-                            min(desired_width, candidate[1].width())
-                        ).height(),
-                        candidate[1].height(),
-                    )
-                ),
+            if width >= minimum_width and height <= region.height():
+                # Prefer the full width, then beside the target over above/below.
+                rank = (width < desired_width, side not in ("right", "left"))
+                placements.append((rank, side, region, width, height))
+        if placements:
+            _, side, available, width, height = min(
+                placements, key=lambda placement: placement[0]
             )
         else:
-            side, available = "overlap", bounds
-        width = min(desired_width, available.width())
-        height = min(self.widget.size_for_width(width).height(), available.height())
+            # Targets filling the window, like the viewer, are overlapped near
+            # their bottom edge so the panel stays readable.
+            side, available, width = "overlap", bounds, desired_width
+            height = min(self.widget.size_for_width(width).height(), bounds.height())
         self.widget.resize(width, height)
         x = target.center().x() - width // 2
         y = target.center().y() - height // 2
-        if side == "right":
+        if side == "overlap":
+            y = min(target.bottom(), bounds.bottom()) - gap - height + 1
+        elif side == "right":
             x = available.left()
         elif side == "left":
             x = available.right() - width + 1
@@ -1022,6 +1028,9 @@ class WelcomeTour(QObject):
         if self.demo_directory is not None:
             self.demo_directory.cleanup()
             self.demo_directory = None
+        if self._restore_user_paths is not None:
+            self._restore_user_paths()
+            self._restore_user_paths = None
         self.deleteLater()
         if notify:
             self.finished.emit()
@@ -1263,7 +1272,9 @@ def build_welcome_steps(
             "widget": input_widget,
             "text": "Run creates missing derivatives, updates changed results and "
             "reuses unchanged saved outputs for each selected recording. The label "
-            "previews how many outputs will be updated, created or skipped. "
+            "previews how many saved outputs will be updated, created or skipped, "
+            "and how many runs save nothing because a node's Save box is "
+            "unchecked. "
             "Current parameters are enforced by default. Allow mixed parameters "
             "permits older results with different settings. Switching back to "
             "enforcement selects all recordings needing an update, but does not "
@@ -1390,9 +1401,17 @@ def _load_welcome_plugin(ct: "Controller") -> Callable[[], None]:
 
 
 def _ensure_welcome_sample(
-    ct: "Controller", main_window: "MainWindow", *, root: Path | None = None
+    ct: "Controller",
+    main_window: "MainWindow",
+    *,
+    root: Path | None = None,
+    activate: bool = True,
 ) -> None:
-    """Reuse sample data or prepare it at an explicitly selected destination."""
+    """Reuse sample data or prepare it at an explicitly selected destination.
+
+    With ``activate=False``, only the device-wide BIDS root is switched, leaving
+    the input selections of the active pipeline untouched.
+    """
 
     def is_sample(root: Path | None) -> bool:
         return (
@@ -1414,24 +1433,44 @@ def _ensure_welcome_sample(
             )
         )
     if not is_sample(root) or not sample_bids_has_anatomy(root):
-        dialog = WorkerDialog(
+        result = BackgroundTask(
             main_window,
-            function=load_sample_bids,
+            load_sample_bids,
             title="Loading Sample BIDS Data",
-            show_console=True,
-            blocking=True,
-            return_exception=True,
+            console=True,
             bids_root=root,
-        )
-        if isinstance(dialog.return_value, ExceptionTuple):
-            raise dialog.return_value[1]
+        ).wait()
+        if isinstance(result, ExceptionTuple):
+            raise result[1]
         if not is_sample(root) or not sample_bids_has_anatomy(root):
             raise RuntimeError("Sample BIDS data was not successfully written.")
     ct.settings.set("sample_bids_root", root)
-    if ct.bids_root != root:
+    if not activate:
+        ct.settings.set("bids_root", root)
+    elif ct.bids_root != root:
         ct._activate_bids_root(root)
     else:
         ct.bids_root = root
+
+
+def _remember_user_paths(ct: "Controller") -> Callable[[], None]:
+    """Return a callback restoring the device-wide dataset paths of the user.
+
+    Restoring also marks them as belonging to the user's pipeline again, so
+    reopening that pipeline after the tour neither resets nor re-confirms them.
+    """
+    settings = {key: ct.settings.get(key, None) for key in WELCOME_PATH_SETTINGS}
+    paths_config_path = ct._paths_config_path
+
+    def restore() -> None:
+        if settings["bids_root"] is None:
+            return
+        for key, value in settings.items():
+            ct.settings.set(key, value)
+        ct._paths_config_path = paths_config_path
+        ct._update_subjects_dir_env()
+
+    return restore
 
 
 def start_welcome_tour(
@@ -1447,12 +1486,23 @@ def start_welcome_tour(
     Initially only ``example_plugin`` is available. The hands-on import task
     saves its crop plugin in the same temporary directory. Both demo plugins are
     removed and existing plugins restored on completion or cancellation without
-    changing disabled settings.
+    changing disabled settings. The user's BIDS root and output folders are
+    restored when the tour ends, unless there was no BIDS root before, as on
+    first start, where the sample remains selected.
     Returns None when the user declines.
     """
     if not ask_user("Would you like to start the welcome tour?", parent=main_window):
         return None
-    _ensure_welcome_sample(ct, main_window)
+    # Save pending changes before the demo replaces the user's pipeline.
+    if main_window.viewer.nodes:
+        ct.set("node_config", main_window.viewer.to_dict())
+    ct.flush()
+    restore_paths = _remember_user_paths(ct)
+    try:
+        _ensure_welcome_sample(ct, main_window, activate=False)
+    except Exception:
+        restore_paths()
+        raise
     demo_directory = TemporaryDirectory(prefix="mne-nodes-welcome-")
     demo_config = Path(demo_directory.name) / WELCOME_CONFIG_PATH.name
     shutil.copyfile(WELCOME_CONFIG_PATH, demo_config)
@@ -1481,9 +1531,11 @@ def start_welcome_tour(
         if cleanup_plugin is not None:
             cleanup_plugin()
         demo_directory.cleanup()
+        restore_paths()
         raise
     tour._cleanup_demo_plugin = cleanup_plugin
     tour.demo_directory = demo_directory
+    tour._restore_user_paths = restore_paths
     start_step = next(
         index
         for index, step in enumerate(tour.steps)
