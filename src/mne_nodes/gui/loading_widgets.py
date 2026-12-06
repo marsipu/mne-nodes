@@ -26,7 +26,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.backend.pipeline_utils import get_n_jobs
 from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.dialogs.run_dialogs import WorkerDialog
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.user_interaction import warning_message
 from mne_nodes.gui.gui_utils import set_ratio_geometry
 from mne_nodes.gui.parameter import ComboGui
@@ -514,10 +514,13 @@ class SubBadsWidget(QWidget):
             if self.current_obj.name in self.info_dict:
                 self._make_bad_chbxs(self.info_dict[self.current_obj.name])
             else:
-                worker_dlg = WorkerDialog(
-                    self, self.current_obj.load_info, title="Loading Channels..."
+                task = BackgroundTask(
+                    self,
+                    self.current_obj.load_info,
+                    title="Loading Channels...",
+                    dialog=True,
                 )
-                worker_dlg.thread_finished.connect(self._make_bad_chbxs)
+                task.finished.connect(self._make_bad_chbxs)
 
     def bad_dict_selected(self, current, _):
         self.current_obj = MEEG(current, self.ct)
@@ -548,12 +551,12 @@ class SubBadsWidget(QWidget):
         self.set_chkbx_enable(True)
 
         if self.save_raw_annot.isChecked():
-            WorkerDialog(
+            BackgroundTask(
                 self,
                 meeg.save,
                 data_type=raw_type,
                 data=raw,
-                show_console=True,
+                console=True,
                 title="Saving raw with Annotations",
             )
 
@@ -572,18 +575,17 @@ class SubBadsWidget(QWidget):
         plot_dialog.close()
 
     def find_bads(self):
-        wd = WorkerDialog(
+        task = BackgroundTask(
             self,
             find_bads,
             meeg=self.current_obj,
             n_jobs=Settings().get("n_jobs"),
-            show_console=True,
-            show_buttons=True,
-            close_directly=False,
-            return_exception=False,
+            console=True,
+            cancelable=True,
+            keep_open=True,
             title="Finding bads with maxwell filter...",
         )
-        wd.thread_finished.connect(self.update_selection)
+        task.finished.connect(self.update_selection)
 
     def resizeEvent(self, event):
         if self.current_obj:
@@ -684,7 +686,9 @@ class CopyTrans(QDialog):
 
     def from_selected(self, current_meeg):
         self.current_meeg = MEEG(current_meeg, self.ct)
-        WorkerDialog(self, self._compare_digs, show_buttons=False, show_console=False)
+        BackgroundTask(
+            self, self._compare_digs, title="Comparing digitization", dialog=True
+        )
 
     def copy_trans(self):
         if self.current_meeg:
@@ -947,12 +951,12 @@ class ReloadRaw(QDialog):
         selected_raw = self.raw_list.get_current()
         raw_path = compat.getopenfilename(self, "Select raw for Reload")[0]
         if raw_path:
-            WorkerDialog(
+            BackgroundTask(
                 self,
                 self.reload_raw,
                 selected_raw=selected_raw,
                 raw_path=raw_path,
-                show_console=True,
+                console=True,
                 title=f"Reloading raw for {selected_raw}",
             )
 

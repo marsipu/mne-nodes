@@ -24,8 +24,8 @@ from mne_nodes.backend.freesurfer import (
     import_freesurfer_subjects,
     is_freesurfer_subject,
 )
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
-from mne_nodes.gui.dialogs.run_dialogs import WorkerDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, warning_message
 from mne_nodes.gui.widgets.list_widgets import CheckList
 
@@ -221,17 +221,14 @@ class FreeSurferImportDialog(QDialog):
             return
         with gui_error():
             destination = self.ct.ensure_subjects_dir()
-            worker = WorkerDialog(
+            result = BackgroundTask(
                 self,
                 import_freesurfer_subjects,
                 sources=[self.sources[name] for name in self.checked],
                 destination=destination,
-                show_buttons=True,
-                blocking=True,
-                return_exception=True,
+                cancelable=True,
                 title="Importing FreeSurfer subjects",
-            )
-            result = worker.return_value
+            ).wait()
             if isinstance(result, ExceptionTuple):
                 self.status.setText(
                     f"Import failed. Completed subjects, if any, remain in {destination}."

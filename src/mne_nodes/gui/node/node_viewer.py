@@ -42,7 +42,7 @@ from mne_nodes.backend.selection_analysis import (
     plan_run,
     stale_recordings,
 )
-from mne_nodes.gui.dialogs.run_dialogs import run_analysis
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.gui_utils import invert_rgb_color, is_function_import_mime
 from mne_nodes.gui.node.base_node import BaseNode
@@ -1154,6 +1154,10 @@ class NodeViewer(QGraphicsView):
     def _queue_run_controls_refresh(self, *_args) -> None:
         self._execution_refresh_timer.start()
 
+    def cancel_pending_refresh(self) -> None:
+        """Drop a queued run-control refresh, e.g. before the window closes."""
+        self._execution_refresh_timer.stop()
+
     def changed_nodes(self) -> list[FunctionNode]:
         """Return connected function nodes affected by pending parameter changes."""
         if self._input_node is None:
@@ -1193,9 +1197,9 @@ class NodeViewer(QGraphicsView):
         nodes = self._history_nodes()
         if not any(node.inspect_output for node in nodes):
             return []
-        return run_analysis(
+        return BackgroundTask.run(
+            self,
             inspect_selection_history,
-            parent=self,
             title="Checking saved parameters",
             controller=self.ct.analysis_copy(),
             nodes=nodes,
@@ -1232,9 +1236,9 @@ class NodeViewer(QGraphicsView):
         """Preview saved derivative changes and the exact per-recording run scope."""
         if self._input_node is None or not any(self.ct.get("selected_inputs").values()):
             return RunPlan()
-        return run_analysis(
+        return BackgroundTask.run(
+            self,
             plan_run,
-            parent=self,
             title="Planning derivative updates",
             controller=self.ct.analysis_copy(),
             nodes=self._history_nodes(),
@@ -1282,9 +1286,9 @@ class NodeViewer(QGraphicsView):
 
     def recordings_needing_update(self) -> list[BIDSPath]:
         """Find stale or unverifiable recordings across the whole dataset."""
-        return run_analysis(
+        return BackgroundTask.run(
+            self,
             stale_recordings,
-            parent=self,
             title="Finding recordings to update",
             controller=self.ct.analysis_copy(),
             nodes=self._history_nodes(),

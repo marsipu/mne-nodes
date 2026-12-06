@@ -817,7 +817,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     source.setChecked(False)
     step.parameter_guis["gain"].value = 2
     plan = viewer.run_plan()
-    assert (plan.updated, plan.created, plan.skipped) == (2, 0, 0)
+    assert (plan.updated, plan.created, plan.skipped, plan.unsaved) == (2, 0, 0, 2)
     assert set(plan.runs[source.name]) == {
         recording.basename for recording in recordings[:2]
     }

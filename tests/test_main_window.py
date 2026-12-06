@@ -369,6 +369,7 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
     selected = checklist.model.index(0, 0).data()
     ct.input_selection_changed([selected], "eeg")
     previous_selection = ct.get("selected_inputs")
+    previous_root, previous_config = ct.bids_root, ct.config_path
     monkeypatch.setattr(
         "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
     )
@@ -400,9 +401,9 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
         monkeypatch.setattr(welcome_tour, "load_sample_bids", write_sample)
         monkeypatch.setattr(
             welcome_tour,
-            "WorkerDialog",
-            lambda *args, function, bids_root, **kwargs: SimpleNamespace(
-                return_value=function(bids_root=bids_root)
+            "BackgroundTask",
+            lambda parent, function, *, bids_root, **kwargs: SimpleNamespace(
+                wait=lambda: function(bids_root=bids_root)
             ),
         )
         monkeypatch.setattr(
@@ -455,6 +456,10 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
         assert tour.steps[1]["widget"]() is node
     finally:
         tour.finish(notify=False)
+    # The sample replaced neither the user's dataset nor their selections.
+    assert ct.bids_root == previous_root
+    saved = json.loads(previous_config.read_text(encoding="utf-8"))
+    assert saved["selected_inputs"]["eeg"] == [selected]
 
 
 def test_input_widget_refresh_uses_current_selection(ct, main_window):
@@ -534,25 +539,29 @@ def test_bids_root_switch_replaces_input_dataset_information(
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-@pytest.mark.parametrize("create_new", [True, False])
+@pytest.mark.parametrize("choice", ["restore", "new", "existing"])
 def test_welcome_tour_finish_selects_user_pipeline(
-    ct,
-    main_window,
-    monkeypatch,
-    tmp_path,
-    qtbot,
-    welcome_tour_enabled,
-    create_new,
-    cancel,
+    ct, main_window, monkeypatch, tmp_path, qtbot, welcome_tour_enabled, choice, cancel
 ):
-    """Finish and Cancel discard the demo and open normal pipeline setup."""
+    """Finish and Cancel discard the demo, then reopen the user's pipeline and
+    dataset without asking, or on first start open normal pipeline setup."""
     from mne_nodes.backend.controller import default_config
 
     packaged_config = WELCOME_CONFIG_PATH
     packaged_bytes = packaged_config.read_bytes()
-    previous_config = ct.config_path
+    previous_root = ct.bids_root
+    checklist = main_window.viewer.input_node.input_widget.tab_widget.widget(0)
+    selected = checklist.model.index(0, 0).data()
+    if choice == "restore":
+        ct.input_selection_changed([selected], "eeg")
+        previous_config = ct.config_path
+    else:
+        # On first start, no pipeline is open before the tour.
+        ct._config_path = None
+        ct.settings.set("config_path", None)
+        previous_config = None
     user_config = tmp_path / "user_pipeline.json"
-    if not create_new:
+    if choice == "existing":
         user_config.write_text(
             json.dumps({**default_config, "name": "existing", "parameters": {"x": 2}}),
             encoding="utf-8",
@@ -582,7 +591,7 @@ def test_welcome_tour_finish_selects_user_pipeline(
         assert not tour.overlay.isVisible()
         assert not tour.widget.isVisible()
         assert not demo_config.exists()
-        return create_new
+        return choice == "new"
 
     monkeypatch.setattr("mne_nodes.backend.controller.ask_user_custom", choose_pipeline)
     monkeypatch.setattr(
@@ -605,19 +614,25 @@ def test_welcome_tour_finish_selects_user_pipeline(
     else:
         tour.finish()
 
-    assert prompts == [("Create new", "Use existing")]
     assert "example_plugin" not in ct.plugins
     assert "example_filter" not in ct.function_meta
-    assert ct.config_path == user_config
-    assert ct.settings.get("config_path") == user_config
-    assert ct.get("parameters") == ({} if create_new else {"x": 2})
-    assert not any(ct.get("selected_inputs").values())
-    assert ct.name == ("new" if create_new else "existing")
+    assert ct.bids_root == previous_root
+    if choice == "restore":
+        assert prompts == []
+        assert ct.config_path == previous_config
+        assert ct.get("selected_inputs")["eeg"] == [selected]
+    else:
+        assert prompts == [("Create new", "Use existing")]
+        assert ct.config_path == user_config
+        assert ct.get("parameters") == ({} if choice == "new" else {"x": 2})
+        assert not any(ct.get("selected_inputs").values())
+        assert ct.name == choice
+    assert ct.settings.get("config_path") == ct.config_path
     assert main_window.viewer.input_node.scene() is main_window.viewer.scene()
     assert main_window.viewer.input_node is not tour._target
     main_window.close()
     assert packaged_config.read_bytes() == packaged_bytes
-    assert user_config.is_file()
+    assert ct.config_path.is_file()
 
 
 def test_welcome_tour_creation_and_connection_tasks(
@@ -821,12 +836,12 @@ def test_welcome_sample_reuses_or_loads_data(
     if available == "current":
         ct.settings.set("bids_root", sample_root)
 
-    def run_worker(parent, *, function, bids_root, **kwargs):
+    def run_worker(parent, function, *, bids_root, **kwargs):
         calls.append((parent, bids_root, kwargs))
-        return SimpleNamespace(return_value=function(bids_root=bids_root))
+        return SimpleNamespace(wait=lambda: function(bids_root=bids_root))
 
     monkeypatch.setattr(welcome_tour, "load_sample_bids", write_sample)
-    monkeypatch.setattr(welcome_tour, "WorkerDialog", run_worker)
+    monkeypatch.setattr(welcome_tour, "BackgroundTask", run_worker)
     parent = object()
     welcome_sample_loader(ct, parent)
     assert ct.bids_root == sample_root
@@ -842,8 +857,6 @@ def test_welcome_sample_reuses_or_loads_data(
     )
     if calls:
         assert calls[0][0] is parent
-        assert calls[0][2]["blocking"] is True
-        assert calls[0][2]["return_exception"] is True
 
 
 @pytest.mark.parametrize("worker_error", [False, True])
@@ -862,8 +875,8 @@ def test_welcome_sample_failure_preserves_dataset(
     result = ExceptionTuple(RuntimeError, error, "traceback") if worker_error else None
     monkeypatch.setattr(
         welcome_tour,
-        "WorkerDialog",
-        lambda *args, **kwargs: SimpleNamespace(return_value=result),
+        "BackgroundTask",
+        lambda *args, **kwargs: SimpleNamespace(wait=lambda: result),
     )
     with pytest.raises(RuntimeError):
         welcome_sample_loader(ct, None)

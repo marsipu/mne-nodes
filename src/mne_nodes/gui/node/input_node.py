@@ -20,6 +20,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.backend.selection_analysis import RunPlan, inspect_input_availability
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.colors import (
     ACCENT_OPACITY,
     ACTIVE_ACCENT_OPACITY,
@@ -31,7 +32,6 @@ from mne_nodes.gui.dialogs.parameter_history_dialog import (
     ApplyParametersDialog,
     ParameterHistoryDialog,
 )
-from mne_nodes.gui.dialogs.run_dialogs import run_analysis
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widgets.list_widgets import CheckListProgress
@@ -164,7 +164,7 @@ class InputWidget(QWidget):
             "Planned saved outputs based on parameter and upstream history, "
             "per recording or group. "
             "Each condition or hemisphere collection counts as one output. "
-            "Unsaved processing and plotting steps are not counted."
+            "Unsaved counts planned runs of steps whose Save box is unchecked."
         )
         run_layout.addWidget(self.run_summary)
         self.run_button = QPushButton("Run")
@@ -190,9 +190,12 @@ class InputWidget(QWidget):
             if allow_mixed
             else "Enforce current parameters. Apply chooses recordings."
         )
-        self.run_summary.setText(
+        summary = (
             f"{plan.updated} to update | {plan.created} new | {plan.skipped} skipped"
         )
+        if plan.unsaved:
+            summary += f" | {plan.unsaved} unsaved"
+        self.run_summary.setText(summary)
         pending = plan.updated + plan.created
         self.run_button.setObjectName("pendingRun" if pending else "")
         self.run_button.setStyleSheet(
@@ -431,9 +434,9 @@ class InputNode(BaseNode):
 
     def update_output_availability(self, *, selection_only: bool = False) -> None:
         """Disable unavailable outputs while retaining their existing connections."""
-        unavailable, subjects, empty_rooms = run_analysis(
+        unavailable, subjects, empty_rooms = BackgroundTask.run(
+            self.ct.viewer,
             inspect_input_availability,
-            parent=self.ct.viewer,
             title="Checking selected recordings",
             controller=self.ct.analysis_copy(),
             outputs=[port.name for port in self.outputs],
