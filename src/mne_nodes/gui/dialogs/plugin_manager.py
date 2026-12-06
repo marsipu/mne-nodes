@@ -313,7 +313,7 @@ class PluginManagerDlg(QDialog):
     def _uninstall_distribution(self, distribution_name: str) -> None:
         question = (
             f"Uninstall package '{distribution_name}' from this Python environment "
-            "using pip?\nAll plugins supplied by this package will be unavailable, "
+            "using uv or pip?\nAll plugins supplied by this package will be unavailable, "
             "and their active nodes will be removed. Other software using this "
             "environment may also be affected. Local editable source files "
             "will not be deleted."

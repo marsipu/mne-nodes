@@ -11,14 +11,15 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from build import ProjectBuilder
 from packaging.metadata import Metadata
 
+from build import ProjectBuilder
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
     get_import_name,
     get_plugin_entry_points,
+    package_commands,
     unload_plugin_modules,
 )
 from mne_nodes.backend.plugin_package import (
@@ -169,15 +170,8 @@ def test_package_build_install_and_entry_point_round_trip(
         assert Metadata.from_email(wheel_metadata).version == sdist_metadata.version
     target = tmp_path / "installed"
     result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--no-deps",
-            "--target",
-            str(target),
-            str(wheel),
+        package_commands("install", "--no-deps", "--target", str(target), str(wheel))[
+            0
         ],
         capture_output=True,
         text=True,

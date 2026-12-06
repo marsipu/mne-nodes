@@ -2943,7 +2943,10 @@ class Controller:
         with open(run_file_path, "w") as file:
             file.write(code)
         logger.info(f"Pipeline code generated at {run_file_path}.\nStarting execution.")
-        # Start process in Console-Dock (handle processes there)
-        return self.main_window.console_dock.start_process(
-            sys.executable, [str(run_file_path)]
+        arguments = (
+            ["--run-script", str(run_file_path)]
+            if getattr(sys, "frozen", False)
+            else [str(run_file_path)]
         )
+        # Start process in Console-Dock (handle processes there)
+        return self.main_window.console_dock.start_process(sys.executable, arguments)

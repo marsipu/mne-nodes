@@ -21,13 +21,15 @@ runs:
     - uses: actions/setup-python@v7
       with:
         python-version: '3.13'
+    - uses: astral-sh/setup-uv@v7
+      with:
+        version: "0.13.8"
     - name: Install mne-nodes and mne ${{ inputs.mne-version }}
       shell: bash
       run: |
-        python -m pip install --upgrade pip
-        python -m pip install "${{ inputs.mne-nodes-dir }}"
+        uv pip install --python python "${{ inputs.mne-nodes-dir }}"
         # Optional dependencies make all functions importable.
-        python -m pip install "mne[full-pyside6]==${{ inputs.mne-version }}"
+        uv pip install --python python "mne[full-pyside6]==${{ inputs.mne-version }}"
     - name: Get the API documentation of mne ${{ inputs.mne-version }}
       shell: bash
       run: |

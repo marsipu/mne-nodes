@@ -1,0 +1,66 @@
+name: Build standalone applications
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux
+          - runner: windows-latest
+            platform: windows
+          - runner: macos-26
+            platform: macos-arm64
+          - runner: macos-26-intel
+            platform: macos-x64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.8"
+      - name: Install build dependencies
+        run: uv pip install --python python ".[freeze]"
+      - name: Build one-folder application
+        run: python -m PyInstaller --noconfirm --clean mne-nodes.spec
+      - name: Smoke-test frozen runtime and bundled uv
+        env:
+          QT_QPA_PLATFORM: offscreen
+          BUILD_PLATFORM: ${{ matrix.platform }}
+        run: |
+          python -c "import os, subprocess; from pathlib import Path; exe = Path('dist/mne-nodes.app/Contents/MacOS/mne-nodes') if os.environ['BUILD_PLATFORM'].startswith('macos-') else Path('dist/mne-nodes') / ('mne-nodes.exe' if os.name == 'nt' else 'mne-nodes'); result = subprocess.run([str(exe.resolve()), '--version'], capture_output=True, text=True, check=True); assert result.stdout.startswith('MNE-Nodes '), result.stdout + result.stderr"
+          python -c "import os, subprocess; from pathlib import Path; exe = Path('dist/mne-nodes.app/Contents/MacOS/mne-nodes') if os.environ['BUILD_PLATFORM'].startswith('macos-') else Path('dist/mne-nodes') / ('mne-nodes.exe' if os.name == 'nt' else 'mne-nodes'); subprocess.run([str(exe.resolve()), '--run-script', 'development/frozen_smoke.py'], capture_output=True, text=True, check=True)"
+          python -c "import os, subprocess; from pathlib import Path; exe = Path('dist/mne-nodes.app/Contents/MacOS/mne-nodes') if os.environ['BUILD_PLATFORM'].startswith('macos-') else Path('dist/mne-nodes') / ('mne-nodes.exe' if os.name == 'nt' else 'mne-nodes'); subprocess.run([str(exe.resolve()), '--run-script', 'development/frozen_plugin_smoke.py'], capture_output=True, text=True, check=True)"
+      - name: Archive macOS application
+        if: startsWith(matrix.platform, 'macos-')
+        run: ditto -c -k --sequesterRsrc --keepParent dist/mne-nodes.app mne-nodes-${{ matrix.platform }}.zip
+      - name: Archive application
+        if: ${{ !startsWith(matrix.platform, 'macos-') }}
+        run: python -c "import shutil; shutil.make_archive('mne-nodes-${{ matrix.platform }}', 'zip', root_dir='dist', base_dir='mne-nodes')"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mne-nodes-${{ matrix.platform }}
+          path: mne-nodes-${{ matrix.platform }}.zip
+          if-no-files-found: error
+      - name: Attach application to GitHub release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "mne-nodes-${{ matrix.platform }}.zip" --clobber

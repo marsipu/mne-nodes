@@ -27,25 +27,9 @@ It is designed to be easily extendable and subsequently all processing functiona
 This package is supposed to be the successor of [mne_pipeline_hd](https://github.com/marsipu/mne_pipeline_hd) and takes some core ideas from it.
 
 ## Installation
-1. Install MNE-python as instructed in the [documentation](https://mne.tools/stable/install/index.html)
-2. Open the command prompt and activate the conda-environment where you installed mne-python (or just open the command prompt when you installed mne-python with an [installer](https://mne.tools/stable/install/installers.html#installers))
-3. Install **mne-nodes**:
-    - Install the latest release with `pip install mne-nodes`
-
-   or
-
-    - Install the latest pre-release (alpha, beta or release candidate) with `pip install --upgrade --pre mne-nodes`
-
-   or
-
-    - Install the development version with `pip install git+https://github.com/marsipu/mne-nodes.git@main`
-
-
-## Update
-Run `pip install --upgrade --no-deps --force-reinstall git+https://github.com/marsipu/mne-nodes.git@main`
-for an update to the development version
-or `pip install --upgrade mne-nodes` for the latest release.
-To opt into pre-releases, use `pip install --upgrade --pre mne-nodes`.
+See the [installation instructions](docs/source/installation.md) for the
+standalone application or installing with uv (recommended) or pip in an existing
+Python environment.
 
 ## Start
 Run `mne_nodes` in the terminal of your conda-environment where you installed mne-python and mne-nodes

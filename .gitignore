@@ -23,3 +23,4 @@ docs/source/_static/screenshots/
 .claude/settings.local.json
 .claude/*.html
 .claude/*_files/
+/build/

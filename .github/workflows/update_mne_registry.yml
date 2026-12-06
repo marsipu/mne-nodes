@@ -29,10 +29,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.8"
       - name: Check for a new mne release
         id: release
         run: |
-          python -m pip install packaging
+          uv pip install --python python packaging
           version="${{ inputs.mne_version }}"
           if [ -z "$version" ]; then
             current=$(python -c "import json; print(json.load(open('src/mne_nodes/resources/mne_io.json'))['mne_version'])")

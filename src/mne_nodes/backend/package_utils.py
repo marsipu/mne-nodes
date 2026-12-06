@@ -1,6 +1,8 @@
 import importlib
 import os
+import shutil
 import sys
+import tomllib
 from collections.abc import Iterable
 from importlib import import_module, metadata
 from importlib.util import cache_from_source, find_spec
@@ -8,11 +10,149 @@ from pathlib import Path
 from types import ModuleType
 from urllib.parse import urlsplit
 
+from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from qtpy.QtWidgets import QWidget
 
+from mne_nodes.backend.plugin_runtime import (
+    activate_plugin_packages,
+    plugin_package_dir,
+)
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.logger import logger
+
+
+def _bundled_uv() -> Path:
+    bundle_dir = getattr(sys, "_MEIPASS", None)
+    if not bundle_dir:
+        raise RuntimeError("The frozen application has no bundled runtime directory.")
+    executable = "uv.exe" if sys.platform == "win32" else "uv"
+    uv = Path(bundle_dir) / "tools" / executable
+    if not uv.is_file():
+        raise RuntimeError(f"The bundled uv executable is missing: {uv}")
+    return uv
+
+
+def _requested_distribution_names(arguments: tuple[str, ...]) -> set[str]:
+    names = set()
+    for argument in arguments:
+        if argument.startswith("-"):
+            continue
+        try:
+            names.add(canonicalize_name(Requirement(argument).name))
+        except InvalidRequirement:
+            candidate = Path(argument)
+            project_file = candidate / "pyproject.toml"
+            if project_file.is_file():
+                project = tomllib.loads(project_file.read_text(encoding="utf-8"))
+                name = project.get("project", {}).get("name")
+                if name:
+                    names.add(canonicalize_name(name))
+            elif "github.com" in argument.lower():
+                repo = urlsplit(argument.removeprefix("git+")).path.rsplit(
+                    "/", maxsplit=1
+                )[-1]
+                names.add(canonicalize_name(repo.removesuffix(".git")))
+    return names
+
+
+def _write_frozen_resolver_files(arguments: tuple[str, ...]) -> tuple[Path, Path]:
+    """Pin bundled and already-installed package versions for plugin installs."""
+    bundle_dir = Path(sys._MEIPASS)
+    versions = {}
+    for distribution in metadata.distributions(path=[str(bundle_dir)]):
+        name = distribution.metadata.get("Name")
+        version = distribution.version
+        if name and version and canonicalize_name(name) != "mne-nodes":
+            versions[canonicalize_name(name)] = (name, version)
+    if not versions:
+        raise RuntimeError(
+            "Could not read bundled package metadata needed to constrain plugins."
+        )
+
+    requested = _requested_distribution_names(arguments)
+    target = plugin_package_dir()
+    if target.is_dir():
+        for distribution in metadata.distributions(path=[str(target)]):
+            name = distribution.metadata.get("Name")
+            version = distribution.version
+            normalized = canonicalize_name(name) if name else ""
+            if (
+                name
+                and version
+                and normalized not in versions
+                and normalized not in requested
+            ):
+                versions[normalized] = (name, version)
+
+    constraints = target.parent / "core-constraints.txt"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    constraints.write_text(
+        "".join(
+            f"{name}=={version}\n"
+            for name, version in sorted(versions.values(), key=lambda item: item[0])
+        ),
+        encoding="utf-8",
+    )
+    excludes = target.parent / "core-excludes.txt"
+    excludes.write_text("mne-nodes\n", encoding="utf-8")
+    return constraints, excludes
+
+
+def package_commands(operation: str, *arguments: str) -> list[tuple[str, ...]]:
+    """Prefer uv, preserving pip support for existing Python installations."""
+    if getattr(sys, "frozen", False):
+        uv = str(_bundled_uv())
+        package_dir = plugin_package_dir()
+        python_version = ".".join(map(str, sys.version_info[:3]))
+        prefix = (uv, "--no-config", "--no-progress")
+        if operation == "install":
+            constraints, excludes = _write_frozen_resolver_files(tuple(arguments))
+            return [
+                (
+                    *prefix,
+                    "python",
+                    "install",
+                    python_version,
+                    "--no-bin",
+                    "--no-registry",
+                ),
+                (
+                    *prefix,
+                    "pip",
+                    "install",
+                    "--python",
+                    python_version,
+                    "--managed-python",
+                    "--target",
+                    str(package_dir),
+                    "--constraint",
+                    str(constraints),
+                    "--excludes",
+                    str(excludes),
+                    *arguments,
+                ),
+            ]
+        if operation == "uninstall":
+            return [
+                (
+                    *prefix,
+                    "pip",
+                    "uninstall",
+                    "--system",
+                    "--target",
+                    str(package_dir),
+                    *arguments,
+                )
+            ]
+        raise ValueError(f"Unsupported package operation: {operation}")
+
+    uv = shutil.which("uv")
+    if uv:
+        return [(uv, "pip", operation, "--python", sys.executable, *arguments)]
+    if operation == "uninstall":
+        arguments = ("-y", *arguments)
+    return [(sys.executable, "-m", "pip", operation, *arguments)]
 
 
 def unload_plugin_modules(
@@ -81,7 +221,7 @@ def install_pip_packages(
     if len(package_names) == 0:
         raise ValueError("No package names provided for installation.")
     dlg = ProcessDialog(
-        commands=[(sys.executable, "-m", "pip", "install", *package_names)],
+        commands=package_commands("install", *package_names),
         parent=parent,
         title=f"Installing Packages {', '.join(package_names)}",
         close_directly=False,
@@ -89,7 +229,8 @@ def install_pip_packages(
     )
 
     importlib.invalidate_caches()
-    _raise_on_pip_failure(dlg, package_names, "installation")
+    _raise_on_package_failure(dlg, package_names, "installation")
+    activate_plugin_packages()
 
     return dlg
 
@@ -108,11 +249,11 @@ def install_local_plugin(
 def uninstall_pip_packages(
     package_names: list, parent: QWidget | None = None
 ) -> ProcessDialog:
-    """Uninstall distributions and report failed or incomplete pip processes."""
+    """Uninstall distributions and report failed or incomplete processes."""
     if not package_names:
         raise ValueError("No package names provided for uninstallation.")
     dlg = ProcessDialog(
-        commands=[(sys.executable, "-m", "pip", "uninstall", "-y", *package_names)],
+        commands=package_commands("uninstall", *package_names),
         parent=parent,
         title=f"Uninstalling Packages {', '.join(package_names)}",
         close_directly=False,
@@ -120,7 +261,8 @@ def uninstall_pip_packages(
     )
 
     importlib.invalidate_caches()
-    _raise_on_pip_failure(dlg, package_names, "uninstallation")
+    _raise_on_package_failure(dlg, package_names, "uninstallation")
+    activate_plugin_packages()
 
     return dlg
 
@@ -129,15 +271,14 @@ def update_pip_packages(
     package_names: list, parent: QWidget | None = None
 ) -> ProcessDialog:
     dlg = ProcessDialog(
-        commands=[
-            (sys.executable, "-m", "pip", "install", "--upgrade", *package_names)
-        ],
+        commands=package_commands("install", "--upgrade", *package_names),
         parent=parent,
         title=f"Updating Packages {', '.join(package_names)}",
         blocking=True,
     )
 
     importlib.invalidate_caches()
+    _raise_on_package_failure(dlg, package_names, "update")
 
     return dlg
 
@@ -147,7 +288,7 @@ def install_github_package(
 ) -> ProcessDialog:
     repo_url = normalize_github_url(repo_url)
     dlg = ProcessDialog(
-        commands=[(sys.executable, "-m", "pip", "install", f"git+{repo_url}")],
+        commands=package_commands("install", f"git+{repo_url}"),
         parent=parent,
         title=f"Installing GitHub Package {repo_url}",
         close_directly=False,
@@ -155,15 +296,16 @@ def install_github_package(
     )
 
     importlib.invalidate_caches()
-    _raise_on_pip_failure(dlg, [repo_url], "installation")
+    _raise_on_package_failure(dlg, [repo_url], "installation")
+    activate_plugin_packages()
 
     return dlg
 
 
-def _raise_on_pip_failure(
+def _raise_on_package_failure(
     dialog: ProcessDialog, packages: list[str], operation: str
 ) -> None:
-    """Raise an error when a pip process did not complete successfully."""
+    """Raise an error when a package process did not complete successfully."""
     package_list = ", ".join(packages)
     if dialog.exit_code is None:
         raise RuntimeError(f"Package {operation} did not complete: {package_list}")

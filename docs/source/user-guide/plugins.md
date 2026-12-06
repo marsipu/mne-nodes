@@ -39,8 +39,12 @@ a dialog asks which one to use.
 | **Remove** | Removes the plugin from the pipeline. Its files and package stay. |
 | **Edit...** | Opens the source and node definitions of a local plugin. |
 | **Copy to edit...** | Creates an editable local copy of an installed plugin. |
-| **Uninstall...** | Uninstalls the plugin package with pip. |
+| **Uninstall...** | Uninstalls the plugin package with uv, or pip if uv is unavailable. In the standalone app, the bundled uv removes it from the private plugin directory. |
 | **Refresh** | Searches the Python environment for newly installed plugins. |
+
+In the standalone application, plugin packages and their dependencies are kept
+in a private user directory. Uninstalling a plugin removes that distribution;
+dependencies may remain when they could be shared with another plugin.
 
 A pipeline whose plugin is missing cannot use those nodes until the plugin is
 loaded again. After moving a local plugin, load it from its new path.

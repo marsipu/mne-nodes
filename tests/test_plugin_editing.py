@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import sys
+import sysconfig
 from dataclasses import replace
 
 import pytest
@@ -11,9 +12,11 @@ from qtpy.QtWidgets import QDialog, QPushButton
 
 from mne_nodes.backend.function_meta import expand_plugin_config
 from mne_nodes.backend.package_utils import (
+    activate_plugin_packages,
     install_github_package,
     install_local_plugin,
     install_pip_packages,
+    package_commands,
     uninstall_pip_packages,
 )
 from mne_nodes.backend.plugin_package import (
@@ -200,6 +203,7 @@ def test_install_result_after_process_cleanup(
     monkeypatch.setattr(
         "mne_nodes.backend.package_utils.ProcessDialog", run_test_command
     )
+    monkeypatch.setattr("mne_nodes.backend.package_utils.shutil.which", lambda _: None)
     if kind == "local":
         (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
 
@@ -227,6 +231,76 @@ def test_uninstall_requires_package_names():
     """An empty request must not launch pip."""
     with pytest.raises(ValueError, match="No package names"):
         uninstall_pip_packages([])
+
+
+def test_package_manager_uses_current_interpreter(monkeypatch):
+    """Prefer uv, but preserve pip support when uv is not installed."""
+    monkeypatch.setattr("mne_nodes.backend.package_utils.shutil.which", lambda _: "uv")
+    assert package_commands("install", "example") == [
+        ("uv", "pip", "install", "--python", sys.executable, "example")
+    ]
+    assert package_commands("uninstall", "example") == [
+        ("uv", "pip", "uninstall", "--python", sys.executable, "example")
+    ]
+    monkeypatch.setattr("mne_nodes.backend.package_utils.shutil.which", lambda _: None)
+    assert package_commands("uninstall", "example") == [
+        (sys.executable, "-m", "pip", "uninstall", "-y", "example")
+    ]
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+
+
+def test_frozen_package_commands_use_isolated_target(monkeypatch, tmp_path):
+    bundle = tmp_path / "bundle"
+    tools = bundle / "tools"
+    tools.mkdir(parents=True)
+    (tools / ("uv.exe" if sys.platform == "win32" else "uv")).touch()
+    dist_info = bundle / "mne-1.0.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.4\nName: mne\nVersion: 1.0\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("MNENODES_SETTINGS_DIR", str(tmp_path / "settings"))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+
+    commands = package_commands("install", "example-plugin")
+    plugin_target = (
+        tmp_path
+        / "settings"
+        / "plugin-packages"
+        / (
+            f"cp{sys.version_info.major}{sys.version_info.minor}"
+            f"-{sysconfig.get_platform()}"
+        )
+    )
+    constraints = plugin_target.parent / "core-constraints.txt"
+    excludes = plugin_target.parent / "core-excludes.txt"
+    assert len(commands) == 2
+    assert commands[0][1:4] == ("--no-config", "--no-progress", "python")
+    assert commands[1][1:4] == ("--no-config", "--no-progress", "pip")
+    assert str(plugin_target) in commands[1]
+    assert str(constraints) in commands[1]
+    assert "mne==1.0\n" in constraints.read_text(encoding="utf-8")
+    assert str(excludes) in commands[1]
+    assert excludes.read_text(encoding="utf-8") == "mne-nodes\n"
+
+    plugin_target.mkdir()
+    activate_plugin_packages()
+    assert str(plugin_target) in sys.path
+    assert package_commands("uninstall", "example-plugin") == [
+        (
+            str(tools / ("uv.exe" if sys.platform == "win32" else "uv")),
+            "--no-config",
+            "--no-progress",
+            "pip",
+            "uninstall",
+            "--system",
+            "--target",
+            str(plugin_target),
+            "example-plugin",
+        )
+    ]
 
 
 def test_real_editable_install_links_source_without_changing_environment(
