@@ -57,10 +57,7 @@ def main() -> None:
         "--nogui", "-n", action="store_true", help="Run headless without GUI"
     )
     parser.add_argument(
-        "--run-script",
-        metavar="PATH",
-        nargs=argparse.REMAINDER,
-        help=argparse.SUPPRESS,
+        "--run-script", metavar="PATH", nargs=argparse.REMAINDER, help=argparse.SUPPRESS
     )
     parser.add_argument(
         "--version", action="version", version=f"MNE-Nodes {version('mne-nodes')}"
