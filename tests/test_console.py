@@ -104,6 +104,14 @@ def test_console_stream(qtbot):
         assert console.toPlainText().count("X") == 500000
         assert console.stream_worker._dropped_count == 0
 
+        # A closed worker ends and never emits again, so its signals can go.
+        worker = console.stream_worker
+        worker.close(timeout=1)
+        assert worker._done.is_set()
+        console.push_stdout("After close\n")
+        qtbot.wait(100)
+        assert "After close" not in console.toPlainText()
+
 
 def test_formatting(qtbot, monkeypatch, settings):
     # Simplified expected test to account for platform differences

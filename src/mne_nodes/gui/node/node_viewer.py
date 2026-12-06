@@ -1154,6 +1154,10 @@ class NodeViewer(QGraphicsView):
     def _queue_run_controls_refresh(self, *_args) -> None:
         self._execution_refresh_timer.start()
 
+    def cancel_pending_refresh(self) -> None:
+        """Drop a queued run-control refresh, e.g. before the window closes."""
+        self._execution_refresh_timer.stop()
+
     def changed_nodes(self) -> list[FunctionNode]:
         """Return connected function nodes affected by pending parameter changes."""
         if self._input_node is None:

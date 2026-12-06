@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import codecs
 import queue
 import re
@@ -7,7 +8,7 @@ import sys
 import time
 from functools import wraps
 from html import escape
-from threading import Event
+from threading import Event, Lock
 
 from ansi2html import Ansi2HTMLConverter
 from qtpy.QtCore import QObject, QProcess, QRunnable, QSize, Qt, QThreadPool, Signal
@@ -39,6 +40,16 @@ CONSOLE_DOCK_SHARE = 0.3
 # ---------------------------------------------------------------------------
 # Stream worker (decoding + progress detection)
 # ---------------------------------------------------------------------------
+_running_workers: set[StreamWorker] = set()
+
+
+@atexit.register
+def _close_running_workers() -> None:
+    """Stop emitting before Python finalization deletes the signal objects."""
+    for worker in list(_running_workers):
+        worker.close(timeout=1.0)
+
+
 class StreamWorkerSignals(QObject):
     text_ready = Signal(str)
     progress_ready = Signal(str, bool)  # progress line + finished flag
@@ -55,6 +66,10 @@ class StreamWorker(QRunnable):
       lines are normal output (emitted AFTER progress update).
     - A newline finishes the current progress line.
     - Queue size is limited to prevent memory issues on massive output bursts.
+
+    ``stop`` finishes after emitting queued output. ``close`` discards it and
+    guarantees that no signal is emitted afterwards, so the signal object can
+    be deleted while the thread is still finishing.
     """
 
     _RE_CONTROL = re.compile(
@@ -82,6 +97,9 @@ class StreamWorker(QRunnable):
         self._progress_kind = None
         self.last_emitted: float = time.monotonic()
         self._stopping = False
+        self._closed = False
+        self._emit_lock = Lock()
+        self._done = Event()
         self._decoders = {
             kind: codecs.getincrementaldecoder("utf-8")(errors="replace")
             for kind in ("stdout", "stderr")
@@ -90,6 +108,7 @@ class StreamWorker(QRunnable):
         self._incomplete = dict.fromkeys(self._decoders, "")
         self._carriage_return = dict.fromkeys(self._decoders, "")
         self._converter = Ansi2HTMLConverter(inline=True)
+        _running_workers.add(self)
         QThreadPool.globalInstance().start(self)
 
     # Public API ---------------------------------------------------------
@@ -108,8 +127,25 @@ class StreamWorker(QRunnable):
                     self._dropped_count += 1
 
     def stop(self):
+        """Finish after emitting the queued output."""
         self._stopping = True
         self._render_ready.set()
+
+    def close(self, timeout: float = 0.0) -> None:
+        """Discard queued output and never emit again.
+
+        Waits up to ``timeout`` seconds for the thread to finish.
+        """
+        with self._emit_lock:
+            self._closed = True
+        self.stop()
+        self._done.wait(timeout)
+
+    def _emit(self, signal_name: str, *args) -> None:
+        # Holding the lock keeps close() from returning during an emit.
+        with self._emit_lock:
+            if not self._closed:
+                getattr(self.signals, signal_name).emit(*args)
 
     # Internal helpers ---------------------------------------------------
     def _emit_chunk(self, force: bool = False):
@@ -123,7 +159,7 @@ class StreamWorker(QRunnable):
             self.chunk = ""
             self.chunk_len = 0
             self._render_ready.clear()
-            self.signals.text_ready.emit(chunk)
+            self._emit("text_ready", chunk)
             self.last_emitted = now
 
     def _wait_for_render(self):
@@ -139,7 +175,7 @@ class StreamWorker(QRunnable):
             self._wait_for_render()
             line, finished = self._pending_progress
             self._render_ready.clear()
-            self.signals.progress_ready.emit(line, finished)
+            self._emit("progress_ready", line, finished)
             self._pending_progress = None
             self.last_emitted = time.monotonic()
 
@@ -160,7 +196,14 @@ class StreamWorker(QRunnable):
 
     # QRunnable run ------------------------------------------------------
     def run(self):
-        while True:
+        try:
+            self._process_queue()
+        finally:
+            _running_workers.discard(self)
+            self._done.set()
+
+    def _process_queue(self):
+        while not self._closed:
             self._wait_for_render()
             try:
                 data, kind = self.queue.get(block=True, timeout=self.flush_s)
@@ -237,7 +280,10 @@ class ConsoleWidget(QPlainTextEdit):
         self.stream_worker.signals.text_ready.connect(self._on_text)
         self.stream_worker.signals.progress_ready.connect(self._on_progress)
         self.setMaximumBlockCount(60000)
-        self.destroyed.connect(lambda _=None: self.stop_streams())
+        # The worker outlives this widget's Python wrapper; it must not emit
+        # into a deleted console.
+        worker = self.stream_worker
+        self.destroyed.connect(lambda *_: worker.close())
 
     def sizeHint(self) -> QSize:
         """Prefer 80 columns and 24 lines, the classic terminal size."""

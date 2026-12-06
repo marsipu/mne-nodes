@@ -860,4 +860,6 @@ class MainWindow(QMainWindow):
         self.controller.set("node_config", self.viewer.to_dict())
         self.controller.flush()
         self.controller.cancel_welcome_tour()
+        # A queued refresh would start background work in the closed window.
+        self.viewer.cancel_pending_refresh()
         event.accept()
