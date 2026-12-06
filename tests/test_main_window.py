@@ -400,9 +400,9 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
         monkeypatch.setattr(welcome_tour, "load_sample_bids", write_sample)
         monkeypatch.setattr(
             welcome_tour,
-            "WorkerDialog",
-            lambda *args, function, bids_root, **kwargs: SimpleNamespace(
-                return_value=function(bids_root=bids_root)
+            "BackgroundTask",
+            lambda parent, function, *, bids_root, **kwargs: SimpleNamespace(
+                wait=lambda: function(bids_root=bids_root)
             ),
         )
         monkeypatch.setattr(
@@ -821,12 +821,12 @@ def test_welcome_sample_reuses_or_loads_data(
     if available == "current":
         ct.settings.set("bids_root", sample_root)
 
-    def run_worker(parent, *, function, bids_root, **kwargs):
+    def run_worker(parent, function, *, bids_root, **kwargs):
         calls.append((parent, bids_root, kwargs))
-        return SimpleNamespace(return_value=function(bids_root=bids_root))
+        return SimpleNamespace(wait=lambda: function(bids_root=bids_root))
 
     monkeypatch.setattr(welcome_tour, "load_sample_bids", write_sample)
-    monkeypatch.setattr(welcome_tour, "WorkerDialog", run_worker)
+    monkeypatch.setattr(welcome_tour, "BackgroundTask", run_worker)
     parent = object()
     welcome_sample_loader(ct, parent)
     assert ct.bids_root == sample_root
@@ -842,8 +842,6 @@ def test_welcome_sample_reuses_or_loads_data(
     )
     if calls:
         assert calls[0][0] is parent
-        assert calls[0][2]["blocking"] is True
-        assert calls[0][2]["return_exception"] is True
 
 
 @pytest.mark.parametrize("worker_error", [False, True])
@@ -862,8 +860,8 @@ def test_welcome_sample_failure_preserves_dataset(
     result = ExceptionTuple(RuntimeError, error, "traceback") if worker_error else None
     monkeypatch.setattr(
         welcome_tour,
-        "WorkerDialog",
-        lambda *args, **kwargs: SimpleNamespace(return_value=result),
+        "BackgroundTask",
+        lambda *args, **kwargs: SimpleNamespace(wait=lambda: result),
     )
     with pytest.raises(RuntimeError):
         welcome_sample_loader(ct, None)

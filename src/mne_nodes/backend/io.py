@@ -244,7 +244,7 @@ def load_json_ui(file_path, parent=None) -> dict:
     dict or list
         The loaded JSON data.
     """
-    from mne_nodes.gui.dialogs.run_dialogs import run_analysis
+    from mne_nodes.gui.background_task import BackgroundTask
 
     def read(worker_signals=None):
         if worker_signals is not None:
@@ -256,8 +256,8 @@ def load_json_ui(file_path, parent=None) -> dict:
             else lambda value: None,
         )
 
-    return run_analysis(
-        read, parent=parent, title=f"Loading JSON: {Path(file_path).name}"
+    return BackgroundTask.run(
+        parent, read, title=f"Loading JSON: {Path(file_path).name}"
     )
 
 

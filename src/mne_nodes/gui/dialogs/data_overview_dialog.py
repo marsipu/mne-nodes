@@ -25,8 +25,8 @@ from mne_nodes.backend.data_overview import (
     discover_data_overview,
 )
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
-from mne_nodes.gui.ui_progress import UIWorker
 
 _ROOT_INDEX = QModelIndex()
 
@@ -177,11 +177,15 @@ class DataOverviewDialog(QDialog):
             self.ct.ensure_bids_root()
             self.status.setText("Scanning dataset...")
             self.refresh_button.setEnabled(False)
-            self._worker = UIWorker(
-                self, discover_data_overview, controller=self.ct, title="Data overview"
+            self._worker = BackgroundTask(
+                self,
+                discover_data_overview,
+                controller=self.ct,
+                title="Data overview",
+                dialog=True,
             )
             self._worker.set_text("Discovering dataset...")
-            self._worker.thread_finished.connect(self._discovered)
+            self._worker.finished.connect(self._discovered)
 
     def _discovered(self, result: DataOverview | ExceptionTuple) -> None:
         self._worker = None

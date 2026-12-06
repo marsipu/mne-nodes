@@ -46,7 +46,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.data_import import load_sample_bids, sample_bids_has_anatomy
 from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.backend.plugin_package import PluginPackageMetadata, plugin_module_name
-from mne_nodes.gui.dialogs.run_dialogs import WorkerDialog
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.user_interaction import ask_user
 from mne_nodes.gui.gui_theme import WELCOME_TOUR_STYLE
 from mne_nodes.gui.node.node_viewer import ARROW_KEY_DIRECTIONS
@@ -1414,17 +1414,15 @@ def _ensure_welcome_sample(
             )
         )
     if not is_sample(root) or not sample_bids_has_anatomy(root):
-        dialog = WorkerDialog(
+        result = BackgroundTask(
             main_window,
-            function=load_sample_bids,
+            load_sample_bids,
             title="Loading Sample BIDS Data",
-            show_console=True,
-            blocking=True,
-            return_exception=True,
+            console=True,
             bids_root=root,
-        )
-        if isinstance(dialog.return_value, ExceptionTuple):
-            raise dialog.return_value[1]
+        ).wait()
+        if isinstance(result, ExceptionTuple):
+            raise result[1]
         if not is_sample(root) or not sample_bids_has_anatomy(root):
             raise RuntimeError("Sample BIDS data was not successfully written.")
     ct.settings.set("sample_bids_root", root)

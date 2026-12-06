@@ -14,6 +14,7 @@ from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.package_utils import install_local_plugin
 from mne_nodes.backend.pipeline_utils import _run_from_script, restart_program
 from mne_nodes.backend.plugin_package import find_plugin_project
+from mne_nodes.gui.background_task import BackgroundTask, UIProgress
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
 from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
 from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
@@ -24,7 +25,7 @@ from mne_nodes.gui.dialogs.freesurfer_dialogs import (
     FreeSurferSetupDialog,
 )
 from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
-from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog, WorkerDialog
+from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
@@ -37,7 +38,6 @@ from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
 from mne_nodes.gui.gui_utils import center, is_function_import_mime, set_ratio_geometry
 from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, MissingInputError, NodeViewer
-from mne_nodes.gui.ui_progress import UIProgress
 from mne_nodes.gui.widget_registry import widget_registry
 
 DOCUMENTATION_URL = "https://marsipu.github.io/mne-nodes/"
@@ -733,14 +733,13 @@ class MainWindow(QMainWindow):
             "Enter the BIDS root directory for the sample data:", "folder", parent=self
         )
         if sample_root is not None:
-            WorkerDialog(
+            BackgroundTask(
                 self,
-                function=load_sample_bids,
+                load_sample_bids,
                 title="Loading Sample BIDS Data",
-                show_console=True,
-                blocking=True,
+                console=True,
                 bids_root=sample_root,
-            )
+            ).wait()
             self.controller.bids_root = sample_root
 
     def change_bids_root(self):

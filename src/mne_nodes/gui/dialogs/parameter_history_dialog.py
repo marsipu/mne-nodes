@@ -15,7 +15,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.backend.provenance import ParameterConflict
 from mne_nodes.backend.recording_selection import RecordingSelection
-from mne_nodes.gui.dialogs.run_dialogs import run_analysis
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.recording_selection_widget import RecordingSelectionWidget
 
@@ -103,9 +103,9 @@ class ApplyParametersDialog(QDialog):
             ],
         }
         controller = viewer.ct.analysis_copy()
-        available_recordings = run_analysis(
+        available_recordings = BackgroundTask.run(
+            viewer,
             controller.available_recordings,
-            parent=viewer,
             title="Finding available recordings",
         )
         self.selector = RecordingSelectionWidget(
