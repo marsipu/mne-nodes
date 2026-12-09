@@ -1,6 +1,7 @@
 import math
 import re
 from collections import OrderedDict
+from copy import deepcopy
 from itertools import pairwise
 from typing import TypeGuard
 
@@ -117,6 +118,10 @@ class NodeViewer(QGraphicsView):
         self._execution_connections_cache = None
         self._previous_execution_connections = None
         self._canvas_order_changed = False
+        # Nodes that could not be loaded (e.g. from a missing plugin) and their
+        # connections, kept so saving the pipeline does not delete them.
+        self._unavailable_nodes: dict = {}
+        self._unavailable_connections: list[tuple] = []
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
@@ -771,15 +776,33 @@ class NodeViewer(QGraphicsView):
         }
 
         # Save connections
-        viewer_dict["connections"] = {}
+        connections = viewer_dict["connections"] = {}
         for node in self.nodes.values():
-            viewer_dict["connections"][node.id] = {}
+            connections[node.id] = {}
             for port in node.ports:
-                viewer_dict["connections"][node.id][port.id] = {}
+                connections[node.id][port.id] = {}
                 for connected_port in port.connected_ports:
-                    viewer_dict["connections"][node.id][port.id][
-                        connected_port.node.id
-                    ] = connected_port.id
+                    connections[node.id][port.id][connected_port.node.id] = (
+                        connected_port.id
+                    )
+
+        # Keep unavailable nodes with their original ids and translate the ids of
+        # loaded nodes, which change on every load.
+        viewer_dict["nodes"].update(deepcopy(self._unavailable_nodes))
+
+        def current_ids(node_id, port_id):
+            if node_id in self._unavailable_nodes:
+                return node_id, port_id
+            node = self.node(old_id=node_id)
+            port = node.port(old_id=port_id) if node is not None else None
+            return (node.id, port.id) if isinstance(port, Port) else None
+
+        for node_id, port_id, con_node_id, con_port_id in self._unavailable_connections:
+            source = current_ids(node_id, port_id)
+            target = current_ids(con_node_id, con_port_id)
+            if source is not None and target is not None:
+                node_ports = connections.setdefault(source[0], {})
+                node_ports.setdefault(source[1], {})[target[0]] = target[1]
 
         return viewer_dict
 
@@ -792,8 +815,9 @@ class NodeViewer(QGraphicsView):
             Dictionary containing nodes and connections data.
         """
         self.clear()
+        self._unavailable_nodes = {}
         # Create nodes
-        for node_info in viewer_dict["nodes"].values():
+        for node_id, node_info in viewer_dict["nodes"].items():
             node_classes = {
                 "InputNode": InputNode,
                 "FunctionNode": FunctionNode,
@@ -804,13 +828,16 @@ class NodeViewer(QGraphicsView):
                 logger.warning(
                     f"Node class '{node_info['class']}' not found. Skipping node."
                 )
+                self._unavailable_nodes[node_id] = deepcopy(node_info)
                 continue
             try:
                 node = node_class.from_dict(self.ct, node_info)
             except KeyError:
                 logger.warning(
-                    f"Could not load node class '{node_info['class']}'. Skipping node."
+                    f"Could not load node '{node_info.get('name')}', e.g. because "
+                    "its plugin is missing. It is kept in the saved pipeline."
                 )
+                self._unavailable_nodes[node_id] = deepcopy(node_info)
                 continue
             if node_info["class"] == "InputNode":
                 self.add_input_node(node=node, pos=node.pos())
@@ -818,6 +845,14 @@ class NodeViewer(QGraphicsView):
                 self.add_function_node(node=node, pos=node.pos())
             else:
                 raise RuntimeError(f"Unknown node type '{node_class}'.")
+        self._unavailable_connections = [
+            (node_id, port_id, con_node_id, con_port_id)
+            for node_id, port_dict in viewer_dict["connections"].items()
+            for port_id, connected_dict in port_dict.items()
+            for con_node_id, con_port_id in connected_dict.items()
+            if node_id in self._unavailable_nodes
+            or con_node_id in self._unavailable_nodes
+        ]
         # Initialize connections
         for node_id, port_dict in viewer_dict["connections"].items():
             node = self.node(old_id=node_id)
