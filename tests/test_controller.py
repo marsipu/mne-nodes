@@ -1697,6 +1697,121 @@ def test_export_project_bundles_path_plugins(
         assert plugin["config_path"] == "plugins/test_module/test_module_config.json"
         assert plugin["script_path"] == "plugins/test_module/test_module.py"
 
+    locked_path = tmp_path / "locked_project.zip"
+    export_project(
+        ct,
+        {"file": [], "group": []},
+        locked_path,
+        {},
+        environment_lock=("example==1 --hash=sha256:abc\n", '{"packages": {}}\n'),
+    )
+    with zipfile.ZipFile(locked_path) as archive:
+        assert archive.read("requirements.txt") == b"example==1 --hash=sha256:abc\n"
+        assert json.loads(archive.read("environment.json")) == {"packages": {}}
+        script = archive.read("pipeline.py").decode()
+        assert script.index("verify_environment(") < script.index("ct = Controller")
+        compile(script, "<locked-project>", "exec")
+
+
+def test_reproducible_export_lock(tmp_path, monkeypatch):
+    """Lock the installed dependency closure and reject unreproducible sources."""
+    from types import SimpleNamespace
+
+    import qtpy
+
+    from mne_nodes.backend import reproducible_export
+    from mne_nodes.backend.verify_environment import verify_environment
+
+    class Distribution:
+        def __init__(self, name, version, requires=(), direct=None):
+            self.metadata = {"Name": name}
+            self.version = version
+            self.requires = requires
+            self.direct = direct
+
+        def read_text(self, name):
+            return self.direct if name == "direct_url.json" else None
+
+        def locate_file(self, name):
+            import mne_nodes
+
+            return mne_nodes.__file__
+
+    packages = {
+        "mne-nodes": Distribution(
+            "mne-nodes", "1.2", ["dep[feature]>=1", "ignored; extra == 'optional'"]
+        ),
+        "pyside6": Distribution("PySide6", "6.0"),
+        "dep": Distribution("dep", "1.5", ["extra-dep; extra == 'feature'"]),
+        "extra-dep": Distribution("extra-dep", "3.0"),
+        "plugin-dep": Distribution("plugin-dep", "2.0"),
+    }
+    monkeypatch.setattr(qtpy, "API_NAME", "PySide6")
+    monkeypatch.setattr(
+        reproducible_export.importlib.metadata,
+        "distribution",
+        lambda name: packages[name.lower()],
+    )
+    monkeypatch.setattr(reproducible_export.shutil, "which", lambda name: "uv")
+    commands = []
+
+    def compile_lock(command, **kwargs):
+        source = Path(command[-1]).read_text(encoding="utf-8")
+        commands.append((command, source))
+        return SimpleNamespace(returncode=0, stdout="locked\n", stderr="")
+
+    monkeypatch.setattr(reproducible_export.subprocess, "run", compile_lock)
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    (plugin / "pyproject.toml").write_text(
+        '[project]\nname = "plugin"\ndependencies = ["plugin-dep>=2"]\n',
+        encoding="utf-8",
+    )
+    locked, manifest = reproducible_export.lock_environment(
+        {
+            "plugin": {
+                "plugin_type": "path",
+                "config_path": plugin / "plugin_config.json",
+            }
+        }
+    )
+    assert locked == "locked\n"
+    assert json.loads(manifest)["packages"] == {
+        "PySide6": "6.0",
+        "dep": "1.5",
+        "extra-dep": "3.0",
+        "mne-nodes": "1.2",
+        "plugin-dep": "2.0",
+    }
+    assert "--generate-hashes" in commands[0][0]
+    assert "dep==1.5" in commands[0][1]
+    assert "extra-dep==3.0" in commands[0][1]
+    assert "ignored" not in commands[0][1]
+    manifest_path = tmp_path / "environment.json"
+    manifest_path.write_text(manifest, encoding="utf-8")
+    monkeypatch.setattr(
+        reproducible_export.importlib.metadata,
+        "version",
+        lambda name: packages[name.lower()].version,
+    )
+    verify_environment(manifest_path)
+    packages["dep"].version = "1.6"
+    with pytest.raises(RuntimeError, match="Expected dep==1.5"):
+        verify_environment(manifest_path)
+    packages["mne-nodes"].direct = '{"dir_info": {"editable": true}}'
+    with pytest.raises(ValueError, match="local or direct source"):
+        reproducible_export.lock_environment({})
+    packages["mne-nodes"].direct = None
+    monkeypatch.setattr(
+        reproducible_export.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="No matching wheel"
+        ),
+    )
+    with pytest.raises(RuntimeError, match="No matching wheel"):
+        reproducible_export.lock_environment({})
+
 
 def test_config_persistence_and_switch(tmp_path, ct, monkeypatch):
     ct.name = "renamed"
@@ -2474,6 +2589,8 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
 
     run_pipeline()
     if storage == "memory" and not rich_output:
+        import importlib.metadata
+        import platform
         import shutil
 
         plugin_dir = tmp_path / "validation_plugin"
@@ -2489,7 +2606,19 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
         for sequence in node_sequence.values():
             for node in sequence:
                 node["checked"] = True
-        archive_path = export_project(ct, node_sequence, tmp_path / "project.zip", {})
+        environment = {
+            "python": platform.python_version(),
+            "system": platform.system(),
+            "machine": platform.machine(),
+            "packages": {"mne-nodes": importlib.metadata.version("mne-nodes")},
+        }
+        archive_path = export_project(
+            ct,
+            node_sequence,
+            tmp_path / "project.zip",
+            {},
+            environment_lock=("mne-nodes==1\n", json.dumps(environment)),
+        )
         project_dir = tmp_path / "project"
         with zipfile.ZipFile(archive_path) as archive:
             archive.extractall(project_dir)

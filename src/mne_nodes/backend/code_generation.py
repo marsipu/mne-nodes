@@ -1187,7 +1187,13 @@ class CodeGenerator:
 
 
 def export_project(
-    controller, node_sequence, archive_path, node_config, *, rich_output: bool = False
+    controller,
+    node_sequence,
+    archive_path,
+    node_config,
+    *,
+    rich_output: bool = False,
+    environment_lock=None,
 ):
     """Write a portable project, optionally including framed progress output."""
     archive_path = Path(archive_path)
@@ -1266,12 +1272,24 @@ def export_project(
     script = CodeGenerator(
         controller, node_sequence, portable=True, rich_output=rich_output
     ).code
+    if environment_lock is not None:
+        script = (
+            "from pathlib import Path\n"
+            "from mne_nodes.backend.verify_environment import verify_environment\n\n"
+            "verify_environment(Path(__file__).resolve().parent / 'environment.json')\n\n"
+            + script
+        )
     config_json = json.dumps(project_config, indent=4, cls=TypedJSONEncoder)
     archive_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("pipeline.py", script)
         archive.writestr("pipeline.json", config_json)
-        archive.writestr("requirements.txt", "\n".join(sorted(requirements)) + "\n")
+        if environment_lock is None:
+            archive.writestr("requirements.txt", "\n".join(sorted(requirements)) + "\n")
+        else:
+            locked_requirements, environment = environment_lock
+            archive.writestr("requirements.txt", locked_requirements)
+            archive.writestr("environment.json", environment)
         for plugin_file, archive_name in plugin_files:
             archive.write(plugin_file, archive_name.as_posix())
     return archive_path

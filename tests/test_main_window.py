@@ -238,12 +238,17 @@ def test_export_actions(main_window, monkeypatch, tmp_path, rich_output):
             tmp_path / "pipeline.py",
             tmp_path / "pipeline_jupyter",
             tmp_path / "pipeline_project.zip",
+            tmp_path / "pipeline_locked.zip",
         ]
     )
     monkeypatch.setattr(
         "mne_nodes.gui.main_window.get_user_input", lambda *args, **kwargs: next(paths)
     )
     monkeypatch.setattr(main_window, "_export_rich_output", lambda: rich_output)
+    monkeypatch.setattr(
+        "mne_nodes.gui.main_window.lock_environment",
+        lambda plugin_meta: ("mne-nodes==1 --hash=sha256:abc\n", "{}"),
+    )
     file_menu = next(
         menu
         for menu in main_window.menuBar().findChildren(QMenu)
@@ -254,6 +259,7 @@ def test_export_actions(main_window, monkeypatch, tmp_path, rich_output):
     actions["Export Python Script..."].trigger()
     actions["Export Jupyter Notebook..."].trigger()
     actions["Export Complete Project..."].trigger()
+    actions["Export Reproducible Project..."].trigger()
 
     if rich_output is None:
         assert not list(tmp_path.glob("pipeline*"))
@@ -282,6 +288,10 @@ def test_export_actions(main_window, monkeypatch, tmp_path, rich_output):
         project_script = archive.read("pipeline.py").decode()
         assert "os.chdir(project_root)" in project_script
         assert "mne-nodes" in archive.read("requirements.txt").decode()
+    with zipfile.ZipFile(tmp_path / "pipeline_locked.zip") as archive:
+        assert archive.read("environment.json") == b"{}"
+        locked_script = archive.read("pipeline.py").decode()
+        assert "verify_environment" in locked_script
     for code in (script, notebook_code, project_script):
         assert ("process_log" in code) == rich_output
         assert ("_log." in code) == rich_output
