@@ -14,8 +14,31 @@ Save or export the pipeline from the **File** menu.
 | **Export Complete Project...** | `.zip` | Pass on code, `pipeline.json`, `requirements.txt`, and local plugins |
 
 Every export asks whether the script prints plain or rich-formatted progress.
-None of these files contain recordings or a Python environment: the recipient
-selects the BIDS dataset and installs the plugins.
+Plain output leaves out the progress frames; both modes retain derivative
+saving and provenance. The generated processing calls are accompanied by
+bookkeeping for data flow, conditions, and saved results.
+
+The Python script and notebook require mne-nodes and the plugins in a compatible
+Python environment. They refer to the current pipeline JSON by its absolute
+path and read its parameters and selections when run, so later changes to that
+file can change the results. They also use local mne-nodes settings for data and
+output paths. Keep the pipeline file and settings available, or use the ZIP to
+share a snapshot of the pipeline configuration.
+
+For the ZIP, extract the files, install the listed requirements and run
+`python pipeline.py`. Put the BIDS dataset in the extracted `data` folder, or
+set `MNENODES_BIDS_ROOT` to its location before running. The project writes
+derivatives and plots inside the extracted folder. Recordings, a Python
+environment, external software and dependencies of local plugins are not
+included; install those separately. Review the requirements and plugin versions
+before sharing or rerunning the project.
+
+A script independent of mne-nodes would need to express dataset loading, node
+parameters, branching, conditions and plugin imports directly in Python. It
+would also need an explicit policy for saving outputs and external tools.
+Stripping the controller alone would not preserve these behaviors; a future
+processing-only export could instead support a clearly defined subset and report
+unsupported nodes rather than silently producing a different pipeline.
 
 !!! warning "Check before you share"
     Exports can contain local paths and participant identifiers. The ZIP copies

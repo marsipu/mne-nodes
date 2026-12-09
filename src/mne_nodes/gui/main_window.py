@@ -567,10 +567,18 @@ class MainWindow(QMainWindow):
         script_path = Path(script_path)
         if script_path.suffix.lower() != ".py":
             script_path = script_path.with_suffix(".py")
-        script_path.write_text(
-            CodeGenerator(self.controller, node_sequence, rich_output=rich_output).code,
-            encoding="utf-8",
-        )
+        try:
+            script_path.write_text(
+                CodeGenerator(
+                    self.controller, node_sequence, rich_output=rich_output
+                ).code,
+                encoding="utf-8",
+            )
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not export the Python script."
+            ).open()
+            return
         self.statusBar().showMessage(f"Code exported to {script_path}.")
 
     def export_jupyter_notebook(self, _checked=False):
@@ -592,12 +600,18 @@ class MainWindow(QMainWindow):
         script_path = Path(script_path)
         if script_path.suffix.lower() != ".ipynb":
             script_path = script_path.with_suffix(".ipynb")
-        script_path.write_text(
-            CodeGenerator(
-                self.controller, node_sequence, rich_output=rich_output
-            ).jupyter_notebook,
-            encoding="utf-8",
-        )
+        try:
+            script_path.write_text(
+                CodeGenerator(
+                    self.controller, node_sequence, rich_output=rich_output
+                ).jupyter_notebook,
+                encoding="utf-8",
+            )
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not export the Jupyter notebook."
+            ).open()
+            return
         self.statusBar().showMessage(f"Jupyter notebook exported to {script_path}.")
 
     def export_complete_project(self, _checked=False):
@@ -627,7 +641,7 @@ class MainWindow(QMainWindow):
                 self.viewer.to_dict(),
                 rich_output=rich_output,
             )
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             ErrorDialog(
                 get_exception_tuple(), self, "Could not export the complete project."
             ).open()

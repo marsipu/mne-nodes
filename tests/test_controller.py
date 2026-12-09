@@ -325,6 +325,31 @@ def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
         False,
         configuration=("plugin.write", {"scale": np.array([2, 3])}),
     )
+    saved_path = tmp_path / "saved.txt"
+    writes = []
+
+    def write():
+        writes.append(True)
+        saved_path.write_text("data", encoding="utf-8")
+
+    def save(force=False):
+        provenance.save(
+            "result",
+            saved_path,
+            "data",
+            "plugin.write",
+            {},
+            write,
+            "process",
+            dict,
+            force=force,
+        )
+
+    save()
+    save()
+    assert len(writes) == 1
+    save(force=True)
+    assert len(writes) == 2
     provenance.load("loaded", json_path, "plugin.read", {"proj": False})
     first_read_fingerprint = provenance["loaded"][0]
     provenance.load("loaded", json_path, "plugin.read", {"proj": True})
@@ -1636,6 +1661,11 @@ def test_export_project_bundles_path_plugins(
         "plugin_github": "https://github.com/example/github-plugin.git",
     }
     ct._config["plugin_meta"]["module_plugin"] = {"plugin_type": "module"}
+    ct._config["plugin_meta"]["entry_plugin"] = {
+        "plugin_type": "entry_point",
+        "distribution_name": "entry-plugin",
+        "entry_point_name": "entry_plugin",
+    }
     monkeypatch.setattr(
         "mne_nodes.backend.code_generation.importlib.metadata.packages_distributions",
         lambda: {"module_plugin": ["module-plugin"]},
@@ -1651,6 +1681,7 @@ def test_export_project_bundles_path_plugins(
         assert "mne-nodes" in requirements
         assert "git+https://github.com/example/github-plugin.git" in requirements
         assert "module-plugin" in requirements
+        assert "entry-plugin" in requirements
         script = archive.read("pipeline.py").decode()
         ast.parse(script)
         assert "process_log" not in script
@@ -2366,7 +2397,7 @@ def test_config_file_actions_roundtrip(ct, tmp_path, monkeypatch, save_as_method
 @pytest.mark.parametrize("storage", ["memory", "local", "external"])
 @pytest.mark.parametrize("rich_output", [False, True])
 def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_output):
-    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.code_generation import CodeGenerator, export_project
     from mne_nodes.gui.node.node_viewer import NodeViewer
     from tests.conftest import _add_complex_nodes, create_test_controller
 
@@ -2442,6 +2473,57 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
         )
 
     run_pipeline()
+    if storage == "memory" and not rich_output:
+        import shutil
+
+        plugin_dir = tmp_path / "validation_plugin"
+        plugin_dir.mkdir()
+        for path in (
+            validation_config_path,
+            validation_config_path.with_name("validation_functions.py"),
+        ):
+            shutil.copy2(path, plugin_dir / path.name)
+        metadata = ct._config["plugin_meta"]["validation_functions"]
+        metadata["config_path"] = plugin_dir / validation_config_path.name
+        metadata["script_path"] = plugin_dir / "validation_functions.py"
+        for sequence in node_sequence.values():
+            for node in sequence:
+                node["checked"] = True
+        archive_path = export_project(ct, node_sequence, tmp_path / "project.zip", {})
+        project_dir = tmp_path / "project"
+        with zipfile.ZipFile(archive_path) as archive:
+            archive.extractall(project_dir)
+        project_env = {**env, "MNENODES_BIDS_ROOT": str(ct.bids_root)}
+        completed = subprocess.run(
+            [sys.executable, str(project_dir / "pipeline.py")],
+            capture_output=True,
+            text=True,
+            env=project_env,
+            timeout=180,
+            check=False,
+        )
+        assert completed.returncode == 0, (
+            f"Exported project failed.\n{completed.stdout}\n{completed.stderr}"
+        )
+        assert list((project_dir / "derivatives").rglob("*_epo.fif"))
+
+        missing_path = tmp_path / "missing 'pipeline'.json"
+        script = script_path.read_text(encoding="utf-8")
+        script = script.replace(
+            f"config_path = Path({str(ct.config_path)!r})",
+            f"config_path = Path({str(missing_path)!r})",
+        )
+        script_path.write_text(script, encoding="utf-8")
+        completed = subprocess.run(
+            [sys.executable, str(script_path)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=180,
+            check=False,
+        )
+        assert completed.returncode != 0
+        assert f"Pipeline file not found: {missing_path}" in completed.stderr
     if storage != "memory":
         import mne
         from mne_bids import get_bids_path_from_fname
@@ -2593,7 +2675,7 @@ def test_relocated_plugin_identity_survives_restart(
     assert prompts == ([] if already_relocated else [True])
 
 
-def test_codegen_multi_type_read_write(ct, caplog):
+def test_codegen_multi_type_read_write(ct, caplog, tmp_path, monkeypatch):
     import json
     import logging
 
@@ -2720,3 +2802,8 @@ def test_codegen_multi_type_read_write(ct, caplog):
     assert (
         "grand_average(all_inst=_inputs['all_inst'], extra=_inputs['extra'], **" in code
     )
+    quoted_path = tmp_path / "pipeline's config.json"
+    monkeypatch.setattr(ct, "ensure_config_path", lambda interactive: quoted_path)
+    code = CodeGenerator(ct, node_sequence).code
+    assert f"config_path = Path({str(quoted_path)!r})" in code
+    compile(code, "<quoted-pipeline-path>", "exec")
