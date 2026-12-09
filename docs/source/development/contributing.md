@@ -25,8 +25,9 @@ Two dependency groups in `pyproject.toml` define the build:
 - `freeze` adds PyInstaller to the `bundle` group.
 
 The output is `dist/mne-nodes` on Windows and Linux and `dist/mne-nodes.app` on
-macOS. It contains the executable and runtime files. For now, the GitHub
-Actions workflow only builds Windows and only when started manually.
+macOS. It contains the executable and runtime files. The GitHub Actions
+workflow builds the Windows, Linux and macOS (Apple silicon) archives for
+published releases and when started manually.
 The smoke test checks that the executable starts, that process pools work and
 that every bundled package can be imported; scientific pipelines still need platform-specific validation.
 To update the build toolchain, change the dependency groups and run the
