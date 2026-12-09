@@ -15,15 +15,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Only Windows is built until its executable works, to save CI resources.
         include:
-          - runner: ubuntu-latest
-            platform: linux
           - runner: windows-latest
             platform: windows
-          - runner: macos-26
-            platform: macos-arm64
-          - runner: macos-26-intel
-            platform: macos-x64
+          # - runner: ubuntu-latest
+          #   platform: linux
+          # - runner: macos-26
+          #   platform: macos-arm64
+          # - runner: macos-26-intel
+          #   platform: macos-x64
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -43,14 +44,11 @@ jobs:
         run: uv pip install --system --python "${{ steps.python.outputs.python-path }}" ".[freeze]"
       - name: Build one-folder application
         run: python -m PyInstaller --noconfirm --clean mne-nodes.spec
-      - name: Smoke-test frozen runtime and bundled uv
+      - name: Smoke-test frozen runtime
+        timeout-minutes: 15
         env:
           QT_QPA_PLATFORM: offscreen
-          BUILD_PLATFORM: ${{ matrix.platform }}
-        run: |
-          python -c "import os, subprocess; from pathlib import Path; exe = Path('dist/mne-nodes.app/Contents/MacOS/mne-nodes') if os.environ['BUILD_PLATFORM'].startswith('macos-') else Path('dist/mne-nodes') / ('mne-nodes.exe' if os.name == 'nt' else 'mne-nodes'); result = subprocess.run([str(exe.resolve()), '--version'], capture_output=True, text=True, check=True); assert result.stdout.startswith('MNE-Nodes '), result.stdout + result.stderr"
-          python -c "import os, subprocess; from pathlib import Path; exe = Path('dist/mne-nodes.app/Contents/MacOS/mne-nodes') if os.environ['BUILD_PLATFORM'].startswith('macos-') else Path('dist/mne-nodes') / ('mne-nodes.exe' if os.name == 'nt' else 'mne-nodes'); subprocess.run([str(exe.resolve()), '--run-script', 'development/frozen_smoke.py'], capture_output=True, text=True, check=True)"
-          python -c "import os, subprocess; from pathlib import Path; exe = Path('dist/mne-nodes.app/Contents/MacOS/mne-nodes') if os.environ['BUILD_PLATFORM'].startswith('macos-') else Path('dist/mne-nodes') / ('mne-nodes.exe' if os.name == 'nt' else 'mne-nodes'); subprocess.run([str(exe.resolve()), '--run-script', 'development/frozen_plugin_smoke.py'], capture_output=True, text=True, check=True)"
+        run: python development/run_frozen_smoke.py dist
       - name: Archive macOS application
         if: startsWith(matrix.platform, 'macos-')
         run: ditto -c -k --sequesterRsrc --keepParent dist/mne-nodes.app mne-nodes-${{ matrix.platform }}.zip
