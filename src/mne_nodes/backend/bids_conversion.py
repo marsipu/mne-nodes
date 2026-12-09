@@ -184,11 +184,12 @@ def _merge_tsv(original: bytes, incoming: bytes, path: Path, key: str) -> bytes:
                     f"Recording already listed in {path}: {identifier}"
                 )
             previous = existing[identifier]
-            for column in ("sex", "hand"):
-                old, new = previous.get(column, "n/a"), row.get(column, "n/a")
-                if old not in ("", "n/a") and new not in ("", "n/a") and old != new:
+            for fields in (("sex",), ("hand", "handedness")):
+                old = {previous.get(column, "n/a") for column in fields} - {"", "n/a"}
+                new = {row.get(column, "n/a") for column in fields} - {"", "n/a"}
+                if old and new and old != new:
                     raise ValueError(
-                        f"Conflicting {column} for {identifier} in {path}. "
+                        f"Conflicting {fields[-1]} for {identifier} in {path}. "
                         "Use a different participant label or review the source."
                     )
             continue
@@ -289,7 +290,9 @@ def _publication_plan(stage: Path, root: Path) -> tuple[list[tuple[Path, Path]],
 
 def _check_recording_collisions(root: Path, paths: list[BIDSPath]) -> None:
     for path in paths:
-        query = path.copy().update(root=root, extension=None, run=None)
+        query = path.copy().update(
+            root=root, extension=None, run=None, acquisition=None, split=None
+        )
         for existing in query.match(ignore_json=True, ignore_nosub=True):
             if existing.datatype != path.datatype or existing.suffix != path.suffix:
                 continue
@@ -302,7 +305,7 @@ def _check_recording_collisions(root: Path, paths: list[BIDSPath]) -> None:
             if (
                 all(
                     getattr(existing, entity) == getattr(path, entity)
-                    for entity in ("subject", "session", "task", "acquisition", "space")
+                    for entity in ("subject", "session", "task", "space")
                 )
                 and old_run == new_run
             ):
@@ -477,6 +480,12 @@ def convert_recordings(
                     written = write_raw_bids(
                         raw, bids_path, overwrite=False, readme=False, **kwargs
                     )
+                    if written.extension == ".fif" and not written.fpath.exists():
+                        written = written.copy().update(split="01")
+                        if not written.fpath.is_file():
+                            raise FileNotFoundError(
+                                f"Converted recording not found: {written.fpath}"
+                            )
                     paths.append(written)
                 finally:
                     raw.close()

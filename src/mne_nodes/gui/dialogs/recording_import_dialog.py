@@ -372,4 +372,5 @@ class RecordingImportDialog(QDialog):
             viewer = self.ct.viewer
             if viewer is not None and viewer.input_node is not None:
                 viewer.input_node.input_widget.update_widgets()
+                self.ct.refresh_input_outputs()
             self.accept()

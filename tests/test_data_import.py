@@ -157,11 +157,12 @@ def test_convert_recordings_preserves_sources_and_existing_dataset(
     assert not (root / "sub-02").exists()
 
 
-@pytest.mark.gui_mode
-def test_import_selects_converted_recording(main_window, tmp_path):
+def test_import_selects_converted_recording(main_window, tmp_path, monkeypatch):
     """The input node can immediately use a newly converted source recording."""
+    import mne_nodes
     from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
 
+    monkeypatch.setattr(mne_nodes, "gui_mode", True)
     source = tmp_path / "pp1_rest_1-raw.fif"
     raw = mne.io.RawArray(np.zeros((1, 200)), mne.create_info(["MEG0111"], 100, "mag"))
     raw.set_meas_date(datetime(2020, 1, 1, tzinfo=UTC))
@@ -185,6 +186,7 @@ def test_import_selects_converted_recording(main_window, tmp_path):
         "01",
     )
     assert selected[0].fpath.is_file()
+    assert main_window.viewer.input_node.output(port_name="meg").isEnabled()
     assert source.is_file()
 
 
@@ -208,6 +210,60 @@ def test_convert_distinct_digitizations(tmp_path):
     for path in paths:
         assert path.fpath.is_file()
         assert list(path.directory.glob(f"*_acq-{path.acquisition}_*_electrodes.tsv"))
+    with pytest.raises(FileExistsError):
+        convert_recordings([recordings[0]], root)
+    second_root = tmp_path / "second-bids"
+    second_root.mkdir()
+    convert_recordings([recordings[0]], second_root)
+    with pytest.raises(FileExistsError):
+        convert_recordings(recordings, second_root)
+
+    before = b"participant_id\thand\nsub-01\tR\n"
+    incoming = b"participant_id\thandedness\nsub-01\tL\n"
+    with pytest.raises(ValueError, match="handedness"):
+        bids_conversion._merge_tsv(
+            before, incoming, root / "participants.tsv", "participant_id"
+        )
+    merged = bids_conversion._merge_tsv(
+        before,
+        incoming.replace(b"\tL\n", b"\tR\n"),
+        root / "participants.tsv",
+        "participant_id",
+    )
+    assert b"sub-01\tR" in merged
+
+
+def test_convert_split_fif_selects_first_file(tmp_path, monkeypatch):
+    """A split conversion returns a path that exists and can be selected."""
+    source = tmp_path / "source-raw.fif"
+    raw = mne.io.RawArray(
+        np.zeros((4, 200_000)),
+        mne.create_info([f"MEG{index:04}" for index in range(4)], 1000, "mag"),
+    )
+    raw.save(source, split_size="2MB", buffer_size_sec=1)
+    root = tmp_path / "bids"
+    root.mkdir()
+    write = bids_conversion.write_raw_bids
+
+    def write_unsplit_path(*args, **kwargs):
+        path = write(*args, **kwargs).copy().update(split=None)
+        args[0].save(
+            path.fpath,
+            split_size="2MB",
+            split_naming="bids",
+            buffer_size_sec=1,
+            overwrite=True,
+        )
+        return path
+
+    monkeypatch.setattr(bids_conversion, "write_raw_bids", write_unsplit_path)
+    path = convert_recordings([RecordingImport(source, "01", "rest")], root)[0]
+    assert path.split == "01"
+    assert path.fpath.is_file()
+    with mne.io.read_raw_fif(path.fpath) as converted:
+        assert converted.n_times == raw.n_times
+    with pytest.raises(FileExistsError):
+        convert_recordings([RecordingImport(source, "01", "rest")], root)
 
 
 @pytest.fixture
