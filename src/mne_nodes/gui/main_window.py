@@ -26,6 +26,7 @@ from mne_nodes.gui.dialogs.freesurfer_dialogs import (
     FreeSurferSetupDialog,
 )
 from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
+from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
 from mne_nodes.gui.dialogs.user_interaction import (
@@ -158,6 +159,9 @@ class MainWindow(QMainWindow):
         )
         root_action.triggered.connect(self.change_bids_root)
         bids_menu.addAction(root_action)
+        import_recordings_action = QAction("&Import recordings...", parent=self)
+        import_recordings_action.triggered.connect(self.import_recordings)
+        bids_menu.addAction(import_recordings_action)
         bids_menu.addAction(sample_action)
         overview_action = QAction("&Data overview...", parent=self)
         overview_action.triggered.connect(self.show_data_overview)
@@ -728,6 +732,10 @@ class MainWindow(QMainWindow):
         from mne_nodes.gui.dialogs.plugin_manager import PluginManagerDlg
 
         PluginManagerDlg(self, self.controller)
+
+    def import_recordings(self) -> None:
+        """Create or extend a source dataset from original recordings."""
+        RecordingImportDialog(self.controller, self).exec()
 
     def add_sample_bids(self):
         sample_root = get_user_input(

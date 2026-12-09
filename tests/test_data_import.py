@@ -9,9 +9,10 @@ import mne
 import nibabel as nib
 import numpy as np
 import pytest
-from mne_bids import BIDSPath
+from mne_bids import BIDSPath, read_raw_bids
 
-from mne_nodes.backend import data_import
+from mne_nodes.backend import bids_conversion, data_import
+from mne_nodes.backend.bids_conversion import RecordingImport, convert_recordings
 from mne_nodes.backend.bids_mapping import (
     BIDSRecording,
     convert_run_labels,
@@ -43,6 +44,170 @@ def test_shared_bids_mapping_helpers():
     ]
     assert recordings[0].subject == "old"
     assert matched[0].session == ""
+
+
+@pytest.mark.parametrize("datatype", ["meg", "eeg"])
+def test_convert_recordings_preserves_sources_and_existing_dataset(
+    tmp_path, monkeypatch, datatype
+):
+    source_dir = tmp_path / "originals"
+    source_dir.mkdir()
+    sources = []
+    for index in range(3):
+        extension = ".fif.gz" if index == 2 else ".fif"
+        source = source_dir / f"source{index}-raw{extension}"
+        channel = "MEG0111" if datatype == "meg" else "Fp1"
+        kind = "mag" if datatype == "meg" else "eeg"
+        raw = mne.io.RawArray(np.zeros((1, 200)), mne.create_info([channel], 100, kind))
+        raw.set_annotations(mne.Annotations([0.5], [0.1], ["stimulus"]))
+        raw.save(source)
+        sources.append(source)
+    original = {path: path.read_bytes() for path in sources}
+    root = tmp_path / "bids"
+    root.mkdir()
+    first = RecordingImport(
+        sources[0], "01", "rest", session="01", run="01", line_freq=50
+    )
+    with pytest.raises(ValueError):
+        convert_recordings([], root)
+    assert not list(root.iterdir())
+    lock_path = root / ".mne-nodes-import.lock"
+    lock_path.write_text("existing data", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        convert_recordings([first], root)
+    assert lock_path.read_text(encoding="utf-8") == "existing data"
+    lock_path.unlink()
+    path = convert_recordings([first], root)[0]
+    assert path.datatype == datatype
+    with read_raw_bids(path) as raw:
+        assert raw.info["line_freq"] == 50
+        assert "stimulus" in raw.annotations.description
+    participants = root / "participants.tsv"
+    lines = participants.read_text(encoding="utf-8").splitlines()
+    participants.write_text(
+        "\n".join([lines[0] + "\tcustom", lines[1] + "\tkeep"]) + "\n", encoding="utf-8"
+    )
+    derivative = root / "derivatives" / "analysis" / "user-file.txt"
+    derivative.parent.mkdir(parents=True)
+    derivative.write_text("unchanged", encoding="utf-8")
+    second = RecordingImport(
+        sources[1], "01", "rest", session="01", run="02", line_freq=50
+    )
+    new_path = convert_recordings([second], root)[0]
+    assert new_path.fpath.exists()
+    assert participants.read_text(encoding="utf-8").splitlines()[1].endswith("\tkeep")
+    assert derivative.read_text(encoding="utf-8") == "unchanged"
+    assert {path: path.read_bytes() for path in sources} == original
+    before = {
+        path.relative_to(root): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+    duplicate = RecordingImport(sources[2], "01", "rest", session="01", run="1")
+    with pytest.raises(FileExistsError):
+        convert_recordings([duplicate], root)
+    assert {
+        path.relative_to(root): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    } == before
+
+    third = RecordingImport(sources[2], "02", "rest", line_freq=50)
+    create_file = bids_conversion._create_file
+    calls = 0
+
+    def fail_after_one(source, target):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("Simulated publication failure")
+        create_file(source, target)
+
+    monkeypatch.setattr(bids_conversion, "_create_file", fail_after_one)
+    with pytest.raises(OSError, match="Simulated publication failure"):
+        convert_recordings([third], root)
+    assert {
+        path.relative_to(root): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    } == before
+    assert {path: path.read_bytes() for path in sources} == original
+    assert not (root / "sub-02").exists()
+    monkeypatch.setattr(bids_conversion, "_create_file", create_file)
+    replace_metadata = bids_conversion._replace_metadata
+    calls = 0
+
+    def fail_after_update(source, target):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("Simulated metadata failure")
+        replace_metadata(source, target)
+
+    monkeypatch.setattr(bids_conversion, "_replace_metadata", fail_after_update)
+    extra_run = RecordingImport(sources[2], "01", "rest", session="01", run="03")
+    new_participant = RecordingImport(sources[0], "02", "rest")
+    with pytest.raises(OSError, match="Simulated metadata failure"):
+        convert_recordings([extra_run, new_participant], root)
+    assert {
+        path.relative_to(root): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    } == before
+    assert not (root / "sub-02").exists()
+
+
+@pytest.mark.gui_mode
+def test_import_selects_converted_recording(main_window, tmp_path):
+    """The input node can immediately use a newly converted source recording."""
+    from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
+
+    source = tmp_path / "pp1_rest_1-raw.fif"
+    raw = mne.io.RawArray(np.zeros((1, 200)), mne.create_info(["MEG0111"], 100, "mag"))
+    raw.set_meas_date(datetime(2020, 1, 1, tzinfo=UTC))
+    raw.save(source)
+    root = tmp_path / "converted"
+    root.mkdir()
+    dialog = RecordingImportDialog(main_window.controller, main_window)
+    dialog.destination.setText(str(root))
+    dialog._add_sources([source])
+    dialog.pattern.setText("{subject}_{task}_{run}-raw")
+    dialog._apply_pattern()
+    dialog._infer_sessions()
+    dialog._import()
+    controller = main_window.controller
+    assert controller.bids_root == root
+    selected = controller.selected_recordings()
+    assert len(selected) == 1
+    assert (selected[0].subject, selected[0].task, selected[0].session) == (
+        "pp1",
+        "rest",
+        "01",
+    )
+    assert selected[0].fpath.is_file()
+    assert source.is_file()
+
+
+def test_convert_distinct_digitizations(tmp_path):
+    """Runs with different digitizations keep separate coordinate sidecars."""
+    root = tmp_path / "bids"
+    root.mkdir()
+    recordings = []
+    for index in (1, 2):
+        source = tmp_path / f"original{index}-raw.fif"
+        raw = mne.io.RawArray(np.zeros((1, 200)), mne.create_info(["Fp1"], 100, "eeg"))
+        raw.set_montage(
+            mne.channels.make_dig_montage(
+                ch_pos={"Fp1": [index * 0.01, 0.02, 0.07]}, coord_frame="head"
+            )
+        )
+        raw.save(source)
+        recordings.append(RecordingImport(source, "01", "rest", run=str(index)))
+    paths = convert_recordings(recordings, root)
+    assert {path.acquisition for path in paths} == {"coords01", "coords02"}
+    for path in paths:
+        assert path.fpath.is_file()
+        assert list(path.directory.glob(f"*_acq-{path.acquisition}_*_electrodes.tsv"))
 
 
 @pytest.fixture

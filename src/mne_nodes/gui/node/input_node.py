@@ -32,8 +32,10 @@ from mne_nodes.gui.dialogs.parameter_history_dialog import (
     ApplyParametersDialog,
     ParameterHistoryDialog,
 )
+from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.node.base_node import BaseNode
+from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.list_widgets import CheckListProgress
 from mne_nodes.gui.widgets.tree_widgets import CustomGroupTreeWidget, ShallowTreeWidget
 from mne_nodes.logger import logger
@@ -111,6 +113,9 @@ class InputWidget(QWidget):
         self.root_bt = QPushButton("Set BIDS Root")
         self.root_bt.clicked.connect(self.set_root)
         hbox.addWidget(self.root_bt)
+        self.import_bt = QPushButton("Import recordings...")
+        self.import_bt.clicked.connect(self.import_recordings)
+        hbox.addWidget(self.import_bt)
         self.overview_bt = QPushButton("Data overview")
         self.overview_bt.clicked.connect(self.show_data_overview)
         hbox.addWidget(self.overview_bt)
@@ -273,6 +278,10 @@ class InputWidget(QWidget):
             self.cmbx_changed(gb)
         # Update enable/disable of start button
         self.ct.check_selection_enable()
+
+    def import_recordings(self) -> None:
+        """Import original recordings into a source dataset."""
+        RecordingImportDialog(self.ct, dialog_parent(self)).exec()
 
     def set_root(self):
         new_root = get_user_input(

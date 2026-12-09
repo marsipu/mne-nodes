@@ -71,6 +71,35 @@ def convert_run_labels(recordings: Sequence[BIDSRecording]) -> None:
             recording.run = mapping.get(recording.run, recording.run)
 
 
+def coordinate_acquisitions(
+    entries: Sequence[tuple[str, str, str]], infos: Mapping[str, Mapping[str, Any]]
+) -> dict[str, str]:
+    """Separate distinct digitizations sharing a participant and session."""
+    groups = defaultdict(list)
+    for name, subject, session in entries:
+        groups[(subject, session)].append(name)
+    acquisitions = {}
+    for names in groups.values():
+        setups = {}
+        for name in sorted(names):
+            dig = infos[name]["dig"] or []
+            signature = tuple(
+                (
+                    int(point["kind"]),
+                    int(point["ident"]),
+                    int(point["coord_frame"]),
+                    tuple(float(value) for value in point["r"]),
+                )
+                for point in dig
+            )
+            setups.setdefault(signature, []).append(name)
+        if len(setups) > 1:
+            for index, setup_names in enumerate(setups.values(), 1):
+                for name in setup_names:
+                    acquisitions[name] = f"coords{index:02}"
+    return acquisitions
+
+
 def recordings_from_pattern(
     recordings: Sequence[BIDSRecording], pattern: str
 ) -> tuple[list[BIDSRecording], list[str], set[str]]:

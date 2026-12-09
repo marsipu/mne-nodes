@@ -16,6 +16,7 @@ for package in (
     "mne",
     "mne_nodes",
     "mne_bids",
+    "pybv",
     "mne_qt_browser",
     "pyvistaqt",
     "PySide6",
