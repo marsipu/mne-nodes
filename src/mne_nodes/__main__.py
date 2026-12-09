@@ -1,5 +1,6 @@
 import argparse
 import multiprocessing
+import os
 import re
 import runpy
 import sys
@@ -12,6 +13,16 @@ import mne_nodes
 _INTERPRETER_FLAG = re.compile(r"-[bBdEIOqsSuv]+|-W.+")
 
 
+def _open_missing_streams() -> None:
+    """Write output of helper processes without a console to the null device.
+
+    Some libraries need output streams, e.g. faulthandler in joblib's workers.
+    """
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+
+
 def run_python_command(argv: list[str]) -> None:
     """Run ``-c`` and ``-m`` commands like the Python interpreter.
 
@@ -20,10 +31,12 @@ def run_python_command(argv: list[str]) -> None:
     ``argv`` is no such command, otherwise runs it and exits.
     """
     if len(argv) == 3 and argv[1] == "--multiprocessing-fork" and "=" not in argv[2]:
-        # Worker of joblib's process pool on Windows
+        # Worker of joblib's process pool on Windows. joblib omits the parent's
+        # process ID in executables, but the worker needs it to open its pipe.
         from joblib.externals.loky.backend.popen_loky_win32 import main
 
-        main(int(argv[2]))
+        _open_missing_streams()
+        main(int(argv[2]), parent_pid=os.getppid())
 
     args = argv[1:]
     while args and (_INTERPRETER_FLAG.fullmatch(args[0]) or args[0] == "-X"):
@@ -31,6 +44,7 @@ def run_python_command(argv: list[str]) -> None:
     if len(args) < 2 or args[0] not in ("-c", "-m"):
         return
     option, target, *rest = args
+    _open_missing_streams()
     if option == "-c":
         sys.argv = ["-c", *rest]
         # Same as "python -c"; the application already runs scripts it is given.
@@ -43,7 +57,14 @@ def run_python_command(argv: list[str]) -> None:
 
 def main() -> None:
     if getattr(sys, "frozen", False):
-        run_python_command(sys.argv)
+        try:
+            run_python_command(sys.argv)
+        except Exception:  # noqa: BLE001
+            # Unhandled, the windowed executable would open a blocking dialog.
+            # Helper processes may have no console to print to.
+            if sys.stderr is not None:
+                traceback.print_exc()
+            sys.exit(1)
     multiprocessing.freeze_support()
     parser = argparse.ArgumentParser(
         prog="MNE-Nodes", description="A GUI with Nodes for MNE-Python"
