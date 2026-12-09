@@ -12,10 +12,11 @@ Manual CI builds can be downloaded from the workflow's artifacts.
 The macOS builds are not signed or notarized, so macOS may require you to
 approve the app in Privacy & Security before opening it.
 
-The standalone application cannot install Python packages. Load plugins that
-only need the bundled packages with **Load Plugin from Path**. For plugins with
-other dependencies, install MNE-Nodes into a Python environment as described
-below.
+The standalone application cannot install Python packages. Add plugins that
+only need the bundled packages from their folder with
+**Plugins > Add Plugin...**. If a plugin needs packages that are not included,
+the application lists them before adding it. For such plugins, install
+MNE-Nodes into a Python environment as described below.
 
 ## Python environment
 

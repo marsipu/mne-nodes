@@ -93,8 +93,8 @@ class FreeSurferSetupDialog(QDialog):
         layout.addWidget(self.discover_button)
         plugin_hint = QLabel(
             "FreeSurfer nodes are provided by the mne-nodes_freesurfer plugin. "
-            "Manage it using Plugins > Manage Plugins or "
-            "Plugins > Load Plugin from Path."
+            "Add it using Plugins > Add Plugin... and manage it using "
+            "Plugins > Manage Plugins."
         )
         plugin_hint.setWordWrap(True)
         layout.addWidget(plugin_hint)

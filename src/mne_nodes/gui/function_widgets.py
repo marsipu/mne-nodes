@@ -50,12 +50,9 @@ from mne_nodes.backend.io_registry import (
     io_functions,
     resolve_function_object,
 )
-from mne_nodes.backend.package_utils import install_local_plugin
 from mne_nodes.backend.plugin_package import (
-    PluginPackageMetadata,
     PluginSource,
-    create_plugin_package,
-    initialize_plugin_repository,
+    create_plugin_folder,
     normalize_source_encoding,
     plugin_source_is_installed,
     validate_plugin_name,
@@ -63,7 +60,6 @@ from mne_nodes.backend.plugin_package import (
 from mne_nodes.gui import parameter
 from mne_nodes.gui.code_editor import PythonHighlighter
 from mne_nodes.gui.dialogs import ErrorDialog
-from mne_nodes.gui.dialogs.plugin_package_dialog import request_package_metadata
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
     ask_user_custom,
@@ -441,13 +437,11 @@ class ParameterConfiguration(QDialog):
 
 # ToDo: Function Categories
 class FunctionImporter(QDialog):
-    """Analyze Python functions and save distributable plugin projects.
+    """Analyze Python functions and save them as a plugin folder.
 
     ``on_saved`` receives the saved configuration path, allowing the application
     to load the plugin. Standalone importers only write files by default.
-    ``plugin_name`` and ``destination_dir`` can preselect the save destination,
-    while ``package_metadata`` can supply metadata for trusted generated examples
-    such as the disposable welcome-tour plugin.
+    ``plugin_name`` and ``destination_dir`` can preselect the save destination.
     ``source`` opens an existing local plugin in place, exposing its full module,
     structured function configuration and existing package metadata files.
     """
@@ -462,7 +456,6 @@ class FunctionImporter(QDialog):
         on_saved: Callable[[Path], None] | None = None,
         plugin_name: str | None = None,
         destination_dir: Path | None = None,
-        package_metadata: PluginPackageMetadata | None = None,
         source: PluginSource | None = None,
         register_on_save: bool = False,
     ):
@@ -476,9 +469,6 @@ class FunctionImporter(QDialog):
         # Attributes
         self._file_path: Path | None = None
         self._created_file = False
-        self._git_pending = False
-        self._install_pending = False
-        self._package_metadata = package_metadata
         self._destination_dir = destination_dir
         self._pkg_dir = destination_dir
         self._plugin_name = plugin_name
@@ -608,7 +598,7 @@ class FunctionImporter(QDialog):
         """Get the destination directory for the plugin."""
         if self._pkg_dir is None:
             directory = get_user_input(
-                "Select the project root for the new plugin package.",
+                "Select the folder in which to create the plugin folder.",
                 input_type="folder",
                 cancel_allowed=False,
                 parent=self,
@@ -635,9 +625,6 @@ class FunctionImporter(QDialog):
         self._parse_functions(code)
         self.file_path = file_path
         self._created_file = False
-        self._git_pending = False
-        self._install_pending = False
-        self._package_metadata = None
         self._pkg_dir = self._destination_dir
         # Reset state from any previously loaded file, otherwise stale
         # function/parameter configs can leak into the newly loaded file.
@@ -1238,41 +1225,17 @@ class FunctionImporter(QDialog):
                 code = normalize_source_encoding(self.get_code())
                 ast.parse(code)
             if self.source is None and not self._created_file:
-                metadata = self._package_metadata or request_package_metadata(
-                    plugin_name, self
-                )
-                if metadata is None:
-                    return False
-                config_path = create_plugin_package(
-                    self.pkg_dir(), plugin_name, code, self.func_config, metadata
+                config_path = create_plugin_folder(
+                    self.pkg_dir(), plugin_name, code, self.func_config
                 )
                 self.file_path = config_path.with_name(f"{plugin_name}.py")
-                self._package_metadata = metadata
                 self._created_file = True
-                self._git_pending = metadata.initialize_git
-                self._install_pending = metadata.install_package
             elif self.source is None:
                 file_path = self.file_path
                 if file_path is None:
                     raise ValueError("The saved plugin source path is missing.")
                 file_path.write_text(code, encoding="utf-8")
                 config_path = self.save_config()
-            if self._git_pending:
-                if self._package_metadata is None:
-                    raise ValueError("Missing package metadata for Git initialization.")
-                initialize_plugin_repository(
-                    self.pkg_dir(), self._package_metadata.initial_branch
-                )
-                self._git_pending = False
-            if self._install_pending:
-                if self._package_metadata is None:
-                    raise ValueError("Missing package metadata for installation.")
-                install_local_plugin(
-                    self.pkg_dir(),
-                    editable=self._package_metadata.editable_install,
-                    parent=self,
-                )
-                self._install_pending = False
         except Exception:  # noqa: BLE001
             ErrorDialog(
                 get_exception_tuple(),

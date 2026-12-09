@@ -311,7 +311,7 @@ steps = [
 name = "plugins-menu"
 window_size = [1000, 340]
 steps = [
-    { menu = "window.Plugins", item = "Load Plugin from Path" },
+    { menu = "window.Plugins", item = "Add Plugin..." },
 ]
 
 [[screenshots]]

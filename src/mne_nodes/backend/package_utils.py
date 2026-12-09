@@ -3,11 +3,10 @@ import os
 import shutil
 import sys
 from collections.abc import Iterable
-from importlib import import_module, metadata
-from importlib.util import cache_from_source, find_spec
+from importlib import metadata
+from importlib.util import cache_from_source
 from pathlib import Path
 from types import ModuleType
-from urllib.parse import urlsplit
 
 from packaging.utils import canonicalize_name
 from qtpy.QtWidgets import QWidget
@@ -158,24 +157,6 @@ def update_pip_packages(
     return dlg
 
 
-def install_github_package(
-    repo_url: str, parent: QWidget | None = None
-) -> ProcessDialog:
-    repo_url = normalize_github_url(repo_url)
-    dlg = ProcessDialog(
-        commands=package_commands("install", f"git+{repo_url}"),
-        parent=parent,
-        title=f"Installing GitHub Package {repo_url}",
-        close_directly=False,
-        blocking=True,
-    )
-
-    importlib.invalidate_caches()
-    _raise_on_package_failure(dlg, [repo_url], "installation")
-
-    return dlg
-
-
 def _raise_on_package_failure(
     dialog: ProcessDialog, packages: list[str], operation: str
 ) -> None:
@@ -188,87 +169,3 @@ def _raise_on_package_failure(
             f"Package {operation} failed with exit code "
             f"{dialog.exit_code}: {package_list}"
         )
-
-
-def get_import_name(distribution_name: str) -> str:
-    """Return the importable top-level module for an installed distribution."""
-    registered_modules = {
-        entry.module
-        for entry in get_plugin_entry_points()
-        if entry.dist is not None
-        and canonicalize_name(entry.dist.name) == canonicalize_name(distribution_name)
-    }
-    if len(registered_modules) == 1:
-        return registered_modules.pop()
-    if registered_modules:
-        raise ImportError(
-            f"Distribution '{distribution_name}' registers multiple plugins. "
-            "Manage them using Plugins > Manage Plugins."
-        )
-    normalized_name = distribution_name.replace("-", "_").lower()
-    distribution_map = metadata.packages_distributions()
-    candidates = [
-        module_name
-        for module_name, distributions in distribution_map.items()
-        if any(
-            distribution.replace("-", "_").lower() == normalized_name
-            for distribution in distributions
-        )
-    ]
-    importlib.invalidate_caches()
-    importable_candidates = [
-        candidate for candidate in candidates if find_spec(candidate)
-    ]
-    if len(importable_candidates) == 1:
-        return importable_candidates[0]
-    if len(importable_candidates) > 1:
-        raise ImportError(
-            f"Distribution '{distribution_name}' exposes multiple import modules: "
-            f"{', '.join(sorted(importable_candidates))}."
-        )
-
-    if find_spec(normalized_name) is not None:
-        return normalized_name
-    raise ModuleNotFoundError(
-        f"Could not find an importable module for distribution '{distribution_name}'."
-    )
-
-
-def import_distribution(distribution_name: str) -> ModuleType:
-    """Import the module of an installed distribution, by distribution name."""
-    return import_module(get_import_name(distribution_name))
-
-
-def normalize_github_url(url: str) -> str:
-    """Normalize and validate a GitHub repository URL."""
-    if not isinstance(url, str):
-        raise TypeError("GitHub URL must be a string.")
-
-    normalized_url = url.strip().replace("\\", "/")
-    parts = urlsplit(normalized_url)
-    hostname = (parts.hostname or "").lower()
-    path_parts = [part for part in parts.path.split("/") if part]
-
-    if parts.scheme not in {"http", "https"} or hostname not in {
-        "github.com",
-        "www.github.com",
-    }:
-        raise ValueError("URL must point to a GitHub repository.")
-    if len(path_parts) != 2:
-        raise ValueError(
-            "Expected a GitHub repository URL such as "
-            "'https://github.com/owner/repository'."
-        )
-
-    owner, repository = path_parts
-    repository = repository.removesuffix(".git")
-    if not owner or not repository:
-        raise ValueError("GitHub URL must include an owner and repository name.")
-
-    return f"https://github.com/{owner}/{repository}"
-
-
-def get_name_from_github(url: str) -> str:
-    """Return the repository name from a GitHub repository URL."""
-    normalized_url = normalize_github_url(url)
-    return urlsplit(normalized_url).path.rsplit("/", maxsplit=1)[-1]

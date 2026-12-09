@@ -71,7 +71,9 @@ def collect_diagnostics(controller: "Controller | None" = None) -> str:
             plugins = []
             for index, (name, module) in enumerate(controller.plugins.items(), 1):
                 plugin_type = metadata.get(name, {}).get("plugin_type")
-                label = name if plugin_type == "module" else f"custom plugin {index}"
+                # Local plugin names may be private; installed packages are not.
+                public = plugin_type in ("entry_point", "module")
+                label = name if public else f"custom plugin {index}"
                 plugin_version = getattr(module, "__version__", "unknown version")
                 plugins.append(f"- {label}: {plugin_version}")
             sections.append("Loaded plugins:\n" + ("\n".join(plugins) or "None"))

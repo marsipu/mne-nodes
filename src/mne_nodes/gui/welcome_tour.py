@@ -45,7 +45,6 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.data_import import load_sample_bids, sample_bids_has_anatomy
 from mne_nodes.backend.exception_handling import ExceptionTuple
-from mne_nodes.backend.plugin_package import PluginPackageMetadata, plugin_module_name
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.user_interaction import ask_user
 from mne_nodes.gui.gui_theme import WELCOME_TOUR_STYLE
@@ -1074,12 +1073,6 @@ def build_welcome_steps(
             plugin_name=plugin_name,
             destination_dir=plugin_directory,
             on_saved=load_saved_plugin,
-            package_metadata=PluginPackageMetadata(
-                distribution_name=f"mne-nodes_{plugin_name.replace('_', '-')}",
-                description="Disposable crop example for the mne-nodes welcome tour.",
-                author="mne-nodes contributors",
-                license_expression="BSD-3-Clause",
-            ),
         )
         # A modal importer would block the tour's Back/Cancel/Next controls.
         importer.setWindowModality(Qt.WindowModality.NonModal)
@@ -1091,7 +1084,7 @@ def build_welcome_steps(
             importer.close()
             importer.deleteLater()
         if plugin_directory is not None:
-            module_name = plugin_module_name(plugin_name)
+            module_name = plugin_name
             for name, module in list(sys.modules.items()):
                 module_file = getattr(module, "__file__", None)
                 if (
@@ -1100,7 +1093,7 @@ def build_welcome_steps(
                     and Path(module_file).is_relative_to(plugin_directory)
                 ):
                     sys.modules.pop(name, None)
-            import_root = str(plugin_directory / "src")
+            import_root = str(plugin_directory / plugin_name)
             if import_root in sys.path:
                 sys.path.remove(import_root)
 

@@ -1,9 +1,11 @@
 import ast
+import importlib.metadata
 import json
 import os
 import re
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -1631,10 +1633,12 @@ def test_export_project_bundles_path_plugins(
     from mne_nodes.backend.code_generation import export_project
 
     ct.load_plugin_path(test_plugin_config)
-    ct._config["plugin_meta"]["github_plugin"] = {
-        "plugin_type": "github",
-        "plugin_github": "https://github.com/example/github-plugin.git",
+    ct._config["plugin_meta"]["package_plugin"] = {
+        "plugin_type": "entry_point",
+        "distribution_name": "packaging",
+        "entry_point_name": "package_plugin",
     }
+    # Registrations of older versions only name the module.
     ct._config["plugin_meta"]["module_plugin"] = {"plugin_type": "module"}
     monkeypatch.setattr(
         "mne_nodes.backend.code_generation.importlib.metadata.packages_distributions",
@@ -1647,9 +1651,12 @@ def test_export_project_bundles_path_plugins(
         names = set(archive.namelist())
         assert "plugins/test_module/test_module.py" in names
         assert "plugins/test_module/test_module_config.json" in names
-        requirements = archive.read("requirements.txt").decode()
+        project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]
+        requirements = project["dependencies"]
+        assert project["name"] == "pipeline_project"
         assert "mne-nodes" in requirements
-        assert "git+https://github.com/example/github-plugin.git" in requirements
+        # Installed packages are pinned to the version the pipeline used.
+        assert f"packaging=={importlib.metadata.version('packaging')}" in requirements
         assert "module-plugin" in requirements
         script = archive.read("pipeline.py").decode()
         ast.parse(script)
@@ -2145,8 +2152,8 @@ def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
     import_payload = {
         "node_config": imported_nodes,
         "plugin_meta": {
-            "test_module": {
-                "plugin_github": "https://github.com/org/test_module",
+            "missing_plugin": {
+                "plugin_github": "https://github.com/org/missing_plugin",
                 "plugin_type": "github",
             }
         },
@@ -2156,16 +2163,21 @@ def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
     with open(import_path, "w") as file:
         json.dump(import_payload, file, indent=4, cls=TypedJSONEncoder)
 
-    loaded_plugins = []
+    messages = []
     monkeypatch.setattr(
-        ct, "load_plugin_github", lambda plugin_url: loaded_plugins.append(plugin_url)
+        "mne_nodes.backend.controller.raise_user_attention",
+        lambda message, *args, **kwargs: messages.append(message),
     )
     viewer = DummyViewer()
     monkeypatch.setattr(type(ct), "viewer", property(lambda self: viewer))
 
     ct.config_path = import_path
 
-    assert loaded_plugins == ["https://github.com/org/test_module"]
+    # Missing packages are reported once and nothing is installed.
+    assert len(messages) == 1
+    assert "missing_plugin" in messages[0]
+    assert set(ct.missing_plugins) == {"missing_plugin"}
+    assert ct.get("plugin_meta")["missing_plugin"]["plugin_type"] == "github"
     assert ct.get("node_config") == imported_nodes
 
 
