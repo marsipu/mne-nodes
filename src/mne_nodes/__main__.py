@@ -14,13 +14,20 @@ _INTERPRETER_FLAG = re.compile(r"-[bBdEIOqsSuv]+|-W.+")
 
 
 def _open_missing_streams() -> None:
-    """Write output of helper processes without a console to the null device.
+    """Prepare the output streams of scripts and helper processes.
 
-    Some libraries need output streams, e.g. faulthandler in joblib's workers.
+    Without a console, output goes to the null device, because some libraries
+    need output streams (e.g. faulthandler in joblib's workers). The executable
+    ignores ``PYTHONIOENCODING``, which MNE-Nodes sets for pipeline runs, so it
+    is applied here.
     """
+    encoding, _, errors = os.environ.get("PYTHONIOENCODING", "").partition(":")
     for name in ("stdout", "stderr"):
-        if getattr(sys, name) is None:
+        stream = getattr(sys, name)
+        if stream is None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+        elif (encoding or errors) and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding=encoding or None, errors=errors or None)
 
 
 def run_python_command(argv: list[str]) -> None:
@@ -85,6 +92,7 @@ def main() -> None:
             parser.error("--run-script requires a script path")
         script_path, *script_args = cli_args.run_script
         sys.argv = [script_path, *script_args]
+        _open_missing_streams()
         try:
             runpy.run_path(script_path, run_name="__main__")
         except Exception:  # noqa: BLE001

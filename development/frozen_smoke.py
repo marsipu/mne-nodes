@@ -12,6 +12,8 @@ assert getattr(sys, "frozen", False)
 assert mne.__version__
 assert qtpy.API_NAME == "PySide6"
 assert (files("mne_nodes.resources") / "settings.toml").is_file()
+# The executable applies PYTHONIOENCODING itself, for pipeline output.
+assert sys.stdout.encoding == "utf-8", sys.stdout.encoding
 
 # Process pools (e.g. MNE's n_jobs) start helper processes with the executable.
 assert Parallel(n_jobs=2)(delayed(abs)(-i) for i in range(4)) == [0, 1, 2, 3]

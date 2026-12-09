@@ -4,6 +4,7 @@ Usage: ``python development/run_frozen_smoke.py [DIST_DIR]``. The output of each
 check is printed, so failures are visible in CI logs.
 """
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,10 @@ def run_check(*command: str, timeout: int = 300) -> str:
                 cwd=cwd,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
+                # Pipeline runs from MNE-Nodes set this as well.
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                 check=False,
                 timeout=timeout,
             )
