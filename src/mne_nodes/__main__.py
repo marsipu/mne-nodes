@@ -1,51 +1,11 @@
 import argparse
 import multiprocessing
-import os
 import runpy
 import sys
+import traceback
 from importlib.metadata import version
 
 import mne_nodes
-
-
-def _restore_child_streams() -> None:
-    """Reconnect PyInstaller's hidden-console streams to the child process pipes."""
-    if sys.stdout is not None and sys.stderr is not None:
-        return
-
-    if sys.platform == "win32":
-        import ctypes
-        import msvcrt
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.GetStdHandle.argtypes = [ctypes.c_ulong]
-        kernel32.GetStdHandle.restype = ctypes.c_void_p
-        invalid_handle = ctypes.c_void_p(-1).value
-        handles = (
-            ("stdout", kernel32.GetStdHandle(ctypes.c_ulong(-11).value)),
-            ("stderr", kernel32.GetStdHandle(ctypes.c_ulong(-12).value)),
-        )
-        for name, handle in handles:
-            if getattr(sys, name) is not None:
-                continue
-            if handle not in (None, 0, invalid_handle):
-                descriptor = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_TEXT)
-                setattr(
-                    sys, name, os.fdopen(descriptor, "w", encoding="utf-8", buffering=1)
-                )
-        return
-
-    for name, handle in (("stdout", 1), ("stderr", 2)):
-        if getattr(sys, name) is not None:
-            continue
-        try:
-            descriptor = os.dup(handle)
-        except OSError:
-            continue
-        else:
-            setattr(
-                sys, name, os.fdopen(descriptor, "w", encoding="utf-8", buffering=1)
-            )
 
 
 def main() -> None:
@@ -65,12 +25,17 @@ def main() -> None:
     cli_args = parser.parse_args(sys.argv[1:])
 
     if cli_args.run_script is not None:
-        _restore_child_streams()
         if not cli_args.run_script:
             parser.error("--run-script requires a script path")
         script_path, *script_args = cli_args.run_script
         sys.argv = [script_path, *script_args]
-        runpy.run_path(script_path, run_name="__main__")
+        try:
+            runpy.run_path(script_path, run_name="__main__")
+        except Exception:  # noqa: BLE001
+            # Show the error in the console. Unhandled, the windowed executable
+            # would open a blocking error dialog instead of exiting.
+            traceback.print_exc()
+            sys.exit(1)
         return
 
     mne_nodes.gui_mode = not cli_args.nogui

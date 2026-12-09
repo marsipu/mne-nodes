@@ -6,9 +6,10 @@ check is printed, so failures are visible in CI logs.
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-DEVELOPMENT_DIR = Path(__file__).parent
+DEVELOPMENT_DIR = Path(__file__).resolve().parent
 
 
 def frozen_executable(dist_dir: Path) -> Path:
@@ -22,18 +23,21 @@ def frozen_executable(dist_dir: Path) -> Path:
 def run_check(*command: str, timeout: int = 300) -> str:
     """Run a command, print its output and fail on errors or timeouts."""
     print(f"$ {' '.join(command)}", flush=True)
-    try:
-        result = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as exc:
-        print(exc.stdout, exc.stderr, sep="\n", flush=True)
-        sys.exit(f"Command timed out after {timeout} s")
+    # Some bundled packages write log files to the working directory.
+    with tempfile.TemporaryDirectory() as cwd:
+        try:
+            result = subprocess.run(
+                command,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            print(exc.stdout, exc.stderr, sep="\n", flush=True)
+            sys.exit(f"Command timed out after {timeout} s")
     print(result.stdout, result.stderr, sep="\n", flush=True)
     if result.returncode != 0:
         sys.exit(f"Command failed with exit code {result.returncode}")
@@ -43,7 +47,7 @@ def run_check(*command: str, timeout: int = 300) -> str:
 def main() -> None:
     """Check the version output and run the smoke script."""
     dist_dir = Path(sys.argv[1] if len(sys.argv) > 1 else "dist")
-    exe = str(frozen_executable(dist_dir).resolve())
+    exe = str(frozen_executable(dist_dir.resolve()))
     version = run_check(exe, "--version", timeout=60)
     assert version.startswith("MNE-Nodes "), version
     run_check(exe, "--run-script", str(DEVELOPMENT_DIR / "frozen_smoke.py"))
