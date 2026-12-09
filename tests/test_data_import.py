@@ -1,6 +1,7 @@
 """Sample BIDS imports expose anatomy, segmentation and head-to-MRI transforms."""
 
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,7 +12,37 @@ import pytest
 from mne_bids import BIDSPath
 
 from mne_nodes.backend import data_import
+from mne_nodes.backend.bids_mapping import (
+    BIDSRecording,
+    convert_run_labels,
+    infer_bids_sessions,
+    recordings_from_pattern,
+)
 from mne_nodes.backend.coregistration import trans_path
+
+
+def test_shared_bids_mapping_helpers():
+    recordings = [
+        BIDSRecording("01_rest_a", "old"),
+        BIDSRecording("01_rest_b", "old"),
+        BIDSRecording("unmatched", "old"),
+    ]
+    matched, skipped, entities = recordings_from_pattern(
+        recordings, "{subject}_{task}_{run}"
+    )
+    assert skipped == ["unmatched"]
+    assert entities == {"subject", "task", "run"}
+    convert_run_labels(matched)
+    date = datetime(2020, 1, 1, tzinfo=UTC)
+    inferred = infer_bids_sessions(
+        matched, {r.name: {"dig": None, "meas_date": date} for r in matched}
+    )
+    assert [(r.subject, r.task, r.session, r.run) for r in inferred] == [
+        ("01", "rest", "01", "1"),
+        ("01", "rest", "01", "2"),
+    ]
+    assert recordings[0].subject == "old"
+    assert matched[0].session == ""
 
 
 @pytest.fixture
