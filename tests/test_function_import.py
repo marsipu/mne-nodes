@@ -240,7 +240,10 @@ def test_loading_another_file_chooses_a_new_package_destination(
     importer.close()
 
 
-@pytest.mark.parametrize("plugin_name", ["my-plugin", "two words", "1plugin", "class"])
+# "json" and "mne" would replace library modules on import.
+@pytest.mark.parametrize(
+    "plugin_name", ["my-plugin", "two words", "1plugin", "class", "json", "mne"]
+)
 @pytest.mark.parametrize("source", ["text", "file"])
 def test_invalid_plugin_names_cannot_be_saved(
     qtbot, monkeypatch, tmp_path, errors, plugin_name, source

@@ -74,7 +74,10 @@ from mne_nodes.backend.package_utils import (
     unload_plugin_modules,
 )
 from mne_nodes.backend.pipeline_utils import wait_for_plots
-from mne_nodes.backend.plugin_package import find_plugin_config
+from mne_nodes.backend.plugin_package import (
+    check_plugin_import_name,
+    find_plugin_config,
+)
 from mne_nodes.backend.provenance import Provenance, condition_paths
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.function_conflicts_dialog import resolve_function_conflicts
@@ -2311,6 +2314,7 @@ class Controller:
         module_name = folder_path.name if is_package else plugin_name
         if not module_name.isidentifier() or keyword.iskeyword(module_name):
             raise ValueError(f"Invalid plugin package name '{module_name}'.")
+        check_plugin_import_name(module_name)
         import_root = folder_path.parent if is_package else folder_path
         added_import_root = str(import_root) not in sys.path
         if added_import_root:

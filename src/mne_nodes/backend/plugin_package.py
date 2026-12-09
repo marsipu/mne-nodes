@@ -10,6 +10,7 @@ import sys
 import sysconfig
 import tomllib
 from dataclasses import dataclass
+from functools import cache
 from importlib import metadata as import_metadata
 from importlib.util import find_spec
 from pathlib import Path
@@ -84,6 +85,41 @@ def validate_plugin_name(name: str) -> None:
             "Plugin names must be Python module names containing only ASCII "
             "letters, digits, and underscores, and cannot be keywords."
         )
+
+
+@cache
+def _library_modules() -> dict[str, str]:
+    """Map top-level modules of installed non-plugin packages to their package."""
+    plugin_distributions = {
+        canonicalize_name(entry_point.dist.name)
+        for entry_point in import_metadata.entry_points(group="mne_nodes.plugins")
+        if entry_point.dist is not None
+    }
+    return {
+        module: distributions[0]
+        for module, distributions in import_metadata.packages_distributions().items()
+        if any(canonicalize_name(d) not in plugin_distributions for d in distributions)
+    }
+
+
+def check_plugin_import_name(module_name: str) -> None:
+    """Refuse plugin import names that would replace a library module.
+
+    A plugin is imported under its name, so a plugin called e.g. ``json`` would
+    replace the standard library module for all later imports.
+    """
+    if module_name in sys.stdlib_module_names or module_name in (
+        sys.builtin_module_names
+    ):
+        owner = "the Python standard library"
+    elif module_name in _library_modules():
+        owner = f"the installed package '{_library_modules()[module_name]}'"
+    else:
+        return
+    raise ValueError(
+        f"The plugin name '{module_name}' is already used by a module of {owner}. "
+        "Please rename the plugin."
+    )
 
 
 @dataclass(frozen=True)
@@ -370,6 +406,7 @@ def create_plugin_folder(
     the configuration file.
     """
     validate_plugin_name(plugin_name)
+    check_plugin_import_name(plugin_name)
     ast.parse(code)
     folder = Path(destination) / plugin_name
     if folder.exists():
