@@ -1968,8 +1968,12 @@ class Controller:
     # Plugins
     ####################################################################################
     @staticmethod
-    def _expose_plugin_functions(plugin, functions, script_path):
-        """Expose configured functions from the script or their declared modules."""
+    def _expose_plugin_functions(plugin, functions, script_path) -> list[str]:
+        """Expose configured functions from the script or their declared modules.
+
+        Returns the functions whose declared module does not provide them, for
+        example because the installed version of that package is older.
+        """
         missing_functions = [
             function_name
             for function_name in functions
@@ -1993,14 +1997,18 @@ class Controller:
                         f"Cannot expose functions from '{script_path}' for plugin "
                         f"'{plugin.__name__}'."
                     )
+        unavailable = []
         for function_name in missing_functions:
             function = getattr(script_module, function_name, None)
             func_meta = functions[function_name]
             module_name = func_meta.get("module_name")
             if function is None and module_name and not func_meta.get("class_name"):
-                function = getattr(import_module(module_name), function_name)
+                function = getattr(import_module(module_name), function_name, None)
+                if function is None:
+                    unavailable.append(function_name)
             if function is not None:
                 setattr(plugin, function_name, function)
+        return unavailable
 
     def load_plugin(self, plugin, plugin_name, plugin_meta):
         """Load the configuration file for a plugin."""
@@ -2038,7 +2046,17 @@ class Controller:
                         f"{sorted(missing_outputs)}."
                     )
             func_meta["plugin"] = plugin_name
-        self._expose_plugin_functions(plugin, functions, plugin_meta.get("script_path"))
+        unavailable = self._expose_plugin_functions(
+            plugin, functions, plugin_meta.get("script_path")
+        )
+        if unavailable:
+            logger.warning(
+                "Plugin %r: skipped functions missing from the installed packages: %s",
+                plugin_name,
+                ", ".join(unavailable),
+            )
+            for function_name in unavailable:
+                del functions[function_name]
         aliases = deepcopy(self.get("function_aliases", {}))
         plugin_aliases = aliases.setdefault(plugin_name, {})
         resolved_functions = {}
@@ -2369,6 +2387,7 @@ class Controller:
             return
 
         missing = {}
+        failed = {}
         for pname in plugin_names:
             if pname not in self.get("plugin_meta", {}):
                 continue
@@ -2398,7 +2417,14 @@ class Controller:
                         ]
                         if len(relocated) == 1:
                             config_path = relocated[0]
-                    self.load_plugin_path(config_path, previous_name=pname)
+                    try:
+                        self.load_plugin_path(config_path, previous_name=pname)
+                    except Exception as error:
+                        # One broken plugin must not keep the app from starting.
+                        if plugin_name is not None:
+                            raise
+                        logger.exception("Could not load plugin %s", pname)
+                        failed[pname] = f"{type(error).__name__}: {error}"
                 case "entry_point" | "module" | "github":
                     try:
                         self._load_package_plugin(pname, plugin_meta)
@@ -2407,21 +2433,21 @@ class Controller:
                             raise
                         missing[pname] = str(error)
                     except Exception as error:
-                        if plugin_name is not None or "distribution_name" not in (
-                            plugin_meta
-                        ):
+                        if plugin_name is not None:
                             raise
-                        distribution = plugin_meta["distribution_name"]
-                        entry_name = plugin_meta["entry_point_name"]
-                        identity = f"{canonicalize_name(distribution)}:{entry_name}"
-                        self.installed_plugins[identity] = {
-                            "distribution_name": distribution,
-                            "entry_point_name": entry_name,
-                            "version": "",
-                            "plugin_name": pname,
-                            "error": f"{type(error).__name__}: {error}",
-                        }
                         logger.exception("Could not load installed plugin %s", pname)
+                        failed[pname] = f"{type(error).__name__}: {error}"
+                        if "distribution_name" in plugin_meta:
+                            distribution = plugin_meta["distribution_name"]
+                            entry_name = plugin_meta["entry_point_name"]
+                            identity = f"{canonicalize_name(distribution)}:{entry_name}"
+                            self.installed_plugins[identity] = {
+                                "distribution_name": distribution,
+                                "entry_point_name": entry_name,
+                                "version": "",
+                                "plugin_name": pname,
+                                "error": failed[pname],
+                            }
                 case _:
                     logger.warning(
                         f"Unknown plugin type '{plugin_type}' for plugin '{pname}'. Skipping."
@@ -2429,17 +2455,26 @@ class Controller:
         if plugin_name is None:
             self.discover_installed_plugins()
             # Discovery also finds packages of registrations from older versions.
-            self.missing_plugins = {
-                name: reason
-                for name, reason in missing.items()
-                if name not in self.plugins
-            }
-            if self.missing_plugins:
-                self._report_missing_plugins()
+            missing = {n: r for n, r in missing.items() if n not in self.plugins}
+            failed = {n: r for n, r in failed.items() if n not in self.plugins}
+            self.missing_plugins = missing | failed
+            if missing:
+                self._report_missing_plugins(missing)
+            if failed:
+                raise_user_attention(
+                    "These plugins could not be loaded, so their nodes are "
+                    "unavailable:\n"
+                    + "\n".join(
+                        f"- {name}: {reason}" for name, reason in failed.items()
+                    )
+                    + "\n\nSee the log for details. After fixing a plugin, restart "
+                    "MNE-Nodes."
+                )
 
-    def _report_missing_plugins(self) -> None:
+    @staticmethod
+    def _report_missing_plugins(missing: dict[str, str]) -> None:
         """Tell the user once about all plugins that are not installed."""
-        lines = [f"- {name}: {reason}" for name, reason in self.missing_plugins.items()]
+        lines = [f"- {name}: {reason}" for name, reason in missing.items()]
         if getattr(sys, "frozen", False):
             advice = (
                 "The standalone application cannot install packages. Add these "

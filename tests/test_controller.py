@@ -2148,6 +2148,10 @@ def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
         def load_nodes(self, *_args, **_kwargs):
             return None
 
+    broken_dir = tmp_path / "broken_plugin"
+    broken_dir.mkdir()
+    (broken_dir / "broken_plugin.py").write_text("raise AttributeError('x')\n")
+    (broken_dir / "broken_plugin_config.json").write_text("{}")
     imported_nodes = {"nodes": {"input": {"name": "Input-0"}}, "connections": {}}
     import_payload = {
         "node_config": imported_nodes,
@@ -2155,7 +2159,11 @@ def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
             "missing_plugin": {
                 "plugin_github": "https://github.com/org/missing_plugin",
                 "plugin_type": "github",
-            }
+            },
+            "broken_plugin": {
+                "config_path": str(broken_dir / "broken_plugin_config.json"),
+                "plugin_type": "path",
+            },
         },
         "parameters": {"test_func1": {"a": 12}},
     }
@@ -2173,10 +2181,12 @@ def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
 
     ct.config_path = import_path
 
-    # Missing packages are reported once and nothing is installed.
-    assert len(messages) == 1
+    # Missing packages are reported once and nothing is installed. A plugin that
+    # fails to load is reported separately and doesn't stop the loading.
+    assert len(messages) == 2
     assert "missing_plugin" in messages[0]
-    assert set(ct.missing_plugins) == {"missing_plugin"}
+    assert "broken_plugin" in messages[1]
+    assert set(ct.missing_plugins) == {"missing_plugin", "broken_plugin"}
     assert ct.get("plugin_meta")["missing_plugin"]["plugin_type"] == "github"
     assert ct.get("node_config") == imported_nodes
 
@@ -2202,9 +2212,13 @@ def test_expose_plugin_functions(tmp_path, monkeypatch, with_script):
         "make_watershed_bem": {"module_name": "mne.bem", "class_name": None},
         "read_bem_surfaces": {"module_name": "mne", "class_name": None},
         "Raw.filter": {"module_name": "mne.io", "class_name": "Raw"},
+        # E.g. a function from a newer MNE version than the installed one.
+        "not_in_mne": {"module_name": "mne", "class_name": None},
     }
 
-    Controller._expose_plugin_functions(plugin, functions, script_path)
+    unavailable = Controller._expose_plugin_functions(plugin, functions, script_path)
+
+    assert unavailable == ["not_in_mne"]
 
     assert plugin.make_watershed_bem is mne.bem.make_watershed_bem
     assert plugin.read_bem_surfaces is mne.read_bem_surfaces
