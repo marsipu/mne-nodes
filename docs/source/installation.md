@@ -5,9 +5,11 @@
 Release builds are available as operating-system-specific archives on the
 [GitHub Releases page](https://github.com/marsipu/mne-nodes/releases). Download
 and extract the archive for your platform, then launch `mne-nodes` (or
-`mne-nodes.exe` on Windows, or open `mne-nodes.app` on macOS); macOS archives
-are provided for Apple silicon and Intel. No separate Python or MNE installation
-is needed.
+`mne-nodes.exe` on Windows, or open `mne-nodes.app` on macOS). No separate
+Python or MNE installation is needed. On macOS, the archive is only provided for
+Apple silicon, because some scientific packages no longer support Intel Macs.
+On an Intel Mac, install MNE-Nodes into a
+[Python environment](#python-environment) instead.
 Manual CI builds can be downloaded from the workflow's artifacts.
 The macOS builds are not signed or notarized, so macOS may require you to
 approve the app in Privacy & Security before opening it.

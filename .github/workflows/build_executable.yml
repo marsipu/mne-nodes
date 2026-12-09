@@ -24,8 +24,8 @@ jobs:
           #   platform: linux
           # - runner: macos-26
           #   platform: macos-arm64
-          # - runner: macos-26-intel
-          #   platform: macos-x64
+          # Intel Macs are not built: numba and llvmlite no longer provide
+          # wheels for them. Install MNE-Nodes into a Python environment there.
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
