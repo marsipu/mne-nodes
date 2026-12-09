@@ -21,6 +21,26 @@ Both Docker and `development/clean_start.py` start the application through
 `python -P -m mne_nodes`. The clean-start script also uses an empty temporary
 home and settings directory, leaving your normal desktop state untouched.
 
+## Reusing sample data
+
+The Docker launcher uses
+`mne.datasets.sample.data_path(download=False, update_path=False)` to locate
+the host's existing sample dataset without downloading or changing the configured
+path. Run the launcher in a host Python environment with MNE installed, on the
+device where the dataset is stored.
+
+When found, the dataset is mounted read-only and copied into the container's
+own MNE cache before the application starts. This includes the sample anatomy.
+The welcome tour can then prepare its BIDS data without downloading the sample
+dataset again. BIDS conversion still runs in each fresh container. Copying a
+large sample cache can take a little time; progress messages appear in the
+launcher's terminal.
+
+The host dataset is never modified, and neither host application settings nor
+projects are imported. The copy is removed with the container. If no host cache
+is found, the tour downloads the sample data as usual. This reuse applies to
+`run_docker_gui.py`, not to a plain `docker run`.
+
 ## Windows
 
 Install [VcXsrv](https://sourceforge.net/projects/vcxsrv/). The launcher

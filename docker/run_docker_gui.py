@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from mne.datasets import sample
+
 ROOT = Path(__file__).resolve().parent.parent
 IMAGE = "mne-nodes:local"
 
@@ -79,6 +81,25 @@ def docker_command(system: str) -> list[str]:
         command.extend(["-e", "DISPLAY=host.docker.internal:0"])
     else:
         raise SystemExit(f"Unsupported operating system: {system}")
+    sample_dataset = sample.data_path(download=False, update_path=False)
+    if (sample_dataset / "MEG" / "sample" / "sample_audvis_raw.fif").is_file():
+        print(
+            f"Copying host sample dataset into the container: {sample_dataset}",
+            flush=True,
+        )
+        command.extend(
+            [
+                "--mount",
+                (
+                    f"type=bind,source={sample_dataset},"
+                    "target=/mnt/mne-nodes-sample,readonly"
+                ),
+                "-e",
+                "MNENODES_SAMPLE_SOURCE=/mnt/mne-nodes-sample",
+            ]
+        )
+    else:
+        print("No host sample dataset found; the tour can download it.", flush=True)
     return [*command, IMAGE]
 
 
