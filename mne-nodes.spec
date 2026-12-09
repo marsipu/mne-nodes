@@ -1,5 +1,4 @@
 import importlib.metadata
-import shutil
 import sys
 from pathlib import Path
 
@@ -39,11 +38,6 @@ while pending:
         dependency = Requirement(requirement)
         if dependency.marker is None or dependency.marker.evaluate():
             pending.append(dependency.name)
-
-uv = shutil.which("uv")
-if uv is None:
-    raise RuntimeError("The uv executable must be on PATH when building.")
-binaries.append((uv, "tools"))
 
 analysis = Analysis(
     [str(root / "src" / "mne_nodes" / "__main__.py")],

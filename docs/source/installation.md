@@ -12,12 +12,10 @@ Manual CI builds can be downloaded from the workflow's artifacts.
 The macOS builds are not signed or notarized, so macOS may require you to
 approve the app in Privacy & Security before opening it.
 
-The bundled application works offline for normal use. Installing a plugin that
-needs Python packages requires an internet connection; bundled uv downloads a
-private, compatible Python runtime and installs packages in a separate
-user-owned location. The application bundle and its MNE version are not changed.
-Plugin requirements that conflict with the bundled core or another installed
-plugin are rejected rather than changing those package versions.
+The standalone application cannot install Python packages. Load plugins that
+only need the bundled packages with **Load Plugin from Path**. For plugins with
+other dependencies, install MNE-Nodes into a Python environment as described
+below.
 
 ## Python environment
 

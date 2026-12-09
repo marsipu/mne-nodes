@@ -68,9 +68,6 @@ def main() -> None:
         _restore_child_streams()
         if not cli_args.run_script:
             parser.error("--run-script requires a script path")
-        from mne_nodes.backend.plugin_runtime import activate_plugin_packages
-
-        activate_plugin_packages()
         script_path, *script_args = cli_args.run_script
         sys.argv = [script_path, *script_args]
         runpy.run_path(script_path, run_name="__main__")
@@ -84,7 +81,6 @@ def main() -> None:
 
     from mne_nodes.backend.controller import Controller
     from mne_nodes.backend.exception_handling import UncaughtHook
-    from mne_nodes.backend.plugin_runtime import activate_plugin_packages
     from mne_nodes.backend.streams import init_streams
     from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
     from mne_nodes.logger import init_logging, logger
@@ -101,7 +97,6 @@ def main() -> None:
     if mne_nodes.islin:
         app.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs, True)
 
-    activate_plugin_packages()
     init_streams()
     init_logging(mne_nodes.debug_mode())
     logger.info("Starting MNE-Nodes...")
