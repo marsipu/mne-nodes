@@ -5,12 +5,16 @@ from pathlib import Path
 
 import mne
 import qtpy
+from joblib import Parallel, delayed
 from qtpy.QtWidgets import QApplication
 
 assert getattr(sys, "frozen", False)
 assert mne.__version__
 assert qtpy.API_NAME == "PySide6"
 assert (files("mne_nodes.resources") / "settings.toml").is_file()
+
+# Process pools (e.g. MNE's n_jobs) start helper processes with the executable.
+assert Parallel(n_jobs=2)(delayed(abs)(-i) for i in range(4)) == [0, 1, 2, 3]
 
 app = QApplication([])
 

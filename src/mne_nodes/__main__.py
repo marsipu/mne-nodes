@@ -1,5 +1,6 @@
 import argparse
 import multiprocessing
+import re
 import runpy
 import sys
 import traceback
@@ -7,8 +8,42 @@ from importlib.metadata import version
 
 import mne_nodes
 
+# Interpreter flags that libraries pass before "-c" or "-m", such as "-B -S -I".
+_INTERPRETER_FLAG = re.compile(r"-[bBdEIOqsSuv]+|-W.+")
+
+
+def run_python_command(argv: list[str]) -> None:
+    """Run ``-c`` and ``-m`` commands like the Python interpreter.
+
+    Libraries such as joblib start helper processes with ``sys.executable``,
+    which is the application itself in the standalone build. Returns if
+    ``argv`` is no such command, otherwise runs it and exits.
+    """
+    if len(argv) == 3 and argv[1] == "--multiprocessing-fork" and "=" not in argv[2]:
+        # Worker of joblib's process pool on Windows
+        from joblib.externals.loky.backend.popen_loky_win32 import main
+
+        main(int(argv[2]))
+
+    args = argv[1:]
+    while args and (_INTERPRETER_FLAG.fullmatch(args[0]) or args[0] == "-X"):
+        args = args[2:] if args[0] == "-X" else args[1:]
+    if len(args) < 2 or args[0] not in ("-c", "-m"):
+        return
+    option, target, *rest = args
+    if option == "-c":
+        sys.argv = ["-c", *rest]
+        # Same as "python -c"; the application already runs scripts it is given.
+        exec(compile(target, "<string>", "exec"), {"__name__": "__main__"})  # noqa: S102
+    else:
+        sys.argv = [target, *rest]
+        runpy.run_module(target, run_name="__main__", alter_sys=True)
+    sys.exit()
+
 
 def main() -> None:
+    if getattr(sys, "frozen", False):
+        run_python_command(sys.argv)
     multiprocessing.freeze_support()
     parser = argparse.ArgumentParser(
         prog="MNE-Nodes", description="A GUI with Nodes for MNE-Python"
