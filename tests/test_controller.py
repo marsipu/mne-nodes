@@ -1630,6 +1630,8 @@ def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):
 def test_export_project_bundles_path_plugins(
     tmp_path, ct, test_plugin_config, monkeypatch
 ):
+    from types import SimpleNamespace
+
     from mne_nodes.backend.code_generation import export_project
 
     ct.load_plugin_path(test_plugin_config)
@@ -1640,9 +1642,26 @@ def test_export_project_bundles_path_plugins(
     }
     # Registrations of older versions only name the module.
     ct._config["plugin_meta"]["module_plugin"] = {"plugin_type": "module"}
+    ct._config["plugin_meta"]["github_plugin"] = {
+        "plugin_type": "github",
+        "plugin_github": "https://github.com/org/github_plugin",
+    }
+    ct._config["plugin_meta"]["vcs_plugin"] = {
+        "plugin_type": "entry_point",
+        "distribution_name": "vcs-plugin",
+        "entry_point_name": "vcs_plugin",
+    }
     monkeypatch.setattr(
         "mne_nodes.backend.code_generation.importlib.metadata.packages_distributions",
-        lambda: {"module_plugin": ["module-plugin"]},
+        lambda: {"module_plugin": ["module-plugin"], "github_plugin": ["gh-plugin"]},
+    )
+    direct_url = '{"url": "https://github.com/org/vcs", "vcs_info": '
+    direct_url += '{"vcs": "git", "commit_id": "abc123"}}'
+    vcs_dist = SimpleNamespace(version="1.0", read_text=lambda name: direct_url)
+    distribution = importlib.metadata.distribution
+    monkeypatch.setattr(
+        "mne_nodes.backend.code_generation.importlib.metadata.distribution",
+        lambda name: vcs_dist if name == "vcs-plugin" else distribution(name),
     )
     archive_path = tmp_path / "pipeline_project.zip"
     export_project(ct, {"file": [], "group": []}, archive_path, {})
@@ -1658,6 +1677,9 @@ def test_export_project_bundles_path_plugins(
         # Installed packages are pinned to the version the pipeline used.
         assert f"packaging=={importlib.metadata.version('packaging')}" in requirements
         assert "module-plugin" in requirements
+        # Packages from Git repositories need not be on a package index.
+        assert "gh-plugin @ git+https://github.com/org/github_plugin" in requirements
+        assert "vcs-plugin @ git+https://github.com/org/vcs@abc123" in requirements
         script = archive.read("pipeline.py").decode()
         ast.parse(script)
         assert "process_log" not in script

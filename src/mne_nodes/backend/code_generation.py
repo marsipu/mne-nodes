@@ -1188,6 +1188,23 @@ class CodeGenerator:
         return header + body + footer
 
 
+def pinned_requirement(distribution: str, fallback_url: str | None = None) -> str:
+    """Return a requirement for the installed version of a distribution.
+
+    Packages installed from a Git repository are pinned to their commit, because
+    they need not be published on a package index.
+    """
+    try:
+        dist = importlib.metadata.distribution(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return f"{distribution} @ git+{fallback_url}" if fallback_url else distribution
+    direct_url = json.loads(dist.read_text("direct_url.json") or "{}")
+    vcs_info = direct_url.get("vcs_info", {})
+    if vcs_info.get("vcs") == "git" and vcs_info.get("commit_id"):
+        return f"{distribution} @ git+{direct_url['url']}@{vcs_info['commit_id']}"
+    return f"{distribution}=={dist.version}"
+
+
 def export_project(
     controller, node_sequence, archive_path, node_config, *, rich_output: bool = False
 ):
@@ -1239,12 +1256,9 @@ def export_project(
                 distribution = distributions[0] if distributions else module_name
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", distribution):
                 raise ValueError(f"Invalid plugin requirement '{distribution}'.")
-            try:
-                # Pin the version the pipeline was created with.
-                distribution += f"=={importlib.metadata.version(distribution)}"
-            except importlib.metadata.PackageNotFoundError:
-                pass
-            requirements.add(distribution)
+            requirements.add(
+                pinned_requirement(distribution, metadata.get("plugin_github"))
+            )
 
     script = CodeGenerator(
         controller, node_sequence, portable=True, rich_output=rich_output
