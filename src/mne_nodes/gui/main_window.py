@@ -579,7 +579,10 @@ class MainWindow(QMainWindow):
         try:
             script_path.write_text(
                 CodeGenerator(
-                    self.controller, node_sequence, rich_output=rich_output
+                    self.controller,
+                    node_sequence,
+                    rich_output=rich_output,
+                    readable=True,
                 ).code,
                 encoding="utf-8",
             )

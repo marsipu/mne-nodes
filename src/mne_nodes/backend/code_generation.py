@@ -1,5 +1,6 @@
 import importlib.metadata
 import json
+import pprint
 import re
 import textwrap
 import zipfile
@@ -23,12 +24,19 @@ class CodeGenerator:
     """
 
     def __init__(
-        self, controller, node_sequence, portable=False, *, rich_output: bool = True
+        self,
+        controller,
+        node_sequence,
+        portable=False,
+        *,
+        rich_output: bool = True,
+        readable: bool = False,
     ):
         self.ct = controller
         self.node_sequence = node_sequence
         self.portable = portable
         self.rich_output = rich_output
+        self.readable = readable
 
         self.code = self.generate_code()
 
@@ -187,6 +195,11 @@ class CodeGenerator:
 
     def _timed_call(self, name, func_line):
         """Optionally frame a node function call."""
+        if self.readable and self.rich_output and "\n" not in func_line:
+            assignment, separator, call = func_line.partition(" = ")
+            prefix = f"{assignment} = " if separator else ""
+            call = call if separator else assignment
+            return f"{prefix}_state.call({name!r}, lambda: {call})\n"
         return self._logged_call("function", name, func_line)
 
     def _indent(self, code, num_tabs=1):
@@ -396,6 +409,30 @@ class CodeGenerator:
         )
         if write_match is None:
             return ""
+        if self.readable:
+            write_meta = self.ct.io_meta_for(write_match)
+            method = (
+                write_match.function.split(".")[-1]
+                if write_meta["class_name"] is not None
+                else None
+            )
+            writer = (
+                "None"
+                if method
+                else self._qualified_call(
+                    write_match.function, function_names, builtin=write_match.builtin
+                )
+            )
+            self._readable_plan[name].setdefault("save", {})[op] = {
+                "fields": fields,
+                "writer_name": write_match.function,
+                "method": method,
+                "overwrite": "overwrite" in write_meta.get("parameters", {}),
+                "force": bool(node_info.get("force_overwrite")),
+                "per_condition": per_condition,
+                "rich_output": self.rich_output,
+            }
+            return self._indent(f"_state.save({name!r}, {op!r}, {op}, {writer})\n")
         bids_fields = self._bids_fields(fields["suffix"], fields.get("extension"))
         data = op
         condition = ""
@@ -589,6 +626,8 @@ class CodeGenerator:
         import_function_names = set()
         self._io_modules = set()
         body = "from copy import deepcopy\n\n"
+        if self.readable:
+            body += "from mne_nodes.backend.pipeline_runtime import PipelineRuntime\n\n"
         if self.rich_output:
             body += "from mne_nodes.backend import process_log as _log\n\n"
         body += "_subject_cache = {}\n"
@@ -596,6 +635,7 @@ class CodeGenerator:
             body += f"_pipeline_start = _log.pipeline_start({self.ct.name!r})\n"
         body += "\n"
         notebook_prelude = body
+        readable_plans = []
         # Iterate nodes
         for target, nodes, planned_inputs in self._execution_batches():
             if len(nodes) == 0:
@@ -664,6 +704,15 @@ class CodeGenerator:
                 prov_setup = (
                     f"_prov = ct.provenance(item, {item_sources})\n_node_data = {{}}\n"
                 )
+                if self.readable:
+                    plan_index = len(readable_plans)
+                    readable_plans.append({})
+                    self._readable_plan = readable_plans[plan_index]
+                    prov_setup = (
+                        f"_prov = ct.provenance(item, {item_sources})\n"
+                        f"_state = PipelineRuntime(ct, _prov, {'members' if target == 'group' else 'bp'}, "
+                        f"item, {target!r}, _pipeline_plans[{plan_index}], _subject_cache)\n"
+                    )
                 body += self._indent(prov_setup, 1)
                 for n in nodes:
                     node_start = len(body)
@@ -911,14 +960,18 @@ class CodeGenerator:
                     condition_parameters = set()
                     subject_parameters = set()
                     io_inputs = {}
+                    newly_loaded = {}
                     for parameter, (key, dataset) in input_sources.items():
                         variable = func_inputs[parameter]
                         provenance_name = ":".join(key)
                         if key not in stored_data:
-                            body += self._indent(
-                                f"_node_data[{key!r}] = {variable}\n", 1
-                            )
-                            if dataset:
+                            if self.readable:
+                                newly_loaded[parameter] = variable
+                            else:
+                                body += self._indent(
+                                    f"_node_data[{key!r}] = {variable}\n", 1
+                                )
+                            if dataset and not self.readable:
                                 sources = (
                                     "()"
                                     if key[1] in {"subject", "anat"}
@@ -927,7 +980,7 @@ class CodeGenerator:
                                 body += self._indent(
                                     f"_prov.add({provenance_name!r}, {sources})\n", 1
                                 )
-                            else:
+                            elif not dataset and not self.readable:
                                 body += self._indent(
                                     f"_prov.alias({provenance_name!r}, {variable!r})\n",
                                     1,
@@ -942,7 +995,11 @@ class CodeGenerator:
                             subject_parameters.add(parameter)
                         if condition_input:
                             condition_parameters.add(parameter)
-                        func_inputs[parameter] = f"_node_data[{key!r}]"
+                        func_inputs[parameter] = (
+                            f"_state.data[{key!r}]"
+                            if self.readable
+                            else f"_node_data[{key!r}]"
+                        )
                         provenance_inputs.append(provenance_name)
                         io_inputs[parameter] = (
                             "raw" if key[1] in self.ct.raw_types else key[1]
@@ -951,6 +1008,7 @@ class CodeGenerator:
                         f"{parameter!r}: {variable}"
                         for parameter, variable in func_inputs.items()
                     )
+                    clone = False
                     if func_inputs:
                         clone = bool(dataset_inputs) or any(
                             remaining[key[0]] > 1 for key, _ in input_sources.values()
@@ -958,7 +1016,8 @@ class CodeGenerator:
                         arguments = f"{{{arguments}}}"
                         if clone:
                             arguments = f"deepcopy({arguments})"
-                        body += self._indent(f"_inputs = {arguments}\n", 1)
+                        if not self.readable:
+                            body += self._indent(f"_inputs = {arguments}\n", 1)
                         func_inputs = {
                             parameter: f"_inputs[{parameter!r}]"
                             for parameter in func_inputs
@@ -971,6 +1030,7 @@ class CodeGenerator:
                         )
                     subject_data.update(func_inputs[p] for p in subject_parameters)
                     condition_vars.update(func_inputs[p] for p in condition_parameters)
+                    released = []
                     for producer in {key[0] for key, _ in input_sources.values()}:
                         remaining[producer] -= 1
                         for key in list(stored_data):
@@ -982,8 +1042,34 @@ class CodeGenerator:
                                     for source_key, dataset in input_sources.values()
                                 )
                             ):
-                                body += self._indent(f"del _node_data[{key!r}]\n", 1)
+                                if self.readable:
+                                    released.append(key)
+                                else:
+                                    body += self._indent(
+                                        f"del _node_data[{key!r}]\n", 1
+                                    )
                                 del stored_data[key]
+                    if self.readable:
+                        readable_plans[plan_index][name] = {
+                            "sources": input_sources,
+                            "loaded_names": newly_loaded,
+                            "clone": clone,
+                            "release": released,
+                            "context": {
+                                key: n.get(key, {})
+                                for key in ("inputs", "input_ports", "dataset_inputs")
+                            },
+                            "provenance_inputs": sorted(provenance_inputs),
+                            "retained": list(n["outputs"]) if remaining[name] else [],
+                        }
+                        if func_inputs:
+                            loaded = ", ".join(
+                                f"{key!r}: {value}"
+                                for key, value in newly_loaded.items()
+                            )
+                            body += self._indent(
+                                f"_inputs = _state.inputs({name!r}, {{{loaded}}})\n", 1
+                            )
                     body += self._indent(f"# Execute function {name}\n", 1)
                     outputs = ", ".join([*n["outputs"]])
                     func_line = ""
@@ -1050,35 +1136,69 @@ class CodeGenerator:
                         cached_values = ", ".join(
                             dict.fromkeys([*n["outputs"], *sorted(subject_data)])
                         )
-                        subject_key = f"_subject_key = ({target!r}, {name!r})\n"
-                        if "subject" in subject_data:
-                            subject_key += "_subject_key += (subject,)\n"
-                        if "anat" in subject_data:
-                            subject_key += (
-                                "_subject_key += "
-                                "(tuple(anat) if isinstance(anat, list) else anat,)\n"
+                        if self.readable:
+                            keys = [repr(target), repr(name)]
+                            if "subject" in subject_data:
+                                keys.append("subject")
+                            if "anat" in subject_data:
+                                keys.append(
+                                    "tuple(anat) if isinstance(anat, list) else anat"
+                                )
+                            output_names = list(n["outputs"])
+                            call = (
+                                func_line.split(" = ", 1)[1]
+                                if output_names
+                                else func_line
                             )
-                        subject_key += "if _subject_key not in _subject_cache:\n"
-                        body += self._indent(subject_key, 1)
-                        body += self._indent(self._timed_call(name, func_line), 2)
-                        body += self._indent(
-                            f"_subject_cache[_subject_key] = "
-                            f"deepcopy(({cached_values},))\n",
-                            2,
-                        )
-                        cached_log = (
-                            f"    _log.function_cached({name!r})\n"
-                            if self.rich_output
-                            else ""
-                        )
-                        body += self._indent(
-                            "else:\n"
-                            f"{cached_log}"
-                            f"    {cached_values}, = "
-                            "deepcopy(_subject_cache[_subject_key])\n",
-                            1,
-                        )
-                        subject_data.update(n["outputs"])
+                            result = f"*{call}" if len(output_names) > 1 else call
+                            tracked = [
+                                value
+                                for value in sorted(subject_data)
+                                if value not in output_names
+                            ]
+                            returned = ", ".join([result, *tracked]) + ","
+                            assignment = cached_values
+                            call_result = (
+                                f"({returned})" if output_names else f"({returned})[1:]"
+                            )
+                            body += self._indent(
+                                f"{assignment}, = _state.cached(\n"
+                                f"    {name!r}, ({', '.join(keys)}),\n"
+                                f"    lambda: {call_result}, rich_output={self.rich_output},\n"
+                                ")\n",
+                                1,
+                            )
+                            subject_data.update(n["outputs"])
+                        else:
+                            subject_key = f"_subject_key = ({target!r}, {name!r})\n"
+                            if "subject" in subject_data:
+                                subject_key += "_subject_key += (subject,)\n"
+                            if "anat" in subject_data:
+                                subject_key += (
+                                    "_subject_key += "
+                                    "(tuple(anat) if isinstance(anat, list) else anat,)\n"
+                                )
+                            subject_key += "if _subject_key not in _subject_cache:\n"
+                            body += self._indent(subject_key, 1)
+                            body += self._indent(self._timed_call(name, func_line), 2)
+                            body += self._indent(
+                                f"_subject_cache[_subject_key] = "
+                                f"deepcopy(({cached_values},))\n",
+                                2,
+                            )
+                            cached_log = (
+                                f"    _log.function_cached({name!r})\n"
+                                if self.rich_output
+                                else ""
+                            )
+                            body += self._indent(
+                                "else:\n"
+                                f"{cached_log}"
+                                f"    {cached_values}, = "
+                                "deepcopy(_subject_cache[_subject_key])\n",
+                                1,
+                            )
+                            subject_data.update(n["outputs"])
                     else:
                         body += self._indent(self._timed_call(name, func_line), 1)
                         # Other live values may alias inputs mutated by this call.
@@ -1098,14 +1218,24 @@ class CodeGenerator:
                             key: n.get(key, {})
                             for key in ("inputs", "input_ports", "dataset_inputs")
                         }
-                        body += self._indent(
-                            f"_prov.compute({[*n['outputs']]!r}, {name!r}, "
-                            f"{fingerprint_parameters}, "
-                            f"{sorted(provenance_inputs)!r}, "
-                            f"context=ct.processing_context({name!r}, "
-                            f"{context_info!r}, {source}))\n",
-                            1,
-                        )
+                        if self.readable:
+                            values = ", ".join(
+                                f"{output!r}: {output}" for output in n["outputs"]
+                            )
+                            body += self._indent(
+                                f"_state.outputs({name!r}, {{{values}}}, "
+                                f"{fingerprint_parameters})\n",
+                                1,
+                            )
+                        else:
+                            body += self._indent(
+                                f"_prov.compute({[*n['outputs']]!r}, {name!r}, "
+                                f"{fingerprint_parameters}, "
+                                f"{sorted(provenance_inputs)!r}, "
+                                f"context=ct.processing_context({name!r}, "
+                                f"{context_info!r}, {source}))\n",
+                                1,
+                            )
                         if remaining[name]:
                             for output in n["outputs"]:
                                 key = (name, output)
@@ -1113,11 +1243,12 @@ class CodeGenerator:
                                     output in subject_data,
                                     output in condition_vars,
                                 )
-                                body += self._indent(
-                                    f"_node_data[{key!r}] = {output}\n"
-                                    f"_prov.alias({':'.join(key)!r}, {output!r})\n",
-                                    1,
-                                )
+                                if not self.readable:
+                                    body += self._indent(
+                                        f"_node_data[{key!r}] = {output}\n"
+                                        f"_prov.alias({':'.join(key)!r}, {output!r})\n",
+                                        1,
+                                    )
                     # Save outputs (if enabled)
                     if n["checked"]:
                         for op in n.get("save_outputs", n["outputs"]):
@@ -1165,6 +1296,8 @@ class CodeGenerator:
         )
 
         setup = header + notebook_prelude
+        if self.readable:
+            setup += f"_pipeline_plans = {pprint.pformat(readable_plans, sort_dicts=False, width=88)}\n"
         notebook_cells.insert(
             1,
             {
@@ -1183,7 +1316,17 @@ class CodeGenerator:
             cell["id"] = f"cell-{index}"
         self._notebook_cells = notebook_cells
 
-        return header + body + footer
+        code = header + body + footer
+        if self.readable:
+            plans = pprint.pformat(readable_plans, sort_dicts=False, width=88)
+            code = (
+                "def run_pipeline():\n"
+                + textwrap.indent(code, "    ")
+                + "\n\n# Execution metadata (used for data flow and provenance)\n"
+                + f"_pipeline_plans = {plans}\n\n"
+                + "if __name__ == '__main__':\n    run_pipeline()\n"
+            )
+        return code
 
 
 def export_project(
@@ -1270,7 +1413,7 @@ def export_project(
             requirements.add(requirement)
 
     script = CodeGenerator(
-        controller, node_sequence, portable=True, rich_output=rich_output
+        controller, node_sequence, portable=True, rich_output=rich_output, readable=True
     ).code
     if environment_lock is not None:
         script = (

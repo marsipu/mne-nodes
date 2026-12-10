@@ -155,7 +155,8 @@ def test_conditions_per_recording(ct):
     assert len(conditions["left"].select(epochs)) == 2
 
 
-def test_codegen_conditions(ct, monkeypatch):
+@pytest.mark.parametrize("readable", [False, True])
+def test_codegen_conditions(ct, monkeypatch, readable):
     """Nodes after a node selecting conditions run and save per condition."""
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -243,8 +244,9 @@ def test_codegen_conditions(ct, monkeypatch):
         node["function_meta"] = ct.function_meta[node["name"]]
 
     def run(sequence):
-        code = CodeGenerator(ct, {"file": sequence}).code
+        code = CodeGenerator(ct, {"file": sequence}, readable=readable).code
         namespace = {
+            "__name__": "__main__",
             "ct": ct,
             "get_bids_path_from_fname": get_bids_path_from_fname,
             "cond_plugin": plugin,
@@ -905,13 +907,15 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
 
 
 @pytest.mark.parametrize("converged", [False, True])
-def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
+@pytest.mark.parametrize("readable", [False, True])
+def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged, readable):
     """Only converging same-source transforms chain; other branches stay isolated."""
     from types import SimpleNamespace
 
     from mne_bids import get_bids_path_from_fname
 
     from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.pipeline_runtime import PipelineRuntime
     from mne_nodes.gui.node.node_viewer import NodeViewer
 
     ct.settings.set("keep_plots_open", False)
@@ -971,14 +975,29 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         source.connect_to(node.inputs[0])
         node.output(port_name="raw").connect_to(target.input(port_name="raw"))
 
+    runtime = []
+
+    class CapturedRuntime(PipelineRuntime):
+        def __init__(self, *args):
+            super().__init__(*args)
+            runtime.append(self)
+
+    monkeypatch.setattr(
+        "mne_nodes.backend.pipeline_runtime.PipelineRuntime", CapturedRuntime
+    )
+
     def execute(*, notebook=False):
         namespace = {
+            "__name__": "__main__",
             "ct": ct,
             "get_bids_path_from_fname": get_bids_path_from_fname,
             "branch_plugin": ct.plugins["branch_plugin"],
         }
         generator = CodeGenerator(
-            ct, viewer.get_node_sequence([viewer.input_node]), rich_output=False
+            ct,
+            viewer.get_node_sequence([viewer.input_node]),
+            rich_output=False,
+            readable=readable and not notebook,
         )
         blocks = (
             [
@@ -991,7 +1010,9 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         )
         for code in blocks:
             exec(compile(code, "<branch flow>", "exec"), namespace)  # noqa: S102
-        return namespace["_prov"]
+        return (
+            runtime[-1].provenance if readable and not notebook else namespace["_prov"]
+        )
 
     provenance = execute()
     assert originals == [["dataset"]]
@@ -1273,8 +1294,9 @@ def test_discard_segmentation_checks_preserves_subject_groups(ct):
 @pytest.mark.parametrize("target", ["file", "group"])
 @pytest.mark.parametrize("mutate_before_solve", [False, True])
 @pytest.mark.parametrize("rich_output", [False, True])
+@pytest.mark.parametrize("readable", [False, True])
 def test_codegen_reuses_subject_derivatives_within_run(
-    ct, monkeypatch, target, mutate_before_solve, rich_output
+    ct, monkeypatch, target, mutate_before_solve, rich_output, readable
 ):
     """Share MRI-only chains, but keep recording results and node parameters apart."""
     from types import SimpleNamespace
@@ -1344,6 +1366,18 @@ def test_codegen_reuses_subject_derivatives_within_run(
         node("make_forward", {"bem": ["bem"], "info": ["info"]}, ["forward"]),
         node("make_model-1", {"subject": ["subject"]}, ["surfaces", "surface_alias"]),
     ]
+    external = None
+    if readable and target == "file" and not mutate_before_solve and not rich_output:
+
+        class Uncopyable:
+            def __deepcopy__(self, memo):
+                raise AssertionError("An ignored return value must not be cached.")
+
+        external = Mock(return_value=Uncopyable())
+        monkeypatch.setattr(ct, "execute_external", external)
+        external_node = node("external_step", {"subject": ["subject"]}, [])
+        external_node["function_meta"]["uses_freesurfer"] = True
+        nodes.append(external_node)
     if mutate_before_solve:
         nodes.insert(
             1, node("modify_surfaces", {"surfaces": ["surfaces"], "info": ["info"]}, [])
@@ -1386,13 +1420,16 @@ def test_codegen_reuses_subject_derivatives_within_run(
         observe_alias=lambda surface_alias: aliases.append(surface_alias.copy()),
     )
     monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
-    code = CodeGenerator(ct, {target: nodes}, rich_output=rich_output).code
+    code = CodeGenerator(
+        ct, {target: nodes}, rich_output=rich_output, readable=readable
+    ).code
     assert ("_log." in code) == rich_output
 
     def run():
         exec(  # noqa: S102 - Validate generated pipeline execution.
             compile(code, "<subject pipeline>", "exec"),
             {
+                "__name__": "__main__",
                 "ct": ct,
                 "get_bids_path_from_fname": get_bids_path_from_fname,
                 "subject_plugin": plugin,
@@ -1403,6 +1440,8 @@ def test_codegen_reuses_subject_derivatives_within_run(
     assert make_model.call_count == 4  # Two subjects, two independent nodes.
     assert solve_model.call_count == 2
     assert forward.call_count == 3
+    if external is not None:
+        assert external.call_count == 2
     extra = ["solved"]
     assert [item[0] for item in seen] == [
         ["shared-mri", 4, *extra],
@@ -2555,20 +2594,24 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
     env = os.environ.copy()
     env["MPLBACKEND"] = "Agg"
 
-    def run_pipeline(sequence=node_sequence):
-        generated_code = CodeGenerator(ct, sequence, rich_output=rich_output).code
+    def run_pipeline(sequence=node_sequence, *, readable=False):
+        generated_code = CodeGenerator(
+            ct, sequence, rich_output=rich_output, readable=readable
+        ).code
         assert ("process_log" in generated_code) == rich_output
         assert ("_log." in generated_code) == rich_output
+        indent = "    " if readable else ""
         generated_code = generated_code.replace(
             "# Load controller\n",
-            "# Load controller\nController.load_recent_plugins = lambda self: self.plugins\n",
+            "# Load controller\n"
+            f"{indent}Controller.load_recent_plugins = lambda self: self.plugins\n",
             1,
         )
         generated_code = generated_code.replace(
-            "\n\n# Inject plugins into global namespace\n",
+            f"\n\n{indent}# Inject plugins into global namespace\n",
             (
-                f"\nct.load_plugin_path('{validation_config_path.as_posix()}')\n\n"
-                "# Inject plugins into global namespace\n"
+                f"\n{indent}ct.load_plugin_path('{validation_config_path.as_posix()}')\n\n"
+                f"{indent}# Inject plugins into global namespace\n"
             ),
             1,
         )
@@ -2589,6 +2632,12 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
 
     run_pipeline()
     if storage == "memory" and not rich_output:
+        run_pipeline(readable=True)
+        readable_code = script_path.read_text(encoding="utf-8")
+        processing = readable_code.split("# Execution metadata", 1)[0]
+        assert "_prov.compute" not in processing
+        assert "_node_data" not in processing
+        assert "test_epochs(" in processing
         import importlib.metadata
         import platform
         import shutil

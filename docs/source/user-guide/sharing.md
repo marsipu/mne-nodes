@@ -17,7 +17,10 @@ Save or export the pipeline from the **File** menu.
 Every export asks whether the script prints plain or rich-formatted progress.
 Plain output leaves out the progress frames; both modes retain derivative
 saving and provenance. The generated processing calls are accompanied by
-bookkeeping for data flow, conditions, and saved results.
+bookkeeping for data flow, conditions, and saved results. Python scripts and
+project exports put execution metadata after the processing code; mne-nodes
+uses it to preserve branches and provenance. Keep it with the script, and
+re-export after changing the pipeline graph rather than editing that metadata.
 
 The Python script and notebook require mne-nodes and the plugins in a compatible
 Python environment. They refer to the current pipeline JSON by its absolute
