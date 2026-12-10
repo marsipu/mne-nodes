@@ -1,5 +1,5 @@
 import os
-import sys
+import subprocess
 from pathlib import Path
 
 import mne
@@ -11,7 +11,7 @@ from mne_nodes import iswin
 from mne_nodes.backend.code_generation import CodeGenerator, export_project
 from mne_nodes.backend.data_import import load_sample_bids
 from mne_nodes.backend.exception_handling import get_exception_tuple
-from mne_nodes.backend.package_utils import install_local_plugin
+from mne_nodes.backend.package_utils import install_local_plugin, package_command
 from mne_nodes.backend.pipeline_utils import _run_from_script, restart_program
 from mne_nodes.backend.plugin_package import find_plugin_project
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
@@ -761,28 +761,23 @@ class MainWindow(QMainWindow):
 
     def update_app(self, version):
         if version == "stable":
-            command = [
-                (sys.executable, "-m", "pip", "install", "--upgrade", "mne_nodes")
-            ]
+            command = [package_command("install", "--upgrade", "mne_nodes")]
         else:
             command = [
-                (
-                    sys.executable,
-                    "-m",
-                    "pip",
-                    "install",
-                    "https://github.com/marsipu/mne-nodes/zipball/main",
+                package_command(
+                    "install", "https://github.com/marsipu/mne-nodes/zipball/main"
                 )
             ]
         if iswin and not _run_from_script():
             information_message(
-                f"Manual install required! To update you need to exit the program and type '{command}' into the terminal!",
+                "Manual install required! Exit the program and run:\n"
+                f"{subprocess.list2cmdline(command[0])}",
                 parent=self,
             )
 
         else:
             # Register with controller for central tracking
-            ProcessDialog(
+            dialog = ProcessDialog(
                 command,
                 parent=self,
                 show_buttons=True,
@@ -791,6 +786,10 @@ class MainWindow(QMainWindow):
                 title="Updating Pipeline...",
                 blocking=True,
             )
+            if dialog.exit_code != 0:
+                raise RuntimeError(
+                    "The MNE-Nodes update did not complete successfully."
+                )
 
             ans = ask_user(
                 "Do you want to restart? Please restart the Pipeline-Program to apply the changes from the Update!",
@@ -800,8 +799,8 @@ class MainWindow(QMainWindow):
                 self.restart()
 
     def update_mne(self):
-        command = [(sys.executable, "-m", "pip", "install", "--upgrade", "mne")]
-        ProcessDialog(
+        command = [package_command("install", "--upgrade", "mne")]
+        dialog = ProcessDialog(
             command,
             parent=self,
             show_buttons=True,
@@ -810,6 +809,8 @@ class MainWindow(QMainWindow):
             title="Updating MNE-Python...",
             blocking=True,
         )
+        if dialog.exit_code != 0:
+            raise RuntimeError("The MNE-Python update did not complete successfully.")
 
         ans = ask_user(
             "Do you want to restart? Please restart the Pipeline-Program to apply the changes from the Update!",

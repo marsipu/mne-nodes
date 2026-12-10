@@ -14,6 +14,7 @@ from mne_nodes.backend.package_utils import (
     install_github_package,
     install_local_plugin,
     install_pip_packages,
+    package_command,
     uninstall_pip_packages,
 )
 from mne_nodes.backend.plugin_package import (
@@ -200,6 +201,7 @@ def test_install_result_after_process_cleanup(
     monkeypatch.setattr(
         "mne_nodes.backend.package_utils.ProcessDialog", run_test_command
     )
+    monkeypatch.setattr("mne_nodes.backend.package_utils.shutil.which", lambda _: None)
     if kind == "local":
         (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
 
@@ -227,6 +229,39 @@ def test_uninstall_requires_package_names():
     """An empty request must not launch pip."""
     with pytest.raises(ValueError, match="No package names"):
         uninstall_pip_packages([])
+
+
+def test_package_manager_uses_current_interpreter(monkeypatch):
+    """Prefer uv, but preserve pip support when uv is not installed."""
+    monkeypatch.setattr("mne_nodes.backend.package_utils.shutil.which", lambda _: "uv")
+    assert package_command("install", "example") == (
+        "uv",
+        "pip",
+        "install",
+        "--python",
+        sys.executable,
+        "example",
+    )
+    assert package_command("uninstall", "example") == (
+        "uv",
+        "pip",
+        "uninstall",
+        "--python",
+        sys.executable,
+        "example",
+    )
+    monkeypatch.setattr("mne_nodes.backend.package_utils.shutil.which", lambda _: None)
+    assert package_command("uninstall", "example") == (
+        sys.executable,
+        "-m",
+        "pip",
+        "uninstall",
+        "-y",
+        "example",
+    )
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    with pytest.raises(RuntimeError, match="frozen"):
+        package_command("install", "example")
 
 
 def test_real_editable_install_links_source_without_changing_environment(

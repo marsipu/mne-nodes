@@ -1,5 +1,6 @@
 import importlib
 import os
+import shutil
 import sys
 from collections.abc import Iterable
 from importlib import import_module, metadata
@@ -13,6 +14,20 @@ from qtpy.QtWidgets import QWidget
 
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.logger import logger
+
+
+def package_command(operation: str, *arguments: str) -> tuple[str, ...]:
+    """Run uv against this interpreter, falling back to its pip installation."""
+    if getattr(sys, "frozen", False):
+        raise RuntimeError(
+            "Package management is not available in a frozen application."
+        )
+    uv = shutil.which("uv")
+    if uv:
+        return (uv, "pip", operation, "--python", sys.executable, *arguments)
+    if operation == "uninstall":
+        arguments = ("-y", *arguments)
+    return (sys.executable, "-m", "pip", operation, *arguments)
 
 
 def unload_plugin_modules(
@@ -81,7 +96,7 @@ def install_pip_packages(
     if len(package_names) == 0:
         raise ValueError("No package names provided for installation.")
     dlg = ProcessDialog(
-        commands=[(sys.executable, "-m", "pip", "install", *package_names)],
+        commands=[package_command("install", *package_names)],
         parent=parent,
         title=f"Installing Packages {', '.join(package_names)}",
         close_directly=False,
@@ -89,7 +104,7 @@ def install_pip_packages(
     )
 
     importlib.invalidate_caches()
-    _raise_on_pip_failure(dlg, package_names, "installation")
+    _raise_on_package_failure(dlg, package_names, "installation")
 
     return dlg
 
@@ -108,11 +123,11 @@ def install_local_plugin(
 def uninstall_pip_packages(
     package_names: list, parent: QWidget | None = None
 ) -> ProcessDialog:
-    """Uninstall distributions and report failed or incomplete pip processes."""
+    """Uninstall distributions and report failed or incomplete processes."""
     if not package_names:
         raise ValueError("No package names provided for uninstallation.")
     dlg = ProcessDialog(
-        commands=[(sys.executable, "-m", "pip", "uninstall", "-y", *package_names)],
+        commands=[package_command("uninstall", *package_names)],
         parent=parent,
         title=f"Uninstalling Packages {', '.join(package_names)}",
         close_directly=False,
@@ -120,7 +135,7 @@ def uninstall_pip_packages(
     )
 
     importlib.invalidate_caches()
-    _raise_on_pip_failure(dlg, package_names, "uninstallation")
+    _raise_on_package_failure(dlg, package_names, "uninstallation")
 
     return dlg
 
@@ -129,15 +144,14 @@ def update_pip_packages(
     package_names: list, parent: QWidget | None = None
 ) -> ProcessDialog:
     dlg = ProcessDialog(
-        commands=[
-            (sys.executable, "-m", "pip", "install", "--upgrade", *package_names)
-        ],
+        commands=[package_command("install", "--upgrade", *package_names)],
         parent=parent,
         title=f"Updating Packages {', '.join(package_names)}",
         blocking=True,
     )
 
     importlib.invalidate_caches()
+    _raise_on_package_failure(dlg, package_names, "update")
 
     return dlg
 
@@ -147,7 +161,7 @@ def install_github_package(
 ) -> ProcessDialog:
     repo_url = normalize_github_url(repo_url)
     dlg = ProcessDialog(
-        commands=[(sys.executable, "-m", "pip", "install", f"git+{repo_url}")],
+        commands=[package_command("install", f"git+{repo_url}")],
         parent=parent,
         title=f"Installing GitHub Package {repo_url}",
         close_directly=False,
@@ -155,15 +169,15 @@ def install_github_package(
     )
 
     importlib.invalidate_caches()
-    _raise_on_pip_failure(dlg, [repo_url], "installation")
+    _raise_on_package_failure(dlg, [repo_url], "installation")
 
     return dlg
 
 
-def _raise_on_pip_failure(
+def _raise_on_package_failure(
     dialog: ProcessDialog, packages: list[str], operation: str
 ) -> None:
-    """Raise an error when a pip process did not complete successfully."""
+    """Raise an error when a package process did not complete successfully."""
     package_list = ", ".join(packages)
     if dialog.exit_code is None:
         raise RuntimeError(f"Package {operation} did not complete: {package_list}")

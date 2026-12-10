@@ -39,7 +39,7 @@ a dialog asks which one to use.
 | **Remove** | Removes the plugin from the pipeline. Its files and package stay. |
 | **Edit...** | Opens the source and node definitions of a local plugin. |
 | **Copy to edit...** | Creates an editable local copy of an installed plugin. |
-| **Uninstall...** | Uninstalls the plugin package with pip. |
+| **Uninstall...** | Uninstalls the plugin package with uv, or pip if uv is unavailable. |
 | **Refresh** | Searches the Python environment for newly installed plugins. |
 
 A pipeline whose plugin is missing cannot use those nodes until the plugin is

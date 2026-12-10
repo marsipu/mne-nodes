@@ -364,7 +364,8 @@ SCRIPT_PATH = Path(__file__).parent / {quote(script_name)}
 
 ## Install and load
 
-Run `python -m pip install .` (or `python -m pip install -e .` for development).
+Run `uv pip install --python python .` (or add `-e` for development).
+Alternatively, use `python -m pip install .`.
 MNE-Nodes discovers and enables newly installed plugins automatically.
 Use **Plugins > Manage Plugins** to refresh discovery or enable/disable plugins.
 Only explicitly selected plugins are activated in a project.
@@ -379,7 +380,7 @@ package. System tools (for example FreeSurfer) need separate installation and
 should be documented here; pip dependencies only describe Python packages.
 
 ```shell
-python -m pip install build twine
+uv pip install --python python build twine
 python -m build
 python -m twine check dist/*
 python -m twine upload dist/*
