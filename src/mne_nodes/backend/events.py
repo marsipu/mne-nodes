@@ -11,7 +11,7 @@ from pathlib import Path
 
 import mne
 from mne_bids import BIDSPath
-from mne_bids.read import _make_annotation_kwargs
+from mne_bids.read import events_file_to_annotation_kwargs
 from mne_bids.tsv_handler import _from_tsv
 
 
@@ -30,7 +30,7 @@ def read_event_id(recording: BIDSPath) -> dict[str, int]:
     path = events_tsv_path(recording)
     if not path.is_file():
         return {}
-    # The same mapping as read_raw_bids, which uses these helpers too.
+    # The same mapping as read_raw_bids, which uses this function too.
     events = _from_tsv(path)
     trial_types = events.get("trial_type", [])
     if not any(
@@ -38,7 +38,7 @@ def read_event_id(recording: BIDSPath) -> dict[str, int]:
         for value in trial_types
     ):
         return {}
-    annotations_info, _ = _make_annotation_kwargs(events, path)
+    annotations_info = events_file_to_annotation_kwargs(path, verbose=False)
     return dict(annotations_info["event_id"])
 
 
