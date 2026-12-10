@@ -1,54 +1,77 @@
 import argparse
 import multiprocessing
 import os
+import re
 import runpy
 import sys
+import traceback
 from importlib.metadata import version
 
 import mne_nodes
 
+# Interpreter flags that libraries pass before "-c" or "-m", such as "-B -S -I".
+_INTERPRETER_FLAG = re.compile(r"-[bBdEIOqsSuv]+|-W.+")
 
-def _restore_child_streams() -> None:
-    """Reconnect PyInstaller's hidden-console streams to the child process pipes."""
-    if sys.stdout is not None and sys.stderr is not None:
+
+def _open_missing_streams() -> None:
+    """Prepare the output streams of scripts and helper processes.
+
+    Without a console, output goes to the null device, because some libraries
+    need output streams (e.g. faulthandler in joblib's workers). The executable
+    ignores ``PYTHONIOENCODING``, which MNE-Nodes sets for pipeline runs, so it
+    is applied here.
+    """
+    encoding, _, errors = os.environ.get("PYTHONIOENCODING", "").partition(":")
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name)
+        if stream is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+        elif (encoding or errors) and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding=encoding or None, errors=errors or None)
+
+
+def run_python_command(argv: list[str]) -> None:
+    """Run ``-c`` and ``-m`` commands like the Python interpreter.
+
+    Libraries such as joblib start helper processes with ``sys.executable``,
+    which is the application itself in the standalone build. Returns if
+    ``argv`` is no such command, otherwise runs it and exits.
+    """
+    if len(argv) == 3 and argv[1] == "--multiprocessing-fork" and "=" not in argv[2]:
+        # Worker of joblib's process pool on Windows. joblib omits the parent's
+        # process ID in executables, but the worker needs it to open its pipe.
+        from joblib.externals.loky.backend.popen_loky_win32 import main
+
+        _open_missing_streams()
+        main(int(argv[2]), parent_pid=os.getppid())
+
+    args = argv[1:]
+    while args and (_INTERPRETER_FLAG.fullmatch(args[0]) or args[0] == "-X"):
+        args = args[2:] if args[0] == "-X" else args[1:]
+    if len(args) < 2 or args[0] not in ("-c", "-m"):
         return
-
-    if sys.platform == "win32":
-        import ctypes
-        import msvcrt
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.GetStdHandle.argtypes = [ctypes.c_ulong]
-        kernel32.GetStdHandle.restype = ctypes.c_void_p
-        invalid_handle = ctypes.c_void_p(-1).value
-        handles = (
-            ("stdout", kernel32.GetStdHandle(ctypes.c_ulong(-11).value)),
-            ("stderr", kernel32.GetStdHandle(ctypes.c_ulong(-12).value)),
-        )
-        for name, handle in handles:
-            if getattr(sys, name) is not None:
-                continue
-            if handle not in (None, 0, invalid_handle):
-                descriptor = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_TEXT)
-                setattr(
-                    sys, name, os.fdopen(descriptor, "w", encoding="utf-8", buffering=1)
-                )
-        return
-
-    for name, handle in (("stdout", 1), ("stderr", 2)):
-        if getattr(sys, name) is not None:
-            continue
-        try:
-            descriptor = os.dup(handle)
-        except OSError:
-            continue
-        else:
-            setattr(
-                sys, name, os.fdopen(descriptor, "w", encoding="utf-8", buffering=1)
-            )
+    option, target, *rest = args
+    _open_missing_streams()
+    if option == "-c":
+        sys.argv = ["-c", *rest]
+        # Same as "python -c"; the application already runs scripts it is given.
+        exec(compile(target, "<string>", "exec"), {"__name__": "__main__"})  # noqa: S102
+    else:
+        sys.argv = [target, *rest]
+        runpy.run_module(target, run_name="__main__", alter_sys=True)
+    sys.exit()
 
 
 def main() -> None:
+    if getattr(sys, "frozen", False):
+        try:
+            run_python_command(sys.argv)
+        except Exception:  # noqa: BLE001
+            # Unhandled, the windowed executable would open a blocking dialog.
+            # Helper processes may have no console to print to.
+            if sys.stderr is not None:
+                traceback.print_exc()
+            sys.exit(1)
     multiprocessing.freeze_support()
     parser = argparse.ArgumentParser(
         prog="MNE-Nodes", description="A GUI with Nodes for MNE-Python"
@@ -65,15 +88,18 @@ def main() -> None:
     cli_args = parser.parse_args(sys.argv[1:])
 
     if cli_args.run_script is not None:
-        _restore_child_streams()
         if not cli_args.run_script:
             parser.error("--run-script requires a script path")
-        from mne_nodes.backend.plugin_runtime import activate_plugin_packages
-
-        activate_plugin_packages()
         script_path, *script_args = cli_args.run_script
         sys.argv = [script_path, *script_args]
-        runpy.run_path(script_path, run_name="__main__")
+        _open_missing_streams()
+        try:
+            runpy.run_path(script_path, run_name="__main__")
+        except Exception:  # noqa: BLE001
+            # Show the error in the console. Unhandled, the windowed executable
+            # would open a blocking error dialog instead of exiting.
+            traceback.print_exc()
+            sys.exit(1)
         return
 
     mne_nodes.gui_mode = not cli_args.nogui
@@ -84,7 +110,6 @@ def main() -> None:
 
     from mne_nodes.backend.controller import Controller
     from mne_nodes.backend.exception_handling import UncaughtHook
-    from mne_nodes.backend.plugin_runtime import activate_plugin_packages
     from mne_nodes.backend.streams import init_streams
     from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
     from mne_nodes.logger import init_logging, logger
@@ -101,7 +126,6 @@ def main() -> None:
     if mne_nodes.islin:
         app.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs, True)
 
-    activate_plugin_packages()
     init_streams()
     init_logging(mne_nodes.debug_mode())
     logger.info("Starting MNE-Nodes...")

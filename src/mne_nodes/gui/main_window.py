@@ -12,12 +12,21 @@ from mne_nodes import iswin
 from mne_nodes.backend.code_generation import CodeGenerator, export_project
 from mne_nodes.backend.data_import import load_sample_bids
 from mne_nodes.backend.exception_handling import get_exception_tuple
-from mne_nodes.backend.package_utils import install_local_plugin, package_commands
+from mne_nodes.backend.package_utils import (
+    install_local_plugin,
+    install_pip_packages,
+    package_commands,
+)
 from mne_nodes.backend.pipeline_utils import _run_from_script, restart_program
-from mne_nodes.backend.plugin_package import find_plugin_project
+from mne_nodes.backend.plugin_package import (
+    find_plugin_config,
+    find_plugin_project,
+    missing_plugin_requirements,
+)
 from mne_nodes.gui.background_task import BackgroundTask, UIProgress
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
 from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
+from mne_nodes.gui.dialogs.add_plugin_dialog import AddPluginDialog
 from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregDialog
 from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
@@ -140,7 +149,7 @@ class MainWindow(QMainWindow):
         export_project_action = QAction(
             "Export Complete Project...",
             parent=self,
-            statusTip="Export the code, pipeline, plugins, and requirements as a ZIP.",
+            statusTip="Export the code, pipeline, plugins, and dependencies as a ZIP.",
         )
         export_project_action.triggered.connect(self.export_complete_project)
         file_menu.addAction(export_python_action)
@@ -201,24 +210,12 @@ class MainWindow(QMainWindow):
         bids_menu.addSeparator()
 
         # Plugin Menu
-        load_plugin_path_action = QAction(
-            "&Load Plugin from Path",
+        add_plugin_action = QAction(
+            "&Add Plugin...",
             parent=self,
-            statusTip="Load a plugin from a configuration file.",
+            statusTip="Add a plugin from a folder or a GitHub repository.",
         )
-        load_plugin_path_action.triggered.connect(self.load_plugin_path)
-        load_plugin_module_action = QAction(
-            "&Load Plugin from Module",
-            parent=self,
-            statusTip="Load a plugin from a Python module.",
-        )
-        load_plugin_module_action.triggered.connect(self.load_plugin_module)
-        load_plugin_github_action = QAction(
-            "&Load Plugin from GitHub",
-            parent=self,
-            statusTip="Load a plugin from a GitHub repository.",
-        )
-        load_plugin_github_action.triggered.connect(self.load_plugin_github)
+        add_plugin_action.triggered.connect(self.add_plugin)
         manage_plugins_action = QAction(
             "&Manage Plugins",
             parent=self,
@@ -236,9 +233,7 @@ class MainWindow(QMainWindow):
         )
         plugin_menu.addAction(import_functions_action)
         plugin_menu.addSeparator()
-        plugin_menu.addAction(load_plugin_path_action)
-        plugin_menu.addAction(load_plugin_module_action)
-        plugin_menu.addAction(load_plugin_github_action)
+        plugin_menu.addAction(add_plugin_action)
         plugin_menu.addSeparator()
         plugin_menu.addAction(manage_plugins_action)
         exit_action = QAction("&Exit", parent=self)
@@ -638,18 +633,61 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(f"Project exported to {archive_path}.")
 
-    def load_plugin_path(self):
-        plugin_path = get_user_input(
-            "Select a plugin configuration file to load.",
-            input_type="file",
-            file_filter="JSON files (*.json)",
-            parent=self,
-        )
+    def add_plugin(self) -> None:
+        """Add a plugin from a folder or a GitHub repository."""
+        dialog = AddPluginDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if dialog.config_path is not None:
+            self.load_plugin_path(dialog.config_path)
+        elif dialog.repository_url is not None:
+            self.install_plugin(dialog.repository_url)
+
+    def install_plugin(self, repository_url: str) -> None:
+        """Install a plugin package from a Git repository and enable it."""
+        before = set(self.controller.plugins)
+        try:
+            install_pip_packages([f"git+{repository_url}"], parent=self)
+            # Installed plugins are found through their entry point.
+            self.controller.discover_installed_plugins()
+        except Exception:  # noqa: BLE001
+            ErrorDialog(get_exception_tuple(), self, "Could not add the plugin.").open()
+            return
+        added = sorted(set(self.controller.plugins) - before)
+        if not added:
+            raise_user_attention(
+                f"{repository_url} was installed, but it contains no new MNE-Nodes "
+                "plugin. See Plugins > Manage Plugins for errors.",
+                parent=self,
+            )
+            return
+        self.statusBar().showMessage(f"Added plugin {', '.join(added)}.")
+
+    def load_plugin_path(self, plugin_path: str | Path | None = None) -> None:
+        """Load a plugin from its folder or configuration, asking if not given."""
+        if plugin_path is None:
+            plugin_path = get_user_input(
+                "Select the plugin folder.", input_type="folder", parent=self
+            )
         if plugin_path is None:
             return
         try:
+            plugin_path = find_plugin_config(Path(plugin_path))
             project = find_plugin_project(Path(plugin_path))
-            if project is not None:
+            if getattr(sys, "frozen", False):
+                # The standalone application cannot install what is missing.
+                missing = missing_plugin_requirements(plugin_path)
+                if missing and not ask_user(
+                    "This plugin needs packages that are not included in the "
+                    "standalone application:\n"
+                    + "\n".join(f"- {name}" for name in missing)
+                    + "\n\nNodes that use them will fail. To use this plugin "
+                    "completely, install MNE-Nodes into a Python environment. "
+                    "Add the plugin anyway?",
+                    parent=self,
+                ):
+                    return
+            elif project is not None:
                 dialog = LocalPluginInstallDialog(project, self)
                 if dialog.exec() != QDialog.DialogCode.Accepted:
                     return
@@ -707,26 +745,6 @@ class MainWindow(QMainWindow):
             raise_user_attention("The clipboard contains no Python code.", parent=self)
             return
         self.import_functions(code=code)
-
-    def load_plugin_module(self):
-        plugin_name = get_user_input(
-            "Enter the name of the plugin module to load.",
-            input_type="string",
-            parent=self,
-        )
-        if plugin_name is None:
-            return
-        self.controller.load_plugin_module_name(plugin_name, ask_before_install=False)
-        self.statusBar().showMessage(f"Plugin loaded from module '{plugin_name}'.")
-
-    def load_plugin_github(self):
-        plugin_url = get_user_input(
-            "Enter the GitHub URL of the plugin to load.", input_type="url", parent=self
-        )
-        if plugin_url is None:
-            return
-        self.controller.load_plugin_github(plugin_url, ask_before_install=False)
-        self.statusBar().showMessage(f"Plugin loaded from GitHub URL '{plugin_url}'.")
 
     def manage_plugins(self):
         from mne_nodes.gui.dialogs.plugin_manager import PluginManagerDlg

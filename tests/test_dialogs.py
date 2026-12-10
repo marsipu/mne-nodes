@@ -304,13 +304,23 @@ def test_diagnostics_are_minimal_and_do_not_reload(monkeypatch):
         plugins={
             "public_module": SimpleNamespace(__version__="1.2"),
             "private_plugin": SimpleNamespace(),
+            "private_package": SimpleNamespace(),
         },
         _config={
             "plugin_meta": {
-                "public_module": {"plugin_type": "module"},
+                # Installed from a package index.
+                "public_module": {
+                    "plugin_type": "entry_point",
+                    "distribution_name": "packaging",
+                },
                 "private_plugin": {
                     "plugin_type": "path",
                     "script_path": "/private/script.py",
+                },
+                # E.g. installed from a local folder.
+                "private_package": {
+                    "plugin_type": "entry_point",
+                    "distribution_name": "private-package",
                 },
             },
             "selected_inputs": {
@@ -330,6 +340,7 @@ def test_diagnostics_are_minimal_and_do_not_reload(monkeypatch):
     assert "Python: test" in report
     assert "public_module: 1.2" in report
     assert "custom plugin 2" in report
+    assert "custom plugin 3" in report
     assert "- eeg: 1" in report
     assert "- meg: 1" in report
     assert "- ieeg: 1" in report

@@ -53,6 +53,7 @@ class PluginManagerDlg(QDialog):
         its files or uninstalling its distribution.
     * **Edit** opens local source and configuration; installed distributions
       without editable source offer **Copy to edit** instead.
+    * **Make Package** turns a plugin folder into an installable project.
     * **Uninstall** removes an installed distribution using pip.
 
     Parameters
@@ -221,6 +222,8 @@ class PluginManagerDlg(QDialog):
             if record.get("plugin_name") == plugin_name
         ]
         errors = [record["error"] for record in registrations if "error" in record]
+        if plugin_name in self.ct.missing_plugins and not loaded:
+            errors.append(self.ct.missing_plugins[plugin_name])
         if errors and not is_disabled and not loaded:
             status = "error"
         installed = bool(registrations)
@@ -259,6 +262,16 @@ class PluginManagerDlg(QDialog):
             edit_bt.setEnabled(False)
             edit_bt.setToolTip(str(error))
         else:
+            if source.project_root is None and not source.installed:
+                package_bt = QPushButton("Make Package...", card)
+                package_bt.setToolTip(
+                    "Create an installable Python project from this plugin folder, "
+                    "e.g. to publish it on PyPI."
+                )
+                package_bt.clicked.connect(
+                    lambda _checked, pn=plugin_name: self._make_package(pn)
+                )
+                actions.addWidget(package_bt)
             if source.installed:
                 edit_bt.setEnabled(False)
                 edit_bt.setToolTip(
@@ -355,6 +368,53 @@ class PluginManagerDlg(QDialog):
         except Exception:  # noqa: BLE001
             ErrorDialog(
                 get_exception_tuple(), self, "Could not uninstall the plugin package."
+            ).open()
+        self._refresh_rows()
+
+    def _make_package(self, plugin_name: str) -> None:
+        """Copy a plugin folder into a new project and register the copy."""
+        try:
+            meta = self.ct.get("plugin_meta")[plugin_name]
+            override = self.ct.settings.get("plugin_config", {}).get(plugin_name)
+            source = get_plugin_source(meta, override)
+            metadata = request_package_metadata(source.script_path.stem, self)
+            if metadata is None:
+                return
+            destination = get_user_input(
+                "Choose an empty folder for the new package project. The plugin "
+                "folder stays unchanged.",
+                input_type="folder",
+                parent=self,
+            )
+            if destination is None:
+                return
+            project_root = Path(destination).resolve()
+            package = copy_plugin_source(source, project_root, metadata)
+            if metadata.initialize_git:
+                initialize_plugin_repository(project_root, metadata.initial_branch)
+            if metadata.install_package:
+                install_local_plugin(
+                    project_root, editable=metadata.editable_install, parent=self
+                )
+            # Use the package from now on instead of the old folder.
+            if plugin_name in self.ct.settings.get("disabled_plugins", []):
+                self.ct.set_dict_value(
+                    "plugin_meta",
+                    plugin_name,
+                    {
+                        "plugin_type": "path",
+                        "config_path": package.config_path,
+                        "script_path": package.script_path,
+                    },
+                )
+            else:
+                self.ct.load_plugin_path(package.config_path)
+            overrides = self.ct.settings.get("plugin_config", {})
+            overrides.pop(plugin_name, None)
+            self.ct.settings.set("plugin_config", overrides)
+        except Exception:  # noqa: BLE001
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not create the plugin package."
             ).open()
         self._refresh_rows()
 

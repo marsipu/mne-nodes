@@ -1,8 +1,7 @@
 # Create your own nodes
 
 The function importer turns Python functions into nodes. You write the
-function; the importer creates the node definition and packages both as a
-plugin.
+function; the importer creates the node definition and saves both as a plugin.
 
 ## 1. Write a function
 
@@ -52,16 +51,14 @@ arguments for that function, such as `preload` for loading epochs.
 
 ## 3. Save as a plugin
 
-Click **Save**, fill in the package details, and choose a folder.
+Click **Save**, name the plugin, and choose a folder. This creates the plugin
+folder `<name>` with your code, `<name>.py`, and the node definitions,
+`<name>_config.json`, and loads it. The new nodes are in the right-click menu
+of the canvas.
 
-![The plugin package dialog](../_static/screenshots/linux/plugin-package.png)
-
-This creates an installable Python project and loads it as a plugin. The new
-nodes are in the right-click menu of the canvas.
-
-* Existing files are never overwritten, and your original file stays untouched.
-* Initializing Git and installing the package are optional. Nothing is
-  committed or uploaded.
+Existing files are never overwritten, and your original file stays untouched.
+To publish the plugin later, turn it into a package; see
+[share a plugin](sharing.md#share-a-plugin).
 
 To change the plugin later, use **Plugins > Manage Plugins > Edit...**. Saving
 there overwrites the local plugin files.

@@ -368,6 +368,18 @@ def test_node_serialization(nodeviewer):
     assert not trans.isEnabled()
     assert len(trans.connected_ports) == 1
 
+    # Nodes of a missing plugin and their connections survive saving.
+    meta = ct.function_meta.pop("test_filter")
+    nodeviewer.from_dict(second_viewer_dict)
+    assert nodeviewer.node(node_name="test_filter") is None
+    saved = nodeviewer.to_dict()
+    ct.function_meta["test_filter"] = meta
+    nodeviewer.from_dict(saved)
+    function_node = nodeviewer.node(node_name="test_filter")
+    assert nodeviewer.input_node.output(port_name="eeg").connected(
+        function_node.input(port_name="raw")
+    )
+
 
 def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
     """Only disconnected required inputs block execution and export."""
