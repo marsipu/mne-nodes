@@ -8,6 +8,7 @@ from qtpy.QtWidgets import (
     QApplication,
     QDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QTextEdit,
@@ -22,10 +23,13 @@ ISSUE_URL = "https://github.com/marsipu/mne-nodes/issues/new"
 class IssueReportDialog(QDialog):
     """Let the user review and edit a report before opening an issue draft."""
 
-    def __init__(self, report: str, parent=None):
+    def __init__(self, report: str, parent=None, title: str = "Error report"):
         super().__init__(parent)
         self.setWindowTitle("Review GitHub issue report")
         layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Title"))
+        self.title_edit = QLineEdit(title)
+        layout.addWidget(self.title_edit)
         warning = QLabel(
             "Review and remove any private information before sharing. "
             "Automatic redaction cannot identify everything in error messages; "
@@ -52,7 +56,8 @@ class IssueReportDialog(QDialog):
         """Copy the reviewed report and open a browser, with a length fallback."""
         report = self.report_edit.toPlainText()
         QApplication.clipboard().setText(report)
-        url = ISSUE_URL + "?" + urlencode({"title": "Error report", "body": report})
+        title = self.title_edit.text().strip() or "Error report"
+        url = ISSUE_URL + "?" + urlencode({"title": title, "body": report})
         if len(url) > 8000:
             url = ISSUE_URL
         if QDesktopServices.openUrl(QUrl(url)):

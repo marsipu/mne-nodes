@@ -44,16 +44,24 @@ def test_copy_traceback(qtbot, traceback):
 
 def test_issue_diagnostics_are_opt_in(qtbot, monkeypatch):
     reports = []
+    titles = []
     monkeypatch.setattr(
         error_dialog.IssueReportDialog,
         "exec",
-        lambda self: reports.append(self.report_edit.toPlainText()),
+        lambda self: (
+            reports.append(self.report_edit.toPlainText()),
+            titles.append(self.title_edit.text()),
+        ),
     )
     monkeypatch.setattr(
         error_dialog, "collect_diagnostics", lambda ct: pytest.fail("Not opted in")
     )
     dialog = ErrorDialog(
-        ("ValueError", "Failed", '  File "C:\\private folder\\data.py"\n'),
+        (
+            "ValueError",
+            "Failed to load C:\\private folder\\data.fif\ndetails",
+            '  File "C:\\private folder\\data.py"\n',
+        ),
         title="Failed to load /private/dataset.csv",
     )
     qtbot.addWidget(dialog)
@@ -61,6 +69,9 @@ def test_issue_diagnostics_are_opt_in(qtbot, monkeypatch):
     qtbot.mouseClick(dialog.issue_bt, Qt.LeftButton)
     assert len(reports) == 1
     assert "ValueError: Failed" in reports[0]
+    # The issue title summarizes the error without private paths.
+    assert titles[0].startswith("ValueError: Failed to load")
+    assert "private" not in titles[0] and "details" not in titles[0]
     assert "Diagnostics" not in reports[0]
     assert "private" not in reports[0]
 
@@ -88,14 +99,16 @@ def test_report_preview_and_browser(qtbot, monkeypatch):
         "openUrl",
         lambda url: urls.append(url.toString()) or True,
     )
-    dialog = IssueReportDialog("Original report")
+    dialog = IssueReportDialog("Original report", title="ValueError: Failed")
     qtbot.addWidget(dialog)
     dialog.report_edit.setPlainText("Reviewed <traceback> & details\nsecond line")
+    dialog.title_edit.setText("Reviewed title")
     qtbot.mouseClick(dialog.open_bt, Qt.LeftButton)
     parsed = urlparse(urls[0])
     assert parsed.scheme == "https"
     assert parsed.netloc == "github.com"
     assert parsed.path == "/marsipu/mne-nodes/issues/new"
+    assert parse_qs(parsed.query)["title"] == ["Reviewed title"]
     assert parse_qs(parsed.query)["body"] == [QApplication.clipboard().text()]
     assert QApplication.clipboard().text() == dialog.report_edit.toPlainText()
 

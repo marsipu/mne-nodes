@@ -118,6 +118,14 @@ class ErrorDialog(QDialog):
         """Copy the original plain-text traceback, without redaction."""
         QApplication.clipboard().setText(self.traceback_text)
 
+    def issue_title(self) -> str:
+        """Summarize the error in one redacted line for the issue title."""
+        lines = str(self.err[1]).strip().splitlines()
+        title = anonymize_report(
+            f"{self.error_name}: {lines[0]}" if lines else self.error_name
+        )
+        return title if len(title) <= 100 else f"{title[:99]}…"
+
     def open_issue(self) -> None:
         """Preview a redacted report before opening GitHub."""
         text = self.traceback_text
@@ -141,7 +149,7 @@ class ErrorDialog(QDialog):
                 partial(self._schedule_diagnostics_collected, report)
             )
             return
-        IssueReportDialog(report, self).exec()
+        IssueReportDialog(report, self, self.issue_title()).exec()
 
     def _schedule_diagnostics_collected(self, report: str, diagnostics: object) -> None:
         QTimer.singleShot(0, partial(self._diagnostics_collected, report, diagnostics))
@@ -160,7 +168,9 @@ class ErrorDialog(QDialog):
             return
         if not isinstance(diagnostics, str):
             raise TypeError("Diagnostics collection must return report text.")
-        IssueReportDialog(report + "\n\n### Diagnostics\n\n" + diagnostics, self).exec()
+        IssueReportDialog(
+            report + "\n\n### Diagnostics\n\n" + diagnostics, self, self.issue_title()
+        ).exec()
 
 
 def show_error_dialog(exc_str):

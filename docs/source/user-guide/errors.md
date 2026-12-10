@@ -14,6 +14,7 @@ Check the box to add anonymized system information, loaded plugins, and a
 dataset summary to the report.
 
 Before choosing **Copy report and open GitHub**, remove private details in the
-report preview. This copies the report to your clipboard and opens a draft in
+report preview. The issue title is the error type and message, which you can
+edit as well. This copies the report to your clipboard and opens a draft in
 your browser, potentially sending the report to GitHub in the URL. The issue
 is not published until you submit it.
