@@ -2322,9 +2322,7 @@ class NodeViewer(QGraphicsView):
             self.end_live_connection()
             return
 
-        if not self._validate_execution_connection(
-            output_port, input_port, start_port
-        ):
+        if not self._validate_execution_connection(output_port, input_port, start_port):
             self._restore_detached_connection(start_port)
             self.end_live_connection()
             return
