@@ -1,8 +1,10 @@
 """Privacy-conscious diagnostics for user-reviewed error reports."""
 
 import getpass
+import json
 import re
 import socket
+import sys
 from importlib.metadata import PackageNotFoundError, distribution, version
 from io import StringIO
 from pathlib import Path
@@ -66,9 +68,36 @@ def _anonymize_report(text: str) -> str:
     return text
 
 
+def installation_method() -> str:
+    """Describe how mne-nodes was installed, without naming paths or URLs."""
+    if getattr(sys, "frozen", False):
+        return "standalone executable"
+    try:
+        dist = distribution("mne-nodes")
+    except PackageNotFoundError:
+        return "not installed (source checkout)"
+    direct_url = json.loads(dist.read_text("direct_url.json") or "{}")
+    if direct_url.get("dir_info", {}).get("editable"):
+        method = "editable install"
+    elif "vcs_info" in direct_url:
+        method = "installed from a repository"
+    elif direct_url:
+        method = "installed from a local folder or file"
+    else:
+        installer = (dist.read_text("INSTALLER") or "").strip() or "unknown installer"
+        method = f"package installed with {installer}"
+    if (Path(sys.prefix) / "conda-meta").is_dir():
+        method += " in a conda environment"
+    return method
+
+
 def collect_diagnostics(controller: "Controller | None" = None) -> str:
     """Collect system info and a minimal in-memory plugin/dataset summary."""
     sections = []
+    try:
+        sections.append(f"Installation: {installation_method()}")
+    except Exception as error:  # noqa: BLE001
+        sections.append(f"Installation: unknown ({type(error).__name__})")
     try:
         output = StringIO()
         mne.sys_info(fid=output, check_version=False)

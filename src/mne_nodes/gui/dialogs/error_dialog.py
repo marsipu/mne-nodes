@@ -95,7 +95,8 @@ class ErrorDialog(QDialog):
         report_help.setWordWrap(True)
         report_layout.addWidget(report_help)
         self.include_diagnostics = QCheckBox(
-            "Include anonymized system info, loaded plugins and dataset summary"
+            "Include anonymized system info, installation method, loaded plugins "
+            "and dataset summary"
         )
         report_layout.addWidget(self.include_diagnostics)
         layout.addWidget(report_group)
@@ -126,8 +127,36 @@ class ErrorDialog(QDialog):
         )
         return title if len(title) <= 100 else f"{title[:99]}…"
 
+    def _ask_diagnostics(self) -> bool | None:
+        """Ask whether to include diagnostics after all; None cancels the report."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Report without diagnostics?")
+        box.setText(
+            "Diagnostics help to reproduce the error. They contain anonymized "
+            "system information, the installation method, loaded plugins and a "
+            "dataset summary, and you can review them before sharing. Do you "
+            "really want to report the error without them?"
+        )
+        include = box.addButton("Include diagnostics", QMessageBox.ButtonRole.YesRole)
+        without = box.addButton("Report without", QMessageBox.ButtonRole.NoRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(include)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked == include:
+            return True
+        if clicked == without:
+            return False
+        return None
+
     def open_issue(self) -> None:
         """Preview a redacted report before opening GitHub."""
+        if not self.include_diagnostics.isChecked():
+            include = self._ask_diagnostics()
+            if include is None:
+                return
+            self.include_diagnostics.setChecked(include)
         text = self.traceback_text
         if self.title:
             text = f"{self.title}\n\n{text}"

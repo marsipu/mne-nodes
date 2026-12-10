@@ -66,7 +66,13 @@ def test_issue_diagnostics_are_opt_in(qtbot, monkeypatch):
     )
     qtbot.addWidget(dialog)
     assert not dialog.include_diagnostics.isChecked()
+    # Without diagnostics, the user confirms or cancels the report.
+    answers = [None, False]
+    monkeypatch.setattr(dialog, "_ask_diagnostics", lambda: answers.pop(0))
     qtbot.mouseClick(dialog.issue_bt, Qt.LeftButton)
+    assert not reports
+    qtbot.mouseClick(dialog.issue_bt, Qt.LeftButton)
+    assert not answers
     assert len(reports) == 1
     assert "ValueError: Failed" in reports[0]
     # The issue title summarizes the error without private paths.
@@ -302,6 +308,7 @@ def test_redaction_failure_omits_private_text(qtbot, monkeypatch):
     )
     dialog = ErrorDialog(("ValueError", "Private message", "Private traceback"))
     qtbot.addWidget(dialog)
+    monkeypatch.setattr(dialog, "_ask_diagnostics", lambda: False)
     dialog.open_issue()
     assert "Private" not in reports[0]
     assert "Private traceback" in dialog.display.toPlainText()
@@ -359,6 +366,10 @@ def test_diagnostics_are_minimal_and_do_not_reload(monkeypatch):
     assert "- ieeg: 1" in report
     assert "private" not in report
     assert "secret" not in report
+    assert "Installation: standalone executable" not in report
+    monkeypatch.setattr(issue_reporting.sys, "frozen", True, raising=False)
+    report = issue_reporting.collect_diagnostics(controller)
+    assert "Installation: standalone executable" in report
 
 
 def test_diagnostic_failures_do_not_obscure_original_error(monkeypatch):
