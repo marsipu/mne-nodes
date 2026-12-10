@@ -35,7 +35,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
     information_message,
     raise_user_attention,
 )
-from mne_nodes.gui.function_widgets import FunctionImporter
+from mne_nodes.gui.function_widgets import ApiAnalysisCancelled, FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
 from mne_nodes.gui.gui_utils import center, is_function_import_mime, set_ratio_geometry
 from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, MissingInputError, NodeViewer
@@ -666,13 +666,16 @@ class MainWindow(QMainWindow):
     def import_functions(
         self, code: str | None = None, file_path: str | Path | None = None
     ) -> None:
-        """Open the function importer without executing the supplied code."""
+        """Open the importer without executing the supplied script."""
         importer = FunctionImporter(parent=self, on_saved=self._load_saved_plugin)
         try:
             if code is not None:
                 importer.analyze_code(code)
             elif file_path is not None:
                 importer.load_file(file_path)
+        except ApiAnalysisCancelled:
+            importer.deleteLater()
+            return
         except Exception:  # noqa: BLE001
             importer.deleteLater()
             ErrorDialog(

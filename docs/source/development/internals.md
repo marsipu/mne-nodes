@@ -6,12 +6,15 @@ invariants used by configuration generation, execution, and styling.
 
 ## MNE port aliases
 
-`development/_generate_mne_config.py` derives accepted port names from MNE
+`mne_nodes.backend.mne_config` derives accepted port names from MNE
 class names and documented parameter names. Add naming mismatches that cannot
 be inferred from classes to `hard_aliases`, listing both directions (for
 example, `surfs` and `surfaces`). These aliases are included for inputs,
 outputs and I/O matching. A matching container parameter is treated as a node
 input, but primitive parameters such as booleans remain editable parameters.
+The shared `mne_nodes.backend.api_metadata` helpers also derive metadata for
+explicitly selected package APIs in the function importer. API-documentation
+discovery and the MNE I/O registry remain specific to MNE.
 Regenerate the plugin configs to apply alias changes to the application:
 
 ```shell

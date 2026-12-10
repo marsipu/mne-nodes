@@ -32,6 +32,11 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from mne_nodes.backend.api_metadata import (
+    ApiPlaceholder,
+    generate_api_configs,
+    parse_api_placeholders,
+)
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.function_meta import (
     compact_plugin_config,
@@ -61,6 +66,7 @@ from mne_nodes.backend.plugin_package import (
     validate_plugin_name,
 )
 from mne_nodes.gui import parameter
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.code_editor import PythonHighlighter
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.plugin_package_dialog import request_package_metadata
@@ -122,6 +128,10 @@ parameter_guis = [
 ]
 
 default_type_guis = DEFAULT_TYPE_GUIS
+
+
+class ApiAnalysisCancelled(Exception):
+    """The user declined to import a package during API analysis."""
 
 
 class TitleLabel(QLabel):
@@ -510,6 +520,9 @@ class FunctionImporter(QDialog):
         load_bt.clicked.connect(self._load_file_clicked)
         load_bt.setEnabled(source is None)
         tab_layout.addWidget(load_bt)
+        api_bt = QPushButton("Add Package API...")
+        api_bt.clicked.connect(self._add_api_clicked)
+        tab_layout.addWidget(api_bt)
         # Tab widget
         self.tab_widget = QTabWidget()
         self.tab_widget.tabBarClicked.connect(self.update_config)
@@ -632,7 +645,14 @@ class FunctionImporter(QDialog):
                 return
         with tokenize.open(file_path) as f:
             code = f.read()
-        self._parse_functions(code)
+        function_defs = self._parse_functions(code)
+        prepared = self._prepare_api(code, function_defs, Path(file_path).stem)
+        config_path = Path(file_path).with_name(f"{Path(file_path).stem}_config.json")
+        config = {}
+        if config_path.is_file():
+            with open(config_path) as f:
+                config = expand_plugin_config(json.load(f, object_hook=type_json_hook))
+                logger.info(f"Successfully loaded config from {config_path}")
         self.file_path = file_path
         self._created_file = False
         self._git_pending = False
@@ -642,26 +662,52 @@ class FunctionImporter(QDialog):
         # Reset state from any previously loaded file, otherwise stale
         # function/parameter configs can leak into the newly loaded file.
         self.plugin_config = {}
-        self.func_config = {}
+        self.func_config = config
         self.fixed_categories = {}
         self.current_func = None
-        config_path = self._get_config_path()
-        if config_path is not None and isfile(config_path):
-            with open(config_path) as f:
-                self.func_config = expand_plugin_config(
-                    json.load(f, object_hook=type_json_hook)
-                )
-                logger.info(f"Successfully loaded config from {config_path}")
-        self.clear_editor_tabs()
-        self.analyze_code(code)
+        self.analyze_code(code, prepared_api=prepared)
 
     def _load_file_clicked(self):
         try:
             self.load_file()
+        except ApiAnalysisCancelled:
+            return
         except Exception:  # noqa: BLE001
             ErrorDialog(
                 get_exception_tuple(), self, "Could not load Python functions."
             ).open()
+
+    def _add_api_clicked(self):
+        reference = get_user_input(
+            "Enter module:object or module:Class.method, optionally followed by "
+            "-> output names separated by commas.",
+            parent=self,
+        )
+        if reference is None:
+            return
+        try:
+            if "\n" in reference or "\r" in reference:
+                raise ValueError("An API entry must be on one line.")
+            code = self.get_code()
+            if code and not code.endswith("\n"):
+                code += "\n"
+            self.analyze_code(f"{code}# mne-nodes: {reference}\n")
+        except ApiAnalysisCancelled:
+            return
+        except Exception:  # noqa: BLE001
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not add package API."
+            ).open()
+
+    def _confirm_api_import(self, placeholders: list[ApiPlaceholder]) -> None:
+        modules = ", ".join(sorted({entry.module for entry in placeholders}))
+        if not ask_user(
+            f"Analyzing API placeholders imports these modules: {modules}.\n\n"
+            "Importing executes package initialization code. Continue only if "
+            "you trust these packages.",
+            parent=self,
+        ):
+            raise ApiAnalysisCancelled()
 
     @staticmethod
     def _parse_functions(
@@ -671,7 +717,7 @@ class FunctionImporter(QDialog):
         function_defs = [
             node for node in tree.body if isinstance(node, ast.FunctionDef)
         ]
-        if not function_defs and not allow_empty:
+        if not function_defs and not allow_empty and not parse_api_placeholders(code):
             raise ValueError("The code contains no top-level Python functions.")
         return function_defs
 
@@ -691,9 +737,34 @@ class FunctionImporter(QDialog):
         )
         return defaults
 
-    def analyze_code(self, code):
-        # Analyze the code to extract inputs and parameters
-        function_defs = self._parse_functions(code, allow_empty=self.source is not None)
+    @staticmethod
+    def _merge_api_config(previous: dict, generated: dict) -> dict:
+        """Keep user choices for arguments still present in the selected API."""
+        merged = {**previous}
+        merged["inputs"] = {}
+        merged["parameters"] = {}
+        optional = set(generated["api_optional_arguments"])
+        for section in ("inputs", "parameters"):
+            for name, metadata in generated[section].items():
+                old_section = next(
+                    (key for key in ("inputs", "parameters") if name in previous[key]),
+                    section,
+                )
+                chosen = deepcopy(previous[old_section].get(name, metadata))
+                if old_section == section == "parameters":
+                    chosen = {**deepcopy(metadata), **chosen}
+                if old_section == "inputs":
+                    chosen["optional"] = name in optional
+                merged[old_section][name] = chosen
+        merged["outputs"] = {
+            name: deepcopy(previous["outputs"].get(name, metadata))
+            for name, metadata in generated["outputs"].items()
+        }
+        merged["api_optional_arguments"] = generated["api_optional_arguments"]
+        return merged
+
+    def _prepare_api(self, code, function_defs, category):
+        placeholders = parse_api_placeholders(code)
         function_names = {func.name for func in function_defs}
         for node in ast.parse(code).body:
             if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -710,12 +781,49 @@ class FunctionImporter(QDialog):
                     for name in ast.walk(target)
                     if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)
                 )
+        bindings = function_names | {
+            node.name
+            for node in ast.parse(code).body
+            if isinstance(node, (ast.ClassDef, ast.AsyncFunctionDef))
+        }
+        duplicates = {
+            entry.name
+            for entry in placeholders
+            if entry.object_name.split(".")[0] in bindings
+        }
+        if duplicates:
+            raise ValueError(
+                f"API placeholders conflict with source names: {sorted(duplicates)}."
+            )
+        generated = {}
+        if placeholders:
+            self._confirm_api_import(placeholders)
+            generated = BackgroundTask.run(
+                self,
+                generate_api_configs,
+                title="Analyzing package APIs",
+                dialog=True,
+                placeholders=placeholders,
+                category=category,
+            )
+        return function_names, placeholders, generated
+
+    def analyze_code(self, code, *, prepared_api=None):
+        # Analyze the code to extract inputs and parameters
+        function_defs = self._parse_functions(code, allow_empty=self.source is not None)
+        if prepared_api is None:
+            prepared_api = self._prepare_api(code, function_defs, self.plugin_name)
+        function_names, placeholders, generated = prepared_api
+        function_names.update(generated)
         function_names.update(
             name
             for name, config in self.func_config.items()
-            if config.get("module_name")
-            or config.get("class_name")
-            or "command" in config
+            if not config.get("api_reference")
+            and (
+                config.get("module_name")
+                or config.get("class_name")
+                or "command" in config
+            )
         )
         self.func_config = {
             name: config
@@ -725,6 +833,29 @@ class FunctionImporter(QDialog):
         self._source_code = code
         self._function_lines = {}
         self._optional_arguments = {}
+        if self.source is None:
+            self.clear_editor_tabs()
+        elif self.source_editor is not None and code != self.get_code():
+            self.source_editor.setPlainText(code)
+        code_lines = code.splitlines()
+        for placeholder in placeholders:
+            name = placeholder.name
+            new_config = generated[name]
+            old_config = self.func_config.get(name)
+            if (
+                old_config
+                and old_config.get("api_reference") == new_config["api_reference"]
+            ):
+                self.func_config[name] = self._merge_api_config(old_config, new_config)
+            else:
+                self.func_config[name] = new_config
+            self._optional_arguments[name] = set(new_config["api_optional_arguments"])
+            if self.source is None:
+                editor = Editor()
+                editor.setPlainText(code_lines[placeholder.line - 1])
+                self.editors[name] = editor
+                self.tab_widget.addTab(editor, name)
+                self._function_lines[name] = (placeholder.line - 1, placeholder.line)
         namespace = {}
         if self.allow_exec:
             try:
@@ -945,9 +1076,9 @@ class FunctionImporter(QDialog):
         code = self.get_code()
         try:
             self._parse_functions(code, allow_empty=self.source is not None)
-            if self.source is None:
-                self.clear_editor_tabs()
             self.analyze_code(code)
+        except ApiAnalysisCancelled:
+            return
         except Exception:  # noqa: BLE001
             ErrorDialog(
                 get_exception_tuple(), self, "Could not analyze Python functions."
@@ -1025,6 +1156,12 @@ class FunctionImporter(QDialog):
 
     def move_item(self, item):
         """Move item between inputs and parameters."""
+        class_name = self.func_config[self.current_func].get("class_name")
+        if class_name and item == class_name.lower():
+            raise_user_attention(
+                "The instance used by a method must remain an input.", "warning", self
+            )
+            return
         if self.current_func not in self.fixed_categories:
             self.fixed_categories[self.current_func] = {"inputs": [], "parameters": []}
         if item in self.func_config[self.current_func]["inputs"]:
@@ -1139,6 +1276,11 @@ class FunctionImporter(QDialog):
         self._optional_arguments = {
             func.name: set(self._argument_defaults(func)) for func in functions
         }
+        self._optional_arguments.update(
+            (name, set(config["api_optional_arguments"]))
+            for name, config in self.func_config.items()
+            if "api_optional_arguments" in config
+        )
         self._saved_config = json.dumps(
             self.func_config, sort_keys=True, cls=TypedJSONEncoder
         )
@@ -1165,6 +1307,29 @@ class FunctionImporter(QDialog):
             text != self._original[path]
             for path, text in self._existing_plugin_contents().items()
         )
+
+    def _validate_api_configs(self, code: str) -> None:
+        placeholders = parse_api_placeholders(code)
+        expected = {
+            entry.name: f"{entry.module}:{entry.object_name}" for entry in placeholders
+        }
+        configured = {
+            name: config["api_reference"]
+            for name, config in self.func_config.items()
+            if config.get("api_reference")
+        }
+        if expected != configured or any(
+            entry.outputs is not None
+            and list(entry.outputs) != list(self.func_config[entry.name]["outputs"])
+            for entry in placeholders
+        ):
+            raise ValueError("Re-analyze the API placeholders before saving.")
+        for name in configured:
+            for param_name, metadata in self.func_config[name]["parameters"].items():
+                if not metadata.get("gui") or "default" not in metadata:
+                    raise ValueError(
+                        f"Configure parameter '{param_name}' of '{name}' before saving."
+                    )
 
     def _save_existing_plugin(self) -> Path:
         source = self.source
@@ -1228,6 +1393,7 @@ class FunctionImporter(QDialog):
     def save(self) -> bool:
         """Save the plugin, displaying errors and reporting whether it succeeded."""
         try:
+            self._validate_api_configs(self.get_code())
             if self.source is not None:
                 config_path = self._save_existing_plugin()
             elif not self.func_config:

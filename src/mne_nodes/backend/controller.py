@@ -1991,6 +1991,21 @@ class Controller:
                         f"Cannot expose functions from '{script_path}' for plugin "
                         f"'{plugin.__name__}'."
                     )
+        for function_name, func_meta in functions.items():
+            if not func_meta.get("api_reference"):
+                continue
+            module_name = func_meta.get("module_name")
+            if not module_name:
+                raise ValueError(f"Missing API module for '{function_name}'.")
+            attribute = function_name.split(".", 1)[0]
+            expected = getattr(import_module(module_name), attribute)
+            for source in (plugin, script_module):
+                actual = getattr(source, attribute, None)
+                if actual is not None and actual is not expected:
+                    raise ValueError(
+                        f"API placeholder '{function_name}' conflicts with the "
+                        f"plugin's '{attribute}'."
+                    )
         for function_name in missing_functions:
             function = getattr(script_module, function_name, None)
             func_meta = functions[function_name]
