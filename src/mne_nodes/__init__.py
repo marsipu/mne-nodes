@@ -1,6 +1,10 @@
 import os
 import sys
 
+# PySide6 is the supported Qt binding, so an incompatible one (e.g. PyQt5) that
+# happens to be installed in the environment is not picked by qtpy.
+os.environ.setdefault("QT_API", "pyside6")
+
 # Global variables to check the platform
 ismac = sys.platform.startswith("darwin")
 iswin = sys.platform.startswith("win32")

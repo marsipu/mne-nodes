@@ -40,6 +40,11 @@ uv pip install --python python mne-nodes
 | The development version | `uv pip install --python python git+https://github.com/marsipu/mne-nodes.git@main` |
 | An update of a release | `uv pip install --python python --upgrade mne-nodes` |
 
+MNE-Nodes depends on PySide6 and uses it by default (`QT_API=pyside6`), also
+if another Qt binding such as PyQt5 is installed in the environment. Other
+bindings are not supported. To avoid conflicts, install into a fresh
+environment.
+
 Alternatively, install with `python -m pip install mne-nodes` and update with
 `python -m pip install --upgrade mne-nodes`. In-app package management uses uv
 when it is available on `PATH`, and otherwise uses that Python environment's pip.

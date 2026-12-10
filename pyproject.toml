@@ -30,9 +30,10 @@ dependencies = [
     "vtk",
     # Tabular data support.
     "pandas",
-    # Qt GUI toolkit, theme detection, icons, and macOS integration.
+    # Qt GUI toolkit (PySide6, the only supported binding), theme detection, icons, and macOS integration.
     "darkdetect",
     "pyobjc-framework-Cocoa; sys_platform == 'Darwin'",
+    "PySide6",
     "qtawesome",
     "qtpy",
     # File locking, process inspection, and streaming JSON.
