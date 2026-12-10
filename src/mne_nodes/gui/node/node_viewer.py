@@ -920,15 +920,58 @@ class NodeViewer(QGraphicsView):
         self._execution_connections_cache = None
         self._canvas_order_changed |= canvas_change
 
-    def execution_connections(self):
+    def execution_connections(
+        self, _proposed_connection=None, _detached_connection=None
+    ):
         """Resolve direct same-type fan-out/fan-in as top-to-bottom transforms."""
-        if self._execution_connections_cache is not None:
+        if (
+            _proposed_connection is None
+            and self._execution_connections_cache is not None
+        ):
             return self._execution_connections_cache
         inputs = {
             port: list(port.connected_ports)
             for node in self.nodes.values()
             for port in node.inputs
         }
+        if _proposed_connection is not None:
+            output, input_port = _proposed_connection
+            if _detached_connection is not None:
+                start_port, detached_port = _detached_connection
+                old_output, old_input = (
+                    (start_port, detached_port)
+                    if start_port.port_type == "out"
+                    else (detached_port, start_port)
+                )
+                if old_output in inputs.get(old_input, []):
+                    inputs[old_input].remove(old_output)
+            if not input_port.multi_connection:
+                inputs[input_port] = []
+            if not output.multi_connection:
+                for sources in inputs.values():
+                    if output in sources:
+                        sources.remove(output)
+            inputs[input_port].append(output)
+        connections = self._resolve_execution_connections(inputs)
+        if _proposed_connection is not None:
+            return connections
+        self._execution_connections_cache = connections
+        previous, self._previous_execution_connections = (
+            self._previous_execution_connections,
+            None,
+        )
+        check_order, self._canvas_order_changed = self._canvas_order_changed, False
+        if check_order and previous is not None:
+            changed = {
+                port.node
+                for port in inputs
+                if port in previous and previous[port] != connections[port]
+            }
+            for node in changed:
+                self.mark_dirty(node, refresh=False)
+        return connections
+
+    def _resolve_execution_connections(self, inputs):
         resolved = {port: list(sources) for port, sources in inputs.items()}
         chains = {}
         for sink, sources in inputs.items():
@@ -980,20 +1023,6 @@ class NodeViewer(QGraphicsView):
             connections[port] = sources
             for source in sources:
                 connections[source].append(port)
-        self._execution_connections_cache = connections
-        previous, self._previous_execution_connections = (
-            self._previous_execution_connections,
-            None,
-        )
-        check_order, self._canvas_order_changed = self._canvas_order_changed, False
-        if check_order and previous is not None:
-            changed = {
-                port.node
-                for port in inputs
-                if port in previous and previous[port] != connections[port]
-            }
-            for node in changed:
-                self.mark_dirty(node, refresh=False)
         return connections
 
     @staticmethod
@@ -2293,6 +2322,13 @@ class NodeViewer(QGraphicsView):
             self.end_live_connection()
             return
 
+        if not self._validate_execution_connection(
+            output_port, input_port, start_port
+        ):
+            self._restore_detached_connection(start_port)
+            self.end_live_connection()
+            return
+
         # end connection if starting port is already connected.
         if output_port.multi_connection and output_port.connected(input_port):
             self._detached_port = None
@@ -2313,6 +2349,31 @@ class NodeViewer(QGraphicsView):
 
         self._detached_port = None
         self.end_live_connection()
+
+    def _restore_detached_connection(self, start_port: Port) -> None:
+        if self._detached_port is None:
+            return
+        if start_port.connected(self._detached_port):
+            start_port.disconnect_from(self._detached_port)
+        start_port.connect_to(self._detached_port)
+        self._detached_port = None
+
+    def _validate_execution_connection(
+        self, output_port: Port, input_port: Port, start_port: Port
+    ) -> bool:
+        try:
+            self.execution_connections(
+                _proposed_connection=(output_port, input_port),
+                _detached_connection=(
+                    (start_port, self._detached_port)
+                    if self._detached_port is not None
+                    else None
+                ),
+            )
+        except ValueError as error:
+            raise_user_attention(str(error), message_type="warning", parent=self)
+            return False
+        return True
 
     def start_live_connection(self, selected_port: Port | None):
         """Create new pipe for the connection.

@@ -1004,6 +1004,14 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         )
         output = third_node.output(port_name="raw")
         target = other_sink.input(port_name="raw")
+        warnings = []
+        monkeypatch.setattr(
+            "mne_nodes.gui.node.node_viewer.raise_user_attention",
+            lambda message, **kwargs: warnings.append(message),
+        )
+        assert not viewer._validate_execution_connection(output, target, output)
+        assert "Overlapping convergence" in warnings[0]
+        assert not output.connected(target)
         with QSignalBlocker(viewer):
             output.connect_to(target)
             viewer.invalidate_execution_connections()
