@@ -28,11 +28,10 @@ This package is supposed to be the successor of [mne_pipeline_hd](https://github
 
 ## Installation
 See the [installation instructions](docs/source/installation.md) for the
-standalone application or installing with uv (recommended) or pip in an existing
-Python environment.
+standalone application or installing with uv, pip or conda.
 
 ## Start
-Run `mne_nodes` in the terminal of your conda-environment where you installed mne-python and mne-nodes
+Run `mne_nodes` in the terminal of the Python environment where you installed mne-nodes
 
 **or**
 

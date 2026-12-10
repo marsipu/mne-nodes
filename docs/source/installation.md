@@ -22,13 +22,74 @@ MNE-Nodes into a Python environment as described below.
 
 ## Python environment
 
-You need Python 3.11 or newer and a working
-[MNE-Python installation](https://mne.tools/stable/install/index.html).
-Run the commands below in a terminal with that environment activated.
+MNE-Nodes needs Python 3.11 or newer. PySide6 is the only supported Qt
+binding and is installed with MNE-Nodes. MNE-Nodes selects it by default, even
+if PyQt5 is also installed, unless you set the `QT_API` environment variable
+yourself. Use a fresh environment to avoid conflicts with other Qt bindings.
 
-## Install
+Pick the case that fits your situation. All commands run in a terminal (on
+Windows, PowerShell).
 
-We recommend [uv](https://docs.astral.sh/uv/getting-started/installation/):
+| Your situation | Use |
+| --- | --- |
+| Python is not installed | [uv](#no-python-installed) |
+| You already have Python | [pip](#with-pip) or [uv](#with-uv) |
+| You have an MNE-Python environment | [Existing MNE environment](#existing-mne-environment) |
+
+### No Python installed
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), which
+can also download Python itself:
+
+```console
+# macOS / Linux
+curl -LsSf https://astral.sh/uv/install.sh | sh
+# Windows (PowerShell)
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+Restart the terminal, then create an environment and install MNE-Nodes:
+
+```console
+uv venv --python 3.12 mne-nodes-env
+uv pip install --python mne-nodes-env mne-nodes
+```
+
+Activate the environment (`source mne-nodes-env/bin/activate` on macOS/Linux,
+`mne-nodes-env\Scripts\activate` on Windows) before [starting](#start).
+Alternatively, install Python from [python.org](https://www.python.org/downloads/)
+and follow [With pip](#with-pip).
+
+### Existing MNE environment
+
+If you freshly installed MNE-Python following the
+[MNE installation guide](https://mne.tools/stable/install/index.html), activate
+that environment (e.g. `conda activate mne`) and install with pip:
+
+```console
+python -m pip install mne-nodes
+```
+
+If that environment contains PyQt5, MNE-Nodes still uses PySide6. If you run
+into Qt problems, remove PyQt5 (`python -m pip uninstall PyQt5`) or create a
+new environment.
+
+### With pip
+
+Create and activate a virtual environment, then install:
+
+```console
+python -m venv mne-nodes-env
+source mne-nodes-env/bin/activate  # Windows: mne-nodes-env\Scripts\activate
+python -m pip install mne-nodes
+```
+
+Update with `python -m pip install --upgrade mne-nodes`.
+
+### With uv
+
+Inside an activated environment, or any Python environment passed with
+`--python`:
 
 ```console
 uv pip install --python python mne-nodes
@@ -40,9 +101,8 @@ uv pip install --python python mne-nodes
 | The development version | `uv pip install --python python git+https://github.com/marsipu/mne-nodes.git@main` |
 | An update of a release | `uv pip install --python python --upgrade mne-nodes` |
 
-Alternatively, install with `python -m pip install mne-nodes` and update with
-`python -m pip install --upgrade mne-nodes`. In-app package management uses uv
-when it is available on `PATH`, and otherwise uses that Python environment's pip.
+In-app package management uses uv when it is available on `PATH`, and
+otherwise uses that Python environment's pip.
 
 ## Start
 
