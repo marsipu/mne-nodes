@@ -805,6 +805,7 @@ class Controller:
                 )
                 self.set("bids_dataset_name", self._read_bids_dataset_name(active_root))
             self._bids_root_confirmation_pending = False
+        previous_root = self._as_path(self.settings.get("bids_root"))
         bids_root = self._ensure_setting_path(
             key="bids_root",
             prompt="Please select/create a folder for the bids-root.",
@@ -814,6 +815,14 @@ class Controller:
             ),
             interactive=interactive,
         )
+        deriv_root = self._as_path(self.settings.get("deriv_root"))
+        if (
+            previous_root not in (None, bids_root)
+            and deriv_root is not None
+            and deriv_root.is_relative_to(previous_root)
+        ):
+            # Dataset-local derivatives moved with the dataset.
+            self.settings.set("deriv_root", None)
         self._update_subjects_dir_env()
         return bids_root
 
@@ -824,9 +833,15 @@ class Controller:
     def ensure_deriv_root(self, interactive: bool = True) -> Path:
         """Use an explicit root or create the dataset-local default."""
         bids_root = self.ensure_bids_root(interactive=interactive)
-        configured = self.settings.get("deriv_root")
+        configured = self._as_path(self.settings.get("deriv_root"))
+        if configured is not None and not configured.is_dir():
+            message = f"The derivatives root {configured} does not exist."
+            if not interactive:
+                raise RuntimeError(message)
+            configured = self._replace_missing_folder(message)
+            self.settings.set("deriv_root", configured)
         if configured is not None:
-            deriv_root = self._validate_existing_dir(configured, key="deriv_root")
+            deriv_root = configured
         else:
             deriv_root = bids_root / "derivatives" / "mne-nodes"
             if not deriv_root.resolve().is_relative_to(bids_root.resolve()):
@@ -836,6 +851,18 @@ class Controller:
             deriv_root.mkdir(parents=True, exist_ok=True)
             self.settings.set("deriv_root", deriv_root)
         return deriv_root
+
+    def _replace_missing_folder(self, message: str) -> Path | None:
+        """Ask for a folder replacing a missing one, None for the dataset default."""
+        logger.warning(message)
+        inside = ask_user_custom(
+            f"{message} If you moved from another device, use the folder inside "
+            "the BIDS dataset or select another folder.",
+            buttons=("Inside BIDS dataset", "Select folder"),
+        )
+        if inside is None:
+            raise RuntimeError(message)
+        return None if inside else self._prompt_path("Please select/create a folder.")
 
     def provenance(self, item: str, sources: list) -> Provenance:
         """Return the provenance record of a pipeline item from ``sources``."""
@@ -918,8 +945,14 @@ class Controller:
         configured = self.settings.get("subjects_dirs", {}).get(
             str(bids_root.resolve())
         )
+        if configured is not None and not Path(configured).is_dir():
+            message = f"The FreeSurfer subjects directory {configured} does not exist."
+            if not interactive:
+                raise RuntimeError(message)
+            configured = self._replace_missing_folder(message)
+            self.subjects_dir = configured
         if configured is not None:
-            return self._validate_existing_dir(configured, key="subjects_dir")
+            return Path(configured)
         self.ensure_deriv_root(interactive=False)
         subjects_dir = self.subjects_dir or bids_root / "derivatives" / "freesurfer"
         if not subjects_dir.resolve().is_relative_to(bids_root.resolve()):
@@ -950,11 +983,11 @@ class Controller:
                 raise ValueError(f"Unknown required controller state: {item}")
             try:
                 ensure_func(interactive=interactive)
-            except RuntimeError:
-                missing.append(item)
+            except (RuntimeError, ValueError, OSError) as error:
+                missing.append(f"{item} ({error})")
         if missing:
-            missing_str = ", ".join(missing)
-            raise RuntimeError(f"Missing required controller state: {missing_str}")
+            missing_str = "\n".join(missing)
+            raise RuntimeError(f"Missing required controller state:\n{missing_str}")
 
     @staticmethod
     def default(key):
@@ -1237,7 +1270,7 @@ class Controller:
             return []
         if data_type == "subject":
             subjects_dir = self.subjects_dir
-            if subjects_dir is None:
+            if subjects_dir is None or not subjects_dir.is_dir():
                 return []
             return [path.name for path in find_freesurfer_subjects(subjects_dir)]
         if data_type == "emptyroom":

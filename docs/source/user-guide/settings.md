@@ -25,3 +25,8 @@ Settings and folders belong to this device, not to the pipeline file.
 | **BIDS > FreeSurfer subjects directory...** | The folder with [reconstructions](freesurfer.md) |
 
 When you open another pipeline, you choose whether to keep the current dataset.
+
+If a folder is missing, for example after moving to another device, mne-nodes
+asks for its new location. Results inside the dataset move with it. For a
+missing separate folder, you choose between the folder inside the dataset and
+another folder.

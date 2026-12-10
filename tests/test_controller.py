@@ -1971,6 +1971,24 @@ def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     ct.plot_root = None
     assert ct.plot_root is None
 
+    # On another device, the dataset is elsewhere and stale roots are replaced.
+    moved = tmp_path / "moved_bids"
+    ct.bids_root.rename(moved)
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.get_user_input", lambda *args, **kwargs: moved
+    )
+    ct.ensure_ready()
+    assert ct.bids_root == moved
+    assert ct.deriv_root == moved / "derivatives" / "mne-nodes"
+    separate = tmp_path / "separate"
+    separate.mkdir()
+    ct.deriv_root = separate
+    separate.rmdir()
+    with pytest.raises(RuntimeError, match="derivatives root"):
+        ct.ensure_ready(interactive=False)
+    ct.ensure_ready()
+    assert ct.deriv_root == moved / "derivatives" / "mne-nodes"
+
 
 @pytest.mark.parametrize("action", ["accept", "reject", "unchanged"])
 @pytest.mark.parametrize("prompt_for_path", [False, True])
@@ -2066,7 +2084,7 @@ def test_explicit_derivatives_root_protects_outputs(ct, tmp_path, monkeypatch):
     ct.ensure_deriv_root(False)
     ct.settings.set("deriv_root", missing)
     assert ct.deriv_root is None
-    with pytest.raises(ValueError, match="deriv_root"):
+    with pytest.raises(RuntimeError, match="derivatives root"):
         ct.ensure_deriv_root(False)
     assert ct.settings.get("deriv_root") == missing
     assert not missing.exists()
@@ -2154,12 +2172,13 @@ def test_freesurfer_directory_is_dataset_local(ct, tmp_path, monkeypatch, nested
     assert ct.subjects_dir == external
     assert os.environ["SUBJECTS_DIR"] == str(external)
     external.rmdir()
-    with pytest.raises(ValueError, match="subjects_dir"):
+    with pytest.raises(RuntimeError, match="FreeSurfer subjects directory"):
         ct.ensure_subjects_dir(False)
     assert not external.exists()
     assert os.environ["SUBJECTS_DIR"] == str(external)
-    ct.subjects_dir = None
-    assert ct.ensure_subjects_dir(False) == expected
+    assert ct.get_datatype_items("subject") == []
+    # Interactively, the dataset-local directory can replace a missing one.
+    assert ct.ensure_subjects_dir() == expected
     assert os.environ["SUBJECTS_DIR"] == str(expected)
     assert ct.get_datatype_items("subject") == ["sub-01"]
     assert mne_config.read_bytes() == original_config
