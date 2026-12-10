@@ -1484,7 +1484,11 @@ def start_welcome_tour(
     first start, where the sample remains selected.
     Returns None when the user declines.
     """
-    if not ask_user("Would you like to start the welcome tour?", parent=main_window):
+    if not ask_user(
+        "Would you like to start the welcome tour? It uses the MNE sample "
+        "dataset, which is downloaded if not yet available (large).",
+        parent=main_window,
+    ):
         return None
     # Save pending changes before the demo replaces the user's pipeline.
     if main_window.viewer.nodes:

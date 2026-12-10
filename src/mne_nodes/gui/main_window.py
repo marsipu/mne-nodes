@@ -10,7 +10,7 @@ from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox
 
 from mne_nodes import iswin
 from mne_nodes.backend.code_generation import CodeGenerator, export_project
-from mne_nodes.backend.data_import import load_sample_bids
+from mne_nodes.backend.data_import import copy_tiny_bids, load_sample_bids
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.package_utils import (
     install_local_plugin,
@@ -168,6 +168,13 @@ class MainWindow(QMainWindow):
         root_action.triggered.connect(self.change_bids_root)
         bids_menu.addAction(root_action)
         bids_menu.addAction(sample_action)
+        tiny_action = QAction(
+            "Add &Tiny BIDS Data",
+            parent=self,
+            statusTip="Add a small bundled EEG dataset without download",
+        )
+        tiny_action.triggered.connect(self.add_tiny_bids)
+        bids_menu.addAction(tiny_action)
         overview_action = QAction("&Data overview...", parent=self)
         overview_action.triggered.connect(self.show_data_overview)
         bids_menu.addAction(overview_action)
@@ -760,6 +767,15 @@ class MainWindow(QMainWindow):
                 bids_root=sample_root,
             ).wait()
             self.controller.bids_root = sample_root
+
+    def add_tiny_bids(self):
+        """Copy the bundled tiny dataset to a chosen folder and select it."""
+        tiny_root = get_user_input(
+            "Enter the BIDS root directory for the tiny data:", "folder", parent=self
+        )
+        if tiny_root is not None:
+            copy_tiny_bids(tiny_root)
+            self.controller.bids_root = tiny_root
 
     def change_bids_root(self):
         """Choose a dataset using the same cancelable action as the input node."""

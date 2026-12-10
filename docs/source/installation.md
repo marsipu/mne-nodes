@@ -59,6 +59,10 @@ download the MNE sample data, which are about 1.2 GB. Restart it any time with
 **Help > Restart Welcome Tour**. Your open pipeline and dataset are not changed
 by the tour and are reopened when it ends.
 
+If you decline the tour on a first start without a dataset, you can use a small
+bundled EEG dataset instead, which needs no download. It is also available at
+**BIDS > Add Tiny BIDS Data**.
+
 Next: [Build and run a pipeline](user-guide/pipelines.md).
 
 Processing functions come from [plugins](user-guide/plugins.md).

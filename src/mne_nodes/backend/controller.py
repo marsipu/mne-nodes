@@ -366,6 +366,14 @@ class Controller:
         if tour is not None:
             self.welcome_tour = tour
             tour.finished.connect(partial(self._finish_welcome_tour, previous_pipeline))
+        elif self.bids_root is None and ask_user(
+            "Would you like to use the small bundled tiny dataset instead? "
+            "It needs no download (the sample dataset can be added later in "
+            "the BIDS menu).",
+            cancel_allowed=False,
+            parent=main_window,
+        ):
+            main_window.add_tiny_bids()
         self.settings.set("first_start", False)
 
     def _finish_welcome_tour(self, previous_pipeline: Path | None = None) -> None:

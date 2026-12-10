@@ -17,6 +17,14 @@ from mne_bids import (
 from mne_nodes.backend.coregistration import trans_path
 from mne_nodes.backend.freesurfer import is_freesurfer_subject
 
+TINY_BIDS_PATH = Path(__file__).parents[1] / "resources" / "tiny_bids"
+
+
+def copy_tiny_bids(bids_root: str | Path) -> None:
+    """Copy the small bundled EEG BIDS dataset, which needs no download."""
+    copytree(TINY_BIDS_PATH, bids_root, dirs_exist_ok=True)
+
+
 datasets = {
     "testing": {
         "io_mapping": {
