@@ -6,7 +6,6 @@ import zipfile
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from mne_nodes.backend.conditions import condition_parameter
 from mne_nodes.backend.function_parser import suffix_for_ports
@@ -1189,6 +1188,23 @@ class CodeGenerator:
         return header + body + footer
 
 
+def pinned_requirement(distribution: str, fallback_url: str | None = None) -> str:
+    """Return a requirement for the installed version of a distribution.
+
+    Packages installed from a Git repository are pinned to their commit, because
+    they need not be published on a package index.
+    """
+    try:
+        dist = importlib.metadata.distribution(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return f"{distribution} @ git+{fallback_url}" if fallback_url else distribution
+    direct_url = json.loads(dist.read_text("direct_url.json") or "{}")
+    vcs_info = direct_url.get("vcs_info", {})
+    if vcs_info.get("vcs") == "git" and vcs_info.get("commit_id"):
+        return f"{distribution} @ git+{direct_url['url']}@{vcs_info['commit_id']}"
+    return f"{distribution}=={dist.version}"
+
+
 def export_project(
     controller, node_sequence, archive_path, node_config, *, rich_output: bool = False
 ):
@@ -1229,43 +1245,44 @@ def export_project(
             metadata["script_path"] = Path(
                 "plugins", plugin_name, script_path.relative_to(plugin_root)
             ).as_posix()
-        elif plugin_type == "github":
-            repository = metadata.get("plugin_github")
-            if repository:
-                if not isinstance(repository, str):
-                    raise ValueError(f"Invalid GitHub plugin URL '{repository}'.")
-                repository = repository.strip()
-                git_url = (
-                    repository if repository.startswith("git+") else f"git+{repository}"
+        else:
+            distribution = metadata.get("distribution_name")
+            if distribution is None:
+                # Registrations of older versions name the module only.
+                module_name = metadata.get("module_name", plugin_name).split(".")[0]
+                distributions = importlib.metadata.packages_distributions().get(
+                    module_name, []
                 )
-                parsed_url = urlsplit(git_url.removeprefix("git+"))
-                if (
-                    "\n" in repository
-                    or "\r" in repository
-                    or parsed_url.scheme not in {"http", "https"}
-                    or not parsed_url.netloc
-                ):
-                    raise ValueError(f"Invalid GitHub plugin URL '{repository}'.")
-                requirements.add(git_url)
-        elif plugin_type == "module":
-            module_name = plugin_name.split(".", maxsplit=1)[0]
-            distributions = importlib.metadata.packages_distributions().get(
-                module_name, []
+                distribution = distributions[0] if distributions else module_name
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", distribution):
+                raise ValueError(f"Invalid plugin requirement '{distribution}'.")
+            requirements.add(
+                pinned_requirement(distribution, metadata.get("plugin_github"))
             )
-            requirement = distributions[0] if distributions else module_name
-            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement):
-                raise ValueError(f"Invalid plugin requirement '{requirement}'.")
-            requirements.add(requirement)
 
     script = CodeGenerator(
         controller, node_sequence, portable=True, rich_output=rich_output
     ).code
     config_json = json.dumps(project_config, indent=4, cls=TypedJSONEncoder)
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", archive_path.stem).strip("-._")
+    dependencies = "".join(f"    {json.dumps(req)},\n" for req in sorted(requirements))
+    pyproject = f"""# Run the pipeline with "uv run pipeline.py", which installs the dependencies.
+[project]
+name = {json.dumps(name or "mne-nodes-pipeline")}
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+{dependencies}]
+
+[tool.uv]
+# The pipeline is a project, not a package to build.
+package = false
+"""
     archive_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("pipeline.py", script)
         archive.writestr("pipeline.json", config_json)
-        archive.writestr("requirements.txt", "\n".join(sorted(requirements)) + "\n")
+        archive.writestr("pyproject.toml", pyproject)
         for plugin_file, archive_name in plugin_files:
             archive.write(plugin_file, archive_name.as_posix())
     return archive_path

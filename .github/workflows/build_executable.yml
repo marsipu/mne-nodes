@@ -14,14 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
-            platform: linux
           - runner: windows-latest
             platform: windows
+          - runner: ubuntu-latest
+            platform: linux
           - runner: macos-26
             platform: macos-arm64
-          - runner: macos-26-intel
-            platform: macos-x64
+          # Intel Macs are not built: numba and llvmlite no longer provide
+          # wheels for them. Install MNE-Nodes into a Python environment there.
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -30,24 +30,31 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v7
+      # Qt needs system libraries such as libEGL, which are not bundled
+      # because they must match the graphics drivers of the system.
+      - name: Install Qt system libraries
+        if: runner.os == 'Linux'
+        uses: pyvista/setup-headless-display-action@main
         with:
-          python-version: "3.12"
+          qt: true
+          pyvista: false
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          # Keep in sync with development/build_standalone.py.
+          python-version: "3.14"
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.13.8"
       - name: Install build dependencies
-        run: uv pip install --python python ".[freeze]"
+        run: uv pip install --system --python "${{ steps.python.outputs.python-path }}" . --group freeze
       - name: Build one-folder application
         run: python -m PyInstaller --noconfirm --clean mne-nodes.spec
-      - name: Smoke-test frozen runtime and bundled uv
+      - name: Smoke-test frozen runtime
+        timeout-minutes: 15
         env:
           QT_QPA_PLATFORM: offscreen
-          BUILD_PLATFORM: ${{ matrix.platform }}
-        run: |
-          python -c "import os, subprocess; from pathlib import Path; exe = Path('dist/mne-nodes.app/Contents/MacOS/mne-nodes') if os.environ['BUILD_PLATFORM'].startswith('macos-') else Path('dist/mne-nodes') / ('mne-nodes.exe' if os.name == 'nt' else 'mne-nodes'); result = subprocess.run([str(exe.resolve()), '--version'], capture_output=True, text=True, check=True); assert result.stdout.startswith('MNE-Nodes '), result.stdout + result.stderr"
-          python -c "import os, subprocess; from pathlib import Path; exe = Path('dist/mne-nodes.app/Contents/MacOS/mne-nodes') if os.environ['BUILD_PLATFORM'].startswith('macos-') else Path('dist/mne-nodes') / ('mne-nodes.exe' if os.name == 'nt' else 'mne-nodes'); subprocess.run([str(exe.resolve()), '--run-script', 'development/frozen_smoke.py'], capture_output=True, text=True, check=True)"
-          python -c "import os, subprocess; from pathlib import Path; exe = Path('dist/mne-nodes.app/Contents/MacOS/mne-nodes') if os.environ['BUILD_PLATFORM'].startswith('macos-') else Path('dist/mne-nodes') / ('mne-nodes.exe' if os.name == 'nt' else 'mne-nodes'); subprocess.run([str(exe.resolve()), '--run-script', 'development/frozen_plugin_smoke.py'], capture_output=True, text=True, check=True)"
+        run: python development/run_frozen_smoke.py dist
       - name: Archive macOS application
         if: startsWith(matrix.platform, 'macos-')
         run: ditto -c -k --sequesterRsrc --keepParent dist/mne-nodes.app mne-nodes-${{ matrix.platform }}.zip

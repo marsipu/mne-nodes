@@ -11,11 +11,13 @@ Save or export the pipeline from the **File** menu.
 | **Save Pipeline** / **Save Pipeline As...** | `.json` | Reopen the pipeline in mne-nodes |
 | **Export Python Script...** | `.py` | Run the pipeline without the application |
 | **Export Jupyter Notebook...** | `.ipynb` | Run it step by step in a notebook |
-| **Export Complete Project...** | `.zip` | Pass on code, `pipeline.json`, `requirements.txt`, and local plugins |
+| **Export Complete Project...** | `.zip` | Pass on code, `pipeline.json`, `pyproject.toml` with the dependencies, and local plugins |
 
 Every export asks whether the script prints plain or rich-formatted progress.
 None of these files contain recordings or a Python environment: the recipient
-selects the BIDS dataset and installs the plugins.
+selects the BIDS dataset and installs the plugins. In the unpacked project,
+`uv run pipeline.py` installs the dependencies listed in `pyproject.toml` and
+runs the pipeline.
 
 !!! warning "Check before you share"
     Exports can contain local paths and participant identifiers. The ZIP copies
@@ -23,14 +25,28 @@ selects the BIDS dataset and installs the plugins.
 
 ## Share a plugin
 
-A plugin created with the [function importer](function_importer.md) is an
-ordinary Python project. Share it in one of these ways:
+The simplest way is to pass on the plugin folder. The recipient adds the
+folder with **Plugins > Add Plugin...**. This also works in the standalone
+application.
+
+To share it as a Python package, e.g. on PyPI, choose
+**Plugins > Manage Plugins > Make Package...** for the plugin and fill in the
+package details.
+
+![The plugin package dialog](../_static/screenshots/linux/plugin-package.png)
+
+This copies the plugin into a new project folder with a `pyproject.toml` and
+uses the copy from then on. Other files of the plugin folder, such as helper
+modules, are not copied; add them to the package yourself. Initializing Git
+and installing the package are optional. Nothing is committed or uploaded.
+A package can be shared in these ways:
 
 | Share | The recipient |
 | --- | --- |
-| The project folder | Runs `uv pip install --python python .` in it, or loads its `_config.json` with **Load Plugin from Path** |
+| The project folder | Runs `uv pip install --python python .` in it, or adds the folder with **Add Plugin...** |
 | A wheel from `dist/` | Runs `uv pip install --python python <wheel-file>` |
-| A GitHub repository | Enters its URL in **Load Plugin from GitHub** |
+| A GitHub repository | Enters its URL in **Add Plugin...** |
+| PyPI | Runs `uv pip install --python python <package-name>` |
 
 Build the wheel in the project folder:
 

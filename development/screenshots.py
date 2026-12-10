@@ -54,7 +54,6 @@ from qtpy.QtWidgets import (
 import mne_nodes
 from mne_nodes.backend import controller as controller_module
 from mne_nodes.backend.controller import Controller, default_config
-from mne_nodes.backend.plugin_package import PluginPackageMetadata
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
 from mne_nodes.gui.gui_utils import mouseMove, mousePress, mouseRelease
@@ -246,12 +245,6 @@ class Scenario:
             plugin_name=plugin,
             destination_dir=self.workdir,
             on_saved=self.controller.load_plugin_path,
-            package_metadata=PluginPackageMetadata(
-                distribution_name=f"mne-nodes_{plugin.replace('_', '-')}",
-                description=spec.get("description", "Documentation functions"),
-                author="mne-nodes contributors",
-                license_expression="BSD-3-Clause",
-            ),
         )
         if not importer.save():
             raise ScreenshotError(f"Could not import functions from {spec['file']}.")

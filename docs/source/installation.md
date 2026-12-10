@@ -5,19 +5,20 @@
 Release builds are available as operating-system-specific archives on the
 [GitHub Releases page](https://github.com/marsipu/mne-nodes/releases). Download
 and extract the archive for your platform, then launch `mne-nodes` (or
-`mne-nodes.exe` on Windows, or open `mne-nodes.app` on macOS); macOS archives
-are provided for Apple silicon and Intel. No separate Python or MNE installation
-is needed.
+`mne-nodes.exe` on Windows, or open `mne-nodes.app` on macOS). No separate
+Python or MNE installation is needed. On macOS, the archive is only provided for
+Apple silicon, because some scientific packages no longer support Intel Macs.
+On an Intel Mac, install MNE-Nodes into a
+[Python environment](#python-environment) instead.
 Manual CI builds can be downloaded from the workflow's artifacts.
 The macOS builds are not signed or notarized, so macOS may require you to
 approve the app in Privacy & Security before opening it.
 
-The bundled application works offline for normal use. Installing a plugin that
-needs Python packages requires an internet connection; bundled uv downloads a
-private, compatible Python runtime and installs packages in a separate
-user-owned location. The application bundle and its MNE version are not changed.
-Plugin requirements that conflict with the bundled core or another installed
-plugin are rejected rather than changing those package versions.
+The standalone application cannot install Python packages. Add plugins that
+only need the bundled packages from their folder with
+**Plugins > Add Plugin...**. If a plugin needs packages that are not included,
+the application lists them before adding it. For such plugins, install
+MNE-Nodes into a Python environment as described below.
 
 ## Python environment
 
