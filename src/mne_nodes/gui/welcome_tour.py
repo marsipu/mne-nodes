@@ -1487,7 +1487,7 @@ def start_welcome_tour(
     if not ask_user("Would you like to start the welcome tour?", parent=main_window):
         return None
     # Save pending changes before the demo replaces the user's pipeline.
-    if main_window.viewer.nodes:
+    if main_window.viewer.graph_loaded:
         ct.set("node_config", main_window.viewer.to_dict())
     ct.flush()
     restore_paths = _remember_user_paths(ct)

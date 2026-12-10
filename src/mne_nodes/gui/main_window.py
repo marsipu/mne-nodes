@@ -374,6 +374,7 @@ class MainWindow(QMainWindow):
             "Existing files have not been moved."
         )
         self.controller.refresh_input_outputs()
+        self.retry_controller_setup()
 
     def change_subjects_dir(self) -> None:
         """Choose a FreeSurfer subjects directory for the active BIDS dataset."""
@@ -414,9 +415,21 @@ class MainWindow(QMainWindow):
 
     def finalize_controller_setup(self):
         """Load startup nodes unless controller setup has already populated the viewer."""
-        if not self.viewer.nodes:
+        if not self.viewer.graph_loaded:
             self.viewer.load_nodes(self.controller.get("node_config"))
         self.statusBar().showMessage(f"{self.controller.name} is ready.")
+
+    def retry_controller_setup(self) -> None:
+        """Finish a failed startup setup once the user has repaired the folders."""
+        if self.viewer.graph_loaded:
+            return
+        try:
+            self.controller.ensure_ready(interactive=False)
+        except RuntimeError as error:
+            message = str(error).replace("\n", " ")
+            self.statusBar().showMessage(f"Setup is still incomplete. {message}")
+            return
+        self.finalize_controller_setup()
 
     @property
     def controller(self):
@@ -772,6 +785,7 @@ class MainWindow(QMainWindow):
         )
         if root is not None:
             self.controller.bids_root = root
+            self.retry_controller_setup()
 
     def restart(self):
         self.close()
@@ -883,7 +897,8 @@ class MainWindow(QMainWindow):
         widget_registry().unregister("main_window", self)
         widget_registry().unregister("ui_progress", self.ui_progress)
         widget_registry().unregister("viewer", self.viewer)
-        self.controller.set("node_config", self.viewer.to_dict())
+        if self.viewer.graph_loaded:
+            self.controller.set("node_config", self.viewer.to_dict())
         self.controller.flush()
         self.controller.cancel_welcome_tour()
         # A queued refresh would start background work in the closed window.

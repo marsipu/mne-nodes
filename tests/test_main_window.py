@@ -343,6 +343,21 @@ def test_app_start(ct, main_window, qtbot):
     assert new_main_window.controller.get("show_plots") is False
     assert new_main_window.viewer.node(node_name="test_epochs") is not None
 
+    # Closing a window whose setup failed keeps the saved graph.
+    new_main_window.close()
+    ct.load()
+    saved_nodes = ct.get("node_config")
+    failed_window = MainWindow(ct)
+    qtbot.addWidget(failed_window)
+    failed_window.close()
+    ct.load()
+    assert ct.get("node_config") == saved_nodes
+    # The graph is loaded once setup succeeds.
+    retry_window = MainWindow(ct)
+    qtbot.addWidget(retry_window)
+    retry_window.retry_controller_setup()
+    assert retry_window.viewer.node(node_name="test_epochs") is not None
+
 
 @pytest.mark.parametrize("relocate_sample", [False, True])
 def test_welcome_tour_initializes_demo_and_tracks_input_node(

@@ -122,6 +122,8 @@ class NodeViewer(QGraphicsView):
         # connections, kept so saving the pipeline does not delete them.
         self._unavailable_nodes: dict = {}
         self._unavailable_connections: list[tuple] = []
+        # Saving an unloaded or partly loaded graph would overwrite the pipeline.
+        self.graph_loaded = False
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
@@ -885,6 +887,8 @@ class NodeViewer(QGraphicsView):
         return func_names
 
     def load_nodes(self, config: dict):
+        """Replace the graph with a saved one and mark it as loaded on success."""
+        self.graph_loaded = False
         if not isinstance(config, dict) or not all(
             k in config for k in ("nodes", "connections")
         ):
@@ -898,6 +902,7 @@ class NodeViewer(QGraphicsView):
             )
             return
         self.from_dict(config)
+        self.graph_loaded = True
         self.ct.check_selection_enable()
         self.zoom_to_nodes()
 
