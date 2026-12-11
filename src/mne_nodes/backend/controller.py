@@ -301,6 +301,9 @@ class Controller:
         config_path = self._normalize_config_path(config_path)
         config_path.parent.mkdir(parents=True, exist_ok=True)
         if self._paths_config_path != config_path:
+            # The viewer shows another pipeline's graph until the new one loads.
+            if self.viewer is not None:
+                self.viewer.graph_loaded = False
             self.settings.set("deriv_root", None)
             self.settings.set("plot_root", None)
             self._bids_root_confirmation_pending = (

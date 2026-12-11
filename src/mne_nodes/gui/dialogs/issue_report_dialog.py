@@ -59,7 +59,7 @@ class IssueReportDialog(QDialog):
         title = self.title_edit.text().strip() or "Error report"
         url = ISSUE_URL + "?" + urlencode({"title": title, "body": report})
         if len(url) > 8000:
-            url = ISSUE_URL
+            url = ISSUE_URL + "?" + urlencode({"title": title})
         if QDesktopServices.openUrl(QUrl(url)):
             self.accept()
         else:

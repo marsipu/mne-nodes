@@ -226,7 +226,8 @@ def test_long_report_clipboard_fallback(qtbot, monkeypatch):
     dialog = IssueReportDialog(report)
     qtbot.addWidget(dialog)
     dialog.open_issue()
-    assert urls == [ISSUE_URL]
+    # The body is dropped, but the title is kept.
+    assert urls == [ISSUE_URL + "?title=Error+report"]
     assert QApplication.clipboard().text() == report
 
 

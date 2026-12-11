@@ -99,6 +99,10 @@ class MainWindow(QMainWindow):
         self.viewer = NodeViewer(controller, self)
         self.setCentralWidget(self.viewer)
         self.viewer.DataDropped.connect(self.import_mime)
+        # Edits before the saved graph loads would be lost on closing or replaced
+        # when the setup is retried.
+        self.viewer.setEnabled(self.viewer.graph_loaded)
+        self.viewer.GraphLoadedChanged.connect(self.viewer.setEnabled)
 
         # Init Console-Widget (manages per-process consoles & errors)
         self.console_dock = ConsoleDock(controller, self)

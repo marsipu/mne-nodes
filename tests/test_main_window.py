@@ -349,6 +349,8 @@ def test_app_start(ct, main_window, qtbot):
     saved_nodes = ct.get("node_config")
     failed_window = MainWindow(ct)
     qtbot.addWidget(failed_window)
+    # Edits would be lost, so the graph is locked until it has loaded.
+    assert not failed_window.viewer.isEnabled()
     failed_window.close()
     ct.load()
     assert ct.get("node_config") == saved_nodes
@@ -357,6 +359,9 @@ def test_app_start(ct, main_window, qtbot):
     qtbot.addWidget(retry_window)
     retry_window.retry_controller_setup()
     assert retry_window.viewer.node(node_name="test_epochs") is not None
+    # Switching pipelines unloads the graph, so it is not saved into the new file.
+    ct._activate_config_path(config_path.with_name("other_pipeline.json"))
+    assert not retry_window.viewer.graph_loaded
 
 
 @pytest.mark.parametrize("relocate_sample", [False, True])

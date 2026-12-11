@@ -102,6 +102,7 @@ class NodeViewer(QGraphicsView):
 
     MovedNodes = Signal(object)
     ConnectionChanged = Signal(list, list)
+    GraphLoadedChanged = Signal(bool)
     InsertNode = Signal(object, str, dict)
     NodeNameChanged = Signal(str, str)
 
@@ -127,7 +128,7 @@ class NodeViewer(QGraphicsView):
         self._unavailable_nodes: dict = {}
         self._unavailable_connections: list[tuple] = []
         # Saving an unloaded or partly loaded graph would overwrite the pipeline.
-        self.graph_loaded = False
+        self._graph_loaded = False
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
@@ -891,6 +892,17 @@ class NodeViewer(QGraphicsView):
 
         return func_names
 
+    @property
+    def graph_loaded(self) -> bool:
+        """Whether the viewer shows the active pipeline's saved graph."""
+        return self._graph_loaded
+
+    @graph_loaded.setter
+    def graph_loaded(self, value: bool) -> None:
+        if value != self._graph_loaded:
+            self._graph_loaded = value
+            self.GraphLoadedChanged.emit(value)
+
     def load_nodes(self, config: dict):
         """Replace the graph with a saved one and mark it as loaded on success."""
         self.graph_loaded = False
@@ -919,6 +931,8 @@ class NodeViewer(QGraphicsView):
         This removes all nodes from the graph. List conversion is necessary
         because self.nodes is mutated during iteration.
         """
+        # An empty canvas must not be saved over the pipeline.
+        self.graph_loaded = False
         # list conversion necessary because self.nodes is mutated
         for node in list(self.nodes.values()):
             self.remove_node(node, force=True)
