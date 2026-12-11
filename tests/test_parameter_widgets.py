@@ -208,6 +208,14 @@ def test_param_gui_round_trip(qtbot, gui_name, parameter_values, parameter_value
         assert parameters[gui_name] == as_value(kwargs["max_val"])
         gui.value = as_value(-1000)
         assert parameters[gui_name] == as_value(kwargs["min_val"])
+    if gui_name in ("IntGui", "FloatGui"):
+        # Without limits, values like defaults of mne functions are kept
+        values = [2048, -1] + ([float("inf"), 1e-6] if gui_name == "FloatGui" else [])
+        data = {f"value{index}": value for index, value in enumerate(values)}
+        for key, value in data.items():
+            gui = gui_class(data=data, name=key)
+            qtbot.addWidget(gui)
+            assert gui.value == value
 
 
 def test_array_gui_value_conversion(qtbot):

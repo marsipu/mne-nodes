@@ -315,13 +315,49 @@ class PluginSource:
     installed: bool
 
 
-def get_plugin_source(
-    plugin_meta: dict, device_override: dict | None = None
-) -> PluginSource:
-    """Resolve source without importing or enabling a registered plugin."""
-    paths = dict(plugin_meta)
-    if plugin_meta.get("plugin_type") == "path":
-        paths.update(device_override or {})
+def is_editable_distribution(distribution: str) -> bool:
+    """Return whether a distribution is installed in editable mode."""
+    direct_url = import_metadata.distribution(distribution).read_text("direct_url.json")
+    return bool(
+        direct_url and json.loads(direct_url).get("dir_info", {}).get("editable")
+    )
+
+
+def plugin_version(plugin, plugin_meta: dict) -> str | None:
+    """Return the version of a loaded plugin, or None if it has none.
+
+    The version comes from the plugin's distribution, its ``__version__`` or the
+    ``pyproject.toml`` of a local plugin project, in this order.
+    """
+    distribution = plugin_meta.get("distribution_name")
+    if distribution is None:
+        version = getattr(plugin, "__version__", None)
+        if version is not None:
+            return str(version)
+        config_path = plugin_meta.get("config_path")
+        if not isinstance(config_path, (str, Path)):
+            return None
+        project = find_plugin_project(Path(config_path))
+        if project is None:
+            return None
+        pyproject = tomllib.loads((project / "pyproject.toml").read_text("utf-8"))
+        metadata = pyproject.get("project", {})
+        if "version" in metadata:
+            return str(metadata["version"])
+        # A dynamic version is only known from the installed project.
+        distribution = metadata.get("name")
+    try:
+        return import_metadata.version(distribution) if distribution else None
+    except import_metadata.PackageNotFoundError:
+        return None
+
+
+def get_plugin_source(paths: dict) -> PluginSource:
+    """Resolve source without importing or enabling a registered plugin.
+
+    ``paths`` holds the plugin's ``config_path`` and optional ``script_path``
+    on this device, see ``Controller.plugin_paths``.
+    """
     config_path = paths.get("config_path")
     if not isinstance(config_path, (str, Path)):
         raise TypeError("This plugin has no editable configuration file.")
@@ -343,6 +379,23 @@ def get_plugin_source(
         plugin_source_is_installed(script_path)
         or plugin_source_is_installed(config_path),
     )
+
+
+@dataclass(frozen=True)
+class FunctionSource:
+    """Where the code of a node's function is and whether it can be edited.
+
+    ``name`` is the function's name in the plugin configuration. Functions in
+    local plugins and editable plugin packages can be edited. ``start`` and
+    ``end`` are the 0-based indices of the function's first and the line after
+    its last line in ``path``.
+    """
+
+    name: str
+    path: Path
+    start: int
+    end: int
+    editable: bool
 
 
 def copy_plugin_source(

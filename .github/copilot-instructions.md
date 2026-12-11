@@ -7,13 +7,17 @@ MNE-Python.
 
 - Run tests, application commands, scripts, and other executable validation in
   the existing `mnedev` Conda environment when it is available. For example:
-  `conda run -n mnedev pytest tests/test_controller.py`.
+  `conda run -n mnedev pytest tests/test_controller.py`. In GitHub Actions the
+  workflow installs mne-nodes with its test dependencies into the runner's
+  Python; run `python -m pytest` there directly.
 - Do not install dependencies or create a new environment unless required to
   complete the task.
 - Run the narrowest relevant test after a change. GUI tests use `pytest-qt` and
   render offscreen by default (see `tests/conftest.py`). Tests marked
   `native_window` still require a native display or headless-display setup.
-- The full test suite can download large MNE datasets; allow it to finish.
+- Tests use the small `tests/tiny_bids` dataset and its derivatives in
+  `tests/tiny_bids/derivatives/test-data` (see its README), not the MNE
+  testing or sample datasets, so that they stay fast, also in CI.
 - Pre-commit handles formatting and linting. Do not run Ruff separately unless
   the task specifically requires it.
 - Only if necessary (e.g. for significant GUI changes), use computer-use to check on a running mne-nodes application
@@ -30,6 +34,11 @@ MNE-Python.
 
 The user reviews changes first, then asks the assistant to commit them (e.g.
 "please commit your changes"). Never commit before being asked.
+
+Exception: when you run unattended in GitHub Actions on an issue or pull request
+(e.g. triggered by an `@claude` comment), that request covers the whole task.
+Commit, push and open a pull request (or push to the pull request you were
+triggered on) without asking. The maintainer reviews the pull request instead.
 
 - Do not commit on `main`; create a branch first.
 - Stage only the changes made for the task; split unrelated changes into
@@ -68,6 +77,11 @@ The user reviews changes first, then asks the assistant to commit them (e.g.
 - Give new files unique names, also across folders (e.g. not
   `backend/recording_selection.py` and `gui/widgets/recording_selection.py`).
 - Preserve existing UI patterns.
+- Build lists, tables and trees from the shared model/view widgets in
+  `gui/widgets/` (e.g. `CheckList`, `EditDict`, `EditPandasTable`) instead of
+  `QListWidget`, `QTableWidget`, `QTreeWidget` or new one-off models. If a
+  widget lacks a feature, add it there as a reusable option, so behavior and
+  bugs stay in one place.
 - Keep the GUI responsive for large datasets and bulk selections. Avoid repeated
   scans and redundant computation; move potentially slow analysis or I/O to a
   worker with visible progress. Workers must not access Qt widgets; apply their

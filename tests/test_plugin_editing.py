@@ -190,8 +190,8 @@ def test_local_installation_mode(
     manager = PluginManagerDlg(main_window, ct)
     manager._make_package("folder_fixture")
     assert calls == [(project, editable)]
-    meta = ct.get("plugin_meta")["folder_fixture"]
-    assert Path(meta["config_path"]).is_relative_to(project / "src")
+    config_path = ct.plugin_paths("folder_fixture")["config_path"]
+    assert Path(config_path).is_relative_to(project / "src")
     assert ct.plugins["folder_fixture"].transform(3) == 6
     assert {
         path: path.read_bytes() for path in folder.iterdir() if path.is_file()
@@ -337,6 +337,8 @@ def test_edit_local_plugin_saves_and_reloads(main_window, source, errors, disabl
     assert editor.save()
     editor.close()
     assert "scale=8" in source.script_path.read_text(encoding="utf-8")
+    # Saving keeps the line endings of the file.
+    assert b"\r\n" not in source.script_path.read_bytes()
     assert ct.get("plugin_meta")["edit_fixture"] == original_meta
     if disabled:
         assert "edit_fixture" not in ct.plugins
@@ -650,8 +652,13 @@ def test_installed_sources_are_protected(qtbot, source, info, monkeypatch):
             {"config_path": source.config_path, "script_path": source.script_path}
         )
         assert resolved.installed
-        with pytest.raises(ValueError, match="Copy"):
-            FunctionImporter(source=resolved)
+        # Installed plugins open read-only.
+        viewer = FunctionImporter(source=resolved)
+        qtbot.addWidget(viewer)
+        assert viewer.read_only
+        assert all(editor.isReadOnly() for editor in viewer.package_editors.values())
+        with pytest.raises(ValueError, match="viewed"):
+            viewer._save_existing_plugin()
         with pytest.raises(ValueError, match="environment file"):
             FunctionImporter(source=source)
 
@@ -693,7 +700,7 @@ def test_installed_plugin_edit_makes_local_copy_without_touching_original(
         ct.disable_plugin("edit_fixture")
     # Simulate the installed source while leaving the new copy local.
     original_meta = ct.get("plugin_meta")["edit_fixture"].copy()
-    original_source = get_plugin_source(original_meta)
+    original_source = get_plugin_source(ct.plugin_paths("edit_fixture"))
     monkeypatch.setattr(
         "mne_nodes.gui.dialogs.plugin_manager.get_plugin_source",
         lambda *args: replace(original_source, installed=True),
@@ -725,7 +732,7 @@ def test_installed_plugin_edit_makes_local_copy_without_touching_original(
     assert editor.source.script_path.is_relative_to(destination)
     assert (editor.source.script_path.parent / "helper.py").is_file()
     assert editor.save()
-    assert ct.get("plugin_meta")["edit_fixture"]["config_path"].is_relative_to(
+    assert Path(ct.plugin_paths("edit_fixture")["config_path"]).is_relative_to(
         destination
     )
     if disabled:

@@ -69,12 +69,7 @@ class CoregDialog(QDialog):
         layout.addLayout(subject_layout)
         self.status = QLabel()
         self.status.setWordWrap(True)
-        status_layout = QHBoxLayout()
-        status_layout.addWidget(self.status, 1)
-        self.cancel_scan_button = QPushButton("Cancel scan")
-        self.cancel_scan_button.clicked.connect(self._cancel_scan)
-        status_layout.addWidget(self.cancel_scan_button)
-        layout.addLayout(status_layout)
+        layout.addWidget(self.status)
         buttons = QHBoxLayout()
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(self.update_widgets)
@@ -127,28 +122,16 @@ class CoregDialog(QDialog):
             self._start_worker(
                 discover_coreg_groups,
                 self._discovered,
-                ui_response=True,
+                title="Checking coregistration data",
                 controller=self.ct,
             )
 
-    def _start_worker(
-        self, function, callback, *, ui_response: bool = False, **kwargs
-    ) -> None:
-        # Scans show status-bar progress and keep "Cancel scan" available.
+    def _start_worker(self, function, callback, *, title: str, **kwargs) -> None:
         self._worker = BackgroundTask(
-            self,
-            function,
-            title="Checking coregistration data" if ui_response else "Coregistration",
-            cancelable=not ui_response,
-            guard_input=False,
-            **kwargs,
+            self, function, title=title, cancelable=True, **kwargs
         )
         self._worker.finished.connect(partial(self._worker_finished, callback))
         self._update_buttons()
-
-    def _cancel_scan(self) -> None:
-        self._worker.cancel()
-        self.cancel_scan_button.setEnabled(False)
 
     def _worker_finished(self, callback, result) -> None:
         self._worker = None
@@ -252,11 +235,6 @@ class CoregDialog(QDialog):
 
     def _update_buttons(self) -> None:
         available = self._worker is None and self._manual is None
-        self.cancel_scan_button.setEnabled(
-            self._worker is not None
-            and self._worker.dialog is None
-            and not self._worker.worker.signals.was_canceled
-        )
         group = self._current_group()
         usable = available and group is not None and not group.recordings[0].error
         self.refresh_button.setEnabled(available)
@@ -299,6 +277,7 @@ class CoregDialog(QDialog):
         self._start_worker(
             automatic_coregistration,
             self._fit_finished,
+            title="Coregistration",
             group=group,
             subject=self.mri_subject.currentText(),
             subjects_dir=self.ct.ensure_subjects_dir(interactive=False),

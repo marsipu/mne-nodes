@@ -46,10 +46,37 @@ a dialog asks which one to use.
 The standalone application cannot install or uninstall packages; see
 [installation](../installation.md#standalone-application).
 
+## View and edit the code of a node
+
+Double-click a node to open its function in the
+[function importer](function_importer.md). It shows only the code of this
+function, numbered with its lines in the file, and its node definition. To
+work on the whole plugin, use **Edit...** in **Plugins > Manage Plugins**.
+If the plugin is a plugin folder or an editable installed package, you can
+edit and save the function; saving checks the code for syntax errors, leaves
+the rest of the file unchanged and reloads the plugin. These changes stay on
+this device until you release a new version of the plugin. Installed plugins
+and code from other packages, e.g. MNE-Python functions, can only be viewed;
+to change such a plugin, use **Copy to edit...**.
+
+## Open a pipeline on another device
+
+A pipeline file stores which plugins it uses and their versions, not where
+they are. Each device remembers the plugin folders, so you select a plugin
+folder only once per device, not again for every pipeline. If the
+plugin is installed as a package on this device, it is used instead of the
+folder.
+
 When you open a pipeline whose plugin packages are not installed, one message
 lists them. Their nodes are unavailable until you install or load the plugin;
 the pipeline keeps their registration. After moving a plugin folder, load it
 from its new path.
+
+If the pipeline was saved with other plugin versions than those on this
+device, a message lists them, since results can differ between versions. For
+outdated plugins installed from a package index, it offers to update them.
+Update plugin folders and editable installs yourself, e.g. by pulling their
+repository.
 
 Next: [create your own nodes](function_importer.md) or
 [share a plugin](sharing.md).
