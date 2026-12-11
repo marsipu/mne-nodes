@@ -20,6 +20,41 @@ from mne_nodes.backend.bids_mapping import coordinate_acquisitions, validate_bid
 
 _LOCK_NAME = ".mne-nodes-import.lock"
 
+# Extensions that mne.io.read_raw reads. Directory recordings are folders.
+RAW_DIRECTORY_EXTENSIONS = (".ds", ".mefd", ".mff")
+RAW_FILE_EXTENSIONS = (
+    ".ahdr",
+    ".asc",
+    ".bdf",
+    ".bin",
+    ".cdt",
+    ".cdt.cef",
+    ".cdt.dpa",
+    ".cef",
+    ".cnt",
+    ".con",
+    ".dap",
+    ".dat",
+    ".data",
+    ".edf",
+    ".eeg",
+    ".fif",
+    ".fif.gz",
+    ".gdf",
+    ".hdr",
+    ".lay",
+    ".mat",
+    ".nedf",
+    ".ns3",
+    ".nxe",
+    ".rs3",
+    ".set",
+    ".snirf",
+    ".sqd",
+    ".txt",
+    ".vhdr",
+)
+
 
 @dataclass(frozen=True)
 class RecordingImport:
@@ -55,6 +90,45 @@ def _datatype(raw: mne.io.BaseRaw) -> str:
     )
 
 
+def is_raw_path(path: Path) -> bool:
+    """Return whether ``mne.io.read_raw`` supports the extension of ``path``."""
+    name = path.name.lower()
+    if path.is_dir():
+        return name.endswith(RAW_DIRECTORY_EXTENSIONS)
+    return name.endswith(RAW_FILE_EXTENSIONS)
+
+
+def recording_candidates(sources: list[Path]) -> list[Path]:
+    """Expand folders to the paths with an extension ``mne.io.read_raw`` reads.
+
+    Directory recordings, such as CTF ``.ds`` folders, are kept whole. Other
+    folders are searched, including their subfolders. Files are kept as given.
+    """
+    result = []
+    for source in sources:
+        if not source.is_dir() or is_raw_path(source):
+            result.append(source)
+            continue
+        for folder, directories, files in os.walk(source):
+            folder = Path(folder)
+            names = [name for name in directories if is_raw_path(folder / name)]
+            directories[:] = sorted(set(directories) - set(names))
+            names += [name for name in files if is_raw_path(folder / name)]
+            result.extend(folder / name for name in sorted(names))
+    return list(dict.fromkeys(result))
+
+
+def _inspect(source: Path) -> tuple[RecordingInfo, set[Path]]:
+    """Return the metadata of a recording and the files it consists of."""
+    source = Path(source).expanduser().resolve(strict=True)
+    raw = mne.io.read_raw(source, preload=False)
+    try:
+        files = {Path(name).resolve() for name in raw.filenames if name}
+        return RecordingInfo(source, raw.info.copy(), _datatype(raw)), files
+    finally:
+        raw.close()
+
+
 def inspect_recordings(
     sources: list[Path], *, worker_signals=None
 ) -> list[RecordingInfo]:
@@ -63,17 +137,48 @@ def inspect_recordings(
     if worker_signals is not None:
         worker_signals.pgbar_max.emit(len(sources))
     for index, source in enumerate(sources):
-        source = Path(source).expanduser().resolve(strict=True)
         if worker_signals is not None:
-            worker_signals.pgbar_text.emit(f"Reading {source.name}")
-        raw = mne.io.read_raw(source, preload=False)
-        try:
-            result.append(RecordingInfo(source, raw.info.copy(), _datatype(raw)))
-        finally:
-            raw.close()
+            worker_signals.pgbar_text.emit(f"Reading {Path(source).name}")
+        result.append(_inspect(source)[0])
         if worker_signals is not None:
             worker_signals.pgbar_n.emit(index + 1)
     return result
+
+
+def find_recordings(
+    sources: list[Path], *, worker_signals=None
+) -> tuple[list[RecordingInfo], dict[Path, str]]:
+    """Read the metadata of all readable recordings in files and folders.
+
+    Returns the recordings and, for each skipped path, why it could not be read.
+    Files that belong to another recording, such as the data file of a
+    BrainVision header or a split FIF part, are not listed separately.
+    """
+    candidates = recording_candidates(sources)
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(len(candidates))
+    found = {}
+    failed = {}
+    covered = set()
+    for index, source in enumerate(candidates):
+        if worker_signals is not None:
+            if worker_signals.was_canceled:
+                break
+            worker_signals.pgbar_text.emit(f"Reading {source.name}")
+        try:
+            info, files = _inspect(source)
+        except Exception as error:  # noqa: BLE001 - reported to the user
+            failed[source] = str(error) or type(error).__name__
+        else:
+            found[info.source] = info
+            covered.update(files - {info.source})
+        if worker_signals is not None:
+            worker_signals.pgbar_n.emit(index + 1)
+    infos = [info for path, info in found.items() if path not in covered]
+    skipped = {
+        path: reason for path, reason in failed.items() if path.resolve() not in covered
+    }
+    return infos, skipped
 
 
 def existing_subjects(root: Path) -> set[str]:

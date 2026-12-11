@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 import mne
-from qtpy.QtCore import QMimeData, QProcess, QSignalBlocker, Qt, QUrl, Signal
+from qtpy.QtCore import QMimeData, QProcess, QSignalBlocker, Qt, QTimer, QUrl, Signal
 from qtpy.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox
 
@@ -47,7 +47,12 @@ from mne_nodes.gui.dialogs.user_interaction import (
 )
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
-from mne_nodes.gui.gui_utils import center, is_function_import_mime, set_ratio_geometry
+from mne_nodes.gui.gui_utils import (
+    center,
+    is_function_import_mime,
+    recording_mime_paths,
+    set_ratio_geometry,
+)
 from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, MissingInputError, NodeViewer
 from mne_nodes.gui.widget_registry import widget_registry
 
@@ -72,6 +77,7 @@ class MainWindow(QMainWindow):
         self._controller = controller
         self.settings = controller.settings
         self.settings_dialog = None
+        self._accepts_drop = False
         self.setAcceptDrops(True)
         self.ui_progress = UIProgress(self.statusBar())
         self.statusBar().addPermanentWidget(self.ui_progress)
@@ -91,7 +97,7 @@ class MainWindow(QMainWindow):
         # still need to finish first-run setup and welcome-tour prompting.
         self.viewer = NodeViewer(controller, self)
         self.setCentralWidget(self.viewer)
-        self.viewer.DataDropped.connect(self.import_function_mime)
+        self.viewer.DataDropped.connect(self.import_mime)
 
         # Init Console-Widget (manages per-process consoles & errors)
         self.console_dock = ConsoleDock(controller, self)
@@ -728,6 +734,14 @@ class MainWindow(QMainWindow):
         self.controller.load_plugin_path(config_path)
         self.statusBar().showMessage(f"Plugin saved and loaded from {config_path}.")
 
+    def import_mime(self, mime: QMimeData) -> None:
+        """Import dropped recordings, or Python files and code as functions."""
+        if is_function_import_mime(mime):
+            self.import_function_mime(mime)
+        elif paths := recording_mime_paths(mime):
+            # Let the file manager finish the drop before the dialog opens.
+            QTimer.singleShot(0, lambda: self.import_recordings(paths))
+
     def import_function_mime(self, mime: QMimeData) -> None:
         """Open an importer for each Python file, or for dropped code text."""
         if not is_function_import_mime(mime):
@@ -751,9 +765,12 @@ class MainWindow(QMainWindow):
 
         PluginManagerDlg(self, self.controller)
 
-    def import_recordings(self) -> None:
+    def import_recordings(self, sources: list[Path] | None = None) -> None:
         """Create or extend a source dataset from original recordings."""
-        RecordingImportDialog(self.controller, self).exec()
+        dialog = RecordingImportDialog(self.controller, self)
+        if sources:
+            QTimer.singleShot(0, dialog, lambda: dialog.add_sources(sources))
+        dialog.exec()
 
     def add_sample_bids(self):
         sample_root = get_user_input(
@@ -859,22 +876,24 @@ class MainWindow(QMainWindow):
     # Events
     # ------------------------------------------------------------------
     def dragEnterEvent(self, event):
-        if is_function_import_mime(event.mimeData()):
-            event.setDropAction(Qt.DropAction.CopyAction)
-            event.accept()
-        else:
-            event.ignore()
+        mime = event.mimeData()
+        # Checked once per drag, since recording paths are checked on disk.
+        self._accepts_drop = bool(
+            is_function_import_mime(mime) or recording_mime_paths(mime)
+        )
+        self.dragMoveEvent(event)
 
     def dragMoveEvent(self, event):
-        self.dragEnterEvent(event)
-
-    def dropEvent(self, event):
-        if is_function_import_mime(event.mimeData()):
+        if self._accepts_drop:
             event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
-            self.import_function_mime(event.mimeData())
         else:
             event.ignore()
+
+    def dropEvent(self, event):
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        self.import_mime(event.mimeData())
 
     def keyPressEvent(self, event):
         if event.matches(QKeySequence.StandardKey.Paste):

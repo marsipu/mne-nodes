@@ -3,11 +3,12 @@
 from dataclasses import replace
 from pathlib import Path
 
-from qtpy.QtCore import QSize, Qt
+from qtpy.QtCore import QSize, Qt, QTimer
 from qtpy.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -16,15 +17,15 @@ from qtpy.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
-    QWidget,
 )
 
 from mne_nodes.backend.bids_conversion import (
+    RAW_FILE_EXTENSIONS,
     RecordingImport,
     RecordingInfo,
     convert_recordings,
     existing_subjects,
-    inspect_recordings,
+    find_recordings,
 )
 from mne_nodes.backend.bids_mapping import (
     BIDSRecording,
@@ -39,7 +40,11 @@ from mne_nodes.gui.dialogs.user_interaction import (
     information_message,
     warning_message,
 )
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import (
+    DIALOG_MAX_SCREEN_SHARE,
+    fit_to_window,
+    recording_mime_paths,
+)
 from mne_nodes.gui.widget_registry import dialog_parent
 
 
@@ -51,12 +56,15 @@ class RecordingImportDialog(QDialog):
         self.ct = controller
         self.infos: list[RecordingInfo] = []
         self.setWindowTitle("Import recordings into BIDS")
+        self._accepts_drop = False
+        self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
         help_text = QLabel(
             "Create a source BIDS dataset or add to an existing one. Original files "
             "are not changed. Participant and task are required; session and run "
             "distinguish repeated recordings. Suggested participant IDs and the "
-            "task label are placeholders: review them before importing.\n"
+            "task label are placeholders: review them before importing. You can "
+            "also drop recordings or folders onto this dialog.\n"
             "The converted data are not anonymized and may contain personal information."
         )
         help_text.setWordWrap(True)
@@ -75,9 +83,10 @@ class RecordingImportDialog(QDialog):
         files = QPushButton("Add recordings...")
         files.clicked.connect(self._choose_files)
         buttons.addWidget(files)
-        folder = QPushButton("Add recording folder...")
+        folder = QPushButton("Add folder...")
         folder.setToolTip(
-            "Choose a directory-based recording, such as a CTF .ds folder."
+            "Add the readable recordings in a folder and its subfolders, or a "
+            "directory-based recording such as a CTF .ds folder."
         )
         folder.clicked.connect(self._choose_folder)
         buttons.addWidget(folder)
@@ -102,12 +111,8 @@ class RecordingImportDialog(QDialog):
         table_help.setWordWrap(True)
         layout.addWidget(table_help)
 
-        assistance_button = QPushButton("Label assistance...")
-        assistance_button.setCheckable(True)
-        layout.addWidget(assistance_button)
-        self.assistance = QWidget(self)
-        assist_layout = QVBoxLayout(self.assistance)
-        assist_layout.setContentsMargins(0, 0, 0, 0)
+        assistance = QGroupBox("Label assistance", self)
+        assist_layout = QVBoxLayout(assistance)
         assist_help = QLabel(
             "Use a filename pattern such as {subject}_{task}_{run}, or named "
             "regular-expression groups. The pattern matches the complete filename "
@@ -130,9 +135,7 @@ class RecordingImportDialog(QDialog):
         self.pattern_status = QLabel()
         self.pattern_status.setWordWrap(True)
         assist_layout.addWidget(self.pattern_status)
-        self.assistance.hide()
-        assistance_button.toggled.connect(self.assistance.setVisible)
-        layout.addWidget(self.assistance)
+        layout.addWidget(assistance)
         footer = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -159,22 +162,48 @@ class RecordingImportDialog(QDialog):
             self.destination.setText(path)
 
     def _choose_files(self) -> None:
+        patterns = " ".join(f"*{extension}" for extension in RAW_FILE_EXTENSIONS)
         paths, _ = QFileDialog.getOpenFileNames(
             self,
             "Choose original recordings",
             "",
-            "Recordings (*.fif *.fif.gz *.vhdr *.edf *.bdf *.set *.gdf *.cnt "
-            "*.sqd *.con *.snirf);;All files (*)",
+            f"Recordings ({patterns});;All files (*)",
         )
         if paths:
-            self._add_sources([Path(path) for path in paths])
+            self.add_sources([Path(path) for path in paths])
 
     def _choose_folder(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Choose a recording folder")
+        path = QFileDialog.getExistingDirectory(
+            self, "Choose a folder with recordings or a directory-based recording"
+        )
         if path:
-            self._add_sources([Path(path)])
+            self.add_sources([Path(path)])
 
-    def _add_sources(self, sources: list[Path]) -> None:
+    def dragEnterEvent(self, event) -> None:
+        mime = event.mimeData()
+        # Checked once per drag, since recording paths are checked on disk.
+        self._accepts_drop = bool(recording_mime_paths(mime))
+        self.dragMoveEvent(event)
+
+    def dragMoveEvent(self, event) -> None:
+        if self._accepts_drop:
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:
+        paths = recording_mime_paths(event.mimeData())
+        if not paths:
+            event.ignore()
+            return
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        # Return to the file manager before reading, which may take a while.
+        QTimer.singleShot(0, lambda: self.add_sources(paths))
+
+    def add_sources(self, sources: list[Path]) -> None:
+        """Add the readable recordings in files and folders to the table."""
         with gui_error():
             resolved = [source.expanduser().resolve(strict=True) for source in sources]
             selected = {info.source for info in self.infos}
@@ -186,13 +215,22 @@ class RecordingImportDialog(QDialog):
                     "These recordings have already been added.", parent=self
                 )
                 return
-            infos = BackgroundTask.run(
+            infos, skipped = BackgroundTask.run(
                 self,
-                inspect_recordings,
+                find_recordings,
                 sources=sources,
                 title="Reading recordings",
                 dialog=True,
+                cancelable=True,
             )
+            infos = [info for info in infos if info.source not in selected]
+            self._report_skipped(skipped)
+            if not infos:
+                if not skipped:
+                    warning_message(
+                        "No new readable recordings were found.", parent=self
+                    )
+                return
             root = Path(self.destination.text().strip()).expanduser()
             used = (
                 BackgroundTask.run(
@@ -232,6 +270,22 @@ class RecordingImportDialog(QDialog):
                         item.setToolTip(str(info.source))
                     self.table.setItem(row, column, item)
             self.table.resizeColumnsToContents()
+
+    def _report_skipped(self, skipped: dict[Path, str], limit: int = 10) -> None:
+        """Tell the user which files could not be read as recordings."""
+        if not skipped:
+            return
+        lines = [
+            f"{path.name}: {reason.splitlines()[0] if reason else ''}"
+            for path, reason in list(skipped.items())[:limit]
+        ]
+        if len(skipped) > limit:
+            lines.append(f"... and {len(skipped) - limit} more")
+        warning_message(
+            f"Skipped {len(skipped)} file(s) that could not be read as MEG, EEG "
+            "or intracranial EEG recordings:\n" + "\n".join(lines),
+            parent=self,
+        )
 
     def _remove_selected(self) -> None:
         rows = sorted(

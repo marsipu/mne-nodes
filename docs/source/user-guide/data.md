@@ -8,10 +8,12 @@ new or existing dataset.
 
 Choose **Import recordings...** on the input node or under **BIDS**. Select an
 empty folder for a new source dataset, or an existing raw BIDS dataset to add
-to it. Add one or more original MEG, EEG or intracranial EEG recordings; use
-**Add recording folder...** for directory-based recordings such as CTF `.ds`.
-Keep companion files together, for example the `.vhdr`, `.vmrk` and `.eeg`
-files of a BrainVision recording.
+to it. Add one or more original MEG, EEG or intracranial EEG recordings with
+**Add recordings...**, or drop files and folders onto the dialog. **Add
+folder...** adds a directory-based recording such as CTF `.ds`, or all
+recordings in a folder and its subfolders. Files that MNE-Python cannot read
+as a recording are skipped and listed. Keep companion files together, for
+example the `.vhdr`, `.vmrk` and `.eeg` files of a BrainVision recording.
 
 Review the suggested labels:
 
@@ -25,7 +27,7 @@ Review the suggested labels:
 * **Line Hz** is the power-line frequency; a value already present in the
   recording is filled in. Leave it empty if unknown.
 
-Under **Label assistance...**, apply a filename pattern such as
+Under **Label assistance**, apply a filename pattern such as
 `{subject}_{task}_{run}` to the complete filename without its extension.
 Python regular expressions with named groups also work. **Infer sessions**
 groups recordings of the same participant by digitization, or by recording

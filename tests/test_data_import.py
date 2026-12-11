@@ -160,18 +160,32 @@ def test_convert_recordings_preserves_sources_and_existing_dataset(
 def test_import_selects_converted_recording(main_window, tmp_path, monkeypatch):
     """The input node can immediately use a newly converted source recording."""
     import mne_nodes
+    from mne_nodes.gui.dialogs import recording_import_dialog
     from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
 
     monkeypatch.setattr(mne_nodes, "gui_mode", True)
-    source = tmp_path / "pp1_rest_1-raw.fif"
+    warnings = []
+    monkeypatch.setattr(
+        recording_import_dialog,
+        "warning_message",
+        lambda message, parent=None: warnings.append(message),
+    )
+    originals = tmp_path / "originals"
+    (originals / "nested").mkdir(parents=True)
+    source = originals / "nested" / "pp1_rest_1-raw.fif"
     raw = mne.io.RawArray(np.zeros((1, 200)), mne.create_info(["MEG0111"], 100, "mag"))
     raw.set_meas_date(datetime(2020, 1, 1, tzinfo=UTC))
     raw.save(source)
+    (originals / "broken.fif").write_bytes(b"not a recording")
+    (originals / "notes.bad").write_text("ignored", encoding="utf-8")
     root = tmp_path / "converted"
     root.mkdir()
     dialog = RecordingImportDialog(main_window.controller, main_window)
     dialog.destination.setText(str(root))
-    dialog._add_sources([source])
+    # Unreadable files in a folder are skipped and reported, not fatal.
+    dialog.add_sources([originals])
+    assert [info.source for info in dialog.infos] == [source]
+    assert len(warnings) == 1 and "broken.fif" in warnings[0]
     dialog.pattern.setText("{subject}_{task}_{run}-raw")
     dialog._apply_pattern()
     dialog._infer_sessions()
