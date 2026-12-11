@@ -7,7 +7,9 @@ MNE-Python.
 
 - Run tests, application commands, scripts, and other executable validation in
   the existing `mnedev` Conda environment when it is available. For example:
-  `conda run -n mnedev pytest tests/test_controller.py`.
+  `conda run -n mnedev pytest tests/test_controller.py`. In GitHub Actions the
+  workflow installs mne-nodes with its test dependencies into the runner's
+  Python; run `python -m pytest` there directly.
 - Do not install dependencies or create a new environment unless required to
   complete the task.
 - Run the narrowest relevant test after a change. GUI tests use `pytest-qt` and
@@ -30,6 +32,11 @@ MNE-Python.
 
 The user reviews changes first, then asks the assistant to commit them (e.g.
 "please commit your changes"). Never commit before being asked.
+
+Exception: when you run unattended in GitHub Actions on an issue or pull request
+(e.g. triggered by an `@claude` comment), that request covers the whole task.
+Commit, push and open a pull request (or push to the pull request you were
+triggered on) without asking. The maintainer reviews the pull request instead.
 
 - Do not commit on `main`; create a branch first.
 - Stage only the changes made for the task; split unrelated changes into
