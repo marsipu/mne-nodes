@@ -502,7 +502,8 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     assert not ct.get("allow_mixed_parameters")
     first = ct.recording_path(ct.get_datatype_items("eeg")[0])
     recordings = [first]
-    for subject in ("02", "03"):
+    # tiny_bids has a MEG recording of sub-02
+    for subject in ("03", "04"):
         recording = first.copy().update(subject=subject)
         recording.directory.mkdir(parents=True, exist_ok=True)
         recording.fpath.touch()
@@ -680,9 +681,10 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     started = len(processes)
     viewer.set_parameter_policy(False)
     assert len(processes) == started
-    assert [recording.basename for recording in ct.selected_recordings()] == [
-        recording.basename for recording in recordings[1:]
-    ]
+    selected = [recording.basename for recording in ct.selected_recordings()]
+    # Other recordings of tiny_bids lack the history and are selected too
+    assert recordings[0].basename not in selected
+    assert all(recording.basename in selected for recording in recordings[1:])
     # Apply may narrow the automatic dataset-wide selection without touching others.
     ct.set("custom_groups", {"all": [recording.basename for recording in recordings]})
     ct.set("selected_inputs", {"custom": ["all"]})

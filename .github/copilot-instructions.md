@@ -13,7 +13,9 @@ MNE-Python.
 - Run the narrowest relevant test after a change. GUI tests use `pytest-qt` and
   render offscreen by default (see `tests/conftest.py`). Tests marked
   `native_window` still require a native display or headless-display setup.
-- The full test suite can download large MNE datasets; allow it to finish.
+- Tests use the small `tests/tiny_bids` dataset and its derivatives in
+  `tests/tiny_bids/derivatives/test-data` (see its README), not the MNE
+  testing or sample datasets, so that they stay fast, also in CI.
 - Pre-commit handles formatting and linting. Do not run Ruff separately unless
   the task specifically requires it.
 - Only if necessary (e.g. for significant GUI changes), use computer-use to check on a running mne-nodes application

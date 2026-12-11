@@ -63,6 +63,22 @@ alternative_test_parameters = {
 }
 
 tiny_bids_root = Path(__file__).parent / "tiny_bids"
+# Derivatives of tiny_bids for tests, see tiny_bids/derivatives/test-data/README.md
+tiny_derivatives_root = tiny_bids_root / "derivatives" / "test-data"
+
+
+def copy_tiny_bids(bids_root: Path) -> None:
+    """Copy the tiny_bids recordings without the derivatives for tests."""
+    copytree(
+        tiny_bids_root,
+        bids_root,
+        dirs_exist_ok=True,
+        ignore=lambda folder, names: (
+            ["test-data"] if Path(folder).name == "derivatives" else []
+        ),
+    )
+
+
 # Set to "1" to show test windows instead of rendering them offscreen.
 NATIVE_WINDOWS = "MNENODES_TEST_NATIVE_WINDOWS"
 
@@ -201,7 +217,7 @@ def create_test_controller(settings, tmp_path, monkeypatch):
     )
     # add bids_root to settings
     bids_root = tmp_path / "bids"
-    copytree(tiny_bids_root, bids_root, dirs_exist_ok=True)
+    copy_tiny_bids(bids_root)
     settings.set("bids_root", bids_root)
 
     # Create Controller
