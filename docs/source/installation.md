@@ -22,10 +22,11 @@ MNE-Nodes into a Python environment as described below.
 
 ## Python environment
 
-You need Python 3.11 or newer. We recommend a fresh environment, because
-PySide6 is the only supported Qt binding. It is installed with MNE-Nodes, and
-MNE-Nodes uses it even if other bindings such as PyQt5 are present. Run the
-commands below in a terminal with that environment activated.
+You need Python 3.11 or newer. We recommend a fresh environment. PySide6 is
+the preferred Qt binding. It is installed with MNE-Nodes, and MNE-Nodes uses it
+even if other bindings such as PyQt5 are present. To use PyQt6 instead, install
+it and set the environment variable `QT_API=pyqt6` before starting MNE-Nodes.
+Run the commands below in a terminal with that environment activated.
 
 ## Install
 
