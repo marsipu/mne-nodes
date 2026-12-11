@@ -80,6 +80,8 @@ class TreeWidget(BaseTree):
         An optional title.
     item_counts : bool
         Show the number of children next to each branch.
+    editable : bool
+        Edit keys and the values of leaves by double-clicking them.
 
     Notes
     -----
@@ -89,7 +91,13 @@ class TreeWidget(BaseTree):
     """
 
     def __init__(
-        self, data=None, headers=None, parent=None, title=None, item_counts=True
+        self,
+        data=None,
+        headers=None,
+        parent=None,
+        title=None,
+        item_counts=True,
+        editable=False,
     ):
         # Initialize the tree view
         view = QTreeView()
@@ -99,7 +107,9 @@ class TreeWidget(BaseTree):
         view.setUniformRowHeights(True)
 
         # Create the model
-        model = TreeModel(data, headers, parent, item_counts=item_counts)
+        model = TreeModel(
+            data, headers, parent, item_counts=item_counts, editable=editable
+        )
 
         super().__init__(model=model, view=view, parent=parent, title=title)
 
@@ -111,7 +121,8 @@ class ShallowTreeWidget(BaseTree):
     """A shallow grouped tree for ``dict[str, list]`` data with checkable keys.
 
     Top-level keys are checkable and mirrored in ``checked`` similarly to
-    :class:`CheckList`.
+    :class:`CheckList`. With ``editable``, group names and items are edited by
+    double-clicking them, and added items are edited in place.
     """
 
     checkedChanged = Signal(list)
@@ -125,6 +136,7 @@ class ShallowTreeWidget(BaseTree):
         headers=None,
         parent=None,
         title=None,
+        editable=False,
     ):
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
@@ -138,7 +150,11 @@ class ShallowTreeWidget(BaseTree):
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
 
         model = ShallowTreeModel(
-            data=data, checked=checked, headers=headers, parent=parent
+            data=data,
+            checked=checked,
+            headers=headers,
+            parent=parent,
+            editable=editable,
         )
 
         super().__init__(model=model, view=view, parent=parent, title=title)
@@ -235,8 +251,14 @@ class ShallowTreeWidget(BaseTree):
         return self.model.group_key_for_index(self.view.currentIndex())
 
     def add_group(self):
+        """Add a group, named in place if the tree is editable."""
+        if self.model.editable:
+            key = self.model.add_group("")
+            row = list(self.model._data).index(key)
+            self.edit_new_item(self.model.index(row, 0))
+            return
         key = get_user_input("New group key:", "string")
-        self.model.add_group(key)
+        self.model.add_group(key or None)
         self.view.expandToDepth(0)
 
     def remove_groups(self):
@@ -250,9 +272,26 @@ class ShallowTreeWidget(BaseTree):
         if group_key is None:
             return
 
+        if self.model.editable:
+            self.model.add_item(group_key, "")
+            group = self.model.index(list(self.model._data).index(group_key), 0)
+            self.view.expand(group)
+            row = len(self.model._data[group_key]) - 1
+            self.edit_new_item(self.model.index(row, 0, group))
+            return
         item = get_user_input(f"New item for group '{group_key}':", "string")
-        self.model.add_item(group_key, item)
+        self.model.add_item(group_key, item or None)
         self.view.expandToDepth(0)
+
+    def new_item_edited(self, index):
+        """Remove a new group or item that was left empty."""
+        if index.data(Qt.ItemDataRole.EditRole):
+            return
+        group_key = self.model.group_key_for_index(index)
+        if self.model.is_group_index(index):
+            self.model.remove_groups([group_key])
+        else:
+            self.model.remove_items(group_key, [index.row()])
 
     def remove_items(self):
         grouped_rows = {}

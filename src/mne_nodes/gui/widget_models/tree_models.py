@@ -1,3 +1,5 @@
+from ast import literal_eval
+
 from qtpy.QtCore import QAbstractItemModel, QModelIndex, Qt
 
 from mne_nodes.logger import logger
@@ -13,12 +15,22 @@ class TreeItem:
         the rest are empty strings for additional columns
     parent : TreeItem or None
         Parent item, defaults to None for root item
+    path : tuple | None
+        The keys leading to the item in the nested dictionary, if it has any.
     """
 
-    def __init__(self, data, parent=None):
+    def __init__(self, data, parent=None, path=None):
         self._data = data
         self._parent = parent
         self._children = []
+        self.path = path
+
+    def set_path(self, path):
+        """Set the key path of the item and its children, e.g. after a rename."""
+        self.path = path
+        for child in self._children:
+            if child.path is not None:
+                child.set_path((*path, child.path[-1]))
 
     def child(self, number):
         if 0 <= number < len(self._children):
@@ -38,6 +50,21 @@ class TreeItem:
     def data(self, column):
         if 0 <= column < len(self._data):
             return self._data[column]
+
+
+def _evaluate(text):
+    """Return entered text as a Python literal if possible, e.g. a number."""
+    try:
+        return literal_eval(text)
+    except (SyntaxError, ValueError):
+        return text
+
+
+def rename_key(data, old, new):
+    """Rename a key of a dictionary in place, keeping its position."""
+    items = [(new if key == old else key, value) for key, value in data.items()]
+    data.clear()
+    data.update(items)
 
 
 def _is_rows(value):
@@ -65,11 +92,16 @@ class TreeModel(QAbstractItemModel):
         Parent widget
     item_counts : bool
         Show the number of children next to each branch.
+    editable : bool
+        Edit keys and the values of leaves in place, e.g. by double-clicking.
     """
 
-    def __init__(self, data=None, headers=None, parent=None, item_counts=True):
+    def __init__(
+        self, data=None, headers=None, parent=None, item_counts=True, editable=False
+    ):
         super().__init__(parent)
         self.item_counts = item_counts
+        self.editable = editable
         if data is None:
             self._data = {}
         elif not isinstance(data, dict):
@@ -106,29 +138,76 @@ class TreeModel(QAbstractItemModel):
         """Build the tree structure from the hierarchical dictionary data."""
         root = TreeItem(self._headers)
 
-        def add_items(parent_item, dict_data):
+        def add_items(parent_item, dict_data, path=()):
             for key, value in dict_data.items():
+                item_path = (*path, key)
                 # For each key-value pair, create a tree item
                 if _is_rows(value):
-                    child = TreeItem(self._branch_data(key, value), parent_item)
+                    child = TreeItem(
+                        self._branch_data(key, value), parent_item, item_path
+                    )
                     parent_item._children.append(child)
                     for row in value:
                         child._children.append(TreeItem(list(map(str, row)), child))
                 elif isinstance(value, dict):
                     # If value is a dictionary, create a branch
-                    child = TreeItem(self._branch_data(key, value), parent_item)
+                    child = TreeItem(
+                        self._branch_data(key, value), parent_item, item_path
+                    )
                     parent_item._children.append(child)
                     # Recursively add children
-                    add_items(child, value)
+                    add_items(child, value, item_path)
                 else:
                     # If value is not a dictionary, create a leaf
-                    item_data = [key, str(value)]
-                    child = TreeItem(item_data, parent_item)
+                    child = TreeItem([key, str(value)], parent_item, item_path)
                     parent_item._children.append(child)
 
         # Start building the tree
         add_items(root, data)
         return root
+
+    def _value(self, path):
+        """Return the value at a key path in the nested dictionary."""
+        value = self._data
+        for key in path:
+            value = value[key]
+        return value
+
+    def _is_editable(self, index):
+        """Return whether a key, or the value of a leaf, is at the index."""
+        path = index.internalPointer().path
+        if path is None:
+            return False
+        if index.column() == 0:
+            return True
+        value = self._value(path)
+        return index.column() == 1 and not (isinstance(value, dict) or _is_rows(value))
+
+    def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
+        """Rename a key or change the value of a leaf in the dictionary."""
+        if not (
+            role == Qt.ItemDataRole.EditRole
+            and self.editable
+            and self._is_editable(index)
+        ):
+            return False
+        value = _evaluate(value)
+        item = index.internalPointer()
+        *parent_path, key = item.path
+        parent = self._value(parent_path)
+        if index.column() == 0:
+            # Another key with this name would be overwritten.
+            if value != key and value in parent:
+                logger.warning("The key %r exists already.", value)
+                return False
+            rename_key(parent, key, value)
+            item.set_path((*parent_path, value))
+            item._data[0] = value
+        else:
+            parent[key] = value
+            item._data[1] = str(value)
+        self.dataChanged.emit(index, index)
+        return True
 
     def getData(self, index):
         """Get data at the specified index.
@@ -148,6 +227,9 @@ class TreeModel(QAbstractItemModel):
         if role == Qt.ItemDataRole.DisplayRole:
             item = index.internalPointer()
             return item.data(index.column())
+        if role == Qt.ItemDataRole.EditRole:
+            value = index.internalPointer().data(index.column())
+            return "" if value is None else str(value)
 
         return None
 
@@ -208,7 +290,10 @@ class TreeModel(QAbstractItemModel):
         if not index.isValid():
             return Qt.ItemFlag.NoItemFlags
 
-        return Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        if self.editable and self._is_editable(index):
+            flags |= Qt.ItemFlag.ItemIsEditable
+        return flags
 
 
 class ShallowTreeModel(TreeModel):
@@ -218,7 +303,9 @@ class ShallowTreeModel(TreeModel):
     List values are shown as leaf children under each key.
     """
 
-    def __init__(self, data=None, checked=None, headers=None, parent=None):
+    def __init__(
+        self, data=None, checked=None, headers=None, parent=None, editable=False
+    ):
         if checked is None:
             self._checked = []
         elif not isinstance(checked, list):
@@ -230,7 +317,7 @@ class ShallowTreeModel(TreeModel):
         else:
             self._checked = checked
 
-        super().__init__(data=data, headers=headers, parent=parent)
+        super().__init__(data=data, headers=headers, parent=parent, editable=editable)
 
     def _build_tree(self, data):
         """Build a two-level tree from ``dict[str, list]`` data."""
@@ -312,8 +399,11 @@ class ShallowTreeModel(TreeModel):
         return group_name
 
     def add_group(self, key=None):
-        """Add a new group key with an empty item list."""
-        if key is None or str(key).strip() == "":
+        """Add a new group key with an empty item list.
+
+        Without a key, a placeholder name is used.
+        """
+        if key is None:
             key = self._next_unique_group_name()
         else:
             key = str(key)
@@ -355,7 +445,7 @@ class ShallowTreeModel(TreeModel):
         if group_key not in self._data or not isinstance(self._data[group_key], list):
             return None
 
-        if item is None or str(item).strip() == "":
+        if item is None:
             item = self._next_unique_item_name(group_key)
         else:
             item = str(item)
@@ -399,7 +489,33 @@ class ShallowTreeModel(TreeModel):
             )
         return super().data(index, role=role)
 
+    def _is_editable(self, index):
+        """Group names and items are editable, not the item counts."""
+        return index.column() == 0 and (
+            self.is_group_index(index) or self.is_item_index(index)
+        )
+
+    def _edit(self, index, value):
+        """Rename a group, keeping it checked, or change an item."""
+        item = index.internalPointer()
+        old = item.data(0)
+        if self.is_group_index(index):
+            if value != old and value in self._data:
+                logger.warning("The group %r exists already.", value)
+                return False
+            rename_key(self._data, old, value)
+            self._checked[:] = [value if key == old else key for key in self._checked]
+        else:
+            self._data[self.group_key_for_index(index)][index.row()] = value
+        item._data[0] = value
+        self.dataChanged.emit(index, index)
+        return True
+
     def setData(self, index, value, role=None):
+        if role == Qt.ItemDataRole.EditRole:
+            if not (self.editable and self._is_editable(index)):
+                return False
+            return self._edit(index, str(value).strip())
         if role != Qt.ItemDataRole.CheckStateRole or not self._is_checkable_key(index):
             return False
 

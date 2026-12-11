@@ -253,3 +253,18 @@ def test_edit_models_keep_data():
     model.removeRows(0, 2)
     model.insertRows(0, 1)
     assert list(data) == ["", "c"]
+
+    # Editable trees write edits back in place, also below renamed keys.
+    from mne_nodes.gui.widget_models.tree_models import ShallowTreeModel, TreeModel
+
+    tree = {"a": {"b": 1, "c": 2}, "d": 3}
+    model = TreeModel(tree, editable=True)
+    branch = model.index(0, 0)
+    assert not model.setData(model.index(1, 0), "a", edit)
+    assert model.setData(branch, "x", edit)
+    assert model.setData(model.index(0, 1, branch), "5", edit)
+    assert tree == {"x": {"b": 5, "c": 2}, "d": 3} and list(tree) == ["x", "d"]
+    groups, checked = {"g1": ["i1"], "g2": []}, ["g1"]
+    model = ShallowTreeModel(groups, checked, editable=True)
+    assert model.setData(model.index(0, 0), "G1", edit)
+    assert list(groups) == ["G1", "g2"] and checked == ["G1"]
