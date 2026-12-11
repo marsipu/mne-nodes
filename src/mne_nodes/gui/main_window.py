@@ -58,6 +58,9 @@ from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, MissingInputError, Node
 from mne_nodes.gui.widget_registry import widget_registry
 
 DOCUMENTATION_URL = "https://marsipu.github.io/mne-nodes/"
+GRAPH_LOCKED_MESSAGE = (
+    "The node graph is locked until setup finishes. Fix the folders from the BIDS menu."
+)
 
 
 class MainWindow(QMainWindow):
@@ -99,6 +102,10 @@ class MainWindow(QMainWindow):
         self.viewer = NodeViewer(controller, self)
         self.setCentralWidget(self.viewer)
         self.viewer.DataDropped.connect(self.import_mime)
+        # Edits before the saved graph loads would be lost on closing or replaced
+        # when the setup is retried.
+        self.viewer.setEnabled(self.viewer.graph_loaded)
+        self.viewer.GraphLoadedChanged.connect(self._graph_loaded_changed)
 
         # Init Console-Widget (manages per-process consoles & errors)
         self.console_dock = ConsoleDock(controller, self)
@@ -388,6 +395,7 @@ class MainWindow(QMainWindow):
             "Existing files have not been moved."
         )
         self.controller.refresh_input_outputs()
+        self.retry_controller_setup()
 
     def change_subjects_dir(self) -> None:
         """Choose a FreeSurfer subjects directory for the active BIDS dataset."""
@@ -425,12 +433,36 @@ class MainWindow(QMainWindow):
         )
         self._refresh_dataset_inputs()
         self.controller.refresh_input_outputs()
+        self.retry_controller_setup()
+
+    def _graph_loaded_changed(self, loaded: bool) -> None:
+        """Lock the graph until it has loaded and tell the user how to unlock it."""
+        self.viewer.setEnabled(loaded)
+        status_bar = self.statusBar()
+        if not loaded:
+            status_bar.showMessage(GRAPH_LOCKED_MESSAGE)
+        elif status_bar.currentMessage() == GRAPH_LOCKED_MESSAGE:
+            status_bar.clearMessage()
 
     def finalize_controller_setup(self):
         """Load startup nodes unless controller setup has already populated the viewer."""
-        if not self.viewer.nodes:
+        if not self.viewer.graph_loaded:
             self.viewer.load_nodes(self.controller.get("node_config"))
         self.statusBar().showMessage(f"{self.controller.name} is ready.")
+
+    def retry_controller_setup(self) -> None:
+        """Finish a failed setup once the user has repaired the folders."""
+        if self.viewer.graph_loaded:
+            return
+        try:
+            self.controller.ensure_ready(interactive=False)
+        except RuntimeError as error:
+            message = str(error).replace("\n", " ")
+            self.statusBar().showMessage(
+                f"Setup is still incomplete. {message} {GRAPH_LOCKED_MESSAGE}"
+            )
+            return
+        self.finalize_controller_setup()
 
     @property
     def controller(self):
@@ -799,15 +831,16 @@ class MainWindow(QMainWindow):
 
     def change_bids_root(self):
         """Choose a dataset using the same cancelable action as the input node."""
-        node = self.viewer.input_node
-        if node is not None:
-            node.input_widget.set_root()
+        # Without a loaded graph, the input node would be created on a locked canvas.
+        if self.viewer.graph_loaded:
+            self.viewer.input_node.input_widget.set_root()
             return
         root = get_user_input(
             "Select BIDS root directory", "folder", parent=self, cancel_allowed=True
         )
         if root is not None:
             self.controller.bids_root = root
+            self.retry_controller_setup()
 
     def restart(self):
         self.close()
@@ -921,7 +954,8 @@ class MainWindow(QMainWindow):
         widget_registry().unregister("main_window", self)
         widget_registry().unregister("ui_progress", self.ui_progress)
         widget_registry().unregister("viewer", self.viewer)
-        self.controller.set("node_config", self.viewer.to_dict())
+        if self.viewer.graph_loaded:
+            self.controller.set("node_config", self.viewer.to_dict())
         self.controller.flush()
         self.controller.cancel_welcome_tour()
         # A queued refresh would start background work in the closed window.

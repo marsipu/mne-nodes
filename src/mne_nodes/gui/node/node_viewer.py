@@ -102,6 +102,7 @@ class NodeViewer(QGraphicsView):
 
     MovedNodes = Signal(object)
     ConnectionChanged = Signal(list, list)
+    GraphLoadedChanged = Signal(bool)
     InsertNode = Signal(object, str, dict)
     NodeNameChanged = Signal(str, str)
 
@@ -126,6 +127,8 @@ class NodeViewer(QGraphicsView):
         # connections, kept so saving the pipeline does not delete them.
         self._unavailable_nodes: dict = {}
         self._unavailable_connections: list[tuple] = []
+        # Saving an unloaded or partly loaded graph would overwrite the pipeline.
+        self._graph_loaded = False
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
@@ -889,20 +892,28 @@ class NodeViewer(QGraphicsView):
 
         return func_names
 
+    @property
+    def graph_loaded(self) -> bool:
+        """Whether the viewer shows the active pipeline's saved graph."""
+        return self._graph_loaded
+
+    @graph_loaded.setter
+    def graph_loaded(self, value: bool) -> None:
+        if value != self._graph_loaded:
+            self._graph_loaded = value
+            self.GraphLoadedChanged.emit(value)
+
     def load_nodes(self, config: dict):
-        if not isinstance(config, dict) or not all(
-            k in config for k in ("nodes", "connections")
-        ):
-            logger.warning("Invalid configuration dictionary provided.")
-            return
-        if not isinstance(config["nodes"], dict) or not isinstance(
-            config["connections"], dict
-        ):
-            logger.warning(
-                "Invalid configuration structure: nodes and connections must be dicts."
-            )
-            return
+        """Replace the graph with a saved one and mark it as loaded on success."""
+        self.graph_loaded = False
+        nodes = config.get("nodes") if isinstance(config, dict) else None
+        connections = config.get("connections") if isinstance(config, dict) else None
+        if not isinstance(nodes, dict) or not isinstance(connections, dict):
+            # A broken graph must not lock the canvas, which setup cannot fix.
+            logger.warning("Invalid node configuration, starting with an empty graph.")
+            config = {"nodes": {}, "connections": {}}
         self.from_dict(config)
+        self.graph_loaded = True
         self.ct.check_selection_enable()
         self.zoom_to_nodes()
 
@@ -914,6 +925,8 @@ class NodeViewer(QGraphicsView):
         This removes all nodes from the graph. List conversion is necessary
         because self.nodes is mutated during iteration.
         """
+        # An empty canvas must not be saved over the pipeline.
+        self.graph_loaded = False
         # list conversion necessary because self.nodes is mutated
         for node in list(self.nodes.values()):
             self.remove_node(node, force=True)

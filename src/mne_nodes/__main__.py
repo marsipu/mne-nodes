@@ -109,8 +109,9 @@ def main() -> None:
     from qtpy.QtWidgets import QApplication
 
     from mne_nodes.backend.controller import Controller
-    from mne_nodes.backend.exception_handling import UncaughtHook
+    from mne_nodes.backend.exception_handling import UncaughtHook, get_exception_tuple
     from mne_nodes.backend.streams import init_streams
+    from mne_nodes.gui.dialogs import ErrorDialog
     from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
     from mne_nodes.logger import init_logging, logger
 
@@ -144,9 +145,19 @@ def main() -> None:
     from mne_nodes.gui.main_window import MainWindow
 
     main_window = MainWindow(controller)
-    if not controller.initialize_welcome_tour():
+    # Raised before the event loop, errors would close the application.
+    try:
+        controller.initialize_welcome_tour()
+    except Exception:  # noqa: BLE001
+        # The tour can be restarted from the help menu.
+        error = get_exception_tuple()
+        ErrorDialog(error, main_window, "Welcome tour failed").exec()
+    try:
         controller.ensure_ready()
         main_window.finalize_controller_setup()
+    except Exception:  # noqa: BLE001
+        # Missing paths can be fixed from the menus instead.
+        ErrorDialog(get_exception_tuple(), main_window, "Setup is incomplete").exec()
 
     timer = QTimer()
     timer.timeout.connect(lambda: None)

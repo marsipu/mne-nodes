@@ -298,10 +298,13 @@ class Controller:
             return self._pipeline_name_to_path(name, config_path)
         return config_path
 
-    def _activate_config_path(self, config_path: Any) -> Path:
+    def _activate_config_path(self, config_path: Any, keep_graph: bool = False) -> Path:
         config_path = self._normalize_config_path(config_path)
         config_path.parent.mkdir(parents=True, exist_ok=True)
         if self._paths_config_path != config_path:
+            # The viewer shows another pipeline's graph until the new one loads.
+            if self.viewer is not None and not keep_graph:
+                self.viewer.graph_loaded = False
             self.settings.set("deriv_root", None)
             self.settings.set("plot_root", None)
             self._bids_root_confirmation_pending = (
@@ -590,6 +593,7 @@ class Controller:
 
     @bids_root.setter
     def bids_root(self, value: Any) -> None:
+        stored_root = self._as_path(self.settings.get("bids_root"))
         previous_root = self.bids_root
         new_root = self._set_setting_path(
             key="bids_root",
@@ -601,7 +605,11 @@ class Controller:
             ),
             reprompt_on_none=True,
         )
-        if previous_root == new_root:
+        # A missing stored root, e.g. after a device switch, means the dataset moved.
+        moved = previous_root is None and stored_root is not None
+        if moved:
+            self._reset_moved_deriv_root(stored_root, new_root)
+        if moved or previous_root == new_root:
             self._update_subjects_dir_env()
             self._bids_root_confirmation_pending = False
             dataset_name = self._read_bids_dataset_name(new_root)
@@ -610,17 +618,25 @@ class Controller:
             if viewer is not None and viewer.input_node is not None:
                 viewer.input_node.update_widgets()
             return
-        if previous_root != new_root:
-            ans = ask_user(
-                "When you change the BIDS-root, all input selections, FreeSurfer "
-                "subject mappings, custom groups and output-folder settings will "
-                "be reset. Existing files will not be moved. Do you want to proceed?"
-            )
-            if not ans:
-                self.settings.set("bids_root", previous_root)
-                return
-
+        ans = ask_user(
+            "When you change the BIDS-root, all input selections, FreeSurfer "
+            "subject mappings, custom groups and output-folder settings will "
+            "be reset. Existing files will not be moved. Do you want to proceed?"
+        )
+        if not ans:
+            self.settings.set("bids_root", previous_root)
+            return
         self._activate_bids_root(new_root)
+
+    def _reset_moved_deriv_root(self, old_root: Path | None, new_root: Path) -> None:
+        """Let derivatives inside a moved dataset follow it to the new root."""
+        deriv_root = self._as_path(self.settings.get("deriv_root"))
+        if (
+            old_root not in (None, new_root)
+            and deriv_root is not None
+            and deriv_root.is_relative_to(old_root)
+        ):
+            self.settings.set("deriv_root", None)
 
     def _activate_bids_root(self, new_root: Path) -> None:
         """Select one dataset and discard state associated with the previous root."""
@@ -826,6 +842,7 @@ class Controller:
                 )
                 self.set("bids_dataset_name", self._read_bids_dataset_name(active_root))
             self._bids_root_confirmation_pending = False
+        previous_root = self._as_path(self.settings.get("bids_root"))
         bids_root = self._ensure_setting_path(
             key="bids_root",
             prompt="Please select/create a folder for the bids-root.",
@@ -835,6 +852,7 @@ class Controller:
             ),
             interactive=interactive,
         )
+        self._reset_moved_deriv_root(previous_root, bids_root)
         self._update_subjects_dir_env()
         return bids_root
 
@@ -845,9 +863,15 @@ class Controller:
     def ensure_deriv_root(self, interactive: bool = True) -> Path:
         """Use an explicit root or create the dataset-local default."""
         bids_root = self.ensure_bids_root(interactive=interactive)
-        configured = self.settings.get("deriv_root")
+        configured = self._as_path(self.settings.get("deriv_root"))
+        if configured is not None and not configured.is_dir():
+            message = f"The derivatives root {configured} does not exist."
+            if not interactive:
+                raise RuntimeError(message)
+            configured = self._replace_missing_folder(message)
+            self.settings.set("deriv_root", configured)
         if configured is not None:
-            deriv_root = self._validate_existing_dir(configured, key="deriv_root")
+            deriv_root = configured
         else:
             deriv_root = bids_root / "derivatives" / "mne-nodes"
             if not deriv_root.resolve().is_relative_to(bids_root.resolve()):
@@ -857,6 +881,18 @@ class Controller:
             deriv_root.mkdir(parents=True, exist_ok=True)
             self.settings.set("deriv_root", deriv_root)
         return deriv_root
+
+    def _replace_missing_folder(self, message: str) -> Path | None:
+        """Ask for a folder replacing a missing one, None for the dataset default."""
+        logger.warning(message)
+        inside = ask_user_custom(
+            f"{message} If you moved from another device, use the folder inside "
+            "the BIDS dataset or select another folder.",
+            buttons=("Inside BIDS dataset", "Select folder"),
+        )
+        if inside is None:
+            raise RuntimeError(message)
+        return None if inside else self._prompt_path("Please select/create a folder.")
 
     def provenance(self, item: str, sources: list) -> Provenance:
         """Return the provenance record of a pipeline item from ``sources``."""
@@ -939,8 +975,14 @@ class Controller:
         configured = self.settings.get("subjects_dirs", {}).get(
             str(bids_root.resolve())
         )
+        if configured is not None and not Path(configured).is_dir():
+            message = f"The FreeSurfer subjects directory {configured} does not exist."
+            if not interactive:
+                raise RuntimeError(message)
+            configured = self._replace_missing_folder(message)
+            self.subjects_dir = configured
         if configured is not None:
-            return self._validate_existing_dir(configured, key="subjects_dir")
+            return Path(configured)
         self.ensure_deriv_root(interactive=False)
         subjects_dir = self.subjects_dir or bids_root / "derivatives" / "freesurfer"
         if not subjects_dir.resolve().is_relative_to(bids_root.resolve()):
@@ -971,11 +1013,11 @@ class Controller:
                 raise ValueError(f"Unknown required controller state: {item}")
             try:
                 ensure_func(interactive=interactive)
-            except RuntimeError:
-                missing.append(item)
+            except (RuntimeError, ValueError, OSError) as error:
+                missing.append(f"{item} ({error})")
         if missing:
-            missing_str = ", ".join(missing)
-            raise RuntimeError(f"Missing required controller state: {missing_str}")
+            missing_str = "\n".join(missing)
+            raise RuntimeError(f"Missing required controller state:\n{missing_str}")
 
     @staticmethod
     def default(key):
@@ -1258,7 +1300,7 @@ class Controller:
             return []
         if data_type == "subject":
             subjects_dir = self.subjects_dir
-            if subjects_dir is None:
+            if subjects_dir is None or not subjects_dir.is_dir():
                 return []
             return [path.name for path in find_freesurfer_subjects(subjects_dir)]
         if data_type == "emptyroom":
@@ -3232,7 +3274,10 @@ class Controller:
                 logger.warning("Save pipeline cancelled by user.")
                 return None
 
-        self._activate_config_path(export_path)
+        # The viewer keeps showing this pipeline's graph, now saved in the new file.
+        if self.viewer is not None and self.viewer.graph_loaded:
+            self._config["node_config"] = self.viewer.to_dict()
+        self._activate_config_path(export_path, keep_graph=True)
         self.flush()
         self._confirm_config_bids_root(interactive=True)
         return self._config_path
