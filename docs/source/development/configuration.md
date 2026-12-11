@@ -4,12 +4,14 @@
 
 | Store | Examples | Scope |
 | --- | --- | --- |
-| Controller configuration | Node graph, function parameters, input selections, custom groups, plugin metadata, coregistration subject mappings | The pipeline JSON; intended to travel with the workflow |
-| Settings | Local BIDS/output paths, recent plugin paths, disabled plugins, theme, fonts, console preferences | This device's settings JSON; not a portable pipeline definition |
+| Controller configuration | Node graph, function parameters, input selections, custom groups, plugin type, identity and version (`plugin_meta`), coregistration subject mappings | The pipeline JSON; intended to travel with the workflow |
+| Settings | Local BIDS/output paths, plugin folder paths (`plugin_config`), disabled plugins, theme, fonts, console preferences | This device's settings JSON; not a portable pipeline definition |
 
 Ask whether a value describes the workflow or the machine running it.
 Pipeline metadata may identify a dataset or plugin, but that does not make
 the recording files or a device's absolute paths portable.
+Register plugins with `controller.register_plugin()`, which splits paths from
+the registration, and read their paths with `controller.plugin_paths()`.
 
 ## Persist through the owner
 

@@ -1,4 +1,4 @@
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import QModelIndex, Qt, Signal
 from qtpy.QtGui import QFont
 from qtpy.QtWidgets import (
     QComboBox,
@@ -21,7 +21,48 @@ from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.logger import logger
 
 
-class TreeWidget(Base):
+class BaseTree(Base):
+    """A tree of a model with ``rebuild_tree``, keeping expanded branches.
+
+    Rebuilding the tree resets the model, which emits ``dataChanged``.
+    """
+
+    def __init__(self, model, view, parent=None, title=None):
+        super().__init__(model=model, view=view, parent=parent, title=title)
+        self._expanded = set()
+        self.model.modelAboutToBeReset.connect(self._save_expanded)
+        self.model.modelReset.connect(self._restore_expanded)
+
+    def _paths(self, parent=None, path=()):
+        """Yield the key paths and indexes of the expanded branches."""
+        parent = parent or QModelIndex()
+        for row in range(self.model.rowCount(parent)):
+            index = self.model.index(row, 0, parent)
+            if self.view.isExpanded(index):
+                item_path = (*path, self.model.getData(index))
+                yield item_path, index
+                yield from self._paths(index, item_path)
+
+    def _save_expanded(self):
+        self._expanded = {path for path, _ in self._paths()}
+
+    def _restore_expanded(self, parent=None, path=()):
+        parent = parent or QModelIndex()
+        for row in range(self.model.rowCount(parent)):
+            index = self.model.index(row, 0, parent)
+            item_path = (*path, self.model.getData(index))
+            if item_path in self._expanded:
+                self.view.expand(index)
+                self._restore_expanded(index, item_path)
+        if not path:
+            self.dataChanged.emit(None, QModelIndex())
+
+    def content_changed(self):
+        """Informs ModelView about external change made in data."""
+        self.model.rebuild_tree()
+
+
+class TreeWidget(BaseTree):
     """A widget to display hierarchical dictionary data with unlimited depth.
 
     This widget uses a tree view to display hierarchical data like nested dictionaries.
@@ -37,6 +78,10 @@ class TreeWidget(Base):
         Parent Widget (QWidget or inherited) or None if there is no parent.
     title : str | None
         An optional title.
+    item_counts : bool
+        Show the number of children next to each branch.
+    editable : bool
+        Edit keys and the values of leaves by double-clicking them.
 
     Notes
     -----
@@ -45,33 +90,39 @@ class TreeWidget(Base):
     If you change the reference to data, call the appropriate replace_data.
     """
 
-    def __init__(self, data=None, headers=None, parent=None, title=None):
+    def __init__(
+        self,
+        data=None,
+        headers=None,
+        parent=None,
+        title=None,
+        item_counts=True,
+        editable=False,
+    ):
         # Initialize the tree view
         view = QTreeView()
         view.setAlternatingRowColors(True)
-        view.setSortingEnabled(True)
         view.setAnimated(True)
         view.setIndentation(20)
         view.setUniformRowHeights(True)
 
         # Create the model
-        model = TreeModel(data, headers, parent)
+        model = TreeModel(
+            data, headers, parent, item_counts=item_counts, editable=editable
+        )
 
         super().__init__(model=model, view=view, parent=parent, title=title)
 
         # Expand the first level by default
         self.view.expandToDepth(0)
 
-    def content_changed(self):
-        """Informs ModelView about external change made in data."""
-        self.model.rebuild_tree()
 
-
-class ShallowTreeWidget(Base):
+class ShallowTreeWidget(BaseTree):
     """A shallow grouped tree for ``dict[str, list]`` data with checkable keys.
 
     Top-level keys are checkable and mirrored in ``checked`` similarly to
-    :class:`CheckList`.
+    :class:`CheckList`. With ``editable``, group names and items are edited by
+    double-clicking them, and added items are edited in place.
     """
 
     checkedChanged = Signal(list)
@@ -85,6 +136,7 @@ class ShallowTreeWidget(Base):
         headers=None,
         parent=None,
         title=None,
+        editable=False,
     ):
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
@@ -98,7 +150,11 @@ class ShallowTreeWidget(Base):
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
 
         model = ShallowTreeModel(
-            data=data, checked=checked, headers=headers, parent=parent
+            data=data,
+            checked=checked,
+            headers=headers,
+            parent=parent,
+            editable=editable,
         )
 
         super().__init__(model=model, view=view, parent=parent, title=title)
@@ -195,8 +251,14 @@ class ShallowTreeWidget(Base):
         return self.model.group_key_for_index(self.view.currentIndex())
 
     def add_group(self):
+        """Add a group, named in place if the tree is editable."""
+        if self.model.editable:
+            key = self.model.add_group("")
+            row = list(self.model._data).index(key)
+            self.edit_new_item(self.model.index(row, 0))
+            return
         key = get_user_input("New group key:", "string")
-        self.model.add_group(key)
+        self.model.add_group(key or None)
         self.view.expandToDepth(0)
 
     def remove_groups(self):
@@ -210,9 +272,26 @@ class ShallowTreeWidget(Base):
         if group_key is None:
             return
 
+        if self.model.editable:
+            self.model.add_item(group_key, "")
+            group = self.model.index(list(self.model._data).index(group_key), 0)
+            self.view.expand(group)
+            row = len(self.model._data[group_key]) - 1
+            self.edit_new_item(self.model.index(row, 0, group))
+            return
         item = get_user_input(f"New item for group '{group_key}':", "string")
-        self.model.add_item(group_key, item)
+        self.model.add_item(group_key, item or None)
         self.view.expandToDepth(0)
+
+    def new_item_edited(self, index):
+        """Remove a new group or item that was left empty."""
+        if index.data(Qt.ItemDataRole.EditRole):
+            return
+        group_key = self.model.group_key_for_index(index)
+        if self.model.is_group_index(index):
+            self.model.remove_groups([group_key])
+        else:
+            self.model.remove_items(group_key, [index.row()])
 
     def remove_items(self):
         grouped_rows = {}
@@ -230,29 +309,29 @@ class ShallowTreeWidget(Base):
         for group_key, rows in grouped_rows.items():
             self.model.remove_items(group_key, rows)
 
+    def _update_checked(self):
+        # Without rows, no check box changes to emit checkedChanged.
+        if self.model.rowCount():
+            self.model.checked_changed()
+        else:
+            self._checked_changed()
+
     def replace_checked(self, new_checked):
         """Replaces ``model._checked`` with a new checked list."""
         self.model._checked = new_checked
-        self.content_changed()
-        self.checkedChanged.emit(self.model._checked)
+        self._update_checked()
 
     def select_all(self):
         """Check all top-level keys while preserving checked list reference."""
         for key in self.model._data:
             if key not in self.model._checked:
                 self.model._checked.append(key)
-        self.content_changed()
-        self.checkedChanged.emit(self.model._checked)
+        self._update_checked()
 
     def clear_all(self):
         """Uncheck all keys while preserving checked list reference."""
         self.model._checked.clear()
-        self.content_changed()
-        self.checkedChanged.emit(self.model._checked)
-
-    def content_changed(self):
-        """Informs ModelView about external change made in data."""
-        self.model.rebuild_tree()
+        self._update_checked()
 
 
 class _SelectFilesDialog(QDialog):

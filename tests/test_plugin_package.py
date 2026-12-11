@@ -17,15 +17,17 @@ from packaging.metadata import Metadata
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
-    get_import_name,
     get_plugin_entry_points,
     package_commands,
     unload_plugin_modules,
 )
 from mne_nodes.backend.plugin_package import (
     PluginPackageMetadata,
+    create_plugin_folder,
     create_plugin_package,
+    find_plugin_config,
     get_plugin_source,
+    missing_plugin_requirements,
 )
 
 CODE = "def transform(value, scale=2):\n    return value * scale\n"
@@ -184,7 +186,6 @@ def test_package_build_install_and_entry_point_round_trip(
     registrations = get_plugin_entry_points()
     assert any(entry.name == "packaging_fixture" for entry in registrations)
     assert module_name not in sys.modules
-    assert get_import_name(package_metadata.distribution_name) == module_name
     monkeypatch.setitem(sys.modules, module_name, None)
     sys.modules.pop(module_name)
     monkeypatch.setitem(sys.modules, f"{module_name}.packaging_fixture", None)
@@ -196,7 +197,7 @@ def test_package_build_install_and_entry_point_round_trip(
     assert saved_meta["plugin_type"] == "entry_point"
     assert saved_meta["distribution_name"] == package_metadata.distribution_name
     assert saved_meta["entry_point_name"] == "packaging_fixture"
-    assert get_plugin_source(saved_meta).installed
+    assert get_plugin_source(ct.plugin_paths("packaging_fixture")).installed
     ct.reload_plugins("packaging_fixture")
     assert ct.plugins["packaging_fixture"] is not plugin
     assert ct.plugins["packaging_fixture"].transform(3) == 6
@@ -208,6 +209,30 @@ def test_package_build_install_and_entry_point_round_trip(
     ct.set_dict_value("plugin_meta", "packaging_fixture", saved_meta)
     ct.load_recent_plugins()
     assert ct.plugins["packaging_fixture"].transform(5) == 10
+
+
+def test_missing_plugin_requirements(tmp_path, package_metadata):
+    """The standalone application warns about packages it does not include."""
+    code = (
+        "import json\nimport helper\nimport numpy as np\n"
+        "from not_installed_package.sub import f\n\n" + CODE
+    )
+    config = create_plugin_folder(tmp_path, "folder_fixture", code, CONFIG)
+    (config.parent / "helper.py").write_text("", encoding="utf-8")
+    assert find_plugin_config(tmp_path / "folder_fixture") == config
+    # Standard library, local and installed modules are available.
+    assert missing_plugin_requirements(config) == ["not_installed_package"]
+
+    metadata = replace(
+        package_metadata,
+        dependencies=("numpy>=1", "numpy>=999", "not-installed-package"),
+    )
+    project = tmp_path / "project"
+    config = create_plugin_package(project, "package_fixture", CODE, CONFIG, metadata)
+    assert find_plugin_config(project) == config
+    missing = missing_plugin_requirements(config)
+    assert missing[0].startswith("numpy>=999 (available: ")
+    assert missing[1:] == ["not-installed-package"]
 
 
 def test_entry_point_lookup_and_validation(ct, tmp_path, monkeypatch):
@@ -284,11 +309,22 @@ def test_installed_plugin_discovery_respects_disable(settings, installed_entry):
     assert restarted.plugins["discovered"].transform(2) == 4
 
 
-def test_discovery_preserves_path_registration(ct, installed_entry):
+def test_discovery_preserves_path_registration(ct, installed_entry, monkeypatch):
     ct.load_plugin_path(Path(sys.path[0]) / "discovery_plugin_config.json")
     original = ct.get("plugin_meta")["discovered"].copy()
     ct.discover_installed_plugins()
     assert ct.get("plugin_meta")["discovered"] == original
+
+    # On a device without the plugin folder, its installed package is used.
+    ct.settings.set("plugin_config", {})
+    ct._unload_plugin_session("discovered")
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.get_user_input",
+        lambda *args, **kwargs: pytest.fail("The folder must not be requested."),
+    )
+    ct.load_recent_plugins()
+    assert ct.plugins["discovered"].transform(3) == 6
+    assert ct.get("plugin_meta")["discovered"]["plugin_type"] == "entry_point"
 
 
 def test_installed_plugin_errors_do_not_block_others(

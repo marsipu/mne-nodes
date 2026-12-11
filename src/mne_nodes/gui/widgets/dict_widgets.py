@@ -139,10 +139,6 @@ class SimpleDict(BaseDict):
         )
 
 
-# ToDo: DataChanged somehow not emitted when row is removed
-# ToDo: Bug when removing multiple rows (fix and add tests)
-
-
 class EditDict(BaseDict):
     """A Widget to display and edit a Dictionary.
 
@@ -210,13 +206,6 @@ class EditDict(BaseDict):
             rmrow_bt.clicked.connect(self.remove_row)
             bt_layout.addWidget(rmrow_bt)
 
-            edit_bt = QPushButton("Edit")
-            edit_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            edit_bt.clicked.connect(self.edit_item)
-            bt_layout.addWidget(edit_bt)
-
             layout.addLayout(bt_layout)
 
         if self.ui_button_pos in ["top", "left"]:
@@ -235,15 +224,22 @@ class EditDict(BaseDict):
             self.setLayout(layout)
 
     def add_row(self):
-        row = self.view.selectionModel().currentIndex().row() + 1
-        if row == -1:
-            row = 0
+        """Add an item after the selected ones or at the end, and edit its key."""
+        row = self.insert_position()
         self.model.insertRow(row)
+        self.edit_new_item(self.model.index(row, 0))
+
+    def new_item_edited(self, index):
+        """Continue with the value of a new key, or remove it if empty."""
+        if index.data(Qt.ItemDataRole.EditRole) in ("", None):
+            self.model.removeRow(index.row())
+        else:
+            value = index.siblingAtColumn(1)
+            self.view.setCurrentIndex(value)
+            self.view.edit(value)
 
     def remove_row(self):
-        row_idxs = {idx.row() for idx in self.view.selectionModel().selectedIndexes()}
-        for row_idx in row_idxs:
-            self.model.removeRow(row_idx)
-
-    def edit_item(self):
-        self.view.edit(self.view.selectionModel().currentIndex())
+        # From the bottom, since removing a row moves the rows below it.
+        rows = {idx.row() for idx in self.view.selectionModel().selectedIndexes()}
+        for row in sorted(rows, reverse=True):
+            self.model.removeRow(row)

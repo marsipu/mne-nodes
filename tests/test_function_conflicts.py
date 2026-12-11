@@ -132,10 +132,10 @@ def test_controller_hides_source_rename_for_installed_plugins(
             conflicts, occupied, parent, source_renamable=source_renamable
         )
         qtbot.addWidget(dialog)
-        action, rename = dialog.rows["shared"]
-        assert (action.findData("source") >= 0) is editable
-        action.setCurrentIndex(action.findData("alias"))
-        rename.setText("other_shared")
+        assert ("Keep both: rename Python source" in dialog.options(0)) is editable
+        dialog.table.model.set_row(
+            0, {"Resolution": "Keep both: node alias", "New name": "other_shared"}
+        )
         dialog.accept()
         return dialog.choices
 

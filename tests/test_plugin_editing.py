@@ -4,18 +4,14 @@ import json
 import shutil
 import subprocess
 import sys
-import sysconfig
 from dataclasses import replace
 from pathlib import Path
-from zipfile import ZipFile
 
 import pytest
 from qtpy.QtWidgets import QDialog, QPushButton
 
 from mne_nodes.backend.function_meta import expand_plugin_config
 from mne_nodes.backend.package_utils import (
-    activate_plugin_packages,
-    install_github_package,
     install_local_plugin,
     install_pip_packages,
     package_commands,
@@ -117,18 +113,16 @@ def test_failed_post_save_steps_keep_files_and_can_be_retried(
         if len(calls) % 2:
             raise RuntimeError("Simulated failure")
 
-    # Git initialization of a new package fails once.
-    monkeypatch.setattr(
-        "mne_nodes.gui.function_widgets.initialize_plugin_repository", flaky
-    )
+    # Loading a new plugin folder fails once.
     importer = FunctionImporter(
         code=CODE,
-        plugin_name="git_fixture",
-        destination_dir=tmp_path / "project",
-        package_metadata=replace(info, initialize_git=True),
+        plugin_name="new_fixture",
+        destination_dir=tmp_path / "plugins",
+        on_saved=flaky,
     )
     qtbot.addWidget(importer)
     assert not importer.save()
+    assert importer.file_path == tmp_path / "plugins" / "new_fixture" / "new_fixture.py"
     assert importer.file_path.is_file()
     assert importer.save()
     importer.func_config.clear()
@@ -147,7 +141,9 @@ def test_failed_post_save_steps_keep_files_and_can_be_retried(
 
 
 @pytest.mark.parametrize("editable", [True, False])
-def test_local_installation_mode(qtbot, tmp_path, source, info, monkeypatch, editable):
+def test_local_installation_mode(
+    main_window, qtbot, tmp_path, source, info, monkeypatch, editable
+):
     pip_calls = []
     monkeypatch.setattr(
         "mne_nodes.backend.package_utils.install_pip_packages",
@@ -159,28 +155,52 @@ def test_local_installation_mode(qtbot, tmp_path, source, info, monkeypatch, edi
         expected.insert(0, "--editable")
     assert pip_calls == [expected]
 
-    # Saving a new package installs it once, only when requested.
-    calls = []
-    monkeypatch.setattr(
-        "mne_nodes.gui.function_widgets.install_local_plugin",
-        lambda root, **kwargs: calls.append((root, kwargs["editable"])),
-    )
+    # Make Package copies a plugin folder into a project and installs it.
+    ct = main_window.controller
     importer = FunctionImporter(
         code=CODE,
-        plugin_name="install_fixture",
-        destination_dir=tmp_path / "project",
-        package_metadata=replace(info, install_package=True, editable_install=editable),
+        plugin_name="folder_fixture",
+        destination_dir=tmp_path / "plugins",
+        on_saved=ct.load_plugin_path,
     )
     qtbot.addWidget(importer)
     assert importer.save()
-    assert importer.save()
-    assert calls == [(tmp_path / "project", editable)]
+    folder = tmp_path / "plugins" / "folder_fixture"
+    assert sorted(path.name for path in folder.iterdir() if path.is_file()) == [
+        "folder_fixture.py",
+        "folder_fixture_config.json",
+    ]
     importer.func_config.clear()
     importer.close()
+    original = {path: path.read_bytes() for path in folder.iterdir() if path.is_file()}
+    calls = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.dialogs.plugin_manager.install_local_plugin",
+        lambda root, **kwargs: calls.append((root, kwargs["editable"])),
+    )
+    monkeypatch.setattr(
+        "mne_nodes.gui.dialogs.plugin_manager.request_package_metadata",
+        lambda *args: replace(info, install_package=True, editable_install=editable),
+    )
+    project = tmp_path / "project"
+    monkeypatch.setattr(
+        "mne_nodes.gui.dialogs.plugin_manager.get_user_input",
+        lambda *args, **kwargs: project,
+    )
+    manager = PluginManagerDlg(main_window, ct)
+    manager._make_package("folder_fixture")
+    assert calls == [(project, editable)]
+    config_path = ct.plugin_paths("folder_fixture")["config_path"]
+    assert Path(config_path).is_relative_to(project / "src")
+    assert ct.plugins["folder_fixture"].transform(3) == 6
+    assert {
+        path: path.read_bytes() for path in folder.iterdir() if path.is_file()
+    } == original
+    manager.close()
 
 
 @pytest.mark.parametrize("exit_code", [0, 7])
-@pytest.mark.parametrize("kind", ["pip", "github", "local", "uninstall"])
+@pytest.mark.parametrize("kind", ["pip", "local", "uninstall"])
 def test_install_result_after_process_cleanup(
     qtbot, monkeypatch, tmp_path, kind, exit_code
 ):
@@ -210,8 +230,6 @@ def test_install_result_after_process_cleanup(
         (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
 
     def install():
-        if kind == "github":
-            return install_github_package("https://github.com/owner/plugin")
         if kind == "local":
             return install_local_plugin(tmp_path)
         if kind == "uninstall":
@@ -248,78 +266,10 @@ def test_package_manager_uses_current_interpreter(monkeypatch):
     assert package_commands("uninstall", "example") == [
         (sys.executable, "-m", "pip", "uninstall", "-y", "example")
     ]
-    monkeypatch.setattr(sys, "frozen", False, raising=False)
-
-
-def test_frozen_package_commands_use_isolated_target(monkeypatch, tmp_path):
-    bundle = tmp_path / "bundle"
-    tools = bundle / "tools"
-    tools.mkdir(parents=True)
-    (tools / ("uv.exe" if sys.platform == "win32" else "uv")).touch()
-    dist_info = bundle / "mne-1.0.dist-info"
-    dist_info.mkdir()
-    (dist_info / "METADATA").write_text(
-        "Metadata-Version: 2.4\nName: mne\nVersion: 1.0\n", encoding="utf-8"
-    )
-    app_dist_info = bundle / "mne_nodes-1.0.dist-info"
-    app_dist_info.mkdir()
-    (app_dist_info / "METADATA").write_text(
-        "Metadata-Version: 2.4\nName: mne-nodes\nVersion: 1.0\n", encoding="utf-8"
-    )
-    monkeypatch.setenv("MNENODES_SETTINGS_DIR", str(tmp_path / "settings"))
+    # The standalone application cannot change its bundled packages.
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
-    monkeypatch.setattr(sys, "path", sys.path.copy())
-
-    commands = package_commands("install", "example-plugin")
-    plugin_target = (
-        tmp_path
-        / "settings"
-        / "plugin-packages"
-        / (
-            f"cp{sys.version_info.major}{sys.version_info.minor}"
-            f"-{sysconfig.get_platform()}"
-        )
-    )
-    constraints = Path(commands[1][commands[1].index("--constraint") + 1])
-    assert len(commands) == 2
-    assert commands[0][1:4] == ("--no-config", "--no-progress", "python")
-    assert commands[1][1:4] == ("--no-config", "--no-progress", "pip")
-    assert str(plugin_target) in commands[1]
-    assert str(constraints) in commands[1]
-    assert "mne==1.0\n" in constraints.read_text(encoding="utf-8")
-    constraint_lines = constraints.read_text(encoding="utf-8").splitlines()
-    assert any(line.startswith("mne-nodes @ file://") for line in constraint_lines)
-    app_wheel = constraints.parent / "mne_nodes-1.0-py3-none-any.whl"
-    with ZipFile(app_wheel) as wheel:
-        app_metadata = wheel.read("mne_nodes-1.0.dist-info/METADATA").decode()
-    assert "Name: mne-nodes\nVersion: 1.0\n" in app_metadata
-    assert "--excludes" not in commands[1]
-    other_commands = package_commands("install", "another-plugin")
-    other_constraints = Path(
-        other_commands[1][other_commands[1].index("--constraint") + 1]
-    )
-    assert other_constraints != constraints
-    assert "mne==1.0\n" in other_constraints.read_text(encoding="utf-8")
-    shutil.rmtree(constraints.parent)
-    shutil.rmtree(other_constraints.parent)
-
-    plugin_target.mkdir()
-    activate_plugin_packages()
-    assert str(plugin_target) in sys.path
-    assert package_commands("uninstall", "example-plugin") == [
-        (
-            str(tools / ("uv.exe" if sys.platform == "win32" else "uv")),
-            "--no-config",
-            "--no-progress",
-            "pip",
-            "uninstall",
-            "--system",
-            "--target",
-            str(plugin_target),
-            "example-plugin",
-        )
-    ]
+    with pytest.raises(RuntimeError, match="standalone application"):
+        package_commands("install", "example")
 
 
 def test_real_editable_install_links_source_without_changing_environment(
@@ -743,7 +693,7 @@ def test_installed_plugin_edit_makes_local_copy_without_touching_original(
         ct.disable_plugin("edit_fixture")
     # Simulate the installed source while leaving the new copy local.
     original_meta = ct.get("plugin_meta")["edit_fixture"].copy()
-    original_source = get_plugin_source(original_meta)
+    original_source = get_plugin_source(ct.plugin_paths("edit_fixture"))
     monkeypatch.setattr(
         "mne_nodes.gui.dialogs.plugin_manager.get_plugin_source",
         lambda *args: replace(original_source, installed=True),
@@ -775,7 +725,7 @@ def test_installed_plugin_edit_makes_local_copy_without_touching_original(
     assert editor.source.script_path.is_relative_to(destination)
     assert (editor.source.script_path.parent / "helper.py").is_file()
     assert editor.save()
-    assert ct.get("plugin_meta")["edit_fixture"]["config_path"].is_relative_to(
+    assert Path(ct.plugin_paths("edit_fixture")["config_path"]).is_relative_to(
         destination
     )
     if disabled:
@@ -802,9 +752,10 @@ def test_load_config_path_installation_choice(
 
     calls = []
     monkeypatch.setattr("mne_nodes.gui.main_window.LocalPluginInstallDialog", Choice)
+    # Selecting the project folder finds the configuration in its package.
     monkeypatch.setattr(
         "mne_nodes.gui.main_window.get_user_input",
-        lambda *args, **kwargs: source.config_path,
+        lambda *args, **kwargs: source.project_root,
     )
     monkeypatch.setattr(
         "mne_nodes.gui.main_window.install_local_plugin",

@@ -28,6 +28,7 @@ from mne_bids import (
 )
 from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS
 from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
 
 import mne_nodes
 from mne_nodes.backend.code_generation import CodeGenerator
@@ -70,14 +71,17 @@ from mne_nodes.backend.io_registry import (
 )
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
-    get_name_from_github,
     get_plugin_entry_points,
-    import_distribution,
-    install_github_package,
-    install_pip_packages,
     unload_plugin_modules,
+    update_pip_packages,
 )
 from mne_nodes.backend.pipeline_utils import wait_for_plots
+from mne_nodes.backend.plugin_package import (
+    check_plugin_import_name,
+    find_plugin_config,
+    is_editable_distribution,
+    plugin_version,
+)
 from mne_nodes.backend.provenance import Provenance, condition_paths
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.function_conflicts_dialog import resolve_function_conflicts
@@ -85,7 +89,6 @@ from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
     ask_user_custom,
     get_user_input,
-    question_yes_no,
     raise_user_attention,
 )
 from mne_nodes.gui.widget_registry import get_widget
@@ -111,13 +114,28 @@ default_config = {
     "save_plots": True,
     "overwrite": False,
     "shutdown": False,
-    # Plugins
+    # Plugins: type, identity and version. Their paths are device settings.
     "plugin_meta": {},
     "function_aliases": {},
     # Nodes
     "node_config": {"nodes": {}, "connections": {}},
     "coreg_subjects": {},
 }
+
+
+PLUGIN_SOURCE_KEYS = ("config_path", "script_path")
+
+
+def _comparable_version(version: str) -> Version | str:
+    """Parse a version without its local part, which e.g. marks dirty builds."""
+    try:
+        return Version(Version(version).public)
+    except InvalidVersion:
+        return version
+
+
+class MissingPluginError(LookupError):
+    """A registered plugin is not available in this Python environment."""
 
 
 class Controller:
@@ -147,10 +165,14 @@ class Controller:
         self._last_load = 0
         self._local_set = False
         self.plugins = {}
+        # Source files of installed plugins, found again in each session
+        self.package_plugin_paths: dict[str, dict[str, Any]] = {}
         self.function_meta = {}
         # Built-in read/write functions, which are not shown as nodes
         self.io_meta = io_functions()
         self.installed_plugins: dict[str, dict[str, Any]] = {}
+        # Registered plugins whose package is not installed, with the reason
+        self.missing_plugins: dict[str, str] = {}
         self.lock_timeout = 5  # seconds
         self.disk_interval = 10  # seconds
         # raw datatypes
@@ -1369,6 +1391,43 @@ class Controller:
         self.check_selection_enable()
         self.refresh_input_outputs(selection_only=True)
 
+    def rename_recordings(self, renamed: dict[str, str | None]) -> None:
+        """Follow relabelled recordings, or forget removed ones (``None``).
+
+        Selections, custom groups and FreeSurfer-subject mappings refer to
+        recordings by file name.
+        """
+
+        def rename(names: list[str]) -> list[str]:
+            result = (renamed.get(name, name) for name in names)
+            return list(dict.fromkeys(name for name in result if name is not None))
+
+        selected = self.get("selected_inputs")
+        self.set(
+            "selected_inputs",
+            {
+                key: rename(names) if key in self.raw_types else names
+                for key, names in selected.items()
+            },
+        )
+        groups = self.get("custom_groups")
+        self.set("custom_groups", {key: rename(names) for key, names in groups.items()})
+        subjects = self.get("coreg_subjects", {})
+        self.set(
+            "coreg_subjects",
+            {
+                renamed.get(name, name): subject
+                for name, subject in subjects.items()
+                if renamed.get(name, name) is not None
+            },
+        )
+        self.flush()
+        viewer = self.viewer
+        if viewer is not None and viewer._input_node is not None:
+            viewer.input_node.input_widget.update_widgets()
+        self.check_selection_enable()
+        self.refresh_input_outputs()
+
     def execution_inputs(self) -> dict[str, list[str]]:
         """Include selected group members in file-level dependency execution."""
         selected = deepcopy(self.get("selected_inputs"))
@@ -1966,8 +2025,12 @@ class Controller:
     # Plugins
     ####################################################################################
     @staticmethod
-    def _expose_plugin_functions(plugin, functions, script_path):
-        """Expose configured functions from the script or their declared modules."""
+    def _expose_plugin_functions(plugin, functions, script_path) -> list[str]:
+        """Expose configured functions from the script or their declared modules.
+
+        Returns the functions whose declared module does not provide them, for
+        example because the installed version of that package is older.
+        """
         missing_functions = [
             function_name
             for function_name in functions
@@ -1998,7 +2061,9 @@ class Controller:
             if not module_name:
                 raise ValueError(f"Missing API module for '{function_name}'.")
             attribute = function_name.split(".", 1)[0]
-            expected = getattr(import_module(module_name), attribute)
+            expected = getattr(import_module(module_name), attribute, None)
+            if expected is None:
+                continue
             for source in (plugin, script_module):
                 actual = getattr(source, attribute, None)
                 if actual is not None and actual is not expected:
@@ -2006,14 +2071,18 @@ class Controller:
                         f"API placeholder '{function_name}' conflicts with the "
                         f"plugin's '{attribute}'."
                     )
+        unavailable = []
         for function_name in missing_functions:
             function = getattr(script_module, function_name, None)
             func_meta = functions[function_name]
             module_name = func_meta.get("module_name")
             if function is None and module_name and not func_meta.get("class_name"):
-                function = getattr(import_module(module_name), function_name)
+                function = getattr(import_module(module_name), function_name, None)
+                if function is None:
+                    unavailable.append(function_name)
             if function is not None:
                 setattr(plugin, function_name, function)
+        return unavailable
 
     def load_plugin(self, plugin, plugin_name, plugin_meta):
         """Load the configuration file for a plugin."""
@@ -2051,7 +2120,17 @@ class Controller:
                         f"{sorted(missing_outputs)}."
                     )
             func_meta["plugin"] = plugin_name
-        self._expose_plugin_functions(plugin, functions, plugin_meta.get("script_path"))
+        unavailable = self._expose_plugin_functions(
+            plugin, functions, plugin_meta.get("script_path")
+        )
+        if unavailable:
+            logger.warning(
+                "Plugin %r: skipped functions missing from the installed packages: %s",
+                plugin_name,
+                ", ".join(unavailable),
+            )
+            for function_name in unavailable:
+                del functions[function_name]
         aliases = deepcopy(self.get("function_aliases", {}))
         plugin_aliases = aliases.setdefault(plugin_name, {})
         resolved_functions = {}
@@ -2093,12 +2172,13 @@ class Controller:
                 source = meta.get("script_path") or meta.get("module_name")
                 return f"{name}\n{source or meta.get('config_path', '')}"
 
+            def existing_origin(name):
+                meta = self.get("plugin_meta")[name]
+                return origin(name, {**meta, **self.plugin_paths(name)})
+
             conflicts = {
                 name: (
-                    origin(
-                        self.function_meta[name]["plugin"],
-                        self.get("plugin_meta")[self.function_meta[name]["plugin"]],
-                    ),
+                    existing_origin(self.function_meta[name]["plugin"]),
                     origin(plugin_name, plugin_meta),
                 )
                 for name in duplicate_functions
@@ -2172,11 +2252,69 @@ class Controller:
             self.set("function_aliases", aliases)
             logger.info("Resolved function conflicts for plugin %s", plugin_name)
         self._unload_plugin_session(plugin_name, remove_nodes=False)
-        self.set_dict_value("plugin_meta", plugin_name, plugin_meta)
+        version = plugin_version(plugin, plugin_meta)
+        self.register_plugin(
+            plugin_name, {**plugin_meta, "version": version} if version else plugin_meta
+        )
         self.plugins[plugin_name] = plugin
         self.function_meta.update(functions)
         if self.viewer is not None:
             self.viewer.refresh_function_nodes(old_functions)
+
+    def register_plugin(self, plugin_name: str, plugin_meta: dict) -> None:
+        """Register a plugin in the project and its source paths on this device.
+
+        The project keeps only the plugin's type, identity and version, so it
+        can be shared between devices. Paths of local plugins are device
+        settings, those of installed plugins are found again in each session.
+        """
+        registration = {
+            key: value
+            for key, value in plugin_meta.items()
+            if key not in PLUGIN_SOURCE_KEYS or isinstance(value, dict)
+        }
+        # Exported projects bring their plugins at paths relative to the project.
+        previous = self.get("plugin_meta", {}).get(plugin_name, {})
+        registration |= {
+            key: previous[key]
+            for key in PLUGIN_SOURCE_KEYS
+            if isinstance(previous.get(key), str)
+            and not Path(previous[key]).is_absolute()
+        }
+        paths = {
+            key: Path(plugin_meta[key])
+            for key in PLUGIN_SOURCE_KEYS
+            if isinstance(plugin_meta.get(key), (str, Path))
+        }
+        if plugin_meta.get("plugin_type") == "path":
+            plugin_config = self.settings.get("plugin_config", {})
+            if paths and plugin_config.get(plugin_name) != paths:
+                plugin_config[plugin_name] = paths
+                self.settings.set("plugin_config", plugin_config)
+        else:
+            self.package_plugin_paths[plugin_name] = paths
+        self.set_dict_value("plugin_meta", plugin_name, registration)
+
+    def plugin_paths(self, plugin_name: str) -> dict[str, Any]:
+        """Return the source paths of a registered plugin on this device.
+
+        Exported projects and pipelines of older versions store the paths in
+        the project. Existing paths known on this device take precedence.
+        """
+        meta = self.get("plugin_meta", {}).get(plugin_name, {})
+        paths = {
+            key: meta[key]
+            for key in PLUGIN_SOURCE_KEYS
+            if isinstance(meta.get(key), (str, Path))
+        }
+        if meta.get("plugin_type") == "path":
+            device = self.settings.get("plugin_config", {}).get(plugin_name, {})
+        else:
+            device = self.package_plugin_paths.get(plugin_name, {})
+        config_path = device.get("config_path")
+        if not paths or (config_path is not None and Path(config_path).is_file()):
+            paths |= device
+        return paths
 
     def load_plugin_module(self, plugin, *, source: dict | None = None):
         """Load a package, preserving its actual activation source."""
@@ -2220,88 +2358,60 @@ class Controller:
             },
         )
 
-    def _import_with_install_prompt(
-        self,
-        name: str,
-        github: bool = False,
-        plugin_url: str | None = None,
-        ask_before_install: bool = True,
-    ) -> ModuleType | None:
-        """Import a module, offering to install it first if it is missing."""
-        if github:
-            if plugin_url is None:
-                raise ValueError("plugin_url must be given when github=True.")
-            importer = partial(import_distribution, name)
-            installer = partial(install_github_package, plugin_url)
-            prompt_suffix = f" from '{plugin_url}'"
-        else:
-            importer = partial(import_module, name)
-            installer = partial(install_pip_packages, [name])
-            prompt_suffix = ""
-        try:
-            return importer()
-        except ModuleNotFoundError:
-            if ask_before_install:
-                ans, cancel = question_yes_no(
-                    f"Do you want to install the Module '{name}'{prompt_suffix}?"
-                )
-                if cancel or not ans:
-                    return None
-            installer()
+    def _load_package_plugin(self, plugin_name: str, plugin_meta: dict) -> None:
+        """Load a registered plugin from an installed package.
+
+        Raises
+        ------
+        MissingPluginError
+            If the package is not installed.
+        """
+        if plugin_meta.get("plugin_type") == "entry_point":
             try:
-                return importer()
-            except ModuleNotFoundError:
-                raise_user_attention(
-                    f"Failed to import module '{name}' after installation.",
-                    message_type="info",
+                find_plugin_entry_point(
+                    plugin_meta["distribution_name"], plugin_meta["entry_point_name"]
                 )
-                return None
-
-    def load_plugin_module_name(
-        self, plugin_name: str, ask_before_install: bool = True
-    ) -> None:
-        plugin = self._import_with_install_prompt(
-            plugin_name, ask_before_install=ask_before_install
-        )
-        if plugin is not None:
-            self.load_plugin_module(plugin)
-
-    def load_plugin_github(
-        self, plugin_url: str, ask_before_install: bool = True
-    ) -> None:
-        distribution_name = get_name_from_github(plugin_url)
-        plugin = self._import_with_install_prompt(
-            distribution_name,
-            github=True,
-            plugin_url=plugin_url,
-            ask_before_install=ask_before_install,
-        )
-        if plugin is not None:
-            self.load_plugin_module(
-                plugin, source={"plugin_type": "github", "plugin_github": plugin_url}
+            except LookupError as error:
+                raise MissingPluginError(str(error)) from error
+            self.load_plugin_entry_point(
+                plugin_meta["distribution_name"], plugin_meta["entry_point_name"]
             )
+            return
+        # Registrations of older versions only name the plugin module.
+        module_name = plugin_meta.get("module_name") or plugin_name
+        try:
+            plugin = import_module(module_name)
+        except ModuleNotFoundError as error:
+            # A missing dependency of the plugin is an error of the plugin.
+            if error.name not in (module_name, module_name.split(".")[0]):
+                raise
+            raise MissingPluginError(
+                f"The package providing module '{module_name}' is not installed."
+            ) from error
+        self.load_plugin_module(plugin)
 
     def load_plugin_path(
-        self, config_path: str | Path, *, previous_name: str | None = None
+        self, config_path: str | Path | None, *, previous_name: str | None = None
     ):
-        """Load a local plugin, migrating legacy registrations after success."""
-        config_path = Path(config_path).resolve()
-        path_was_missing = False
-        if not config_path.is_file():
-            path_was_missing = True
+        """Load a local plugin, migrating legacy registrations after success.
+
+        If ``config_path`` is None or missing, the user selects the plugin's
+        folder. Its location is saved in the settings of this device.
+        """
+        if config_path is None or not Path(config_path).is_file():
+            name = previous_name or Path(config_path or "").stem
             raise_user_attention(
-                f"Plugin config file '{config_path}' not found. Please select "
-                "the new location.",
+                f"The plugin '{name}' was not found on this device. Please select "
+                "its folder. The location is remembered for all pipelines.",
                 message_type="info",
             )
-            config_path = get_user_input(
-                f"Set the current location of the plugin config file {config_path.name}.",
-                input_type="file",
-                file_filter="JSON files (*.json)",
-            )  # type: ignore
-            if config_path is None:
+            folder = get_user_input(
+                f"Select the current folder of the plugin {name}.", input_type="folder"
+            )
+            if folder is None:
                 return
-            config_path = Path(config_path).resolve()
+            config_path = find_plugin_config(Path(folder))
+        config_path = Path(config_path).resolve()
         pattern = r"([\w_]+)_config\.json$"
         match = re.search(pattern, str(config_path))
         if match:
@@ -2336,6 +2446,7 @@ class Controller:
         module_name = folder_path.name if is_package else plugin_name
         if not module_name.isidentifier() or keyword.iskeyword(module_name):
             raise ValueError(f"Invalid plugin package name '{module_name}'.")
+        check_plugin_import_name(module_name)
         import_root = folder_path.parent if is_package else folder_path
         added_import_root = str(import_root) not in sys.path
         if added_import_root:
@@ -2363,15 +2474,17 @@ class Controller:
             if added_import_root:
                 sys.path.remove(str(import_root))
             raise
+        # Remove registrations of this plugin under its file name or old name.
         aliases = {plugin_name, previous_name} - {None, registered_name}
         registrations = self.get("plugin_meta", {})
         plugin_config = self.settings.get("plugin_config", {})
-        migrated_override = False
         for alias in aliases:
-            meta = registrations.get(alias, {})
-            if meta.get("plugin_type") != "path":
+            if registrations.get(alias, {}).get("plugin_type") != "path":
                 continue
-            if Path(meta["config_path"]).name != config_path.name:
+            alias_path = self.plugin_paths(alias).get(
+                "config_path", f"{alias}_config.json"
+            )
+            if Path(alias_path).name != config_path.name:
                 continue
             old_functions = {
                 fn: deepcopy(meta)
@@ -2382,15 +2495,9 @@ class Controller:
             if self.viewer is not None:
                 self.viewer.refresh_function_nodes(old_functions)
             registrations.pop(alias)
-            migrated_override |= plugin_config.pop(alias, None) is not None
+            if plugin_config.pop(alias, None) is not None:
+                self.settings.set("plugin_config", plugin_config)
         self.set("plugin_meta", registrations)
-        if path_was_missing or migrated_override:
-            # Keep device-specific paths separate from shared project metadata.
-            plugin_config[registered_name] = {
-                "config_path": config_path,
-                "script_path": script_path,
-            }
-        self.settings.set("plugin_config", plugin_config)
 
     def load_recent_plugins(self, plugin_name: str | None = None) -> None:
         """Load plugins registered in the project config.
@@ -2401,7 +2508,6 @@ class Controller:
             If given, only this specific plugin is loaded.  If ``None`` (the
             default), all non-disabled plugins in ``plugin_meta`` are loaded.
         """
-        device_plugin_config = self.settings.get("plugin_config", {})
         disabled_plugins = set(self.settings.get("disabled_plugins", []))
         plugin_meta_all = self.get("plugin_meta", {})
         if plugin_name is None:
@@ -2410,7 +2516,14 @@ class Controller:
             plugin_names = [plugin_name]
         else:
             return
+        saved_versions = {
+            name: plugin_meta_all[name].get("version") for name in plugin_names
+        }
 
+        missing = {}
+        failed = {}
+        # Local plugins without a known location on this device
+        unlocated = []
         for pname in plugin_names:
             if pname not in self.get("plugin_meta", {}):
                 continue
@@ -2419,58 +2532,168 @@ class Controller:
                 logger.debug(f"Skipping disabled plugin '{pname}'.")
                 continue
             plugin_type = plugin_meta.get("plugin_type")
-            match plugin_type:
-                case "path":
-                    # Prefer device-specific path stored in settings over the
-                    # shared config path (which may not be valid on this device).
-                    device_override = device_plugin_config.get(pname, {})
-                    config_path = device_override.get(
-                        "config_path", plugin_meta["config_path"]
-                    )
-                    if not Path(config_path).is_file() and not device_override:
-                        # Older versions saved relocations under PLUGIN_NAME but
-                        # left the filename-based registration in the project.
-                        relocated = [
-                            override["config_path"]
-                            for override in device_plugin_config.values()
-                            if override.get("config_path") is not None
-                            and Path(override["config_path"]).name
-                            == Path(config_path).name
-                            and Path(override["config_path"]).is_file()
-                        ]
-                        if len(relocated) == 1:
-                            config_path = relocated[0]
-                    self.load_plugin_path(config_path, previous_name=pname)
-                case "github":
-                    self.load_plugin_github(plugin_meta["plugin_github"])
-                case "module":
-                    self.load_plugin_module_name(plugin_meta.get("module_name", pname))
-                case "entry_point":
-                    try:
-                        self.load_plugin_entry_point(
-                            plugin_meta["distribution_name"],
-                            plugin_meta["entry_point_name"],
+            try:
+                match plugin_type:
+                    case "path":
+                        config_path = self.plugin_paths(pname).get("config_path")
+                        located = (
+                            config_path is not None and Path(config_path).is_file()
                         )
-                    except Exception as error:
-                        if plugin_name is not None:
-                            raise
-                        distribution = plugin_meta["distribution_name"]
-                        entry_name = plugin_meta["entry_point_name"]
-                        identity = f"{canonicalize_name(distribution)}:{entry_name}"
-                        self.installed_plugins[identity] = {
-                            "distribution_name": distribution,
-                            "entry_point_name": entry_name,
-                            "version": "",
-                            "plugin_name": pname,
-                            "error": f"{type(error).__name__}: {error}",
-                        }
-                        logger.exception("Could not load installed plugin %s", pname)
-                case _:
-                    logger.warning(
-                        f"Unknown plugin type '{plugin_type}' for plugin '{pname}'. Skipping."
-                    )
+                        if not located and plugin_name is None:
+                            # An installed package may provide it, see discovery.
+                            unlocated.append(pname)
+                            continue
+                        self.load_plugin_path(config_path, previous_name=pname)
+                    case "entry_point" | "module" | "github":
+                        try:
+                            self._load_package_plugin(pname, plugin_meta)
+                        except MissingPluginError:
+                            # Another device may have used an installed package of
+                            # a plugin that is a local folder on this device.
+                            local = self.settings.get("plugin_config", {}).get(pname)
+                            if (
+                                local is None
+                                or not Path(local["config_path"]).is_file()
+                            ):
+                                raise
+                            self.load_plugin_path(
+                                local["config_path"], previous_name=pname
+                            )
+                    case _:
+                        logger.warning(
+                            f"Unknown plugin type '{plugin_type}' for plugin "
+                            f"'{pname}'. Skipping."
+                        )
+            except MissingPluginError as error:
+                if plugin_name is not None:
+                    raise
+                missing[pname] = str(error)
+            except Exception as error:
+                # One broken plugin must not keep the app from starting.
+                if plugin_name is not None:
+                    raise
+                logger.exception("Could not load plugin %s", pname)
+                failed[pname] = f"{type(error).__name__}: {error}"
+                if "distribution_name" in plugin_meta:
+                    distribution = plugin_meta["distribution_name"]
+                    entry_name = plugin_meta["entry_point_name"]
+                    identity = f"{canonicalize_name(distribution)}:{entry_name}"
+                    self.installed_plugins[identity] = {
+                        "distribution_name": distribution,
+                        "entry_point_name": entry_name,
+                        "version": "",
+                        "plugin_name": pname,
+                        "error": failed[pname],
+                    }
         if plugin_name is None:
             self.discover_installed_plugins()
+            for pname in unlocated:
+                if pname in self.plugins or pname not in self.get("plugin_meta", {}):
+                    continue
+                try:
+                    self.load_plugin_path(None, previous_name=pname)
+                except Exception as error:  # noqa: BLE001
+                    # Reported to the user with the other failed plugins below.
+                    logger.exception("Could not load plugin %s", pname)
+                    failed[pname] = f"{type(error).__name__}: {error}"
+                    continue
+                if pname not in self.plugins and pname in self.get("plugin_meta", {}):
+                    missing[pname] = "Its folder was not selected."
+            # Discovery also finds packages of registrations from older versions.
+            missing = {n: r for n, r in missing.items() if n not in self.plugins}
+            failed = {n: r for n, r in failed.items() if n not in self.plugins}
+            self.missing_plugins = missing | failed
+            if missing:
+                self._report_missing_plugins(missing)
+            if failed:
+                raise_user_attention(
+                    "These plugins could not be loaded, so their nodes are "
+                    "unavailable:\n"
+                    + "\n".join(
+                        f"- {name}: {reason}" for name, reason in failed.items()
+                    )
+                    + "\n\nSee the log for details. After fixing a plugin, restart "
+                    "MNE-Nodes."
+                )
+            self._report_plugin_versions(saved_versions)
+
+    def _report_plugin_versions(self, saved_versions: dict[str, str | None]) -> None:
+        """Tell the user about plugins whose version differs from the pipeline's.
+
+        Offers to update outdated plugins installed from a package index.
+        """
+        registrations = self.get("plugin_meta", {})
+        changed = {}
+        for name, saved in saved_versions.items():
+            current = registrations.get(name, {}).get("version")
+            if (
+                saved
+                and current
+                and name in self.plugins
+                and _comparable_version(saved) != _comparable_version(current)
+            ):
+                changed[name] = (saved, current)
+        if not changed:
+            return
+        message = (
+            "This pipeline was saved with other plugin versions than those on "
+            "this device:\n"
+            + "\n".join(
+                f"- {name}: {saved} in the pipeline, {current} on this device"
+                for name, (saved, current) in changed.items()
+            )
+            + "\n\nResults can differ between plugin versions."
+        )
+        updates = {}
+        for name, (saved, current) in changed.items():
+            distribution = registrations[name].get("distribution_name")
+            saved_version = _comparable_version(saved)
+            current_version = _comparable_version(current)
+            if (
+                distribution
+                and isinstance(saved_version, Version)
+                and isinstance(current_version, Version)
+                and current_version < saved_version
+                and not is_editable_distribution(distribution)
+            ):
+                updates[name] = f"{distribution}>={saved}"
+        if not updates or not mne_nodes.gui_mode or getattr(sys, "frozen", False):
+            raise_user_attention(
+                message + "\n\nUpdate outdated plugins, e.g. with pip or by pulling "
+                "their repository.",
+                message_type="info",
+            )
+            return
+        if not ask_user(message + f"\n\nUpdate {', '.join(updates)} now?"):
+            return
+        try:
+            update_pip_packages(list(updates.values()))
+            for name in updates:
+                self.reload_plugins(name)
+        except Exception as error:  # noqa: BLE001
+            # The user is shown why the update failed.
+            logger.exception("Could not update plugins")
+            raise_user_attention(f"Updating plugins failed: {error}", "error")
+
+    @staticmethod
+    def _report_missing_plugins(missing: dict[str, str]) -> None:
+        """Tell the user once about all plugins that are not installed."""
+        lines = [f"- {name}: {reason}" for name, reason in missing.items()]
+        if getattr(sys, "frozen", False):
+            advice = (
+                "The standalone application cannot install packages. Add these "
+                "plugins from their folder with Plugins > Add Plugin..., or use "
+                "MNE-Nodes in a Python environment."
+            )
+        else:
+            advice = (
+                "Add them with Plugins > Add Plugin..., from their folder or GitHub "
+                "repository."
+            )
+        raise_user_attention(
+            "Nodes of these plugins are unavailable until the plugin is installed "
+            "or loaded:\n" + "\n".join(lines) + "\n\n" + advice
+        )
 
     def discover_installed_plugins(self) -> None:
         """Enable new installed plugins without overriding saved registrations.
@@ -2516,11 +2739,36 @@ class Controller:
                     ),
                     None,
                 )
+                source = {
+                    "plugin_type": "entry_point",
+                    "distribution_name": distribution,
+                    "entry_point_name": entry.name,
+                }
+                if name is not None and registered[name].get("plugin_type") in (
+                    "module",
+                    "github",
+                ):
+                    # Registrations of older versions name the module only.
+                    meta = {**registered[name], **source}
+                    meta.pop("plugin_github", None)
+                    self.set_dict_value("plugin_meta", name, meta)
+                if name is not None and name not in self.package_plugin_paths:
+                    # The manager shows nodes and source of disabled plugins too.
+                    plugin = entry.load()
+                    self.package_plugin_paths[name] = {
+                        key: Path(getattr(plugin, attribute))
+                        for key, attribute in (
+                            ("config_path", "CONFIG_PATH"),
+                            ("script_path", "SCRIPT_PATH"),
+                        )
+                        if getattr(plugin, attribute, None) is not None
+                    }
                 if name is None:
                     plugin = entry.load()
                     if not isinstance(plugin, ModuleType):
                         raise TypeError("Plugin entry points must reference modules.")
                     name = getattr(plugin, "PLUGIN_NAME", None) or plugin.__name__
+                    disabled = name in self.settings.get("disabled_plugins", [])
                     if name in registered:
                         meta = registered[name]
                         if meta.get("plugin_type") != "path":
@@ -2528,18 +2776,18 @@ class Controller:
                                 f"Plugin name '{name}' is already registered from "
                                 "another source. Resolve the name conflict first."
                             )
+                        config = self.plugin_paths(name).get("config_path")
+                        located = config is not None and Path(config).is_file()
+                        if name not in self.plugins and not disabled and not located:
+                            # Use the installed package of a local plugin, whose
+                            # folder is unknown on this device.
+                            self.load_plugin_module(plugin, source=source)
                     else:
-                        source = {
-                            "plugin_type": "entry_point",
-                            "distribution_name": distribution,
-                            "entry_point_name": entry.name,
-                        }
-                        if name in self.settings.get("disabled_plugins", []):
+                        if disabled:
                             config = getattr(plugin, "CONFIG_PATH", None)
                             if config is None:
                                 raise ValueError("Plugin must define CONFIG_PATH.")
-                            self.set_dict_value(
-                                "plugin_meta",
+                            self.register_plugin(
                                 name,
                                 {
                                     **source,
@@ -2563,11 +2811,10 @@ class Controller:
 
     def plugin_node_count(self, plugin_name: str) -> int:
         """Read a plugin's node count even while it is disabled."""
-        meta = self.get("plugin_meta")[plugin_name]
-        override = self.settings.get("plugin_config", {}).get(plugin_name, {})
-        config = override.get("config_path", meta["config_path"])
+        config = self.get("plugin_meta")[plugin_name].get("config_path")
         if isinstance(config, dict):
             return len(config)
+        config = self.plugin_paths(plugin_name)["config_path"]
         with Path(config).open(encoding="utf-8") as stream:
             nodes = json.load(stream)
         if not isinstance(nodes, dict):
@@ -2669,8 +2916,8 @@ class Controller:
     def remove_plugin(self, plugin_name: str) -> None:
         """Unload a plugin and remove its registration from the project.
 
-        Plugin files and installed distributions are intentionally left in
-        place so the plugin can be registered again later.
+        Plugin files, installed distributions and the plugin's location in the
+        device settings are left in place so the plugin can be registered again.
 
         Parameters
         ----------
@@ -2684,11 +2931,8 @@ class Controller:
         plugin_meta_config = self.get("plugin_meta", {})
         plugin_meta_config.pop(plugin_name, None)
         self.set("plugin_meta", plugin_meta_config)
-
-        # Remove device-specific settings entry
-        plugin_config = self.settings.get("plugin_config", {})
-        plugin_config.pop(plugin_name, None)
-        self.settings.set("plugin_config", plugin_config)
+        # The device path stays known for other pipelines using the plugin.
+        self.package_plugin_paths.pop(plugin_name, None)
         disabled_plugins = set(self.settings.get("disabled_plugins", []))
         disabled_plugins.discard(plugin_name)
         self.settings.set("disabled_plugins", list(disabled_plugins))

@@ -21,7 +21,8 @@ classifiers = [
 dependencies = [
     # MNE processing, BIDS data organization, and coregistration.
     "mne",
-    "mne-bids",
+    "mne-bids>=0.19",
+    "pybv>=0.7.5",
     "traitlets",
     # MRI data and interactive MNE visualization.
     "mne-qt-browser",
@@ -33,6 +34,7 @@ dependencies = [
     # Qt GUI toolkit, theme detection, icons, and macOS integration.
     "darkdetect",
     "pyobjc-framework-Cocoa; sys_platform == 'Darwin'",
+    "PySide6",
     "qtawesome",
     "qtpy",
     # File locking, process inspection, and streaming JSON.
@@ -65,9 +67,19 @@ test = [
 docs = [
     "zensical>=0.1,<0.2",
 ]
-freeze = [
+
+[dependency-groups]
+# Packages bundled with the standalone application, in addition to mne-nodes
+# and its dependencies. Listed packages and everything they depend on are
+# collected completely, so plugins that only need them work in the bundle.
+# Plugins listed here are bundled and discovered like installed plugins.
+bundle = [
     "mne[full-pyside6]==1.13.2",
+]
+# Everything needed to build the standalone application with PyInstaller.
+freeze = [
     "pyinstaller==6.22.3",
+    { include-group = "bundle" },
 ]
 
 

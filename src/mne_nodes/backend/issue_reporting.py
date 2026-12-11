@@ -3,7 +3,7 @@
 import getpass
 import re
 import socket
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, distribution, version
 from io import StringIO
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12,6 +12,21 @@ import mne
 
 if TYPE_CHECKING:
     from mne_nodes.backend.controller import Controller
+
+
+def _is_public_plugin(plugin_meta: dict) -> bool:
+    """Return whether a plugin is a package installed from a package index.
+
+    Plugin folders and packages installed from a local folder or a repository
+    may be private, so their names are left out of reports.
+    """
+    if plugin_meta.get("plugin_type") != "entry_point":
+        return False
+    try:
+        dist = distribution(plugin_meta.get("distribution_name", ""))
+    except (PackageNotFoundError, ValueError):
+        return False
+    return dist.read_text("direct_url.json") is None
 
 
 def anonymize_report(text: str) -> str:
@@ -70,9 +85,11 @@ def collect_diagnostics(controller: "Controller | None" = None) -> str:
             metadata = config.get("plugin_meta", {})
             plugins = []
             for index, (name, module) in enumerate(controller.plugins.items(), 1):
-                plugin_type = metadata.get(name, {}).get("plugin_type")
-                label = name if plugin_type == "module" else f"custom plugin {index}"
-                plugin_version = getattr(module, "__version__", "unknown version")
+                public = _is_public_plugin(metadata.get(name, {}))
+                label = name if public else f"custom plugin {index}"
+                plugin_version = metadata.get(name, {}).get(
+                    "version", getattr(module, "__version__", "unknown version")
+                )
                 plugins.append(f"- {label}: {plugin_version}")
             sections.append("Loaded plugins:\n" + ("\n".join(plugins) or "None"))
             selected = config.get("selected_inputs", {})

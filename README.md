@@ -32,7 +32,7 @@ standalone application or installing with uv (recommended) or pip in an existing
 Python environment.
 
 ## Start
-Run `mne_nodes` in the terminal of your conda-environment where you installed mne-python and mne-nodes
+Run `mne_nodes` in the terminal of the Python environment where you installed mne-nodes
 
 **or**
 

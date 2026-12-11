@@ -276,12 +276,12 @@ def test_export_actions(main_window, monkeypatch, tmp_path, rich_output):
     )
     assert "Controller(config_path=" in notebook_code
     with zipfile.ZipFile(tmp_path / "pipeline_project.zip") as archive:
-        assert {"pipeline.py", "pipeline.json", "requirements.txt"} <= set(
+        assert {"pipeline.py", "pipeline.json", "pyproject.toml"} <= set(
             archive.namelist()
         )
         project_script = archive.read("pipeline.py").decode()
         assert "os.chdir(project_root)" in project_script
-        assert "mne-nodes" in archive.read("requirements.txt").decode()
+        assert "mne-nodes" in archive.read("pyproject.toml").decode()
     for code in (script, notebook_code, project_script):
         assert ("process_log" in code) == rich_output
         assert ("_log." in code) == rich_output

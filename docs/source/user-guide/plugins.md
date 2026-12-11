@@ -9,19 +9,19 @@ analysis functions.
 
 ## Load a plugin
 
-Open the **Plugins** menu and choose where the plugin comes from.
+Choose **Plugins > Add Plugin...** and select where the plugin comes from.
 
 ![The Plugins menu](../_static/screenshots/linux/plugins-menu.png)
 
-| Menu entry | Use it for | You provide |
-| --- | --- | --- |
-| **Load Plugin from Path** | A plugin folder on your disk | Its `<name>_config.json`, next to `<name>.py` |
-| **Load Plugin from Module** | An installed Python package | The importable module name |
-| **Load Plugin from GitHub** | A plugin repository | The repository URL |
+| Option | You provide |
+| --- | --- |
+| **Plugin folder** | The folder containing `<name>.py` and `<name>_config.json`, or the project folder of a plugin package |
+| **GitHub repository** | Its URL. The plugin is installed with uv, or pip if uv is unavailable, and added automatically. |
 
-Installed plugin packages are also found automatically when the application
-starts. When a path plugin is part of a package project, you can install it
-while loading; leave the box unchecked to load it directly from its folder.
+Installed plugin packages, e.g. from PyPI, are also found automatically when the
+application starts. When a plugin folder is part of a package project, you can
+install it while adding; leave the box unchecked to load it directly from its
+folder.
 
 The functions of a loaded plugin appear in the menu that opens with a
 right-click on the canvas. If two plugins define a function with the same name,
@@ -39,15 +39,31 @@ a dialog asks which one to use.
 | **Remove** | Removes the plugin from the pipeline. Its files and package stay. |
 | **Edit...** | Opens the source and node definitions of a local plugin. |
 | **Copy to edit...** | Creates an editable local copy of an installed plugin. |
-| **Uninstall...** | Uninstalls the plugin package with uv, or pip if uv is unavailable. In the standalone app, the bundled uv removes it from the private plugin directory. |
+| **Make Package...** | Turns a plugin folder into an installable package project; see [share a plugin](sharing.md#share-a-plugin). |
+| **Uninstall...** | Uninstalls the plugin package with uv, or pip if uv is unavailable. |
 | **Refresh** | Searches the Python environment for newly installed plugins. |
 
-In the standalone application, plugin packages and their dependencies are kept
-in a private user directory. Uninstalling a plugin removes that distribution;
-dependencies may remain when they could be shared with another plugin.
+The standalone application cannot install or uninstall packages; see
+[installation](../installation.md#standalone-application).
 
-A pipeline whose plugin is missing cannot use those nodes until the plugin is
-loaded again. After moving a local plugin, load it from its new path.
+## Open a pipeline on another device
+
+A pipeline file stores which plugins it uses and their versions, not where
+they are. Each device remembers the plugin folders, so you select a plugin
+folder only once per device, not again for every pipeline. If the
+plugin is installed as a package on this device, it is used instead of the
+folder.
+
+When you open a pipeline whose plugin packages are not installed, one message
+lists them. Their nodes are unavailable until you install or load the plugin;
+the pipeline keeps their registration. After moving a plugin folder, load it
+from its new path.
+
+If the pipeline was saved with other plugin versions than those on this
+device, a message lists them, since results can differ between versions. For
+outdated plugins installed from a package index, it offers to update them.
+Update plugin folders and editable installs yourself, e.g. by pulling their
+repository.
 
 Next: [create your own nodes](function_importer.md) or
 [share a plugin](sharing.md).

@@ -7,7 +7,7 @@ import pytest
 from qtpy.QtCore import QMimeData, Qt, QUrl
 
 from mne_nodes.backend.api_metadata import generate_api_configs, parse_api_placeholders
-from mne_nodes.backend.plugin_package import PluginPackageMetadata, PluginSource
+from mne_nodes.backend.plugin_package import PluginSource
 from mne_nodes.gui.function_widgets import FunctionImporter, ParameterConfiguration
 from mne_nodes.gui.gui_utils import is_function_import_mime
 from mne_nodes.gui.parameter import BoolGui, CheckListGui, ComboGui, ListGui
@@ -80,15 +80,6 @@ def importer_input(monkeypatch, tmp_path):
         return tmp_path if input_type == "folder" else "custom_functions"
 
     monkeypatch.setattr("mne_nodes.gui.function_widgets.get_user_input", user_input)
-    monkeypatch.setattr(
-        "mne_nodes.gui.function_widgets.request_package_metadata",
-        lambda *args: PluginPackageMetadata(
-            distribution_name="mne-nodes_custom-functions",
-            description="Test plugin",
-            author="Test contributors",
-            license_expression="BSD-3-Clause",
-        ),
-    )
     return calls
 
 
@@ -103,7 +94,7 @@ def errors(monkeypatch):
 
 
 def _package_dir(root, plugin_name="custom_functions"):
-    return root / "src" / f"mne_nodes_{plugin_name}"
+    return root / plugin_name
 
 
 def _importers(main_window):
@@ -225,13 +216,6 @@ def test_file_import_never_modifies_source(qtbot, tmp_path, importer_input):
     assert "caf\xe9" in saved_code
     assert "scale=7" in saved_code
     assert importer.func_config["transform"]["parameters"]["scale"]["default"] == 7
-    # Re-saving keeps manually customized package metadata.
-    metadata_file = tmp_path / "pyproject.toml"
-    metadata_file.write_text("# manually customized metadata\n", encoding="utf-8")
-    assert importer.save()
-    assert (
-        metadata_file.read_text(encoding="utf-8") == "# manually customized metadata\n"
-    )
     importer.close()
 
 
@@ -259,7 +243,10 @@ def test_loading_another_file_chooses_a_new_package_destination(
     importer.close()
 
 
-@pytest.mark.parametrize("plugin_name", ["my-plugin", "two words", "1plugin", "class"])
+# "json" and "mne" would replace library modules on import.
+@pytest.mark.parametrize(
+    "plugin_name", ["my-plugin", "two words", "1plugin", "class", "json", "mne"]
+)
 @pytest.mark.parametrize("source", ["text", "file"])
 def test_invalid_plugin_names_cannot_be_saved(
     qtbot, monkeypatch, tmp_path, errors, plugin_name, source
@@ -283,17 +270,10 @@ def test_invalid_plugin_names_cannot_be_saved(
     importer.close()
 
 
-@pytest.mark.parametrize("case", ["existing_file", "metadata_cancelled"])
-def test_unsaved_new_plugin_writes_nothing(
-    qtbot, importer_input, tmp_path, monkeypatch, errors, case
-):
-    if case == "existing_file":
-        (tmp_path / "pyproject.toml").write_text("original", encoding="utf-8")
-    else:
-        monkeypatch.setattr(
-            "mne_nodes.gui.function_widgets.request_package_metadata",
-            lambda *args: None,
-        )
+def test_unsaved_new_plugin_writes_nothing(qtbot, importer_input, tmp_path, errors):
+    # An existing plugin folder is never overwritten.
+    (tmp_path / "custom_functions").mkdir()
+    (tmp_path / "custom_functions" / "notes.txt").write_text("original")
 
     def contents():
         return {p: p.is_file() and p.read_bytes() for p in tmp_path.iterdir()}
@@ -305,7 +285,7 @@ def test_unsaved_new_plugin_writes_nothing(
     assert not importer.save()
     assert contents() == before
     assert saved_paths == []
-    assert len(errors) == (case == "existing_file")
+    assert len(errors) == 1
     importer.func_config.clear()
     importer.close()
 

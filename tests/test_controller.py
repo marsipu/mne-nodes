@@ -1,9 +1,11 @@
 import ast
+import importlib.metadata
 import json
 import os
 import re
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -1602,10 +1604,10 @@ def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):
     ct.load_plugin_path(test_plugin_config)
     assert "test_module" in ct.plugins, "Custom plugin should be imported"
     assert ct.get_plugin_from_function("test_func1") == "test_module"
-    assert ct.get("plugin_meta")["test_module"] == {
+    assert ct.get("plugin_meta")["test_module"] == {"plugin_type": "path"}
+    assert ct.plugin_paths("test_module") == {
         "config_path": test_plugin_config,
         "script_path": test_script,
-        "plugin_type": "path",
     }
     assert ct.plugins["test_module"].test_func1(2) == 4
 
@@ -1621,24 +1623,46 @@ def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):
     assert test_script.is_file()
     assert "test_module" not in ct.plugins
     assert "test_module" not in ct.get("plugin_meta")
-    assert "test_module" not in ct.settings.get("plugin_config", {})
+    # Other pipelines on this device still find the plugin.
+    assert "test_module" in ct.settings.get("plugin_config", {})
     assert "test_module" not in ct.settings.get("disabled_plugins", [])
 
 
 def test_export_project_bundles_path_plugins(
     tmp_path, ct, test_plugin_config, monkeypatch
 ):
+    from types import SimpleNamespace
+
     from mne_nodes.backend.code_generation import export_project
 
     ct.load_plugin_path(test_plugin_config)
+    ct._config["plugin_meta"]["package_plugin"] = {
+        "plugin_type": "entry_point",
+        "distribution_name": "packaging",
+        "entry_point_name": "package_plugin",
+    }
+    # Registrations of older versions only name the module.
+    ct._config["plugin_meta"]["module_plugin"] = {"plugin_type": "module"}
     ct._config["plugin_meta"]["github_plugin"] = {
         "plugin_type": "github",
-        "plugin_github": "https://github.com/example/github-plugin.git",
+        "plugin_github": "https://github.com/org/github_plugin",
     }
-    ct._config["plugin_meta"]["module_plugin"] = {"plugin_type": "module"}
+    ct._config["plugin_meta"]["vcs_plugin"] = {
+        "plugin_type": "entry_point",
+        "distribution_name": "vcs-plugin",
+        "entry_point_name": "vcs_plugin",
+    }
     monkeypatch.setattr(
         "mne_nodes.backend.code_generation.importlib.metadata.packages_distributions",
-        lambda: {"module_plugin": ["module-plugin"]},
+        lambda: {"module_plugin": ["module-plugin"], "github_plugin": ["gh-plugin"]},
+    )
+    direct_url = '{"url": "https://github.com/org/vcs", "vcs_info": '
+    direct_url += '{"vcs": "git", "commit_id": "abc123"}}'
+    vcs_dist = SimpleNamespace(version="1.0", read_text=lambda name: direct_url)
+    distribution = importlib.metadata.distribution
+    monkeypatch.setattr(
+        "mne_nodes.backend.code_generation.importlib.metadata.distribution",
+        lambda name: vcs_dist if name == "vcs-plugin" else distribution(name),
     )
     archive_path = tmp_path / "pipeline_project.zip"
     export_project(ct, {"file": [], "group": []}, archive_path, {})
@@ -1647,10 +1671,16 @@ def test_export_project_bundles_path_plugins(
         names = set(archive.namelist())
         assert "plugins/test_module/test_module.py" in names
         assert "plugins/test_module/test_module_config.json" in names
-        requirements = archive.read("requirements.txt").decode()
+        project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]
+        requirements = project["dependencies"]
+        assert project["name"] == "pipeline_project"
         assert "mne-nodes" in requirements
-        assert "git+https://github.com/example/github-plugin.git" in requirements
+        # Installed packages are pinned to the version the pipeline used.
+        assert f"packaging=={importlib.metadata.version('packaging')}" in requirements
         assert "module-plugin" in requirements
+        # Packages from Git repositories need not be on a package index.
+        assert "gh-plugin @ git+https://github.com/org/github_plugin" in requirements
+        assert "vcs-plugin @ git+https://github.com/org/vcs@abc123" in requirements
         script = archive.read("pipeline.py").decode()
         ast.parse(script)
         assert "process_log" not in script
@@ -2141,14 +2171,22 @@ def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
         def load_nodes(self, *_args, **_kwargs):
             return None
 
+    broken_dir = tmp_path / "broken_plugin"
+    broken_dir.mkdir()
+    (broken_dir / "broken_plugin.py").write_text("raise AttributeError('x')\n")
+    (broken_dir / "broken_plugin_config.json").write_text("{}")
     imported_nodes = {"nodes": {"input": {"name": "Input-0"}}, "connections": {}}
     import_payload = {
         "node_config": imported_nodes,
         "plugin_meta": {
-            "test_module": {
-                "plugin_github": "https://github.com/org/test_module",
+            "missing_plugin": {
+                "plugin_github": "https://github.com/org/missing_plugin",
                 "plugin_type": "github",
-            }
+            },
+            "broken_plugin": {
+                "config_path": str(broken_dir / "broken_plugin_config.json"),
+                "plugin_type": "path",
+            },
         },
         "parameters": {"test_func1": {"a": 12}},
     }
@@ -2156,16 +2194,23 @@ def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
     with open(import_path, "w") as file:
         json.dump(import_payload, file, indent=4, cls=TypedJSONEncoder)
 
-    loaded_plugins = []
+    messages = []
     monkeypatch.setattr(
-        ct, "load_plugin_github", lambda plugin_url: loaded_plugins.append(plugin_url)
+        "mne_nodes.backend.controller.raise_user_attention",
+        lambda message, *args, **kwargs: messages.append(message),
     )
     viewer = DummyViewer()
     monkeypatch.setattr(type(ct), "viewer", property(lambda self: viewer))
 
     ct.config_path = import_path
 
-    assert loaded_plugins == ["https://github.com/org/test_module"]
+    # Missing packages are reported once and nothing is installed. A plugin that
+    # fails to load is reported separately and doesn't stop the loading.
+    assert len(messages) == 2
+    assert "missing_plugin" in messages[0]
+    assert "broken_plugin" in messages[1]
+    assert set(ct.missing_plugins) == {"missing_plugin", "broken_plugin"}
+    assert ct.get("plugin_meta")["missing_plugin"]["plugin_type"] == "github"
     assert ct.get("node_config") == imported_nodes
 
 
@@ -2190,9 +2235,13 @@ def test_expose_plugin_functions(tmp_path, monkeypatch, with_script):
         "make_watershed_bem": {"module_name": "mne.bem", "class_name": None},
         "read_bem_surfaces": {"module_name": "mne", "class_name": None},
         "Raw.filter": {"module_name": "mne.io", "class_name": "Raw"},
+        # E.g. a function from a newer MNE version than the installed one.
+        "not_in_mne": {"module_name": "mne", "class_name": None},
     }
 
-    Controller._expose_plugin_functions(plugin, functions, script_path)
+    unavailable = Controller._expose_plugin_functions(plugin, functions, script_path)
+
+    assert unavailable == ["not_in_mne"]
 
     assert plugin.make_watershed_bem is mne.bem.make_watershed_bem
     assert plugin.read_bem_surfaces is mne.read_bem_surfaces
@@ -2495,49 +2544,50 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
 # ToDo: add a test about accessing and modifying config from multiple processes without data loss or race conditions
 
 
-def test_plugin_relocation_uses_device_settings(ct, tmp_path, make_plugin, monkeypatch):
-    """Re-selected plugin paths are stored per device and override stale configs."""
+def test_plugin_paths_stay_on_device(ct, tmp_path, make_plugin, monkeypatch):
+    """Plugin folders are device settings; the pipeline stores plugin versions."""
     plugin_name = "relocate_plugin"
-    new_plugin_dir = tmp_path / "new_location"
-    new_config_path, new_script_path = make_plugin(new_plugin_dir, plugin_name)
+    config_path, script_path = make_plugin(tmp_path / "new_location", plugin_name)
+    with script_path.open("a", encoding="utf-8") as file:
+        file.write('__version__ = "1.0"\n')
     missing_path = tmp_path / "old_location" / f"{plugin_name}_config.json"
+    messages = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.raise_user_attention",
+        lambda message, *args, **kwargs: messages.append(message),
+    )
+    prompts = []
 
-    monkeypatch.setattr(
-        "mne_nodes.backend.controller.raise_user_attention", lambda *a, **k: None
-    )
-    monkeypatch.setattr(
-        "mne_nodes.backend.controller.get_user_input", lambda *a, **k: new_config_path
-    )
+    def relocate(*args, **kwargs):
+        prompts.append(True)
+        return config_path.parent
+
+    monkeypatch.setattr("mne_nodes.backend.controller.get_user_input", relocate)
 
     ct.load_plugin_path(missing_path)
+    assert prompts == [True]
+    assert ct.get("plugin_meta")[plugin_name] == {
+        "plugin_type": "path",
+        "version": "1.0",
+    }
+    device_paths = ct.settings.get("plugin_config")[plugin_name]
+    assert Path(device_paths["config_path"]) == config_path
+    assert Path(device_paths["script_path"]) == script_path
 
-    assert plugin_name in ct.plugins
-    plugin_config = ct.settings.get("plugin_config") or {}
-    assert plugin_name in plugin_config
-    assert Path(plugin_config[plugin_name]["config_path"]) == new_config_path
-    assert Path(plugin_config[plugin_name]["script_path"]) == new_script_path
-
-    # A stale path in the pipeline config must not override the device path
+    # Another device saved a newer version, and older versions saved a path.
     ct.set_dict_value(
         "plugin_meta",
         plugin_name,
-        {
-            "config_path": missing_path,
-            "script_path": missing_path.parent / f"{plugin_name}.py",
-            "plugin_type": "path",
-        },
+        {"plugin_type": "path", "version": "2.0", "config_path": str(missing_path)},
     )
-    loaded_paths = []
-    original = ct.load_plugin_path
-
-    def capture_load(config_path, **kwargs):
-        loaded_paths.append(Path(config_path))
-        return original(config_path, **kwargs)
-
-    monkeypatch.setattr(ct, "load_plugin_path", capture_load)
+    messages.clear()
     ct.load_recent_plugins()
-    assert new_config_path in loaded_paths
-    assert missing_path not in loaded_paths
+    assert prompts == [True]
+    assert ct.get("plugin_meta")[plugin_name] == {
+        "plugin_type": "path",
+        "version": "1.0",
+    }
+    assert any("2.0 in the pipeline, 1.0 on this device" in m for m in messages)
 
 
 @pytest.mark.parametrize("already_relocated", [False, True])

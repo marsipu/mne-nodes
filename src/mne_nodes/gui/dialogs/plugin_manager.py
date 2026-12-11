@@ -53,6 +53,7 @@ class PluginManagerDlg(QDialog):
         its files or uninstalling its distribution.
     * **Edit** opens local source and configuration; installed distributions
       without editable source offer **Copy to edit** instead.
+    * **Make Package** turns a plugin folder into an installable project.
     * **Uninstall** removes an installed distribution using pip.
 
     Parameters
@@ -221,18 +222,23 @@ class PluginManagerDlg(QDialog):
             if record.get("plugin_name") == plugin_name
         ]
         errors = [record["error"] for record in registrations if "error" in record]
+        if plugin_name in self.ct.missing_plugins and not loaded:
+            errors.append(self.ct.missing_plugins[plugin_name])
         if errors and not is_disabled and not loaded:
             status = "error"
         installed = bool(registrations)
+        paths = self.ct.plugin_paths(plugin_name)
         if installed:
             details = " · ".join(
                 f"{record['distribution_name']} {record['version']}"
                 for record in registrations
             )
         else:
-            config_path = meta.get("config_path")
+            config_path = paths.get("config_path")
             source = Path(config_path).name if config_path else meta.get("module_name")
             details = f"{plugin_type.capitalize()} plugin"
+            if meta.get("version"):
+                details += f" {meta['version']}"
             if source:
                 details += f" · {source}"
         tooltip = None
@@ -248,17 +254,26 @@ class PluginManagerDlg(QDialog):
         )
         if tooltip:
             card.findChild(QLabel, "plugin_node_count").setToolTip(tooltip)
-        if meta.get("config_path"):
-            card.setToolTip(str(meta["config_path"]))
+        if paths.get("config_path"):
+            card.setToolTip(str(paths["config_path"]))
 
         edit_bt = QPushButton("Edit...", card)
         try:
-            override = self.ct.settings.get("plugin_config", {}).get(plugin_name)
-            source = get_plugin_source(meta, override)
+            source = get_plugin_source(paths)
         except (OSError, ValueError, TypeError) as error:
             edit_bt.setEnabled(False)
             edit_bt.setToolTip(str(error))
         else:
+            if source.project_root is None and not source.installed:
+                package_bt = QPushButton("Make Package...", card)
+                package_bt.setToolTip(
+                    "Create an installable Python project from this plugin folder, "
+                    "e.g. to publish it on PyPI."
+                )
+                package_bt.clicked.connect(
+                    lambda _checked, pn=plugin_name: self._make_package(pn)
+                )
+                actions.addWidget(package_bt)
             if source.installed:
                 edit_bt.setEnabled(False)
                 edit_bt.setToolTip(
@@ -333,12 +348,8 @@ class PluginManagerDlg(QDialog):
                 name = record.get("plugin_name")
                 if name not in plugin_meta:
                     continue
-                meta = plugin_meta[name]
-                if meta.get("plugin_type") == "path":
-                    paths = {
-                        **meta,
-                        **self.ct.settings.get("plugin_config", {}).get(name, {}),
-                    }
+                if plugin_meta[name].get("plugin_type") == "path":
+                    paths = self.ct.plugin_paths(name)
                     if not any(
                         plugin_source_is_installed(Path(paths[key]))
                         for key in ("config_path", "script_path")
@@ -358,12 +369,51 @@ class PluginManagerDlg(QDialog):
             ).open()
         self._refresh_rows()
 
+    def _make_package(self, plugin_name: str) -> None:
+        """Copy a plugin folder into a new project and register the copy."""
+        try:
+            source = get_plugin_source(self.ct.plugin_paths(plugin_name))
+            metadata = request_package_metadata(source.script_path.stem, self)
+            if metadata is None:
+                return
+            destination = get_user_input(
+                "Choose an empty folder for the new package project. The plugin "
+                "folder stays unchanged.",
+                input_type="folder",
+                parent=self,
+            )
+            if destination is None:
+                return
+            project_root = Path(destination).resolve()
+            package = copy_plugin_source(source, project_root, metadata)
+            if metadata.initialize_git:
+                initialize_plugin_repository(project_root, metadata.initial_branch)
+            if metadata.install_package:
+                install_local_plugin(
+                    project_root, editable=metadata.editable_install, parent=self
+                )
+            # Use the package from now on instead of the old folder.
+            if plugin_name in self.ct.settings.get("disabled_plugins", []):
+                self.ct.register_plugin(
+                    plugin_name,
+                    {
+                        "plugin_type": "path",
+                        "config_path": package.config_path,
+                        "script_path": package.script_path,
+                    },
+                )
+            else:
+                self.ct.load_plugin_path(package.config_path)
+        except Exception:  # noqa: BLE001
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not create the plugin package."
+            ).open()
+        self._refresh_rows()
+
     def _edit_plugin(self, plugin_name: str) -> None:
         editor = None
         try:
-            meta = self.ct.get("plugin_meta")[plugin_name]
-            override = self.ct.settings.get("plugin_config", {}).get(plugin_name)
-            source = get_plugin_source(meta, override)
+            source = get_plugin_source(self.ct.plugin_paths(plugin_name))
             copied = False
             metadata = None
             git_pending = False
@@ -410,8 +460,7 @@ class PluginManagerDlg(QDialog):
                 disabled = plugin_name in self.ct.settings.get("disabled_plugins", [])
                 if copied:
                     if disabled:
-                        self.ct.set_dict_value(
-                            "plugin_meta",
+                        self.ct.register_plugin(
                             plugin_name,
                             {
                                 "plugin_type": "path",
@@ -421,9 +470,6 @@ class PluginManagerDlg(QDialog):
                         )
                     else:
                         self.ct.load_plugin_path(source.config_path)
-                    overrides = self.ct.settings.get("plugin_config", {})
-                    overrides.pop(plugin_name, None)
-                    self.ct.settings.set("plugin_config", overrides)
                 elif not disabled:
                     self.ct.reload_plugins(plugin_name)
                 self._refresh_rows()

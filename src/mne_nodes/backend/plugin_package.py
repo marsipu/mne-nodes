@@ -6,9 +6,13 @@ import keyword
 import re
 import shutil
 import subprocess
+import sys
 import sysconfig
+import tomllib
 from dataclasses import dataclass
+from functools import cache
 from importlib import metadata as import_metadata
+from importlib.util import find_spec
 from pathlib import Path
 
 from packaging.licenses import canonicalize_license_expression
@@ -81,6 +85,41 @@ def validate_plugin_name(name: str) -> None:
             "Plugin names must be Python module names containing only ASCII "
             "letters, digits, and underscores, and cannot be keywords."
         )
+
+
+@cache
+def _library_modules() -> dict[str, str]:
+    """Map top-level modules of installed non-plugin packages to their package."""
+    plugin_distributions = {
+        canonicalize_name(entry_point.dist.name)
+        for entry_point in import_metadata.entry_points(group="mne_nodes.plugins")
+        if entry_point.dist is not None
+    }
+    return {
+        module: distributions[0]
+        for module, distributions in import_metadata.packages_distributions().items()
+        if any(canonicalize_name(d) not in plugin_distributions for d in distributions)
+    }
+
+
+def check_plugin_import_name(module_name: str) -> None:
+    """Refuse plugin import names that would replace a library module.
+
+    A plugin is imported under its name, so a plugin called e.g. ``json`` would
+    replace the standard library module for all later imports.
+    """
+    if module_name in sys.stdlib_module_names or module_name in (
+        sys.builtin_module_names
+    ):
+        owner = "the Python standard library"
+    elif module_name in _library_modules():
+        owner = f"the installed package '{_library_modules()[module_name]}'"
+    else:
+        return
+    raise ValueError(
+        f"The plugin name '{module_name}' is already used by a module of {owner}. "
+        "Please rename the plugin."
+    )
 
 
 @dataclass(frozen=True)
@@ -169,6 +208,80 @@ def find_plugin_project(path: Path) -> Path | None:
     return None
 
 
+def find_plugin_config(folder: Path) -> Path:
+    """Return the ``<name>_config.json`` of the plugin in a folder.
+
+    Searches the folder and two levels below, e.g. ``src/<package>`` of a
+    package project, for a configuration next to its ``<name>.py``.
+    """
+    folder = Path(folder)
+    if folder.is_file():
+        return folder
+    configs = [
+        config
+        for pattern in ("*_config.json", "*/*_config.json", "*/*/*_config.json")
+        for config in folder.glob(pattern)
+        if config.with_name(config.name.removesuffix("_config.json") + ".py").is_file()
+        and not any(
+            part.startswith(".") or part == "__pycache__"
+            for part in config.relative_to(folder).parts
+        )
+    ]
+    if not configs:
+        raise FileNotFoundError(
+            f"No plugin found in '{folder}'. A plugin folder contains <name>.py "
+            "and <name>_config.json."
+        )
+    if len(configs) > 1:
+        names = ", ".join(sorted(str(config.relative_to(folder)) for config in configs))
+        raise ValueError(
+            f"'{folder}' contains several plugins ({names}). Select the folder of "
+            "one plugin."
+        )
+    return configs[0]
+
+
+def missing_plugin_requirements(config_path: Path) -> list[str]:
+    """Return what a plugin needs that is not installed in this environment.
+
+    Checks the dependencies of a plugin package, including their versions.
+    For plugins without package metadata, checks the modules their source
+    imports. Nothing is imported from the plugin itself.
+    """
+    config_path = Path(config_path)
+    missing = []
+    project = find_plugin_project(config_path)
+    if project is not None:
+        pyproject = tomllib.loads((project / "pyproject.toml").read_text("utf-8"))
+        for dependency in pyproject.get("project", {}).get("dependencies", []):
+            requirement = Requirement(dependency)
+            if requirement.marker is not None and not requirement.marker.evaluate():
+                continue
+            try:
+                installed = import_metadata.version(requirement.name)
+            except import_metadata.PackageNotFoundError:
+                missing.append(dependency)
+                continue
+            if not requirement.specifier.contains(installed, prereleases=True):
+                missing.append(f"{dependency} (available: {installed})")
+        return missing
+    script = config_path.with_name(
+        config_path.name.removesuffix("_config.json") + ".py"
+    )
+    modules = set()
+    for node in ast.walk(ast.parse(script.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            modules.add(node.module.split(".")[0])
+    # Modules next to the plugin's source belong to the plugin.
+    local = {path.stem for path in script.parent.iterdir()}
+    for module in sorted(modules - local - set(sys.stdlib_module_names)):
+        if find_spec(module) is None:
+            missing.append(module)
+    return missing
+
+
 def plugin_source_is_installed(path: Path) -> bool:
     """Protect installed distribution files, including arbitrary pip targets."""
     path = path.resolve()
@@ -202,13 +315,49 @@ class PluginSource:
     installed: bool
 
 
-def get_plugin_source(
-    plugin_meta: dict, device_override: dict | None = None
-) -> PluginSource:
-    """Resolve source without importing or enabling a registered plugin."""
-    paths = dict(plugin_meta)
-    if plugin_meta.get("plugin_type") == "path":
-        paths.update(device_override or {})
+def is_editable_distribution(distribution: str) -> bool:
+    """Return whether a distribution is installed in editable mode."""
+    direct_url = import_metadata.distribution(distribution).read_text("direct_url.json")
+    return bool(
+        direct_url and json.loads(direct_url).get("dir_info", {}).get("editable")
+    )
+
+
+def plugin_version(plugin, plugin_meta: dict) -> str | None:
+    """Return the version of a loaded plugin, or None if it has none.
+
+    The version comes from the plugin's distribution, its ``__version__`` or the
+    ``pyproject.toml`` of a local plugin project, in this order.
+    """
+    distribution = plugin_meta.get("distribution_name")
+    if distribution is None:
+        version = getattr(plugin, "__version__", None)
+        if version is not None:
+            return str(version)
+        config_path = plugin_meta.get("config_path")
+        if not isinstance(config_path, (str, Path)):
+            return None
+        project = find_plugin_project(Path(config_path))
+        if project is None:
+            return None
+        pyproject = tomllib.loads((project / "pyproject.toml").read_text("utf-8"))
+        metadata = pyproject.get("project", {})
+        if "version" in metadata:
+            return str(metadata["version"])
+        # A dynamic version is only known from the installed project.
+        distribution = metadata.get("name")
+    try:
+        return import_metadata.version(distribution) if distribution else None
+    except import_metadata.PackageNotFoundError:
+        return None
+
+
+def get_plugin_source(paths: dict) -> PluginSource:
+    """Resolve source without importing or enabling a registered plugin.
+
+    ``paths`` holds the plugin's ``config_path`` and optional ``script_path``
+    on this device, see ``Controller.plugin_paths``.
+    """
     config_path = paths.get("config_path")
     if not isinstance(config_path, (str, Path)):
         raise TypeError("This plugin has no editable configuration file.")
@@ -281,6 +430,36 @@ def normalize_source_encoding(code: str) -> str:
                 r"coding[:=][ \t]*[-\w.]+", "coding: utf-8", lines[index]
             )
     return "".join(lines)
+
+
+def create_plugin_folder(
+    destination: Path, plugin_name: str, code: str, config: dict
+) -> Path:
+    """Create ``destination/<plugin_name>`` with the plugin's source and nodes.
+
+    The folder can be loaded from its path without installation. Existing files
+    are never overwritten, and no source code is executed. Returns the path of
+    the configuration file.
+    """
+    validate_plugin_name(plugin_name)
+    check_plugin_import_name(plugin_name)
+    ast.parse(code)
+    folder = Path(destination) / plugin_name
+    if folder.exists():
+        raise FileExistsError(f"Refusing to overwrite '{folder}'.")
+    folder.mkdir(parents=True)
+    config_path = folder / f"{plugin_name}_config.json"
+    files = {
+        folder / f"{plugin_name}.py": normalize_source_encoding(code),
+        config_path: json.dumps(
+            compact_plugin_config(config), indent=1, cls=TypedJSONEncoder
+        )
+        + "\n",
+    }
+    for path, content in files.items():
+        with path.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write(content)
+    return config_path
 
 
 def create_plugin_package(
@@ -370,7 +549,7 @@ MNE-Nodes discovers and enables newly installed plugins automatically.
 Use **Plugins > Manage Plugins** to refresh discovery or enable/disable plugins.
 Only explicitly selected plugins are activated in a project.
 Without installing, load `src/{module_name}/{config_name}` using
-**Plugins > Load Plugin from Path**.
+**Plugins > Add Plugin...**.
 
 ## Build and publish
 
