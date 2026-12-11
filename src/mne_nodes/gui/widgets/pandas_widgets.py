@@ -252,6 +252,10 @@ class EditPandasTable(BasePandasTable):
         Set True to resize the rows to contents.
     resize_columns : bool
         Set True to resize the columns to contents.
+    read_only_columns : Collection[str]
+        Names of columns that cannot be edited.
+    parse_values : bool
+        Convert edited text to Python literals, e.g. numbers.
 
     Notes
     -----
@@ -268,12 +272,16 @@ class EditPandasTable(BasePandasTable):
         title=None,
         resize_rows=False,
         resize_columns=False,
+        read_only_columns=(),
+        parse_values=True,
     ):
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
 
         super().__init__(
-            model=EditPandasModel(data),
+            model=EditPandasModel(
+                data, read_only_columns=read_only_columns, parse_values=parse_values
+            ),
             view=QTableView(),
             parent=parent,
             title=title,

@@ -58,6 +58,11 @@ class EditPandasModel(BasePandasModel):
     data : pandas.DataFrame | None
         pandas DataFrame with contents to be displayed,
          defaults to empty DataFrame
+    read_only_columns : Collection[str]
+        Names of columns that cannot be edited.
+    parse_values : bool
+        Convert edited text to Python literals, e.g. numbers. Disable to keep
+        text such as labels unchanged.
 
     Notes
     -----
@@ -66,13 +71,16 @@ class EditPandasModel(BasePandasModel):
     you need to retrieve it directly from the model after editing
     """
 
-    def __init__(self, data=None, **kwargs):
+    def __init__(self, data=None, read_only_columns=(), parse_values=True, **kwargs):
         super().__init__(data, **kwargs)
+        self.read_only_columns = set(read_only_columns)
+        self.parse_values = parse_values
 
     def setData(self, index, value, role=None):
         if role == Qt.ItemDataRole.EditRole:
             try:
-                value = literal_eval(value)
+                if self.parse_values:
+                    value = literal_eval(value)
                 # List or Dictionary not allowed here as PandasDataFrame-Item
                 if isinstance(value, (dict, list)):
                     value = str(value)
@@ -107,7 +115,10 @@ class EditPandasModel(BasePandasModel):
         return False
 
     def flags(self, index):
-        return QAbstractItemModel.flags(self, index) | Qt.ItemFlag.ItemIsEditable
+        flags = QAbstractItemModel.flags(self, index)
+        if self._data.columns[index.column()] in self.read_only_columns:
+            return flags
+        return flags | Qt.ItemFlag.ItemIsEditable
 
     def insertRows(self, row, count, parent=None, *args, **kwargs):
         self.beginInsertRows(parent or QModelIndex(), row, row + count - 1)
