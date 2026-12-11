@@ -142,13 +142,6 @@ class EditList(BaseList):
             rmrow_bt.clicked.connect(self.remove_row)
             bt_layout.addWidget(rmrow_bt)
 
-            edit_bt = QPushButton("Edit")
-            edit_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            edit_bt.clicked.connect(self.edit_item)
-            bt_layout.addWidget(edit_bt)
-
             layout.addLayout(bt_layout)
 
         if self.ui_button_pos in ["top", "left"]:
@@ -177,9 +170,6 @@ class EditList(BaseList):
         rows = {index.row() for index in self.view.selectionModel().selectedRows()}
         for row in sorted(rows, reverse=True):
             self.model.removeRow(row)
-
-    def edit_item(self):
-        self.view.edit(self.view.selectionModel().currentIndex())
 
 
 class CheckList(BaseList):
