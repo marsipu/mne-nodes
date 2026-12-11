@@ -59,7 +59,7 @@ class DataFrameGui(Param):
         dlg.open()
 
     def _dialog_closed(self):
-        self.value = self._edit_table.update_data()
+        self.value = self._edit_table.dataframe
         self._edit_table = None
 
     def load_file(self):

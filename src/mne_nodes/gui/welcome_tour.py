@@ -1351,6 +1351,7 @@ def _load_welcome_plugin(ct: "Controller") -> Callable[[], None]:
     previous_plugins = ct.plugins.copy()
     previous_functions = ct.function_meta.copy()
     previous_meta = deepcopy(ct.get("plugin_meta", {}))
+    previous_paths = ct.settings.get("plugin_config", {})
     viewer = ct.viewer
 
     def cleanup() -> None:
@@ -1370,6 +1371,7 @@ def _load_welcome_plugin(ct: "Controller") -> Callable[[], None]:
         ct.plugins.update(previous_plugins)
         ct.function_meta.update(previous_functions)
         ct.set("plugin_meta", previous_meta)
+        ct.settings.set("plugin_config", previous_paths)
 
     try:
         ct.plugins.clear()

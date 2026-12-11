@@ -2,17 +2,32 @@
 
 import keyword
 
-from qtpy.QtCore import Qt
+import pandas as pd
 from qtpy.QtWidgets import (
-    QComboBox,
+    QAbstractItemView,
     QDialog,
     QDialogButtonBox,
     QLabel,
-    QLineEdit,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
+)
+
+from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
+
+# Resolutions by their text in the table
+RESOLUTIONS = {
+    "Choose...": "",
+    "Keep existing": "existing",
+    "Use incoming": "incoming",
+    "Keep both: node alias": "alias",
+    "Keep both: rename Python source": "source",
+}
+_COLUMNS = (
+    "Function",
+    "Existing plugin / source",
+    "Incoming plugin / source",
+    "Resolution",
+    "New name",
 )
 
 
@@ -32,55 +47,31 @@ class FunctionConflictDialog(QDialog):
         self.resize(1000, 400)
         self.choices: dict[str, tuple[str, str]] | None = None
         self.occupied = occupied
-        self.rows: dict[str, tuple[QComboBox, QLineEdit]] = {}
+        self.source_renamable = source_renamable or set()
         layout = QVBoxLayout(self)
         label = QLabel(
             "These plugins provide the same node name, not necessarily identical "
             "code. Choose an implementation or rename the incoming function.\n"
             "Aliases only affect this pipeline. Source renames update local Python "
-            "and JSON files, keeping the old Python name as a compatibility alias."
+            "and JSON files, keeping the old Python name as a compatibility alias. "
+            "Enter a new name only to keep both."
         )
         label.setWordWrap(True)
         layout.addWidget(label)
-        self.table = QTableWidget(len(conflicts), 5)
-        self.table.setHorizontalHeaderLabels(
-            [
-                "Function",
-                "Existing plugin / source",
-                "Incoming plugin / source",
-                "Resolution",
-                "New name",
-            ]
+        rows = [
+            [name, *origins, "Choose...", ""] for name, origins in conflicts.items()
+        ]
+        self.table = EditPandasTable(
+            pd.DataFrame(rows, columns=_COLUMNS),
+            ui_buttons=False,
+            parent=self,
+            resize_rows=True,
+            resize_columns=True,
+            read_only_columns=_COLUMNS[:3],
+            parse_values=False,
+            choices={"Resolution": self.options},
         )
-        for row, (name, origins) in enumerate(conflicts.items()):
-            for column, text in enumerate((name, *origins)):
-                item = QTableWidgetItem(text)
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                self.table.setItem(row, column, item)
-            action = QComboBox()
-            for text, value in (
-                ("Choose...", ""),
-                ("Keep existing", "existing"),
-                ("Use incoming", "incoming"),
-                ("Keep both: node alias", "alias"),
-                ("Keep both: rename Python source", "source"),
-            ):
-                if value == "source" and name not in (source_renamable or set()):
-                    continue
-                action.addItem(text, value)
-            rename = QLineEdit()
-            rename.setPlaceholderText("Unique function name")
-            rename.setEnabled(False)
-            action.currentIndexChanged.connect(
-                lambda _, action=action, rename=rename: rename.setEnabled(
-                    action.currentData() in ("alias", "source")
-                )
-            )
-            self.rows[name] = (action, rename)
-            self.table.setCellWidget(row, 3, action)
-            self.table.setCellWidget(row, 4, rename)
-        self.table.resizeColumnsToContents()
-        self.table.resizeRowsToContents()
+        self.table.view.setEditTriggers(QAbstractItemView.EditTrigger.AllEditTriggers)
         layout.addWidget(self.table)
         self.error = QLabel()
         self.error.setWordWrap(True)
@@ -92,13 +83,23 @@ class FunctionConflictDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def options(self, row: int) -> list[str]:
+        """Return the resolutions for the function in a row of the table."""
+        name = self.table.dataframe["Function"].iloc[row]
+        return [
+            text
+            for text, mode in RESOLUTIONS.items()
+            if mode != "source" or name in self.source_renamable
+        ]
+
     def accept(self) -> None:
         """Require an explicit choice and unique, valid names before accepting."""
         choices = {}
         occupied = set(self.occupied)
-        for name, (action, rename) in self.rows.items():
-            mode = action.currentData()
-            new_name = rename.text().strip()
+        resolutions = self.table.dataframe[["Function", "Resolution", "New name"]]
+        for name, resolution, new_name in resolutions.itertuples(index=False):
+            mode = RESOLUTIONS[resolution]
+            new_name = new_name.strip()
             if not mode:
                 self.error.setText(f"Choose a resolution for {name}.")
                 return
@@ -110,6 +111,8 @@ class FunctionConflictDialog(QDialog):
                     self.error.setText(f"The name {new_name!r} is already in use.")
                     return
                 occupied.add(new_name)
+            else:
+                new_name = ""
             choices[name] = (mode, new_name)
         self.choices = choices
         super().accept()

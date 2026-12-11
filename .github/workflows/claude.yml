@@ -1,0 +1,72 @@
+name: Claude Code
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+jobs:
+  claude:
+    if: contains(github.event.comment.body, '@claude')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      # Same environment as run_tests.yml, so Claude can run the tests.
+      - name: Setup headless display
+        uses: pyvista/setup-headless-display-action@main
+        with:
+          qt: true
+          pyvista: true
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.8"
+      - name: Install mne-nodes with test dependencies
+        # Editable, so tests run against Claude's changes in the checkout.
+        run: |
+          uv pip install --system --python "${{ steps.python.outputs.python-path }}" \
+            PySide6 -e ".[test]"
+      - name: Get testing version
+        run: |
+          mkdir -p mne/datasets
+          curl --output-dir mne/datasets/ --remote-name https://raw.githubusercontent.com/mne-tools/mne-python/main/mne/datasets/config.py
+          curl --remote-name https://raw.githubusercontent.com/mne-tools/mne-python/main/tools/get_testing_version.sh
+          bash ./get_testing_version.sh
+          rm -rf mne get_testing_version.sh
+      - uses: actions/cache@v6
+        with:
+          key: ${{ env.TESTING_VERSION }}
+          path: ~/mne_data
+        name: "Cache testing data"
+      - name: Download testing dataset
+        run: python -c 'import mne; mne.datasets.testing.data_path()'
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: |
+            --model claude-opus-5-5
+            --allowedTools "Edit,MultiEdit,Write,Bash(python -m pytest:*),Bash(pre-commit run:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(gh issue view:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr create:*)"
+            --append-system-prompt "You run as the GitHub Action, triggered by an @claude comment. That comment is the request to finish the work end to end, without asking first:
+            1. Implement the change on the branch the action checked out.
+            2. Run the narrowest relevant tests with python -m pytest (mne-nodes and its test dependencies are installed in the runner Python; there is no mnedev Conda environment). Fix failures your change causes.
+            3. Run pre-commit run --files followed by the changed files, and keep any fixes it makes.
+            4. Commit with the action git scripts and push.
+            5. When triggered on an issue, open a pull request against main with gh pr create, instead of only posting a Create PR link. Put Closes and the issue number in the body, and add a short AI assistance disclosure. When triggered on a pull request, push to its branch and open no new one.
+            6. In your comment, link the pull request and report which tests you ran and their result. If something blocked you, say exactly what."

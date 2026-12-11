@@ -14,7 +14,6 @@ import pytest
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.io import TypedJSONEncoder
-from mne_nodes.backend.pipeline_utils import change_file_section
 
 
 def test_condition_group_with_missing_members():
@@ -1598,24 +1597,57 @@ def test_codegen_raw_method_uses_connected_receiver(
     assert recording.filter_calls == int(not from_dataset)
 
 
-def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):
+def test_plugin_import_reload_and_remove(
+    ct, qtbot, test_plugin_config, test_script, test_code
+):
+    from mne_nodes.backend.plugin_package import get_plugin_source
+    from mne_nodes.gui.function_widgets import FunctionImporter
+
     assert "validation_functions" in ct.plugins
 
     ct.load_plugin_path(test_plugin_config)
     assert "test_module" in ct.plugins, "Custom plugin should be imported"
     assert ct.get_plugin_from_function("test_func1") == "test_module"
-    assert ct.get("plugin_meta")["test_module"] == {
+    assert ct.get("plugin_meta")["test_module"] == {"plugin_type": "path"}
+    assert ct.plugin_paths("test_module") == {
         "config_path": test_plugin_config,
         "script_path": test_script,
-        "plugin_type": "path",
     }
     assert ct.plugins["test_module"].test_func1(2) == 4
 
-    # Modify the module source code and reload
-    _func1_code, start, end = ct.get_function_code("test_func1")
-    new_test_code = "def test_func1(a):\n    return a ** 3\n"
-    change_file_section(test_script, (start, end), new_test_code)
-    ct.reload_plugins()
+    # The function is found in the local plugin source, which can be edited.
+    source = ct.get_function_source("test_func2")
+    assert (source.name, source.path, source.editable) == (
+        "test_func2",
+        test_script.resolve(),
+        True,
+    )
+    assert source.start == test_code.splitlines().index("def test_func2(b):")
+    # Editing a function changes only its lines of the module and reloads it,
+    # keeping the encoding and mixed line endings of the other lines.
+    func1, func2 = test_code.split("\n\n", 1)
+    original = (
+        "# -*- coding: latin-1 -*-\n# café\n"
+        + func1
+        + "\n\n"
+        + func2.replace("\n", "\r\n")
+    ).encode("latin-1")
+    test_script.write_bytes(original)
+    ct.reload_plugins("test_module")
+    source = ct.get_function_source("test_func1")
+    importer = FunctionImporter(
+        source=get_plugin_source(ct.plugin_paths("test_module")),
+        function=source,
+        on_saved=lambda _path: ct.reload_plugins(),
+    )
+    qtbot.addWidget(importer)
+    editor = importer.package_editors[source.path]
+    assert editor.toPlainText() == test_code.split("\n\n")[0]
+    cmbx = importer.function_cmbx
+    assert [cmbx.itemText(i) for i in range(cmbx.count())] == ["test_func1"]
+    editor.setPlainText(editor.toPlainText().replace("a ** 2", "a ** 3"))
+    assert importer.save()
+    assert test_script.read_bytes() == original.replace(b"a ** 2", b"a ** 3")
     assert ct.plugins["test_module"].test_func1(2) == 8
     ct.settings.set("disabled_plugins", ["test_module"])
     ct.remove_plugin("test_module")
@@ -1623,7 +1655,8 @@ def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):
     assert test_script.is_file()
     assert "test_module" not in ct.plugins
     assert "test_module" not in ct.get("plugin_meta")
-    assert "test_module" not in ct.settings.get("plugin_config", {})
+    # Other pipelines on this device still find the plugin.
+    assert "test_module" in ct.settings.get("plugin_config", {})
     assert "test_module" not in ct.settings.get("disabled_plugins", [])
 
 
@@ -2562,49 +2595,50 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
 # ToDo: add a test about accessing and modifying config from multiple processes without data loss or race conditions
 
 
-def test_plugin_relocation_uses_device_settings(ct, tmp_path, make_plugin, monkeypatch):
-    """Re-selected plugin paths are stored per device and override stale configs."""
+def test_plugin_paths_stay_on_device(ct, tmp_path, make_plugin, monkeypatch):
+    """Plugin folders are device settings; the pipeline stores plugin versions."""
     plugin_name = "relocate_plugin"
-    new_plugin_dir = tmp_path / "new_location"
-    new_config_path, new_script_path = make_plugin(new_plugin_dir, plugin_name)
+    config_path, script_path = make_plugin(tmp_path / "new_location", plugin_name)
+    with script_path.open("a", encoding="utf-8") as file:
+        file.write('__version__ = "1.0"\n')
     missing_path = tmp_path / "old_location" / f"{plugin_name}_config.json"
+    messages = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.raise_user_attention",
+        lambda message, *args, **kwargs: messages.append(message),
+    )
+    prompts = []
 
-    monkeypatch.setattr(
-        "mne_nodes.backend.controller.raise_user_attention", lambda *a, **k: None
-    )
-    monkeypatch.setattr(
-        "mne_nodes.backend.controller.get_user_input", lambda *a, **k: new_config_path
-    )
+    def relocate(*args, **kwargs):
+        prompts.append(True)
+        return config_path.parent
+
+    monkeypatch.setattr("mne_nodes.backend.controller.get_user_input", relocate)
 
     ct.load_plugin_path(missing_path)
+    assert prompts == [True]
+    assert ct.get("plugin_meta")[plugin_name] == {
+        "plugin_type": "path",
+        "version": "1.0",
+    }
+    device_paths = ct.settings.get("plugin_config")[plugin_name]
+    assert Path(device_paths["config_path"]) == config_path
+    assert Path(device_paths["script_path"]) == script_path
 
-    assert plugin_name in ct.plugins
-    plugin_config = ct.settings.get("plugin_config") or {}
-    assert plugin_name in plugin_config
-    assert Path(plugin_config[plugin_name]["config_path"]) == new_config_path
-    assert Path(plugin_config[plugin_name]["script_path"]) == new_script_path
-
-    # A stale path in the pipeline config must not override the device path
+    # Another device saved a newer version, and older versions saved a path.
     ct.set_dict_value(
         "plugin_meta",
         plugin_name,
-        {
-            "config_path": missing_path,
-            "script_path": missing_path.parent / f"{plugin_name}.py",
-            "plugin_type": "path",
-        },
+        {"plugin_type": "path", "version": "2.0", "config_path": str(missing_path)},
     )
-    loaded_paths = []
-    original = ct.load_plugin_path
-
-    def capture_load(config_path, **kwargs):
-        loaded_paths.append(Path(config_path))
-        return original(config_path, **kwargs)
-
-    monkeypatch.setattr(ct, "load_plugin_path", capture_load)
+    messages.clear()
     ct.load_recent_plugins()
-    assert new_config_path in loaded_paths
-    assert missing_path not in loaded_paths
+    assert prompts == [True]
+    assert ct.get("plugin_meta")[plugin_name] == {
+        "plugin_type": "path",
+        "version": "1.0",
+    }
+    assert any("2.0 in the pipeline, 1.0 on this device" in m for m in messages)
 
 
 @pytest.mark.parametrize("already_relocated", [False, True])
