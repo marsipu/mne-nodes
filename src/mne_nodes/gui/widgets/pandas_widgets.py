@@ -457,15 +457,16 @@ class EditPandasTable(BasePandasTable):
             self.setLayout(layout)
 
     def add_row(self):
-        """Add rows after the current one, or at the bottom without one."""
-        current = self.view.selectionModel().currentIndex()
-        row = current.row() + 1 if current.isValid() else self.model.rowCount()
+        """Add rows after the selected ones or at the bottom, and edit the first."""
+        row = self.insert_position()
         self.model.insertRows(row, self.rows_chkbx.value())
+        if self.model.columnCount():
+            self.edit_new_item(self.model.index(row, 0), remove_empty=False)
 
     def add_column(self):
-        """Add columns after the current one, or at the right without one."""
-        current = self.view.selectionModel().currentIndex()
-        column = current.column() + 1 if current.isValid() else self.model.columnCount()
+        """Add columns after the selected ones, or at the right without one."""
+        columns = [index.column() for index in self.view.selectedIndexes()]
+        column = max(columns) + 1 if columns else self.model.columnCount()
         self.model.insertColumns(column, self.cols_chkbx.value())
 
     def remove_row(self):

@@ -50,7 +50,11 @@ class BasePandasModel(QAbstractTableModel):
             Qt.ItemDataRole.EditRole,
             Qt.ItemDataRole.ToolTipRole,
         ):
-            return str(self.getData(index))
+            value = self.getData(index)
+            # Missing values, e.g. of new rows, as empty cells instead of "nan"
+            if pd.api.types.is_scalar(value) and pd.isna(value):
+                return ""
+            return str(value)
         return None
 
     def headerData(self, idx, orientation, role=None):

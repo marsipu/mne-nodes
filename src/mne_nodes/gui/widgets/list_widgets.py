@@ -167,11 +167,10 @@ class EditList(BaseList):
             self.setLayout(layout)
 
     def add_row(self):
-        """Add a row after the current one, or at the end without one."""
-        current = self.view.selectionModel().currentIndex()
-        self.model.insertRow(
-            current.row() + 1 if current.isValid() else self.model.rowCount()
-        )
+        """Add an item after the selected ones, or at the end, and edit it."""
+        row = self.insert_position()
+        self.model.insertRow(row)
+        self.edit_new_item(self.model.index(row, 0))
 
     def remove_row(self):
         # From the bottom, since removing a row moves the rows below it.

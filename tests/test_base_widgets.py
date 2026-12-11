@@ -252,4 +252,4 @@ def test_edit_models_keep_data():
     assert data == {"x": 1, "b": 2, "c": 3} and list(data) == ["x", "b", "c"]
     model.removeRows(0, 2)
     model.insertRows(0, 1)
-    assert list(data) == ["__new0__", "c"]
+    assert list(data) == ["", "c"]

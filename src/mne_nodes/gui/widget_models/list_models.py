@@ -70,13 +70,7 @@ class BaseListModel(QAbstractListModel):
 
     def insertRows(self, row, count, parent=None, *args, **kwargs):
         self.beginInsertRows(parent or QModelIndex(), row, row + count - 1)
-        n = 0
-        for pos in range(row, row + count):
-            item_name = f"__new{n}__"
-            while item_name in self._data:
-                n += 1
-                item_name = f"__new{n}__"
-            self._data.insert(pos, item_name)
+        self._data[row:row] = [""] * count
         self.endInsertRows()
         return True
 

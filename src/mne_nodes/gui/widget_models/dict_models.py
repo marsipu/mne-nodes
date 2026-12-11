@@ -130,12 +130,16 @@ class EditDictModel(BaseDictModel):
     def insertRows(self, row, count, parent=None, *args, **kwargs):
         self.beginInsertRows(parent or QModelIndex(), row, row + count - 1)
         items = list(self._data.items())
+        keys = set(self._data)
         n = 0
         for position in range(row, row + count):
-            while f"__new{n}__" in self._data:
+            # An empty key to enter, or a placeholder if that is taken
+            key = ""
+            while key in keys:
+                key = f"__new{n}__"
                 n += 1
-            items.insert(position, (f"__new{n}__", ""))
-            n += 1
+            keys.add(key)
+            items.insert(position, (key, ""))
         self._set_items(items)
         self.endInsertRows()
 
