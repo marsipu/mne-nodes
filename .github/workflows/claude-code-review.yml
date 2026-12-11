@@ -6,6 +6,7 @@ on:
 
 jobs:
   review:
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -15,11 +16,31 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 1
+          fetch-depth: 0
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
-          plugins: "code-review@claude-plugins-official"
-          prompt: "/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
-          claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'
+          prompt: |
+            Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
+            This may be a re-review after new commits: review the current state of the
+            whole PR regardless of any earlier review comments.
+
+            Your job is to find bugs, not to approve. Get the diff with `gh pr diff` and
+            the description with `gh pr view`. For each changed function, read its callers
+            and the related code before judging it. Check for:
+            - logic errors and wrong conditions
+            - edge cases: empty, null or undefined values, boundaries, off-by-one
+            - error handling and failure paths
+            - concurrency and state issues
+            - security
+            - whether the change actually does what the PR description says
+            - rules in CLAUDE.md
+
+            Report anything you think is likely a real problem, even if you are not certain,
+            and label each one as bug, risk or question. Post each finding as an inline
+            comment on the relevant line, then one short summary comment. Skip pure style
+            nits. Only post "no issues found" after you have checked every changed function.
+          claude_args: |
+            --model claude-opus-5-5
+            --max-turns 40
+            --allowedTools "Read,Grep,Glob,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),mcp__github_inline_comment__create_inline_comment"
