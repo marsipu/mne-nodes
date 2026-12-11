@@ -87,7 +87,9 @@ def collect_diagnostics(controller: "Controller | None" = None) -> str:
             for index, (name, module) in enumerate(controller.plugins.items(), 1):
                 public = _is_public_plugin(metadata.get(name, {}))
                 label = name if public else f"custom plugin {index}"
-                plugin_version = getattr(module, "__version__", "unknown version")
+                plugin_version = metadata.get(name, {}).get(
+                    "version", getattr(module, "__version__", "unknown version")
+                )
                 plugins.append(f"- {label}: {plugin_version}")
             sections.append("Loaded plugins:\n" + ("\n".join(plugins) or "None"))
             selected = config.get("selected_inputs", {})

@@ -6,11 +6,13 @@ from qtpy import compat
 from qtpy.QtCore import QItemSelectionModel, Qt
 from qtpy.QtGui import QFont
 from qtpy.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QStyledItemDelegate,
     QTableView,
     QVBoxLayout,
 )
@@ -82,6 +84,27 @@ class BasePandasTable(Base):
             model.layoutChanged.connect(self.view.resizeColumnsToContents)
             model.layoutChanged.emit()
 
+    @property
+    def dataframe(self):
+        """The displayed DataFrame. Assign a new one to show it instead.
+
+        Edits in the table can replace the DataFrame, so read it from here.
+        Change cells with ``model.set_row`` or ``model.set_column`` to update
+        the view automatically.
+        """
+        return self.model._data
+
+    @dataframe.setter
+    def dataframe(self, data):
+        self.replace_data(data)
+
+    def replace_data(self, new_data):
+        """Show another DataFrame, sorted like the previous one."""
+        super().replace_data(new_data)
+        if self.view.isSortingEnabled():
+            header = self.view.horizontalHeader()
+            self.model.sort(header.sortIndicatorSection(), header.sortIndicatorOrder())
+
     def get_rowcol_by_index(self, index, data_list):
         """Get the data at index and the row and column of this data.
 
@@ -97,6 +120,8 @@ class BasePandasTable(Base):
         Because this function is supposed to be called consecutively,
         the information is stored in an existing list (data_list)
         """
+        if not index.isValid():
+            return
         data = self.model.getData(index)
         row = self.model.headerData(
             index.row(),
@@ -142,6 +167,16 @@ class BasePandasTable(Base):
         self.selectionChanged.emit(selection_list)
 
         logger.debug(f"Selection changed to {selection_list}")
+
+    def selected_rows(self):
+        """Return the sorted positions of rows with selected, visible cells."""
+        return sorted({index.row() for index in self.view.selectedIndexes()})
+
+    def filter_rows(self, text, column=0):
+        """Hide the rows whose cell in ``column`` doesn't contain ``text``."""
+        text = text.strip().lower()
+        for row, value in enumerate(self.dataframe.iloc[:, column]):
+            self.view.setRowHidden(row, bool(text) and text not in str(value).lower())
 
     def select(self, values=None, rows=None, columns=None, clear_selection=True):
         """Select items in Pandas DataFrame by value or select complete
@@ -192,6 +227,39 @@ class BasePandasTable(Base):
             )
 
 
+class ChoiceDelegate(QStyledItemDelegate):
+    """Edit cells by choosing from options in a combo box.
+
+    Parameters
+    ----------
+    options : list[str] | Callable[[int], list[str]]
+        The options, or a function returning the options for a row.
+    parent : QObject | None
+        The parent, e.g. the view.
+    """
+
+    def __init__(self, options, parent=None):
+        super().__init__(parent)
+        self.options = options
+
+    def createEditor(self, parent, option, index):
+        """Return a combo box with the options of the cell's row."""
+        editor = QComboBox(parent)
+        options = self.options(index.row()) if callable(self.options) else self.options
+        editor.addItems([str(option) for option in options])
+        # Store a choice right away, not only when the editor closes.
+        editor.activated.connect(lambda: self.commitData.emit(editor))
+        return editor
+
+    def setEditorData(self, editor, index):
+        """Choose the option of the cell in the combo box."""
+        editor.setCurrentText(index.data(Qt.ItemDataRole.EditRole))
+
+    def setModelData(self, editor, model, index):
+        """Store the chosen option in the cell."""
+        model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
+
+
 class SimplePandasTable(BasePandasTable):
     """A Widget to display a pandas DataFrame.
 
@@ -207,11 +275,13 @@ class SimplePandasTable(BasePandasTable):
         Set True to resize the rows to contents
     resize_columns : bool
         Set True to resize the columns to contents
+    formatters : dict | None
+        Functions returning the data of a cell value by Qt item role, see
+        ``BasePandasModel``.
 
     Notes
     -----
-    If you change the Reference to data outside of this class,
-    give the changed DataFrame to replace_data to update this widget
+    Read the current DataFrame from ``dataframe``, as edits can replace it.
     """
 
     def __init__(
@@ -221,9 +291,10 @@ class SimplePandasTable(BasePandasTable):
         title=None,
         resize_rows=False,
         resize_columns=False,
+        formatters=None,
     ):
         super().__init__(
-            model=BasePandasModel(data),
+            model=BasePandasModel(data, formatters),
             view=QTableView(),
             parent=parent,
             title=title,
@@ -252,11 +323,17 @@ class EditPandasTable(BasePandasTable):
         Set True to resize the rows to contents.
     resize_columns : bool
         Set True to resize the columns to contents.
+    read_only_columns : Collection[str]
+        Names of columns that cannot be edited.
+    parse_values : bool
+        Convert edited text to Python literals, e.g. numbers.
+    choices : dict | None
+        Options to choose from in a combo box by column name, as a list or a
+        function returning the options for a row.
 
     Notes
     -----
-    If you change the Reference to data outside of this class,
-    give the changed DataFrame to replace_data to update this widget
+    Read the current DataFrame from ``dataframe``, as edits can replace it.
     """
 
     def __init__(
@@ -268,18 +345,28 @@ class EditPandasTable(BasePandasTable):
         title=None,
         resize_rows=False,
         resize_columns=False,
+        read_only_columns=(),
+        parse_values=True,
+        choices=None,
     ):
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
 
         super().__init__(
-            model=EditPandasModel(data),
+            model=EditPandasModel(
+                data, read_only_columns=read_only_columns, parse_values=parse_values
+            ),
             view=QTableView(),
             parent=parent,
             title=title,
             resize_rows=resize_rows,
             resize_columns=resize_columns,
         )
+        for column, options in (choices or {}).items():
+            self.view.setItemDelegateForColumn(
+                self.dataframe.columns.get_loc(column),
+                ChoiceDelegate(options, self.view),
+            )
 
     def init_ui(self):
         if self.ui_button_pos in ["top", "bottom"]:
@@ -369,48 +456,22 @@ class EditPandasTable(BasePandasTable):
         else:
             self.setLayout(layout)
 
-    def update_data(self):
-        """Has to be called, when model._data is rereferenced by for example
-        add_row to keep external data updated.
-
-        Returns
-        -------
-        data : pandas.DataFrame
-            The DataFrame of this widget
-
-        Notes
-        -----
-        You can overwrite this function in a subclass
-         to update an objects attribute.
-        (e.g. obj.data = self.model._data)
-        """
-
-        return self.model._data
-
     def add_row(self):
-        row = self.view.selectionModel().currentIndex().row() + 1
-        # Add row at the bottom if nothing is selected
-        if row == -1 or len(self.view.selectionModel().selectedIndexes()) == 0:
-            row = 0
+        """Add rows after the selected ones or at the bottom, and edit the first."""
+        row = self.insert_position()
         self.model.insertRows(row, self.rows_chkbx.value())
-        self.update_data()
+        if self.model.columnCount():
+            self.edit_new_item(self.model.index(row, 0), remove_empty=False)
 
     def add_column(self):
-        column = self.view.selectionModel().currentIndex().column() + 1
-        # Add column to the right if nothing is selected
-        if column == -1 or len(self.view.selectionModel().selectedIndexes()) == 0:
-            column = 0
+        """Add columns after the selected ones, or at the right without one."""
+        columns = [index.column() for index in self.view.selectedIndexes()]
+        column = max(columns) + 1 if columns else self.model.columnCount()
         self.model.insertColumns(column, self.cols_chkbx.value())
-        self.update_data()
 
     def remove_row(self):
-        rows = sorted(
-            {ix.row() for ix in self.view.selectionModel().selectedIndexes()},
-            reverse=True,
-        )
-        for row in rows:
+        for row in reversed(self.selected_rows()):
             self.model.removeRow(row)
-        self.update_data()
 
     def remove_column(self):
         columns = sorted(
@@ -419,7 +480,6 @@ class EditPandasTable(BasePandasTable):
         )
         for column in columns:
             self.model.removeColumn(column)
-        self.update_data()
 
     def edit_item(self):
         self.view.edit(self.view.selectionModel().currentIndex())

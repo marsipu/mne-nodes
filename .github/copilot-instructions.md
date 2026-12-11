@@ -68,6 +68,11 @@ The user reviews changes first, then asks the assistant to commit them (e.g.
 - Give new files unique names, also across folders (e.g. not
   `backend/recording_selection.py` and `gui/widgets/recording_selection.py`).
 - Preserve existing UI patterns.
+- Build lists, tables and trees from the shared model/view widgets in
+  `gui/widgets/` (e.g. `CheckList`, `EditDict`, `EditPandasTable`) instead of
+  `QListWidget`, `QTableWidget`, `QTreeWidget` or new one-off models. If a
+  widget lacks a feature, add it there as a reusable option, so behavior and
+  bugs stay in one place.
 - Keep the GUI responsive for large datasets and bulk selections. Avoid repeated
   scans and redundant computation; move potentially slow analysis or I/O to a
   worker with visible progress. Workers must not access Qt widgets; apply their

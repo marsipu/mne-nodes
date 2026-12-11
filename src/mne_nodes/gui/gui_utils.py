@@ -5,6 +5,8 @@ from qtpy.QtGui import QMouseEvent
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import QApplication, QWidget
 
+from mne_nodes.backend.bids_conversion import is_raw_path
+
 
 def is_function_import_mime(mime: QMimeData) -> bool:
     """Recognize external Python-file or code-text import payloads."""
@@ -14,6 +16,12 @@ def is_function_import_mime(mime: QMimeData) -> bool:
             for url in mime.urls()
         )
     return bool(mime.text().strip())
+
+
+def recording_mime_paths(mime: QMimeData) -> list[Path]:
+    """Return dropped folders and files that ``mne.io.read_raw`` may read."""
+    paths = [Path(url.toLocalFile()) for url in mime.urls() if url.isLocalFile()]
+    return [path for path in paths if path.is_dir() or is_raw_path(path)]
 
 
 def center(widget):

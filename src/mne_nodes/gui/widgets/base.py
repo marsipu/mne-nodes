@@ -1,4 +1,4 @@
-from qtpy.QtCore import QItemSelectionModel, Signal
+from qtpy.QtCore import QItemSelectionModel, QPersistentModelIndex, Qt, QTimer, Signal
 from qtpy.QtGui import QFont
 from qtpy.QtWidgets import QAbstractItemView, QLabel, QVBoxLayout, QWidget
 
@@ -31,6 +31,13 @@ class Base(QWidget):
         self.model.rowsRemoved.connect(self._data_changed)
 
         self.init_ui()
+
+        # A new item, which is removed if it is left empty
+        self._new_index = None
+        self._new_item_timer = QTimer(self)
+        self._new_item_timer.setSingleShot(True)
+        self._new_item_timer.timeout.connect(self._finish_new_item)
+        self.view.itemDelegate().closeEditor.connect(self._editor_closed)
 
     def init_ui(self):
         layout = QVBoxLayout()
@@ -91,6 +98,42 @@ class Base(QWidget):
     def content_changed(self):
         """Informs ModelView about external change made in data."""
         self.model.layoutChanged.emit()
+
+    def insert_position(self):
+        """Return the row after the selected items, or the end without one."""
+        rows = [index.row() for index in self.view.selectedIndexes()]
+        return max(rows) + 1 if rows else self.model.rowCount()
+
+    def edit_new_item(self, index, remove_empty=True):
+        """Select a newly added item and start editing it.
+
+        Parameters
+        ----------
+        index : QModelIndex
+            The index of the new item.
+        remove_empty : bool
+            Remove the item again if it is still empty when its editor closes,
+            e.g. after Escape.
+        """
+        self.view.setCurrentIndex(index)
+        self.view.scrollTo(index)
+        self._new_index = QPersistentModelIndex(index) if remove_empty else None
+        self.view.edit(index)
+
+    def _editor_closed(self, _editor, _hint):
+        if self._new_index is not None:
+            # Continue after the view has closed the editor.
+            self._new_item_timer.start(0)
+
+    def _finish_new_item(self):
+        index, self._new_index = self._new_index, None
+        if index is not None and index.isValid():
+            self.new_item_edited(index.sibling(index.row(), index.column()))
+
+    def new_item_edited(self, index):
+        """Remove a new item that was left empty after editing it."""
+        if index.data(Qt.ItemDataRole.EditRole) in ("", None):
+            self.model.removeRow(index.row())
 
     def replace_data(self, new_data):
         """Replaces model._data with new_data."""

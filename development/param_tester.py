@@ -1,7 +1,10 @@
+"""Show all parameter GUIs with the test parameters to check them by hand."""
+
 import inspect
 import sys
 import traceback
 from ast import literal_eval
+from pathlib import Path
 
 from qtpy.QtWidgets import (
     QApplication,
@@ -21,6 +24,9 @@ from mne_nodes.gui import parameter
 from mne_nodes.gui.gui_utils import center
 from mne_nodes.gui.parameter import Param
 from mne_nodes.gui.widgets.dict_widgets import SimpleDict
+
+# Import this repository's tests, not another installed "tests" package.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests.conftest import test_parameters
 from tests.test_parameter_widgets import gui_kwargs, gui_mapping
 

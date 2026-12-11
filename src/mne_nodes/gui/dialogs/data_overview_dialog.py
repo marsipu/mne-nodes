@@ -1,12 +1,7 @@
-"""Dialog and table model for a read-only auxiliary-data overview."""
+"""Dialog with a read-only overview of the auxiliary data of recordings."""
 
-from qtpy.QtCore import (
-    QAbstractTableModel,
-    QModelIndex,
-    QPersistentModelIndex,
-    QSortFilterProxyModel,
-    Qt,
-)
+import pandas as pd
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -15,7 +10,6 @@ from qtpy.QtWidgets import (
     QLabel,
     QPushButton,
     QStyle,
-    QTableView,
     QVBoxLayout,
 )
 
@@ -27,92 +21,35 @@ from mne_nodes.backend.data_overview import (
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
+from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
 
-_ROOT_INDEX = QModelIndex()
+COLUMNS = (
+    "Recording",
+    "Anatomy candidates",
+    "FreeSurfer subject",
+    "Transform",
+    "Empty-room",
+)
 
 
-class DataOverviewModel(QAbstractTableModel):
-    """Expose a scan snapshot without allocating per-cell items or doing I/O."""
+def _display(value: str | DataAvailability) -> str:
+    if isinstance(value, str):
+        return value
+    return "N/A" if value.state == "not_applicable" else ""
 
-    columns = (
-        "Recording",
-        "Anatomy candidates",
-        "FreeSurfer subject",
-        "Transform",
-        "Empty-room",
+
+def _description(value: str | DataAvailability) -> str:
+    if isinstance(value, str):
+        return value
+    return f"{value.state.replace('_', ' ').capitalize()}: {value.description}"
+
+
+def _overview_frame(overview: DataOverview) -> pd.DataFrame:
+    """Return one row per recording, numbered from 1."""
+    recordings = overview.recordings
+    return pd.DataFrame(
+        recordings, columns=COLUMNS, index=range(1, len(recordings) + 1)
     )
-
-    def __init__(self, parent: QTableView) -> None:
-        super().__init__(parent)
-        self._recordings: list[dict[str, str | DataAvailability]] = []
-        style = parent.style()
-        self.icons = {
-            "present": style.standardIcon(QStyle.StandardPixmap.SP_DialogApplyButton),
-            "missing": style.standardIcon(QStyle.StandardPixmap.SP_DialogCancelButton),
-            "error": style.standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning),
-            "not_applicable": style.standardIcon(
-                QStyle.StandardPixmap.SP_DialogHelpButton
-            ),
-        }
-
-    def replace(self, overview: DataOverview) -> None:
-        """Replace the entire snapshot with a single model reset."""
-        self.beginResetModel()
-        self._recordings = overview.recordings
-        self.endResetModel()
-
-    def rowCount(
-        self, parent: QModelIndex | QPersistentModelIndex = _ROOT_INDEX
-    ) -> int:
-        """Return the number of participant recordings."""
-        return 0 if parent.isValid() else len(self._recordings)
-
-    def columnCount(
-        self, parent: QModelIndex | QPersistentModelIndex = _ROOT_INDEX
-    ) -> int:
-        """Return the fixed number of overview columns."""
-        return 0 if parent.isValid() else len(self.columns)
-
-    def headerData(
-        self,
-        section: int,
-        orientation: Qt.Orientation,
-        role: int = Qt.ItemDataRole.DisplayRole,
-    ) -> object:
-        """Describe the recording and availability columns."""
-        if role == Qt.ItemDataRole.DisplayRole:
-            if orientation == Qt.Orientation.Horizontal:
-                return self.columns[section]
-            return section + 1
-        return None
-
-    def data(
-        self,
-        index: QModelIndex | QPersistentModelIndex,
-        role: int = Qt.ItemDataRole.DisplayRole,
-    ) -> object:
-        """Return cached names, icons and accessible status explanations."""
-        if not index.isValid():
-            return None
-        value = self._recordings[index.row()][self.columns[index.column()]]
-        if isinstance(value, str):
-            if role in (
-                Qt.ItemDataRole.DisplayRole,
-                Qt.ItemDataRole.ToolTipRole,
-                Qt.ItemDataRole.AccessibleTextRole,
-                Qt.ItemDataRole.UserRole,
-            ):
-                return value
-            return None
-        if role == Qt.ItemDataRole.DecorationRole:
-            return self.icons[value.state]
-        if role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole):
-            return f"{value.state.replace('_', ' ').capitalize()}: {value.description}"
-        if role == Qt.ItemDataRole.UserRole:
-            return value.state
-        if role == Qt.ItemDataRole.DisplayRole and value.state == "not_applicable":
-            return "N/A"
-        return None
 
 
 class DataOverviewDialog(QDialog):
@@ -142,23 +79,42 @@ class DataOverviewDialog(QDialog):
                 "N/A: not applicable. Hover over a cell for details."
             )
         )
-        self.table = QTableView()
-        self.model = DataOverviewModel(self.table)
-        self.proxy = QSortFilterProxyModel(self.table)
-        self.proxy.setSourceModel(self.model)
-        self.proxy.setSortRole(Qt.ItemDataRole.UserRole)
-        self.table.setModel(self.proxy)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Interactive
+        style = self.style()
+        icons = {
+            state: style.standardIcon(pixmap)
+            for state, pixmap in (
+                ("present", QStyle.StandardPixmap.SP_DialogApplyButton),
+                ("missing", QStyle.StandardPixmap.SP_DialogCancelButton),
+                ("error", QStyle.StandardPixmap.SP_MessageBoxWarning),
+                ("not_applicable", QStyle.StandardPixmap.SP_DialogHelpButton),
+            )
+        }
+        role = Qt.ItemDataRole
+        self.table = SimplePandasTable(
+            pd.DataFrame(columns=COLUMNS),
+            parent=self,
+            formatters={
+                role.DisplayRole: _display,
+                role.DecorationRole: lambda value: (
+                    None if isinstance(value, str) else icons[value.state]
+                ),
+                role.ToolTipRole: _description,
+                role.AccessibleTextRole: _description,
+                # Sort by status
+                role.UserRole: lambda value: (
+                    value if isinstance(value, str) else value.state
+                ),
+            },
         )
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.horizontalHeader().setDefaultSectionSize(160)
-        self.table.setColumnWidth(0, 420)
-        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        self.table.setSortingEnabled(True)
-        self.table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        view = self.table.view
+        view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        view.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        view.horizontalHeader().setStretchLastSection(True)
+        view.horizontalHeader().setDefaultSectionSize(160)
+        view.setColumnWidth(0, 420)
+        view.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        view.setSortingEnabled(True)
+        view.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         layout.addWidget(self.table, 1)
         buttons = QHBoxLayout()
         self.refresh_button = QPushButton("Refresh")
@@ -191,11 +147,11 @@ class DataOverviewDialog(QDialog):
         self._worker = None
         self.refresh_button.setEnabled(True)
         if isinstance(result, ExceptionTuple):
-            self.model.replace(DataOverview([], {}))
+            self.table.dataframe = _overview_frame(DataOverview([], {}))
             self.status.setText("Dataset scan failed.")
             ErrorDialog(result, parent=self).exec()
             return
-        self.model.replace(result)
+        self.table.dataframe = _overview_frame(result)
         self.status.setText(
             f"{len(result.recordings)} recordings; "
             + "Dataset totals (including unassociated data): "
