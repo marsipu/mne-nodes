@@ -15,7 +15,6 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from mne_nodes.backend.package_utils import _bundled_uv
 from mne_nodes.backend.plugin_package import find_plugin_project
 
 
@@ -148,7 +147,7 @@ def lock_environment(
             dependency.marker = None
             pending.append(dependency)
 
-    uv = str(_bundled_uv()) if getattr(sys, "frozen", False) else shutil.which("uv")
+    uv = shutil.which("uv")
     if not uv:
         raise RuntimeError("Reproducible export requires uv to lock wheel hashes.")
     if worker_signals is not None:
