@@ -1790,6 +1790,7 @@ def test_reproducible_export_lock(tmp_path, monkeypatch):
             self.version = version
             self.requires = requires
             self.direct = direct
+            self.files = []
 
         def read_text(self, name):
             return self.direct if name == "direct_url.json" else None
