@@ -25,38 +25,7 @@ jobs:
         with:
           fetch-depth: 1
       # Same environment as run_tests.yml, so Claude can run the tests.
-      - name: Setup headless display
-        uses: pyvista/setup-headless-display-action@main
-        with:
-          qt: true
-          pyvista: true
-      - name: Set up Python
-        id: python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - uses: astral-sh/setup-uv@v7
-        with:
-          version: "0.13.8"
-      - name: Install mne-nodes with test dependencies
-        # Editable, so tests run against Claude's changes in the checkout.
-        run: |
-          uv pip install --system --python "${{ steps.python.outputs.python-path }}" \
-            PySide6 -e ".[test]"
-      - name: Get testing version
-        run: |
-          mkdir -p mne/datasets
-          curl --output-dir mne/datasets/ --remote-name https://raw.githubusercontent.com/mne-tools/mne-python/main/mne/datasets/config.py
-          curl --remote-name https://raw.githubusercontent.com/mne-tools/mne-python/main/tools/get_testing_version.sh
-          bash ./get_testing_version.sh
-          rm -rf mne get_testing_version.sh
-      - uses: actions/cache@v6
-        with:
-          key: ${{ env.TESTING_VERSION }}
-          path: ~/mne_data
-        name: "Cache testing data"
-      - name: Download testing dataset
-        run: python -c 'import mne; mne.datasets.testing.data_path()'
+      - uses: ./.github/actions/setup-claude-tests
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

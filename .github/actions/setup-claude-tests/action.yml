@@ -1,0 +1,43 @@
+name: Set up tests for Claude
+description: >
+  Install mne-nodes editable with its test dependencies and the MNE testing
+  data, as in run_tests.yml, so that the Claude workflows can run the tests on
+  their checkout.
+runs:
+  using: composite
+  steps:
+    - name: Setup headless display
+      uses: pyvista/setup-headless-display-action@main
+      with:
+        qt: true
+        pyvista: true
+    - name: Set up Python
+      id: python
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.14"
+    - uses: astral-sh/setup-uv@v7
+      with:
+        version: "0.13.8"
+    - name: Install mne-nodes with test dependencies
+      # Editable, so tests run against the changes in the checkout.
+      shell: bash
+      run: |
+        uv pip install --system --python "${{ steps.python.outputs.python-path }}" \
+          PySide6 -e ".[test]"
+    - name: Get testing version
+      shell: bash
+      run: |
+        mkdir -p mne/datasets
+        curl --output-dir mne/datasets/ --remote-name https://raw.githubusercontent.com/mne-tools/mne-python/main/mne/datasets/config.py
+        curl --remote-name https://raw.githubusercontent.com/mne-tools/mne-python/main/tools/get_testing_version.sh
+        bash ./get_testing_version.sh
+        rm -rf mne get_testing_version.sh
+    - uses: actions/cache@v6
+      with:
+        key: ${{ env.TESTING_VERSION }}
+        path: ~/mne_data
+      name: "Cache testing data"
+    - name: Download testing dataset
+      shell: bash
+      run: python -c 'import mne; mne.datasets.testing.data_path()'

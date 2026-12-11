@@ -67,6 +67,19 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   labels (for example, `bug:` or `enhancement:`). Use a short, imperative
   subject instead.
 
+## Code Review
+
+- When reviewing, report only problems the change introduces or makes
+  reachable. Mention problems in older code at most in one line of the summary.
+  Do not report style, wording or hypothetical issues without a concrete
+  failure scenario.
+- Suggest a fix only when it is small. If fixing a problem needs new state, a
+  new mechanism or a design change, raise it as a question for the maintainer.
+- When addressing review findings, make the smallest change that fixes each
+  one and add a regression test for it (see Testing). Do not build new
+  mechanisms or change behavior beyond the finding without the maintainer's
+  approval; describe the proposal in your reply instead.
+
 ## Project Layout
 
 - `src/mne_nodes/gui/`: Qt GUI components, including node and parameter widgets.

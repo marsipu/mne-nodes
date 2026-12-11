@@ -4,45 +4,162 @@ on:
   pull_request:
     types: [opened, synchronize, ready_for_review, reopened]
 
+# Review only the newest commit of a pull request: a new push cancels a running
+# review, so no findings are posted on outdated code.
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   review:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: read
       issues: read
       id-token: write
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: anthropics/claude-code-action@v1
+      - name: Find what to review
+        # Each review summary ends with a marker naming the commit it reviewed.
+        # After new pushes, review only the commits since then. Skip pushes
+        # that only merge the base branch without resolving conflicts.
+        # Also collect the earlier review threads here, with the read-only token,
+        # so the reviewer needs no access to the GraphQL API.
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: origin/${{ github.event.pull_request.base.ref }}
+        run: |
+          last=$(gh pr view "$PR" --json comments --jq '[.comments[].body
+            | capture("<!-- claude-review: (?<sha>[0-9a-f]{40}) -->").sha] | last // ""')
+          mode=full
+          if [ "${{ github.event.action }}" = synchronize ] && [ -n "$last" ] \
+            && git merge-base --is-ancestor "$last" "$HEAD"; then
+            mode=skip
+            if [ -n "$(git rev-list --no-merges "$last..$HEAD" --not "$BASE_REF")" ]; then
+              mode=incremental
+            fi
+            for merge in $(git rev-list --merges "$last..$HEAD"); do
+              if [ -n "$(git show --cc --format= "$merge")" ]; then
+                mode=incremental
+              fi
+            done
+          fi
+          echo "Review mode: $mode (last reviewed: ${last:-none})"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          if [ "$mode" = incremental ]; then
+            scope="You already reviewed this pull request up to commit $last. Do not
+          review the whole pull request again. Review only the changes since then:
+          see git log --first-parent $last..$HEAD and git diff $last $HEAD. Ignore
+          changes that only came in by merging the base branch; of merge commits,
+          review only the conflict resolutions that git show --cc shows. Use
+          gh pr diff and gh pr view for context. Report only problems in these new
+          changes, including problems they cause in the rest of the pull request."
+          else
+            scope="Review the whole pull request. Get the diff with gh pr diff and
+          the description with gh pr view."
+          fi
+          threads=$(gh api graphql -F owner="${{ github.repository_owner }}" \
+            -F repo="${{ github.event.repository.name }}" -F pr="$PR" -f query='
+            query($owner: String!, $repo: String!, $pr: Int!) {
+              repository(owner: $owner, name: $repo) {
+                pullRequest(number: $pr) {
+                  reviewThreads(first: 100) {
+                    nodes {
+                      isResolved path line originalLine
+                      comments(first: 20) { nodes { author { login } body } }
+                    }
+                  }
+                }
+              }
+            }' --jq '.data.repository.pullRequest.reviewThreads.nodes[]
+            | "### \(.path):\(.line // .originalLine // "?")"
+              + " (\(if .isResolved then "resolved" else "unresolved" end))\n"
+              + ([.comments.nodes[] | "- \(.author.login // "ghost"):"
+                  + " \(.body | gsub("\\s+"; " ") | .[0:800])"] | join("\n"))
+              + "\n"')
+          delim="EOF_$(openssl rand -hex 8)"
+          {
+            echo "scope<<$delim"; echo "$scope"; echo "$delim"
+            echo "threads<<$delim"; echo "${threads:-(none)}"; echo "$delim"
+          } >> "$GITHUB_OUTPUT"
+      # Same environment as run_tests.yml, so Claude can verify findings.
+      - if: steps.scope.outputs.mode != 'skip'
+        uses: ./.github/actions/setup-claude-tests
+      - if: steps.scope.outputs.mode != 'skip'
+        uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # claude[bot] opens pull requests for issues from claude.yml.
           allowed_bots: "github-actions[bot],claude[bot],pre-commit-ci[bot]"
           prompt: |
-            Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
-            This may be a re-review after new commits: review the current state of the
-            whole PR regardless of any earlier review comments.
+            Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}
+            at commit ${{ github.event.pull_request.head.sha }}. Your job is to find
+            real bugs, not to approve and not to polish.
 
-            Your job is to find bugs, not to approve. Get the diff with `gh pr diff` and
-            the description with `gh pr view`. For each changed function, read its callers
-            and the related code before judging it. Check for:
+            ## 1. Earlier review threads
+
+            These are the review threads of this pull request so far, with each
+            comment shortened:
+
+            ${{ steps.scope.outputs.threads }}
+
+            - Never post a finding that one of these threads already covers,
+              resolved or not.
+            - If the maintainer replied that a finding is intended or won't be
+              fixed, drop it. Do not argue.
+            - You cannot reply to or resolve threads. If the current code fixes an
+              unresolved thread, list it in your summary under "Fixed, can be
+              resolved" with its file, line and the fixing commit.
+
+            ## 2. What to review
+
+            ${{ steps.scope.outputs.scope }}
+
+            ## 3. How to review
+
+            For each changed function, read its callers and the related code before
+            judging it. Look for:
             - logic errors and wrong conditions
-            - edge cases: empty, null or undefined values, boundaries, off-by-one
+            - edge cases: empty or None values, boundaries, off-by-one
             - error handling and failure paths
-            - concurrency and state issues
+            - state and concurrency: Qt object lifetimes, workers, signals
+            - loss or silent overwrites of user data
             - security
-            - whether the change actually does what the PR description says
-            - rules in CLAUDE.md
+            - whether the change does what the pull request description says
+            - the rules in CLAUDE.md, including its Code Review section
 
-            Report anything you think is likely a real problem, even if you are not certain,
-            and label each one as bug, risk or question. Post each finding as an inline
-            comment on the relevant line, then one short summary comment. Skip pure style
-            nits. Only post "no issues found" after you have checked every changed function.
+            Verify each finding before you report it. When it is testable, write a
+            minimal failing test in tests/test_claude_review_repro.py and run it with
+            python -m pytest (mne-nodes is installed editable, GUI tests render
+            offscreen). Label a finding **bug** when a test or a concrete trace
+            through the code confirms it, and **question** when you could not confirm
+            it but can name a concrete failure scenario. Drop everything else, and
+            skip style, naming, wording and minor improvements.
+
+            ## 4. Posting
+
+            - Post each finding as an inline comment on the relevant line: the label,
+              the failure scenario, how you confirmed it, and a fix only if it is
+              small. If fixing it needs new state or a new mechanism, ask instead of
+              prescribing one.
+            - Then post one short summary comment with gh pr comment: the findings,
+              the threads that can be resolved, and the tests you ran. If you found
+              nothing, say so in one sentence.
+            - End the summary with this exact line, so that the next review starts
+              from here:
+              <!-- claude-review: ${{ github.event.pull_request.head.sha }} -->
           claude_args: |
             --model claude-opus-5-5
-            --max-turns 40
-            --allowedTools "Read,Grep,Glob,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),mcp__github_inline_comment__create_inline_comment"
+            --max-turns 60
+            --allowedTools "Read,Grep,Glob,Write,Edit,Bash(python -m pytest:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),mcp__github_inline_comment__create_inline_comment"
