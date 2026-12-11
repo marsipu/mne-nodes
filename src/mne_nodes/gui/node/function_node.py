@@ -189,8 +189,9 @@ class FunctionNode(BaseNode):
         # ToDo: fix code editing
         plugin_config = self.ct.settings.get("plugin_config", {})
         plugin_name = self.ct.get_plugin_from_function(self.name)
-        if plugin_name in plugin_config:
-            file_path = plugin_config[plugin_name]["path"]
+        # Device settings hold "config_path" and "script_path", but no "path".
+        file_path = plugin_config.get(plugin_name, {}).get("path")
+        if file_path is not None:
             editor_widget = CodeEditorWidget(
                 file_section=(start, end), file_path=file_path
             )

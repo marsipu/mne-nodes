@@ -227,15 +227,18 @@ class PluginManagerDlg(QDialog):
         if errors and not is_disabled and not loaded:
             status = "error"
         installed = bool(registrations)
+        paths = self.ct.plugin_paths(plugin_name)
         if installed:
             details = " · ".join(
                 f"{record['distribution_name']} {record['version']}"
                 for record in registrations
             )
         else:
-            config_path = meta.get("config_path")
+            config_path = paths.get("config_path")
             source = Path(config_path).name if config_path else meta.get("module_name")
             details = f"{plugin_type.capitalize()} plugin"
+            if meta.get("version"):
+                details += f" {meta['version']}"
             if source:
                 details += f" · {source}"
         tooltip = None
@@ -251,13 +254,12 @@ class PluginManagerDlg(QDialog):
         )
         if tooltip:
             card.findChild(QLabel, "plugin_node_count").setToolTip(tooltip)
-        if meta.get("config_path"):
-            card.setToolTip(str(meta["config_path"]))
+        if paths.get("config_path"):
+            card.setToolTip(str(paths["config_path"]))
 
         edit_bt = QPushButton("Edit...", card)
         try:
-            override = self.ct.settings.get("plugin_config", {}).get(plugin_name)
-            source = get_plugin_source(meta, override)
+            source = get_plugin_source(paths)
         except (OSError, ValueError, TypeError) as error:
             edit_bt.setEnabled(False)
             edit_bt.setToolTip(str(error))
@@ -346,12 +348,8 @@ class PluginManagerDlg(QDialog):
                 name = record.get("plugin_name")
                 if name not in plugin_meta:
                     continue
-                meta = plugin_meta[name]
-                if meta.get("plugin_type") == "path":
-                    paths = {
-                        **meta,
-                        **self.ct.settings.get("plugin_config", {}).get(name, {}),
-                    }
+                if plugin_meta[name].get("plugin_type") == "path":
+                    paths = self.ct.plugin_paths(name)
                     if not any(
                         plugin_source_is_installed(Path(paths[key]))
                         for key in ("config_path", "script_path")
@@ -374,9 +372,7 @@ class PluginManagerDlg(QDialog):
     def _make_package(self, plugin_name: str) -> None:
         """Copy a plugin folder into a new project and register the copy."""
         try:
-            meta = self.ct.get("plugin_meta")[plugin_name]
-            override = self.ct.settings.get("plugin_config", {}).get(plugin_name)
-            source = get_plugin_source(meta, override)
+            source = get_plugin_source(self.ct.plugin_paths(plugin_name))
             metadata = request_package_metadata(source.script_path.stem, self)
             if metadata is None:
                 return
@@ -398,8 +394,7 @@ class PluginManagerDlg(QDialog):
                 )
             # Use the package from now on instead of the old folder.
             if plugin_name in self.ct.settings.get("disabled_plugins", []):
-                self.ct.set_dict_value(
-                    "plugin_meta",
+                self.ct.register_plugin(
                     plugin_name,
                     {
                         "plugin_type": "path",
@@ -409,9 +404,6 @@ class PluginManagerDlg(QDialog):
                 )
             else:
                 self.ct.load_plugin_path(package.config_path)
-            overrides = self.ct.settings.get("plugin_config", {})
-            overrides.pop(plugin_name, None)
-            self.ct.settings.set("plugin_config", overrides)
         except Exception:  # noqa: BLE001
             ErrorDialog(
                 get_exception_tuple(), self, "Could not create the plugin package."
@@ -421,9 +413,7 @@ class PluginManagerDlg(QDialog):
     def _edit_plugin(self, plugin_name: str) -> None:
         editor = None
         try:
-            meta = self.ct.get("plugin_meta")[plugin_name]
-            override = self.ct.settings.get("plugin_config", {}).get(plugin_name)
-            source = get_plugin_source(meta, override)
+            source = get_plugin_source(self.ct.plugin_paths(plugin_name))
             copied = False
             metadata = None
             git_pending = False
@@ -470,8 +460,7 @@ class PluginManagerDlg(QDialog):
                 disabled = plugin_name in self.ct.settings.get("disabled_plugins", [])
                 if copied:
                     if disabled:
-                        self.ct.set_dict_value(
-                            "plugin_meta",
+                        self.ct.register_plugin(
                             plugin_name,
                             {
                                 "plugin_type": "path",
@@ -481,9 +470,6 @@ class PluginManagerDlg(QDialog):
                         )
                     else:
                         self.ct.load_plugin_path(source.config_path)
-                    overrides = self.ct.settings.get("plugin_config", {})
-                    overrides.pop(plugin_name, None)
-                    self.ct.settings.set("plugin_config", overrides)
                 elif not disabled:
                     self.ct.reload_plugins(plugin_name)
                 self._refresh_rows()
