@@ -69,7 +69,7 @@ class BaseListModel(QAbstractListModel):
         return len(self._data)
 
     def insertRows(self, row, count, parent=None, *args, **kwargs):
-        self.beginInsertRows(parent, row, row + count - 1)
+        self.beginInsertRows(parent or QModelIndex(), row, row + count - 1)
         n = 0
         for pos in range(row, row + count):
             item_name = f"__new{n}__"
@@ -81,11 +81,9 @@ class BaseListModel(QAbstractListModel):
         return True
 
     def removeRows(self, row, count, parent=None, *args, **kwargs):
-        self.beginRemoveRows(parent, row, row + count - 1)
-        for item in [
-            self._data[i] for i in range(row, row + count) if 0 <= i < len(self._data)
-        ]:
-            self._data.remove(item)
+        self.beginRemoveRows(parent or QModelIndex(), row, row + count - 1)
+        # By position, since remove() deletes the first equal item.
+        del self._data[row : row + count]
         self.endRemoveRows()
         return True
 

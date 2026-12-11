@@ -139,10 +139,6 @@ class SimpleDict(BaseDict):
         )
 
 
-# ToDo: DataChanged somehow not emitted when row is removed
-# ToDo: Bug when removing multiple rows (fix and add tests)
-
-
 class EditDict(BaseDict):
     """A Widget to display and edit a Dictionary.
 
@@ -235,15 +231,17 @@ class EditDict(BaseDict):
             self.setLayout(layout)
 
     def add_row(self):
-        row = self.view.selectionModel().currentIndex().row() + 1
-        if row == -1:
-            row = 0
-        self.model.insertRow(row)
+        """Add a row after the current one, or at the end without one."""
+        current = self.view.selectionModel().currentIndex()
+        self.model.insertRow(
+            current.row() + 1 if current.isValid() else self.model.rowCount()
+        )
 
     def remove_row(self):
-        row_idxs = {idx.row() for idx in self.view.selectionModel().selectedIndexes()}
-        for row_idx in row_idxs:
-            self.model.removeRow(row_idx)
+        # From the bottom, since removing a row moves the rows below it.
+        rows = {idx.row() for idx in self.view.selectionModel().selectedIndexes()}
+        for row in sorted(rows, reverse=True):
+            self.model.removeRow(row)
 
     def edit_item(self):
         self.view.edit(self.view.selectionModel().currentIndex())

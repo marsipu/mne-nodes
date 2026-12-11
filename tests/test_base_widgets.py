@@ -212,6 +212,10 @@ def test_checklist_functionality(qtbot, widget_name, data_type, test_data):
         assert checked == ["group_a", "group_b"]
         widget.clear_all()
         assert checked == []
+        # Group edits are reported, so the input node saves them.
+        with qtbot.waitSignal(widget.dataChanged):
+            widget.model.add_group("group_c")
+        assert "group_c" in original_data
 
     elif widget_name == "CheckDictEditList":
         # For CheckDict widgets, we need a check_dict parameter
@@ -228,3 +232,24 @@ def test_checklist_functionality(qtbot, widget_name, data_type, test_data):
         assert widget.model._check_dict is new_check_dict
 
     qtbot.addWidget(widget)
+
+
+def test_edit_models_keep_data():
+    """Removing, adding and renaming rows changes only the intended entries."""
+    from mne_nodes.gui.widget_models.dict_models import EditDictModel
+    from mne_nodes.gui.widget_models.list_models import EditListModel
+
+    items = ["a", "b", "a", "c"]
+    EditListModel(items).removeRows(2, 1)
+    assert items == ["a", "b", "c"]
+
+    data = {"a": 1, "b": 2, "c": 3}
+    model = EditDictModel(data)
+    edit = Qt.ItemDataRole.EditRole
+    # A renamed key must not overwrite another one, and keeps its position.
+    assert not model.setData(model.index(0, 0), "b", edit)
+    assert model.setData(model.index(0, 0), "x", edit)
+    assert data == {"x": 1, "b": 2, "c": 3} and list(data) == ["x", "b", "c"]
+    model.removeRows(0, 2)
+    model.insertRows(0, 1)
+    assert list(data) == ["__new0__", "c"]

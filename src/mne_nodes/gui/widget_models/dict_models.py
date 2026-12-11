@@ -1,6 +1,6 @@
 from ast import literal_eval
 
-from qtpy.QtCore import QAbstractItemModel, QAbstractTableModel, Qt
+from qtpy.QtCore import QAbstractItemModel, QAbstractTableModel, QModelIndex, Qt
 
 from mne_nodes.logger import logger
 
@@ -34,15 +34,13 @@ class BaseDictModel(QAbstractTableModel):
             self._data = data
 
     def getData(self, index):
-        try:
-            if index.column() == 0:
-                return list(self._data.keys())[index.row()]
-            elif index.column() == 1:
-                return list(self._data.values())[index.row()]
-        # Happens, when a duplicate key is entered
-        except IndexError:
-            self.layoutChanged.emit()
-            return ""
+        if not index.isValid() or not 0 <= index.row() < len(self._data):
+            return None
+        if index.column() == 0:
+            return list(self._data.keys())[index.row()]
+        if index.column() == 1:
+            return list(self._data.values())[index.row()]
+        return None
 
     def data(self, index, role=None):
         if role == Qt.ItemDataRole.DisplayRole or role == Qt.ItemDataRole.EditRole:
@@ -63,9 +61,6 @@ class BaseDictModel(QAbstractTableModel):
 
     def columnCount(self, parent=None, *args, **kwargs):
         return 2
-
-
-# ToDo: Somehow inputs are automatically sorted (annoyig, disable-toggle)
 
 
 class EditDictModel(BaseDictModel):
@@ -90,19 +85,31 @@ class EditDictModel(BaseDictModel):
         super().__init__(data, **kwargs)
         self.only_edit = only_edit
 
+    def _set_items(self, items):
+        """Replace the items in order, keeping the dictionary reference."""
+        self._data.clear()
+        self._data.update(items)
+
     def setData(self, index, value, role=None):
         if role == Qt.ItemDataRole.EditRole:
             try:
                 value = literal_eval(value)
             except (SyntaxError, ValueError):
                 pass
+            items = list(self._data.items())
+            key, old_value = items[index.row()]
             if index.column() == 0:
-                self._data[value] = self._data.pop(list(self._data.keys())[index.row()])
+                # Another key with this name would be overwritten.
+                if value != key and value in self._data:
+                    logger.warning("The key %r exists already.", value)
+                    return False
+                items[index.row()] = (value, old_value)
             elif index.column() == 1:
-                self._data[list(self._data.keys())[index.row()]] = value
+                items[index.row()] = (key, value)
             else:
                 return False
-
+            # Keep the order instead of moving a renamed key to the end.
+            self._set_items(items)
             self.dataChanged.emit(index, index, [role])
             return True
 
@@ -121,21 +128,24 @@ class EditDictModel(BaseDictModel):
             return QAbstractItemModel.flags(self, index)
 
     def insertRows(self, row, count, parent=None, *args, **kwargs):
-        self.beginInsertRows(parent, row, row + count - 1)
-        for n in range(count):
-            key_name = f"__new{n}__"
-            while key_name in self._data:
+        self.beginInsertRows(parent or QModelIndex(), row, row + count - 1)
+        items = list(self._data.items())
+        n = 0
+        for position in range(row, row + count):
+            while f"__new{n}__" in self._data:
                 n += 1
-                key_name = f"__new{n}__"
-            self._data[key_name] = ""
+            items.insert(position, (f"__new{n}__", ""))
+            n += 1
+        self._set_items(items)
         self.endInsertRows()
 
         return True
 
     def removeRows(self, row, count, parent=None, *args, **kwargs):
-        self.beginRemoveRows(parent, row, row + count - 1)
-        for n in range(count):
-            self._data.pop(list(self._data.keys())[row + n])
+        self.beginRemoveRows(parent or QModelIndex(), row, row + count - 1)
+        items = list(self._data.items())
+        del items[row : row + count]
+        self._set_items(items)
         self.endRemoveRows()
 
         return True

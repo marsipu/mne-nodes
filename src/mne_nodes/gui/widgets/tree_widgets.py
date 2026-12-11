@@ -1,4 +1,4 @@
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import QModelIndex, Qt, Signal
 from qtpy.QtGui import QFont
 from qtpy.QtWidgets import (
     QComboBox,
@@ -21,7 +21,48 @@ from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.logger import logger
 
 
-class TreeWidget(Base):
+class BaseTree(Base):
+    """A tree of a model with ``rebuild_tree``, keeping expanded branches.
+
+    Rebuilding the tree resets the model, which emits ``dataChanged``.
+    """
+
+    def __init__(self, model, view, parent=None, title=None):
+        super().__init__(model=model, view=view, parent=parent, title=title)
+        self._expanded = set()
+        self.model.modelAboutToBeReset.connect(self._save_expanded)
+        self.model.modelReset.connect(self._restore_expanded)
+
+    def _paths(self, parent=None, path=()):
+        """Yield the key paths and indexes of the expanded branches."""
+        parent = parent or QModelIndex()
+        for row in range(self.model.rowCount(parent)):
+            index = self.model.index(row, 0, parent)
+            if self.view.isExpanded(index):
+                item_path = (*path, self.model.getData(index))
+                yield item_path, index
+                yield from self._paths(index, item_path)
+
+    def _save_expanded(self):
+        self._expanded = {path for path, _ in self._paths()}
+
+    def _restore_expanded(self, parent=None, path=()):
+        parent = parent or QModelIndex()
+        for row in range(self.model.rowCount(parent)):
+            index = self.model.index(row, 0, parent)
+            item_path = (*path, self.model.getData(index))
+            if item_path in self._expanded:
+                self.view.expand(index)
+                self._restore_expanded(index, item_path)
+        if not path:
+            self.dataChanged.emit(None, QModelIndex())
+
+    def content_changed(self):
+        """Informs ModelView about external change made in data."""
+        self.model.rebuild_tree()
+
+
+class TreeWidget(BaseTree):
     """A widget to display hierarchical dictionary data with unlimited depth.
 
     This widget uses a tree view to display hierarchical data like nested dictionaries.
@@ -37,6 +78,8 @@ class TreeWidget(Base):
         Parent Widget (QWidget or inherited) or None if there is no parent.
     title : str | None
         An optional title.
+    item_counts : bool
+        Show the number of children next to each branch.
 
     Notes
     -----
@@ -45,29 +88,26 @@ class TreeWidget(Base):
     If you change the reference to data, call the appropriate replace_data.
     """
 
-    def __init__(self, data=None, headers=None, parent=None, title=None):
+    def __init__(
+        self, data=None, headers=None, parent=None, title=None, item_counts=True
+    ):
         # Initialize the tree view
         view = QTreeView()
         view.setAlternatingRowColors(True)
-        view.setSortingEnabled(True)
         view.setAnimated(True)
         view.setIndentation(20)
         view.setUniformRowHeights(True)
 
         # Create the model
-        model = TreeModel(data, headers, parent)
+        model = TreeModel(data, headers, parent, item_counts=item_counts)
 
         super().__init__(model=model, view=view, parent=parent, title=title)
 
         # Expand the first level by default
         self.view.expandToDepth(0)
 
-    def content_changed(self):
-        """Informs ModelView about external change made in data."""
-        self.model.rebuild_tree()
 
-
-class ShallowTreeWidget(Base):
+class ShallowTreeWidget(BaseTree):
     """A shallow grouped tree for ``dict[str, list]`` data with checkable keys.
 
     Top-level keys are checkable and mirrored in ``checked`` similarly to
@@ -230,29 +270,29 @@ class ShallowTreeWidget(Base):
         for group_key, rows in grouped_rows.items():
             self.model.remove_items(group_key, rows)
 
+    def _update_checked(self):
+        # Without rows, no check box changes to emit checkedChanged.
+        if self.model.rowCount():
+            self.model.checked_changed()
+        else:
+            self._checked_changed()
+
     def replace_checked(self, new_checked):
         """Replaces ``model._checked`` with a new checked list."""
         self.model._checked = new_checked
-        self.content_changed()
-        self.checkedChanged.emit(self.model._checked)
+        self._update_checked()
 
     def select_all(self):
         """Check all top-level keys while preserving checked list reference."""
         for key in self.model._data:
             if key not in self.model._checked:
                 self.model._checked.append(key)
-        self.content_changed()
-        self.checkedChanged.emit(self.model._checked)
+        self._update_checked()
 
     def clear_all(self):
         """Uncheck all keys while preserving checked list reference."""
         self.model._checked.clear()
-        self.content_changed()
-        self.checkedChanged.emit(self.model._checked)
-
-    def content_changed(self):
-        """Informs ModelView about external change made in data."""
-        self.model.rebuild_tree()
+        self._update_checked()
 
 
 class _SelectFilesDialog(QDialog):

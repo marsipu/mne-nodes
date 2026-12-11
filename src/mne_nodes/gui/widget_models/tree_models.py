@@ -39,41 +39,14 @@ class TreeItem:
         if 0 <= column < len(self._data):
             return self._data[column]
 
-    def setData(self, column, value):
-        if 0 <= column < len(self._data):
-            self._data[column] = value
-            return True
-        return False
 
-    def insertChild(self, position):
-        if 0 <= position < len(self._children):
-            self._children.insert(
-                position, TreeItem([f"__new__{len(self._children)}"], self)
-            )
-            return True
-        return False
-
-    def removeChild(self, position):
-        if 0 <= position < len(self._children):
-            self._children.remove(self._children[position])
-            return True
-        return False
-
-    def insertColumn(self, position):
-        if 0 <= position < len(self._data):
-            self._data.insert(position, f"__new__{len(self._data)}")
-            for child in self._children:
-                child.insertColumns(position)
-            return True
-        return False
-
-    def removeColumn(self, position):
-        if 0 <= position < len(self._data):
-            self._data.remove(self._data[position])
-            for child in self._children:
-                child.removeColumns(position)
-            return True
-        return False
+def _is_rows(value):
+    """Return whether a value is a non-empty list of rows."""
+    return (
+        isinstance(value, (list, tuple))
+        and bool(value)
+        and all(isinstance(row, (list, tuple)) for row in value)
+    )
 
 
 class TreeModel(QAbstractItemModel):
@@ -83,15 +56,20 @@ class TreeModel(QAbstractItemModel):
     Parameters
     ----------
     data : dict
-        Dictionary with hierarchical data to be displayed
+        Dictionary with hierarchical data to be displayed. A value that is a
+        list of lists or tuples is shown as child rows with one column per
+        element, e.g. a table grouped by its keys.
     headers : list[str] | None
         Headers for the columns. If None, default headers will be used.
     parent : QWidget | None
         Parent widget
+    item_counts : bool
+        Show the number of children next to each branch.
     """
 
-    def __init__(self, data=None, headers=None, parent=None):
+    def __init__(self, data=None, headers=None, parent=None, item_counts=True):
         super().__init__(parent)
+        self.item_counts = item_counts
         if data is None:
             self._data = {}
         elif not isinstance(data, dict):
@@ -116,9 +94,13 @@ class TreeModel(QAbstractItemModel):
 
     def rebuild_tree(self):
         """Rebuild the internal tree from ``self._data`` and notify views."""
-        self.layoutAboutToBeChanged.emit()
+        # A reset, since indexes of the old items must not be used any more.
+        self.beginResetModel()
         self.root_item = self._build_tree(self._data)
-        self.layoutChanged.emit()
+        self.endResetModel()
+
+    def _branch_data(self, key, children):
+        return [key, f"{len(children)} items" if self.item_counts else ""]
 
     def _build_tree(self, data):
         """Build the tree structure from the hierarchical dictionary data."""
@@ -127,10 +109,14 @@ class TreeModel(QAbstractItemModel):
         def add_items(parent_item, dict_data):
             for key, value in dict_data.items():
                 # For each key-value pair, create a tree item
-                if isinstance(value, dict):
+                if _is_rows(value):
+                    child = TreeItem(self._branch_data(key, value), parent_item)
+                    parent_item._children.append(child)
+                    for row in value:
+                        child._children.append(TreeItem(list(map(str, row)), child))
+                elif isinstance(value, dict):
                     # If value is a dictionary, create a branch
-                    item_data = [key, f"{len(value)} items"]
-                    child = TreeItem(item_data, parent_item)
+                    child = TreeItem(self._branch_data(key, value), parent_item)
                     parent_item._children.append(child)
                     # Recursively add children
                     add_items(child, value)
@@ -261,7 +247,7 @@ class ShallowTreeModel(TreeModel):
                 )
                 normalized_values = []
 
-            key_item = TreeItem([key, f"{len(normalized_values)} items"], root)
+            key_item = TreeItem(self._branch_data(key, normalized_values), root)
             root._children.append(key_item)
 
             for value in normalized_values:
@@ -336,7 +322,6 @@ class ShallowTreeModel(TreeModel):
 
         self._data[key] = []
         self.rebuild_tree()
-        # ToDo: Somehow rowsInserted doesn't seem to be emitted here
         return key
 
     def remove_groups(self, keys):
@@ -394,6 +379,15 @@ class ShallowTreeModel(TreeModel):
         if removed_count > 0:
             self.rebuild_tree()
         return removed_count
+
+    def checked_changed(self):
+        """Update the check boxes after ``_checked`` changed."""
+        if rows := self.rowCount():
+            self.dataChanged.emit(
+                self.index(0, 0),
+                self.index(rows - 1, 0),
+                [Qt.ItemDataRole.CheckStateRole],
+            )
 
     def data(self, index, role=None):
         if role == Qt.ItemDataRole.CheckStateRole and self._is_checkable_key(index):
