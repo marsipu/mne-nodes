@@ -1,5 +1,6 @@
 import ast
 import inspect
+import io
 import json
 import tokenize
 import tomllib
@@ -9,6 +10,7 @@ from functools import partial
 from os import PathLike
 from os.path import isfile
 from pathlib import Path
+from textwrap import dedent
 from typing import get_type_hints
 
 import docstring_parser
@@ -56,6 +58,7 @@ from mne_nodes.backend.io_registry import (
     resolve_function_object,
 )
 from mne_nodes.backend.plugin_package import (
+    FunctionSource,
     PluginSource,
     create_plugin_folder,
     normalize_source_encoding,
@@ -64,7 +67,7 @@ from mne_nodes.backend.plugin_package import (
 )
 from mne_nodes.gui import parameter
 from mne_nodes.gui.background_task import BackgroundTask
-from mne_nodes.gui.code_editor import PythonHighlighter
+from mne_nodes.gui.code_editor import CodeEditor
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
@@ -130,6 +133,16 @@ class ApiAnalysisCancelled(Exception):
     """The user declined to import a package during API analysis."""
 
 
+def _open_utf8(path: Path):
+    """Open a text file as UTF-8, keeping track of its line endings."""
+    return path.open(encoding="utf-8")
+
+
+def _lines(text: str) -> list[str]:
+    """Split *text* into lines like Python reads source files, with endings."""
+    return io.StringIO(text, newline="").readlines()
+
+
 class TitleLabel(QLabel):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
@@ -163,19 +176,14 @@ class DescriptionEditor(QDialog):
         self.function_config["description"] = text
 
 
-class FunctionHighlighter(PythonHighlighter):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.n_args = 0  # Additional highlighting rules can be added here  # ToDo: Highlight function arguments in different colors
+class Editor(CodeEditor):
+    """Python editor with line numbers for plugin code."""
 
-
-class Editor(QPlainTextEdit):
     def __init__(self, parent=None):
-        super().__init__(parent)
+        super().__init__(parent, line_numbers=True)
         self.setFont(QFont("Consolas", 10))
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
-        self.highlighter = FunctionHighlighter(self.document())
         self.setMinimumSize(600, 400)
 
 
@@ -454,7 +462,16 @@ class FunctionImporter(QDialog):
     ``plugin_name`` and ``destination_dir`` can preselect the save destination.
     ``source`` opens an existing local plugin in place, exposing its full module,
     structured function configuration and existing package metadata files.
+    Installed plugins are opened read-only. ``function`` limits the importer to
+    one function of the plugin: only its code and configuration are shown, also
+    if it is defined in another file.
     """
+
+    EDIT_WARNING = (
+        "Changes are saved to the plugin's files on this device. Until you release "
+        "a new version of the plugin, they exist only here; other devices keep "
+        "running the released code."
+    )
 
     def __init__(
         self,
@@ -468,11 +485,21 @@ class FunctionImporter(QDialog):
         destination_dir: Path | None = None,
         source: PluginSource | None = None,
         register_on_save: bool = False,
+        function: FunctionSource | None = None,
     ):
         super().__init__(parent)
         self.source = source
+        self.function = function
+        # Installed plugins can only be viewed.
+        self.read_only = source is not None and source.installed
+        self._read_only_paths: set[Path] = set()
+        self._newlines: dict[Path, str] = {}
         self._original: dict[Path, str] = {}
         self.package_editors: dict[Path, QPlainTextEdit] = {}
+        # Lines of a file shown in its editor instead of the whole file.
+        self._sections: dict[Path, tuple[int, int]] = {}
+        # Encoding and text with original line endings of these files.
+        self._raw: dict[Path, tuple[str, str]] = {}
         self.source_editor: QPlainTextEdit | None = None
         self._reload_pending = register_on_save
         # Check code parameter
@@ -498,7 +525,15 @@ class FunctionImporter(QDialog):
         self.setWindowTitle("Import Function")
         # Init code editor tabs
         tab_layout = QVBoxLayout()
-        if source is not None:
+        if self.read_only:
+            tab_layout.addWidget(
+                QLabel(
+                    "This plugin is installed in the Python environment and can "
+                    "only be viewed. To change it, use Copy to edit... in "
+                    "Plugins > Manage Plugins."
+                )
+            )
+        elif source is not None:
             tab_layout.addWidget(
                 QLabel(
                     "Edits overwrite the local files shown below. Saving reloads "
@@ -506,12 +541,18 @@ class FunctionImporter(QDialog):
                     "plugins stay disabled."
                 )
             )
+            warning = QLabel(self.EDIT_WARNING)
+            warning.setObjectName("edit_warning")
+            warning.setWordWrap(True)
+            warning.setStyleSheet("QLabel#edit_warning { color: #d97706; }")
+            tab_layout.addWidget(warning)
         # Load button
         load_bt = QPushButton(qta.icon("fa6s.file-import"), "Load File")
         load_bt.clicked.connect(self._load_file_clicked)
         load_bt.setEnabled(source is None)
         tab_layout.addWidget(load_bt)
         api_bt = QPushButton("Add Package API...")
+        api_bt.setEnabled(function is None)
         api_bt.clicked.connect(self._add_api_clicked)
         tab_layout.addWidget(api_bt)
         # Tab widget
@@ -534,6 +575,7 @@ class FunctionImporter(QDialog):
         bt_layout.addWidget(dsc_bt)
         save_bt = QPushButton(qta.icon("fa5.save"), "Save")
         self.save_button = save_bt
+        save_bt.setEnabled(not self.read_only)
         save_bt.clicked.connect(self.save)
         bt_layout.addWidget(save_bt)
         tab_layout.addLayout(bt_layout)
@@ -547,6 +589,7 @@ class FunctionImporter(QDialog):
         # Selects the function of a plugin source or of a wildcard placeholder
         self.function_cmbx = QComboBox()
         self.function_cmbx.currentIndexChanged.connect(self.update_config)
+        self.function_cmbx.setEnabled(function is None)
         config_layout.addRow("Function", self.function_cmbx)
         config_layout.setRowVisible(self.function_cmbx, source is not None)
         # Add target combobox
@@ -1096,6 +1139,12 @@ class FunctionImporter(QDialog):
         # Get code from editors
         code = self.get_code()
         try:
+            if self.source is not None:
+                for path in self.package_editors:
+                    if path.suffix == ".py":
+                        self._check_syntax(path, self._file_text(path))
+            if self.source is not None:
+                code = self._analysis_code()
             self._parse_functions(code, allow_empty=self.source is not None)
             self.analyze_code(code)
         except ApiAnalysisCancelled:
@@ -1180,8 +1229,8 @@ class FunctionImporter(QDialog):
         )
 
     def get_code(self):
-        if self.source_editor is not None:
-            return self.source_editor.toPlainText()
+        if self.source is not None:
+            return self._file_text(self.source.script_path)
         lines = self._source_code.splitlines(keepends=True)
         for name, (start, end) in sorted(
             self._function_lines.items(), key=lambda item: item[1][0], reverse=True
@@ -1260,7 +1309,11 @@ class FunctionImporter(QDialog):
         selected = self.current_func
         self.function_cmbx.blockSignals(True)
         self.function_cmbx.clear()
-        self.function_cmbx.addItems(self.func_config)
+        function = self.function
+        if function is not None and function.name in self.func_config:
+            self.function_cmbx.addItem(function.name)
+        else:
+            self.function_cmbx.addItems(self.func_config)
         if selected in self.func_config:
             self.function_cmbx.setCurrentText(selected)
         self.function_cmbx.blockSignals(False)
@@ -1270,26 +1323,42 @@ class FunctionImporter(QDialog):
         source = self.source
         if source is None:
             raise ValueError("An existing plugin source is required.")
-        if source.installed:
-            raise ValueError("Copy the installed plugin to a local project first.")
-        self.setWindowTitle(f"Edit Plugin: {source.script_path.stem}")
+        action = "View" if self.read_only else "Edit"
+        function = self.function
+        if function is None:
+            self.setWindowTitle(f"{action} Plugin: {source.script_path.stem}")
+        else:
+            self.setWindowTitle(f"{action} Function: {function.name}")
+            self._sections[function.path] = (function.start, function.end)
         self.file_path = source.script_path
         paths = [source.script_path, source.config_path]
-        if source.project_root is not None:
+        if source.project_root is not None and function is None:
             paths.extend(
                 source.project_root / name
                 for name in ("pyproject.toml", "README.md", "LICENSE")
                 if (source.project_root / name).is_file()
             )
+        # A function may be defined in another module, e.g. of a library.
+        if function is not None and function.path != source.script_path:
+            paths.insert(1, function.path)
+            if not function.editable:
+                self._read_only_paths.add(function.path)
+        if self.read_only:
+            self._read_only_paths.update(paths)
         for path in paths:
-            if plugin_source_is_installed(path):
+            if path not in self._read_only_paths and plugin_source_is_installed(path):
                 raise ValueError(f"Cannot edit installed environment file '{path}'.")
-            if path == source.script_path:
-                with tokenize.open(path) as stream:
-                    text = stream.read()
-            else:
-                text = path.read_text(encoding="utf-8")
+            open_text = tokenize.open if path.suffix == ".py" else _open_utf8
+            with open_text(path) as stream:
+                text = stream.read()
+                newlines = stream.newlines
+            self._newlines[path] = newlines if isinstance(newlines, str) else "\n"
             self._original[path] = text
+            if path in self._sections:
+                with path.open("rb") as stream:
+                    encoding, _lines_read = tokenize.detect_encoding(stream.readline)
+                with path.open(encoding=encoding, newline="") as stream:
+                    self._raw[path] = (encoding, stream.read())
             if path == source.config_path:
                 self.func_config = json.loads(text, object_hook=type_json_hook)
                 if not isinstance(self.func_config, dict) or not all(
@@ -1300,14 +1369,27 @@ class FunctionImporter(QDialog):
                     )
                 expand_plugin_config(self.func_config)
                 continue
-            editor = Editor() if path == source.script_path else QPlainTextEdit()
+            # Only the function's file is shown when limited to a function.
+            if function is not None and path != function.path:
+                continue
+            editor = Editor() if path.suffix == ".py" else QPlainTextEdit()
+            title = path.name
+            if path in self._sections:
+                start, end = self._sections[path]
+                text = "".join(_lines(text)[start:end]).removesuffix("\n")
+                editor.set_first_line_number(start + 1)
+                title = f"{function.name} ({path.name})"
             editor.setPlainText(text)
             editor.setToolTip(str(path))
+            read_only = path in self._read_only_paths
+            editor.setReadOnly(read_only)
             self.package_editors[path] = editor
-            self.tab_widget.addTab(editor, path.name)
+            if read_only:
+                title = f"{title} (read-only)"
+            self.tab_widget.addTab(editor, title)
             if path == source.script_path:
                 self.source_editor = editor
-        functions = self._parse_functions(self.get_code(), allow_empty=True)
+        functions = self._parse_functions(self._analysis_code(), allow_empty=True)
         self._optional_arguments = {
             func.name: set(self._argument_defaults(func)) for func in functions
         }
@@ -1319,14 +1401,73 @@ class FunctionImporter(QDialog):
         self._saved_config = json.dumps(
             self.func_config, sort_keys=True, cls=TypedJSONEncoder
         )
+        if function is not None and function.name in self.func_config:
+            self.current_func = function.name
         self._refresh_functions()
+
+    def _file_text(self, path: Path) -> str:
+        """Return the text of *path* with the changes made in its editor."""
+        editor = self.package_editors.get(path)
+        if editor is None:
+            return self._original[path]
+        if path not in self._sections:
+            return editor.toPlainText()
+        start, end = self._sections[path]
+        lines = _lines(self._original[path])
+        section = "".join(lines[start:end])
+        text = editor.toPlainText() + ("\n" if section.endswith("\n") else "")
+        return "".join(lines[:start]) + text + "".join(lines[end:])
+
+    def _analysis_code(self) -> str:
+        """Return the plugin code, with the function if it is in another file."""
+        code = self.get_code()
+        function = self.function
+        if function is None or function.path == self.source.script_path:
+            return code
+        editor = self.package_editors[function.path]
+        return code + "\n\n" + dedent(editor.toPlainText()) + "\n"
+
+    def _write_section(self, path: Path, text: str) -> None:
+        """Write the function's new lines of *text* into the file at *path*.
+
+        The other lines keep their bytes, including line endings and encoding.
+        """
+        encoding, raw = self._raw[path]
+        start, end = self._sections[path]
+        raw_lines = _lines(raw)
+        new_lines = _lines(text)
+        new_lines = new_lines[start : len(new_lines) - (len(raw_lines) - end)]
+        first = raw_lines[start] if start < len(raw_lines) else "\n"
+        ending = first[len(first.rstrip("\r\n")) :] or "\n"
+        new_lines = [
+            line.removesuffix("\n") + ending if line.endswith("\n") else line
+            for line in new_lines
+        ]
+        raw = "".join(raw_lines[:start] + new_lines + raw_lines[end:])
+        path.write_bytes(raw.encode(encoding))
+        self._raw[path] = (encoding, raw)
+
+    def _check_syntax(self, path: Path, text: str) -> None:
+        """Raise a syntax error of ``text`` and mark its line in the editor."""
+        editor = self.package_editors.get(path)
+        try:
+            ast.parse(text, filename=str(path))
+        except SyntaxError as error:
+            if isinstance(editor, CodeEditor):
+                # Count from the first line shown in the editor.
+                lineno = (error.lineno or 1) - self._sections.get(path, (0, 0))[0]
+                lineno = min(max(lineno, 1), editor.blockCount())
+                self.tab_widget.setCurrentWidget(editor)
+                editor.set_problem(lineno, f"{error.msg}")
+                editor.go_to_line(lineno)
+            raise
+        if isinstance(editor, CodeEditor):
+            editor.clear_problem()
 
     def _existing_plugin_contents(self) -> dict[Path, str]:
         if self.source is None:
             raise ValueError("An existing plugin source is required.")
-        contents = {
-            path: editor.toPlainText() for path, editor in self.package_editors.items()
-        }
+        contents = {path: self._file_text(path) for path in self.package_editors}
         config = json.dumps(self.func_config, sort_keys=True, cls=TypedJSONEncoder)
         contents[self.source.config_path] = (
             self._original[self.source.config_path]
@@ -1397,11 +1538,15 @@ class FunctionImporter(QDialog):
         source = self.source
         if source is None:
             raise ValueError("An existing plugin source is required.")
+        if self.read_only:
+            raise ValueError("Installed plugins can only be viewed.")
         contents = self._existing_plugin_contents()
-        ast.parse(contents[source.script_path])
-        contents[source.script_path] = normalize_source_encoding(
-            contents[source.script_path]
-        )
+        for path, text in contents.items():
+            if path.suffix == ".py":
+                self._check_syntax(path, text)
+                # Function edits keep the encoding of the rest of the file.
+                if path not in self._sections:
+                    contents[path] = normalize_source_encoding(text)
         if not isinstance(self.func_config, dict) or not all(
             isinstance(value, dict) for value in self.func_config.values()
         ):
@@ -1415,22 +1560,30 @@ class FunctionImporter(QDialog):
             if text != self._original[path]
         }
         for path in changed:
-            if plugin_source_is_installed(path):
+            if path in self._read_only_paths or plugin_source_is_installed(path):
                 raise ValueError(f"Cannot edit installed environment file '{path}'.")
-            if path == source.script_path:
-                with tokenize.open(path) as stream:
-                    current = stream.read()
-            else:
-                current = path.read_text(encoding="utf-8")
+            open_text = tokenize.open if path.suffix == ".py" else _open_utf8
+            with open_text(path) as stream:
+                current = stream.read()
             if current != self._original[path]:
                 raise RuntimeError(
                     f"'{path}' changed outside this editor. Reopen it before saving."
                 )
         for path, text in changed.items():
-            path.write_text(text, encoding="utf-8")
-            self._original[path] = text
-            if path in self.package_editors:
+            # Keep the line endings of the file, e.g. for version control.
+            if path in self._sections:
+                self._write_section(path, text)
+            else:
+                newline = self._newlines.get(path, "\n")
+                with path.open("w", encoding="utf-8", newline=newline) as stream:
+                    stream.write(text)
+            if path in self._sections:
+                start, _end = self._sections[path]
+                lines = self.package_editors[path].blockCount()
+                self._sections[path] = (start, start + lines)
+            elif path in self.package_editors:
                 self.package_editors[path].setPlainText(text)
+            self._original[path] = text
             self._reload_pending = True
         self._saved_config = json.dumps(
             self.func_config, sort_keys=True, cls=TypedJSONEncoder
@@ -1503,7 +1656,7 @@ class FunctionImporter(QDialog):
 
     def closeEvent(self, event):
         if self.source is not None:
-            if self._existing_plugin_dirty():
+            if not self.read_only and self._existing_plugin_dirty():
                 answer = ask_user_custom(
                     "Save plugin changes before closing?",
                     buttons=["Save and Close", "Discard Changes"],
