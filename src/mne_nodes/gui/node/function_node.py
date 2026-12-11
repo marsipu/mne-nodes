@@ -13,6 +13,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.conditions import condition_parameter
 from mne_nodes.backend.exception_handling import get_exception_tuple
+from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plugin_package import get_plugin_source
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
@@ -201,12 +202,19 @@ class FunctionNode(BaseNode):
             )
             return
         ct = self.ct
+
+        def reload_plugin(_config_path):
+            # The function may be in a helper module outside the plugin namespace.
+            if function.editable:
+                unload_source_modules([function.path])
+            ct.reload_plugins(plugin_name)
+
         try:
             importer = FunctionImporter(
                 parent=dialog_parent(),
                 source=source,
                 function=function,
-                on_saved=lambda _config_path: ct.reload_plugins(plugin_name),
+                on_saved=reload_plugin,
             )
         except Exception:  # noqa: BLE001
             ErrorDialog(

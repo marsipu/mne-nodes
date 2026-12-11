@@ -1,5 +1,6 @@
 import ast
 import inspect
+import io
 import json
 import tokenize
 import tomllib
@@ -9,6 +10,7 @@ from functools import partial
 from os import PathLike
 from os.path import isfile
 from pathlib import Path
+from textwrap import dedent
 from typing import get_type_hints
 
 import docstring_parser
@@ -124,6 +126,11 @@ default_type_guis = DEFAULT_TYPE_GUIS
 def _open_utf8(path: Path):
     """Open a text file as UTF-8, keeping track of its line endings."""
     return path.open(encoding="utf-8")
+
+
+def _lines(text: str) -> list[str]:
+    """Split *text* into lines like Python reads source files, with endings."""
+    return io.StringIO(text, newline="").readlines()
 
 
 class TitleLabel(QLabel):
@@ -481,6 +488,8 @@ class FunctionImporter(QDialog):
         self.package_editors: dict[Path, QPlainTextEdit] = {}
         # Lines of a file shown in its editor instead of the whole file.
         self._sections: dict[Path, tuple[int, int]] = {}
+        # Encoding and text with original line endings of these files.
+        self._raw: dict[Path, tuple[str, str]] = {}
         self.source_editor: QPlainTextEdit | None = None
         self._reload_pending = register_on_save
         # Check code parameter
@@ -968,6 +977,8 @@ class FunctionImporter(QDialog):
                 for path in self.package_editors:
                     if path.suffix == ".py":
                         self._check_syntax(path, self._file_text(path))
+            if self.source is not None:
+                code = self._analysis_code()
             self._parse_functions(code, allow_empty=self.source is not None)
             if self.source is None:
                 self.clear_editor_tabs()
@@ -1157,6 +1168,11 @@ class FunctionImporter(QDialog):
                 newlines = stream.newlines
             self._newlines[path] = newlines if isinstance(newlines, str) else "\n"
             self._original[path] = text
+            if path in self._sections:
+                with path.open("rb") as stream:
+                    encoding, _lines_read = tokenize.detect_encoding(stream.readline)
+                with path.open(encoding=encoding, newline="") as stream:
+                    self._raw[path] = (encoding, stream.read())
             if path == source.config_path:
                 self.func_config = json.loads(text, object_hook=type_json_hook)
                 if not isinstance(self.func_config, dict) or not all(
@@ -1174,8 +1190,7 @@ class FunctionImporter(QDialog):
             title = path.name
             if path in self._sections:
                 start, end = self._sections[path]
-                lines = text.splitlines(keepends=True)[start:end]
-                text = "".join(lines).removesuffix("\n")
+                text = "".join(_lines(text)[start:end]).removesuffix("\n")
                 editor.set_first_line_number(start + 1)
                 title = f"{function.name} ({path.name})"
             editor.setPlainText(text)
@@ -1188,7 +1203,7 @@ class FunctionImporter(QDialog):
             self.tab_widget.addTab(editor, title)
             if path == source.script_path:
                 self.source_editor = editor
-        functions = self._parse_functions(self.get_code(), allow_empty=True)
+        functions = self._parse_functions(self._analysis_code(), allow_empty=True)
         self._optional_arguments = {
             func.name: set(self._argument_defaults(func)) for func in functions
         }
@@ -1207,10 +1222,39 @@ class FunctionImporter(QDialog):
         if path not in self._sections:
             return editor.toPlainText()
         start, end = self._sections[path]
-        lines = self._original[path].splitlines(keepends=True)
+        lines = _lines(self._original[path])
         section = "".join(lines[start:end])
         text = editor.toPlainText() + ("\n" if section.endswith("\n") else "")
         return "".join(lines[:start]) + text + "".join(lines[end:])
+
+    def _analysis_code(self) -> str:
+        """Return the plugin code, with the function if it is in another file."""
+        code = self.get_code()
+        function = self.function
+        if function is None or function.path == self.source.script_path:
+            return code
+        editor = self.package_editors[function.path]
+        return code + "\n\n" + dedent(editor.toPlainText()) + "\n"
+
+    def _write_section(self, path: Path, text: str) -> None:
+        """Write the function's new lines of *text* into the file at *path*.
+
+        The other lines keep their bytes, including line endings and encoding.
+        """
+        encoding, raw = self._raw[path]
+        start, end = self._sections[path]
+        raw_lines = _lines(raw)
+        new_lines = _lines(text)
+        new_lines = new_lines[start : len(new_lines) - (len(raw_lines) - end)]
+        first = raw_lines[start] if start < len(raw_lines) else "\n"
+        ending = first[len(first.rstrip("\r\n")) :] or "\n"
+        new_lines = [
+            line.removesuffix("\n") + ending if line.endswith("\n") else line
+            for line in new_lines
+        ]
+        raw = "".join(raw_lines[:start] + new_lines + raw_lines[end:])
+        path.write_bytes(raw.encode(encoding))
+        self._raw[path] = (encoding, raw)
 
     def _check_syntax(self, path: Path, text: str) -> None:
         """Raise a syntax error of ``text`` and mark its line in the editor."""
@@ -1259,7 +1303,9 @@ class FunctionImporter(QDialog):
         for path, text in contents.items():
             if path.suffix == ".py":
                 self._check_syntax(path, text)
-                contents[path] = normalize_source_encoding(text)
+                # Function edits keep the encoding of the rest of the file.
+                if path not in self._sections:
+                    contents[path] = normalize_source_encoding(text)
         if not isinstance(self.func_config, dict) or not all(
             isinstance(value, dict) for value in self.func_config.values()
         ):
@@ -1284,9 +1330,12 @@ class FunctionImporter(QDialog):
                 )
         for path, text in changed.items():
             # Keep the line endings of the file, e.g. for version control.
-            newline = self._newlines.get(path, "\n")
-            with path.open("w", encoding="utf-8", newline=newline) as stream:
-                stream.write(text)
+            if path in self._sections:
+                self._write_section(path, text)
+            else:
+                newline = self._newlines.get(path, "\n")
+                with path.open("w", encoding="utf-8", newline=newline) as stream:
+                    stream.write(text)
             if path in self._sections:
                 start, _end = self._sections[path]
                 lines = self.package_editors[path].blockCount()

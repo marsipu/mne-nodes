@@ -1623,7 +1623,17 @@ def test_plugin_import_reload_and_remove(
         True,
     )
     assert source.start == test_code.splitlines().index("def test_func2(b):")
-    # Editing a function changes only its lines of the module and reloads it.
+    # Editing a function changes only its lines of the module and reloads it,
+    # keeping the encoding and mixed line endings of the other lines.
+    func1, func2 = test_code.split("\n\n", 1)
+    original = (
+        "# -*- coding: latin-1 -*-\n# café\n"
+        + func1
+        + "\n\n"
+        + func2.replace("\n", "\r\n")
+    ).encode("latin-1")
+    test_script.write_bytes(original)
+    ct.reload_plugins("test_module")
     source = ct.get_function_source("test_func1")
     importer = FunctionImporter(
         source=get_plugin_source(ct.plugin_paths("test_module")),
@@ -1637,7 +1647,7 @@ def test_plugin_import_reload_and_remove(
     assert [cmbx.itemText(i) for i in range(cmbx.count())] == ["test_func1"]
     editor.setPlainText(editor.toPlainText().replace("a ** 2", "a ** 3"))
     assert importer.save()
-    assert test_script.read_text() == test_code.replace("a ** 2", "a ** 3")
+    assert test_script.read_bytes() == original.replace(b"a ** 2", b"a ** 3")
     assert ct.plugins["test_module"].test_func1(2) == 8
     ct.settings.set("disabled_plugins", ["test_module"])
     ct.remove_plugin("test_module")

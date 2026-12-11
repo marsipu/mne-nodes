@@ -2605,7 +2605,7 @@ class Controller:
                 and current_version < saved_version
                 and not is_editable_distribution(distribution)
             ):
-                updates[name] = f"{distribution}>={saved}"
+                updates[name] = f"{distribution}>={saved_version}"
         if not updates or not mne_nodes.gui_mode or getattr(sys, "frozen", False):
             raise_user_attention(
                 message + "\n\nUpdate outdated plugins, e.g. with pip or by pulling "
