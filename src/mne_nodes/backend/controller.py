@@ -1394,6 +1394,43 @@ class Controller:
         self.check_selection_enable()
         self.refresh_input_outputs(selection_only=True)
 
+    def rename_recordings(self, renamed: dict[str, str | None]) -> None:
+        """Follow relabelled recordings, or forget removed ones (``None``).
+
+        Selections, custom groups and FreeSurfer-subject mappings refer to
+        recordings by file name.
+        """
+
+        def rename(names: list[str]) -> list[str]:
+            result = (renamed.get(name, name) for name in names)
+            return list(dict.fromkeys(name for name in result if name is not None))
+
+        selected = self.get("selected_inputs")
+        self.set(
+            "selected_inputs",
+            {
+                key: rename(names) if key in self.raw_types else names
+                for key, names in selected.items()
+            },
+        )
+        groups = self.get("custom_groups")
+        self.set("custom_groups", {key: rename(names) for key, names in groups.items()})
+        subjects = self.get("coreg_subjects", {})
+        self.set(
+            "coreg_subjects",
+            {
+                renamed.get(name, name): subject
+                for name, subject in subjects.items()
+                if renamed.get(name, name) is not None
+            },
+        )
+        self.flush()
+        viewer = self.viewer
+        if viewer is not None and viewer._input_node is not None:
+            viewer.input_node.input_widget.update_widgets()
+        self.check_selection_enable()
+        self.refresh_input_outputs()
+
     def execution_inputs(self) -> dict[str, list[str]]:
         """Include selected group members in file-level dependency execution."""
         selected = deepcopy(self.get("selected_inputs"))

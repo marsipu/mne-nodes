@@ -49,6 +49,7 @@ class SimpleDialog(QDialog):
 
         # Make sure, the dialog is deleted when closed
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setModal(modal)
 
         layout = QVBoxLayout()
 

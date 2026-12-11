@@ -45,7 +45,11 @@ from mne_nodes.backend.selection_analysis import (
 )
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
-from mne_nodes.gui.gui_utils import invert_rgb_color, is_function_import_mime
+from mne_nodes.gui.gui_utils import (
+    invert_rgb_color,
+    is_function_import_mime,
+    recording_mime_paths,
+)
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.node.function_node import CommandNode, FunctionNode
 from mne_nodes.gui.node.input_node import InputNode
@@ -155,6 +159,7 @@ class NodeViewer(QGraphicsView):
         self.setOptimizationFlag(
             QGraphicsView.OptimizationFlag.DontAdjustForAntialiasing
         )
+        self._accepts_drop = False
         self.setAcceptDrops(True)
         # Also set on the viewport where Qt delivers drag/drop events.
         self.viewport().setAcceptDrops(True)
@@ -2008,18 +2013,20 @@ class NodeViewer(QGraphicsView):
         self.DataDropped.emit(mime, QPointF(pos.x(), pos.y()))
         event.accept()
 
-    def _check_drag_event(self, event):
-        if is_function_import_mime(event.mimeData()):
+    def dragEnterEvent(self, event):
+        mime = event.mimeData()
+        # Checked once per drag, since recording paths are checked on disk.
+        self._accepts_drop = bool(
+            is_function_import_mime(mime) or recording_mime_paths(mime)
+        )
+        self.dragMoveEvent(event)
+
+    def dragMoveEvent(self, event):
+        if self._accepts_drop:
             event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
         else:
             event.ignore()
-
-    def dragEnterEvent(self, event):
-        self._check_drag_event(event)
-
-    def dragMoveEvent(self, event):
-        self._check_drag_event(event)
 
     def dragLeaveEvent(self, event):
         event.ignore()

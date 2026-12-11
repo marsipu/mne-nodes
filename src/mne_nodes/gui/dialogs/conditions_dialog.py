@@ -3,6 +3,7 @@
 import re
 from copy import deepcopy
 
+import pandas as pd
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QComboBox,
@@ -16,8 +17,6 @@ from qtpy.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -31,6 +30,7 @@ from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.widgets.dict_widgets import EditDict
 from mne_nodes.gui.widgets.list_widgets import CheckList
+from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
 from mne_nodes.gui.widgets.recording_selection_widget import RecordingSelectionWidget
 
 
@@ -115,25 +115,24 @@ class EventsDialog(QDialog):
         label.setWordWrap(True)
         layout.addWidget(label)
 
-        table = QTableWidget(len(self.rows), 4)
-        table.setHorizontalHeaderLabels(["Value", "Names", "Events", "Recordings"])
-        table.verticalHeader().hide()
-        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        for index, (value, row) in enumerate(self.rows.items()):
-            cells = [
-                int(value) if value.lstrip("-").isdigit() else value,
-                ", ".join(sorted(row["names"])) or "(no name)",
-                row["events"],
-                len(row["recordings"]),
-            ]
-            for column, cell in enumerate(cells):
-                item = QTableWidgetItem()
-                # Numbers sort numerically.
-                item.setData(Qt.ItemDataRole.DisplayRole, cell)
-                table.setItem(index, column, item)
-        table.setSortingEnabled(True)
-        table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
-        table.horizontalHeader().setStretchLastSection(True)
+        events = pd.DataFrame(
+            [
+                [
+                    # Numbers sort numerically.
+                    int(value) if value.lstrip("-").isdigit() else value,
+                    ", ".join(sorted(row["names"])) or "(no name)",
+                    row["events"],
+                    len(row["recordings"]),
+                ]
+                for value, row in self.rows.items()
+            ],
+            columns=["Value", "Names", "Events", "Recordings"],
+        )
+        table = SimplePandasTable(events, parent=self)
+        table.view.verticalHeader().hide()
+        table.view.setSortingEnabled(True)
+        table.view.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        table.view.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(table)
 
         buttons = QHBoxLayout()

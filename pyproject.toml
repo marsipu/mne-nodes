@@ -21,7 +21,8 @@ classifiers = [
 dependencies = [
     # MNE processing, BIDS data organization, and coregistration.
     "mne",
-    "mne-bids",
+    "mne-bids>=0.19",
+    "pybv>=0.7.5",
     "traitlets",
     # MRI data and interactive MNE visualization.
     "mne-qt-browser",
