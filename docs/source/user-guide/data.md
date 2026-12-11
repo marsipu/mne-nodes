@@ -49,6 +49,24 @@ require loading the recording into memory for conversion.
 Processing results are separate from the source recordings; see
 [Save results](derivatives.md).
 
+## Relabel or remove recordings
+
+**Manage recordings...** on the input node or under **BIDS** lists the
+recordings of the dataset. Edit their participant, task, session or run and
+choose **Apply**, or select recordings and choose **Remove selected...**.
+
+Relabelling rewrites a recording under its new name with MNE-BIDS and keeps
+its sidecars, events and table rows. Its [saved results](derivatives.md) are
+renamed with it and stay available, but the next pipeline run recomputes them
+because the recording's identity changed. Selections, custom groups and
+FreeSurfer-subject assignments follow the new name. Relabelling stops if a
+recording with the new labels already exists; to swap two recordings' labels,
+first give one of them a temporary label.
+
+Removing deletes the recording's files and its rows in the scans and, for the
+last recording of a participant, participants tables. You can delete its
+saved results as well. Removal cannot be undone.
+
 ## Try the sample dataset
 
 **BIDS > Add Sample BIDS Data** downloads the MNE sample data (large) into a

@@ -303,10 +303,14 @@ def _merge_tsv(original: bytes, incoming: bytes, path: Path, key: str) -> bytes:
         changed = True
     if not changed:
         return original
+    return _tsv_bytes(columns, old_rows)
+
+
+def _tsv_bytes(columns: list[str], rows: list[dict[str, str]]) -> bytes:
     output = io.StringIO(newline="")
     writer = csv.DictWriter(output, columns, delimiter="\t", lineterminator="\n")
     writer.writeheader()
-    for row in old_rows:
+    for row in rows:
         writer.writerow({column: row.get(column, "n/a") for column in columns})
     return output.getvalue().encode("utf-8")
 
@@ -513,6 +517,16 @@ def _publish(stage: Path, root: Path, created, updates) -> None:
         raise
 
 
+def dataset_lock(root: Path) -> FileLock:
+    """Return the lock that keeps two imports or edits of a dataset apart."""
+    lock_path = root / _LOCK_NAME
+    if lock_path.is_symlink() or (
+        lock_path.exists() and (not lock_path.is_file() or lock_path.stat().st_size)
+    ):
+        raise FileExistsError(f"Cannot use the import lock: {lock_path}")
+    return FileLock(str(lock_path), timeout=0)
+
+
 def convert_recordings(
     recordings: list[RecordingImport], root: Path, *, worker_signals=None
 ) -> list[BIDSPath]:
@@ -524,13 +538,8 @@ def convert_recordings(
     root = Path(root).expanduser().resolve(strict=True)
     if not root.is_dir():
         raise ValueError(f"The destination must be an existing directory: {root}")
-    lock_path = root / _LOCK_NAME
-    if lock_path.is_symlink() or (
-        lock_path.exists() and (not lock_path.is_file() or lock_path.stat().st_size)
-    ):
-        raise FileExistsError(f"Cannot use the import lock: {lock_path}")
+    lock = dataset_lock(root)
     _validate_destination(root, recordings)
-    lock = FileLock(str(lock_path), timeout=0)
     with lock:
         existing = _validate_destination(root, recordings)
         with TemporaryDirectory(prefix=".mne-nodes-bids-", dir=root) as temporary:

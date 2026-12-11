@@ -35,6 +35,7 @@ from mne_nodes.gui.dialogs.freesurfer_dialogs import (
     FreeSurferSetupDialog,
 )
 from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
+from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
 from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
@@ -177,6 +178,9 @@ class MainWindow(QMainWindow):
         import_recordings_action = QAction("&Import recordings...", parent=self)
         import_recordings_action.triggered.connect(self.import_recordings)
         bids_menu.addAction(import_recordings_action)
+        manage_recordings_action = QAction("&Manage recordings...", parent=self)
+        manage_recordings_action.triggered.connect(self.manage_recordings)
+        bids_menu.addAction(manage_recordings_action)
         bids_menu.addAction(sample_action)
         overview_action = QAction("&Data overview...", parent=self)
         overview_action.triggered.connect(self.show_data_overview)
@@ -771,6 +775,10 @@ class MainWindow(QMainWindow):
         if sources:
             QTimer.singleShot(0, dialog, lambda: dialog.add_sources(sources))
         dialog.exec()
+
+    def manage_recordings(self) -> None:
+        """Relabel or remove recordings of the current dataset."""
+        RecordingEditorDialog(self.controller, self).exec()
 
     def add_sample_bids(self):
         sample_root = get_user_input(

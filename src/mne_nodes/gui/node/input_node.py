@@ -32,6 +32,7 @@ from mne_nodes.gui.dialogs.parameter_history_dialog import (
     ApplyParametersDialog,
     ParameterHistoryDialog,
 )
+from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
 from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.node.base_node import BaseNode
@@ -116,6 +117,9 @@ class InputWidget(QWidget):
         self.import_bt = QPushButton("Import recordings...")
         self.import_bt.clicked.connect(self.import_recordings)
         hbox.addWidget(self.import_bt)
+        self.manage_bt = QPushButton("Manage recordings...")
+        self.manage_bt.clicked.connect(self.manage_recordings)
+        hbox.addWidget(self.manage_bt)
         self.overview_bt = QPushButton("Data overview")
         self.overview_bt.clicked.connect(self.show_data_overview)
         hbox.addWidget(self.overview_bt)
@@ -282,6 +286,10 @@ class InputWidget(QWidget):
     def import_recordings(self) -> None:
         """Import original recordings into a source dataset."""
         RecordingImportDialog(self.ct, dialog_parent(self)).exec()
+
+    def manage_recordings(self) -> None:
+        """Relabel or remove recordings of the current dataset."""
+        RecordingEditorDialog(self.ct, dialog_parent(self)).exec()
 
     def set_root(self):
         new_root = get_user_input(

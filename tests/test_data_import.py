@@ -204,6 +204,96 @@ def test_import_selects_converted_recording(main_window, tmp_path, monkeypatch):
     assert source.is_file()
 
 
+def test_relabel_and_remove_recordings(main_window, tmp_path, monkeypatch):
+    """Edited recordings keep their sidecars, results and selection."""
+    from qtpy.QtCore import Qt
+
+    import mne_nodes
+    from mne_nodes.gui.dialogs import recording_editor_dialog
+    from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
+
+    monkeypatch.setattr(mne_nodes, "gui_mode", True)
+    monkeypatch.setattr(recording_editor_dialog, "ask_user", lambda *a, **k: True)
+    monkeypatch.setattr(
+        recording_editor_dialog, "ask_user_custom", lambda *a, **k: True
+    )
+    root = tmp_path / "relabel-bids"
+    root.mkdir()
+    recordings = []
+    for run in (1, 2):
+        source = tmp_path / f"run{run}-raw.fif"
+        raw = mne.io.RawArray(np.zeros((1, 200)), mne.create_info(["Fp1"], 100, "eeg"))
+        raw.set_annotations(mne.Annotations([0.5], [0.1], ["stimulus"]))
+        raw.save(source)
+        recordings.append(RecordingImport(source, "01", "rest", run=str(run)))
+    first, second = convert_recordings(recordings, root)
+    controller = main_window.controller
+    controller.bids_root = root
+    controller.set_selected_recordings([first, second])
+    sidecar = first.copy().update(extension=".json").fpath
+    sidecar.write_text(
+        json.dumps({**json.loads(sidecar.read_text()), "Custom": "kept"}),
+        encoding="utf-8",
+    )
+    result = first.copy().update(
+        root=controller.ensure_deriv_root(), suffix="epo", check=False
+    )
+    result.fpath.parent.mkdir(parents=True)
+    result.fpath.write_text("result", encoding="utf-8")
+    result_sidecar = result.fpath.with_suffix(".json")
+    result_sidecar.write_text(
+        json.dumps({"Sources": [f"bids:raw:sub-01/eeg/{first.fpath.name}"]}),
+        encoding="utf-8",
+    )
+
+    dialog = RecordingEditorDialog(controller, main_window)
+    assert [path.fpath.name for path in dialog.recordings] == [
+        first.fpath.name,
+        second.fpath.name,
+    ]
+    model = dialog.table.model
+    model.setData(model.index(0, 2), "02", Qt.ItemDataRole.EditRole)
+    model.setData(model.index(0, 4), "a", Qt.ItemDataRole.EditRole)
+    dialog._apply()
+    moved = BIDSPath(
+        subject="02",
+        session="a",
+        task="rest",
+        run="1",
+        datatype="eeg",
+        suffix="eeg",
+        extension=first.extension,
+        root=root,
+    )
+    assert not first.fpath.exists() and not sidecar.exists()
+    assert (
+        json.loads(moved.copy().update(extension=".json").fpath.read_text())["Custom"]
+        == "kept"
+    )
+    with read_raw_bids(moved) as raw:
+        assert "stimulus" in raw.annotations.description
+    assert {path.basename for path in controller.selected_recordings()} == {
+        moved.basename,
+        second.basename,
+    }
+    moved_result = moved.copy().update(root=result.root, suffix="epo", check=False)
+    assert moved_result.fpath.read_text(encoding="utf-8") == "result"
+    assert json.loads(moved_result.fpath.with_suffix(".json").read_text()) == {
+        "Sources": [f"bids:raw:sub-02/ses-a/eeg/{moved.fpath.name}"]
+    }
+
+    names = [path.fpath.name for path in dialog.recordings]
+    dialog.table.view.selectRow(names.index(moved.fpath.name))
+    dialog._remove_selected()
+    assert not moved.fpath.exists() and not moved_result.fpath.exists()
+    assert not (root / "sub-02").exists()
+    assert "sub-02" not in (root / "participants.tsv").read_text(encoding="utf-8")
+    assert [path.basename for path in controller.selected_recordings()] == [
+        second.basename
+    ]
+    assert second.fpath.is_file()
+
+
 def test_convert_distinct_digitizations(tmp_path):
     """Runs with different digitizations keep separate coordinate sidecars."""
     root = tmp_path / "bids"
