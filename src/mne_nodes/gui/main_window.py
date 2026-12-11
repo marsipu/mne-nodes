@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 import mne
@@ -23,6 +24,7 @@ from mne_nodes.backend.plugin_package import (
     find_plugin_project,
     missing_plugin_requirements,
 )
+from mne_nodes.backend.reproducible_export import lock_environment
 from mne_nodes.gui.background_task import BackgroundTask, UIProgress
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
 from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
@@ -159,9 +161,16 @@ class MainWindow(QMainWindow):
             statusTip="Export the code, pipeline, plugins, and dependencies as a ZIP.",
         )
         export_project_action.triggered.connect(self.export_complete_project)
+        export_reproducible_action = QAction(
+            "Export Reproducible Project...",
+            parent=self,
+            statusTip="Export a project with locked Python dependencies.",
+        )
+        export_reproducible_action.triggered.connect(self.export_reproducible_project)
         file_menu.addAction(export_python_action)
         file_menu.addAction(export_jupyter_action)
         file_menu.addAction(export_project_action)
+        file_menu.addAction(export_reproducible_action)
         # BIDS Menu
         sample_action = QAction(
             "&Add Sample BIDS Data", parent=self, statusTip="Add Sample BIDS Data"
@@ -576,10 +585,21 @@ class MainWindow(QMainWindow):
         script_path = Path(script_path)
         if script_path.suffix.lower() != ".py":
             script_path = script_path.with_suffix(".py")
-        script_path.write_text(
-            CodeGenerator(self.controller, node_sequence, rich_output=rich_output).code,
-            encoding="utf-8",
-        )
+        try:
+            script_path.write_text(
+                CodeGenerator(
+                    self.controller,
+                    node_sequence,
+                    rich_output=rich_output,
+                    readable=True,
+                ).code,
+                encoding="utf-8",
+            )
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not export the Python script."
+            ).open()
+            return
         self.statusBar().showMessage(f"Code exported to {script_path}.")
 
     def export_jupyter_notebook(self, _checked=False):
@@ -601,15 +621,25 @@ class MainWindow(QMainWindow):
         script_path = Path(script_path)
         if script_path.suffix.lower() != ".ipynb":
             script_path = script_path.with_suffix(".ipynb")
-        script_path.write_text(
-            CodeGenerator(
-                self.controller, node_sequence, rich_output=rich_output
-            ).jupyter_notebook,
-            encoding="utf-8",
-        )
+        try:
+            script_path.write_text(
+                CodeGenerator(
+                    self.controller, node_sequence, rich_output=rich_output
+                ).jupyter_notebook,
+                encoding="utf-8",
+            )
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not export the Jupyter notebook."
+            ).open()
+            return
         self.statusBar().showMessage(f"Jupyter notebook exported to {script_path}.")
 
-    def export_complete_project(self, _checked=False):
+    def export_reproducible_project(self, _checked=False):
+        """Export a project with the current environment locked."""
+        self.export_complete_project(reproducible=True)
+
+    def export_complete_project(self, _checked=False, *, reproducible=False):
         node_sequence = self._export_node_sequence()
         if node_sequence is None:
             return
@@ -629,14 +659,24 @@ class MainWindow(QMainWindow):
         if archive_path.suffix.lower() != ".zip":
             archive_path = archive_path.with_suffix(".zip")
         try:
+            environment_lock = None
+            if reproducible:
+                environment_lock = BackgroundTask.run(
+                    self,
+                    lock_environment,
+                    title="Locking project dependencies",
+                    dialog=True,
+                    plugin_meta=deepcopy(self.controller.get("plugin_meta", {})),
+                )
             export_project(
                 self.controller,
                 node_sequence,
                 archive_path,
                 self.viewer.to_dict(),
                 rich_output=rich_output,
+                environment_lock=environment_lock,
             )
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             ErrorDialog(
                 get_exception_tuple(), self, "Could not export the complete project."
             ).open()

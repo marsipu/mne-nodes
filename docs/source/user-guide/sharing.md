@@ -12,12 +12,62 @@ Save or export the pipeline from the **File** menu.
 | **Export Python Script...** | `.py` | Run the pipeline without the application |
 | **Export Jupyter Notebook...** | `.ipynb` | Run it step by step in a notebook |
 | **Export Complete Project...** | `.zip` | Pass on code, `pipeline.json`, `pyproject.toml` with the dependencies, and local plugins |
+| **Export Reproducible Project...** | `.zip` | Lock the current Python package versions and wheel hashes |
 
 Every export asks whether the script prints plain or rich-formatted progress.
-None of these files contain recordings or a Python environment: the recipient
-selects the BIDS dataset and installs the plugins. In the unpacked project,
-`uv run pipeline.py` installs the dependencies listed in `pyproject.toml` and
-runs the pipeline.
+Plain output leaves out the progress frames; both modes retain derivative
+saving and provenance. The generated processing calls are accompanied by
+bookkeeping for data flow, conditions, and saved results. Python scripts and
+project exports put execution metadata after the processing code; mne-nodes
+uses it to preserve branches and provenance. Keep it with the script, and
+re-export after changing the pipeline graph rather than editing that metadata.
+
+The Python script and notebook require mne-nodes and the plugins in a compatible
+Python environment. They refer to the current pipeline JSON by its absolute
+path and read its parameters when run, so later changes to that file can change
+the results. The script also reads the current selection for each selection type
+included at export time. The notebook instead fixes the selected items in its
+cells at export time; changing the selection in the JSON does not change those
+items. Group membership is still read when the notebook runs. Both use local
+mne-nodes settings for data and output paths. Keep the pipeline file and settings
+available, or use the ZIP to share a snapshot of the pipeline configuration.
+
+For the ZIP, extract the files and run `uv run pipeline.py`, which installs the
+dependencies listed in `pyproject.toml`. Put the BIDS dataset in the extracted `data` folder, or
+set `MNENODES_BIDS_ROOT` to its location before running. The project writes
+derivatives and plots inside the extracted folder. Recordings, a Python
+environment, external software and dependencies of local plugins are not
+included; install those separately. Review the requirements and plugin versions
+before sharing or rerunning the project.
+
+### Reproducible projects
+
+The reproducible export records the current versions of mne-nodes, the Qt
+binding, plugins and their declared Python dependencies. It resolves hashes for
+downloadable wheels and requires network access and uv during export. Editable,
+direct-URL and GitHub plugin installations cannot be locked this way. Install
+published wheels instead; local plugins must have a `pyproject.toml` with static
+dependencies. Export fails if a required version or wheel is unavailable, or
+if the running mne-nodes code is not from its installed distribution.
+
+On a machine with the same operating system, CPU architecture and Python patch
+version, create a fresh virtual environment and install the locked packages:
+
+```console
+python -m venv .venv
+python -m pip install --require-hashes -r requirements.txt
+python pipeline.py
+```
+
+Use the virtual environment's Python for the last two commands. The script checks
+the platform and installed versions before running. The ZIP does not contain the
+packages and installation requires network access. Neither the dataset nor
+external software is checked or bundled: provide the same data, FreeSurfer
+installation, and other external resources yourself. Randomness, numerical
+libraries, hardware, and undeclared plugin dependencies can still change results.
+The installed environment might use different builds of the same package versions
+than the downloadable wheels. This is not a guarantee of identical output across
+machines.
 
 !!! warning "Check before you share"
     Exports can contain local paths and participant identifiers. The ZIP copies

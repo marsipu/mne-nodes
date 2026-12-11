@@ -156,7 +156,8 @@ def test_conditions_per_recording(ct):
     assert len(conditions["left"].select(epochs)) == 2
 
 
-def test_codegen_conditions(ct, monkeypatch):
+@pytest.mark.parametrize("readable", [False, True])
+def test_codegen_conditions(ct, monkeypatch, readable):
     """Nodes after a node selecting conditions run and save per condition."""
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -244,8 +245,9 @@ def test_codegen_conditions(ct, monkeypatch):
         node["function_meta"] = ct.function_meta[node["name"]]
 
     def run(sequence):
-        code = CodeGenerator(ct, {"file": sequence}).code
+        code = CodeGenerator(ct, {"file": sequence}, readable=readable).code
         namespace = {
+            "__name__": "__main__",
             "ct": ct,
             "get_bids_path_from_fname": get_bids_path_from_fname,
             "cond_plugin": plugin,
@@ -326,6 +328,31 @@ def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
         False,
         configuration=("plugin.write", {"scale": np.array([2, 3])}),
     )
+    saved_path = tmp_path / "saved.txt"
+    writes = []
+
+    def write():
+        writes.append(True)
+        saved_path.write_text("data", encoding="utf-8")
+
+    def save(force=False):
+        provenance.save(
+            "result",
+            saved_path,
+            "data",
+            "plugin.write",
+            {},
+            write,
+            "process",
+            dict,
+            force=force,
+        )
+
+    save()
+    save()
+    assert len(writes) == 1
+    save(force=True)
+    assert len(writes) == 2
     provenance.load("loaded", json_path, "plugin.read", {"proj": False})
     first_read_fingerprint = provenance["loaded"][0]
     provenance.load("loaded", json_path, "plugin.read", {"proj": True})
@@ -883,13 +910,15 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
 
 
 @pytest.mark.parametrize("converged", [False, True])
-def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
+@pytest.mark.parametrize("readable", [False, True])
+def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged, readable):
     """Only converging same-source transforms chain; other branches stay isolated."""
     from types import SimpleNamespace
 
     from mne_bids import get_bids_path_from_fname
 
     from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.pipeline_runtime import PipelineRuntime
     from mne_nodes.gui.node.node_viewer import NodeViewer
 
     ct.settings.set("keep_plots_open", False)
@@ -949,14 +978,29 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         source.connect_to(node.inputs[0])
         node.output(port_name="raw").connect_to(target.input(port_name="raw"))
 
+    runtime = []
+
+    class CapturedRuntime(PipelineRuntime):
+        def __init__(self, *args):
+            super().__init__(*args)
+            runtime.append(self)
+
+    monkeypatch.setattr(
+        "mne_nodes.backend.pipeline_runtime.PipelineRuntime", CapturedRuntime
+    )
+
     def execute(*, notebook=False):
         namespace = {
+            "__name__": "__main__",
             "ct": ct,
             "get_bids_path_from_fname": get_bids_path_from_fname,
             "branch_plugin": ct.plugins["branch_plugin"],
         }
         generator = CodeGenerator(
-            ct, viewer.get_node_sequence([viewer.input_node]), rich_output=False
+            ct,
+            viewer.get_node_sequence([viewer.input_node]),
+            rich_output=False,
+            readable=readable and not notebook,
         )
         blocks = (
             [
@@ -969,7 +1013,9 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         )
         for code in blocks:
             exec(compile(code, "<branch flow>", "exec"), namespace)  # noqa: S102
-        return namespace["_prov"]
+        return (
+            runtime[-1].provenance if readable and not notebook else namespace["_prov"]
+        )
 
     provenance = execute()
     assert originals == [["dataset"]]
@@ -1251,8 +1297,9 @@ def test_discard_segmentation_checks_preserves_subject_groups(ct):
 @pytest.mark.parametrize("target", ["file", "group"])
 @pytest.mark.parametrize("mutate_before_solve", [False, True])
 @pytest.mark.parametrize("rich_output", [False, True])
+@pytest.mark.parametrize("readable", [False, True])
 def test_codegen_reuses_subject_derivatives_within_run(
-    ct, monkeypatch, target, mutate_before_solve, rich_output
+    ct, monkeypatch, target, mutate_before_solve, rich_output, readable
 ):
     """Share MRI-only chains, but keep recording results and node parameters apart."""
     from types import SimpleNamespace
@@ -1322,6 +1369,18 @@ def test_codegen_reuses_subject_derivatives_within_run(
         node("make_forward", {"bem": ["bem"], "info": ["info"]}, ["forward"]),
         node("make_model-1", {"subject": ["subject"]}, ["surfaces", "surface_alias"]),
     ]
+    external = None
+    if readable and target == "file" and not mutate_before_solve and not rich_output:
+
+        class Uncopyable:
+            def __deepcopy__(self, memo):
+                raise AssertionError("An ignored return value must not be cached.")
+
+        external = Mock(return_value=Uncopyable())
+        monkeypatch.setattr(ct, "execute_external", external)
+        external_node = node("external_step", {"subject": ["subject"]}, [])
+        external_node["function_meta"]["uses_freesurfer"] = True
+        nodes.append(external_node)
     if mutate_before_solve:
         nodes.insert(
             1, node("modify_surfaces", {"surfaces": ["surfaces"], "info": ["info"]}, [])
@@ -1364,13 +1423,16 @@ def test_codegen_reuses_subject_derivatives_within_run(
         observe_alias=lambda surface_alias: aliases.append(surface_alias.copy()),
     )
     monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
-    code = CodeGenerator(ct, {target: nodes}, rich_output=rich_output).code
+    code = CodeGenerator(
+        ct, {target: nodes}, rich_output=rich_output, readable=readable
+    ).code
     assert ("_log." in code) == rich_output
 
     def run():
         exec(  # noqa: S102 - Validate generated pipeline execution.
             compile(code, "<subject pipeline>", "exec"),
             {
+                "__name__": "__main__",
                 "ct": ct,
                 "get_bids_path_from_fname": get_bids_path_from_fname,
                 "subject_plugin": plugin,
@@ -1381,6 +1443,8 @@ def test_codegen_reuses_subject_derivatives_within_run(
     assert make_model.call_count == 4  # Two subjects, two independent nodes.
     assert solve_model.call_count == 2
     assert forward.call_count == 3
+    if external is not None:
+        assert external.call_count == 2
     extra = ["solved"]
     assert [item[0] for item in seen] == [
         ["shared-mri", 4, *extra],
@@ -1733,6 +1797,122 @@ def test_export_project_bundles_path_plugins(
         plugin = config["plugin_meta"]["test_module"]
         assert plugin["config_path"] == "plugins/test_module/test_module_config.json"
         assert plugin["script_path"] == "plugins/test_module/test_module.py"
+
+    locked_path = tmp_path / "locked_project.zip"
+    export_project(
+        ct,
+        {"file": [], "group": []},
+        locked_path,
+        {},
+        environment_lock=("example==1 --hash=sha256:abc\n", '{"packages": {}}\n'),
+    )
+    with zipfile.ZipFile(locked_path) as archive:
+        assert archive.read("requirements.txt") == b"example==1 --hash=sha256:abc\n"
+        assert json.loads(archive.read("environment.json")) == {"packages": {}}
+        script = archive.read("pipeline.py").decode()
+        assert script.index("verify_environment(") < script.index("ct = Controller")
+        compile(script, "<locked-project>", "exec")
+
+
+def test_reproducible_export_lock(tmp_path, monkeypatch):
+    """Lock the installed dependency closure and reject unreproducible sources."""
+    from types import SimpleNamespace
+
+    import qtpy
+
+    from mne_nodes.backend import reproducible_export
+    from mne_nodes.backend.verify_environment import verify_environment
+
+    class Distribution:
+        def __init__(self, name, version, requires=(), direct=None):
+            self.metadata = {"Name": name}
+            self.version = version
+            self.requires = requires
+            self.direct = direct
+            self.files = []
+
+        def read_text(self, name):
+            return self.direct if name == "direct_url.json" else None
+
+        def locate_file(self, name):
+            import mne_nodes
+
+            return mne_nodes.__file__
+
+    packages = {
+        "mne-nodes": Distribution(
+            "mne-nodes", "1.2", ["dep[feature]>=1", "ignored; extra == 'optional'"]
+        ),
+        "pyside6": Distribution("PySide6", "6.0"),
+        "dep": Distribution("dep", "1.5", ["extra-dep; extra == 'feature'"]),
+        "extra-dep": Distribution("extra-dep", "3.0"),
+        "plugin-dep": Distribution("plugin-dep", "2.0"),
+    }
+    monkeypatch.setattr(qtpy, "API_NAME", "PySide6")
+    monkeypatch.setattr(
+        reproducible_export.importlib.metadata,
+        "distribution",
+        lambda name: packages[name.lower()],
+    )
+    monkeypatch.setattr(reproducible_export.shutil, "which", lambda name: "uv")
+    commands = []
+
+    def compile_lock(command, **kwargs):
+        source = Path(command[-1]).read_text(encoding="utf-8")
+        commands.append((command, source))
+        return SimpleNamespace(returncode=0, stdout="locked\n", stderr="")
+
+    monkeypatch.setattr(reproducible_export.subprocess, "run", compile_lock)
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    (plugin / "pyproject.toml").write_text(
+        '[project]\nname = "plugin"\ndependencies = ["plugin-dep>=2"]\n',
+        encoding="utf-8",
+    )
+    locked, manifest = reproducible_export.lock_environment(
+        {
+            "plugin": {
+                "plugin_type": "path",
+                "config_path": plugin / "plugin_config.json",
+            }
+        }
+    )
+    assert locked == "locked\n"
+    assert json.loads(manifest)["packages"] == {
+        "PySide6": "6.0",
+        "dep": "1.5",
+        "extra-dep": "3.0",
+        "mne-nodes": "1.2",
+        "plugin-dep": "2.0",
+    }
+    assert "--generate-hashes" in commands[0][0]
+    assert "dep==1.5" in commands[0][1]
+    assert "extra-dep==3.0" in commands[0][1]
+    assert "ignored" not in commands[0][1]
+    manifest_path = tmp_path / "environment.json"
+    manifest_path.write_text(manifest, encoding="utf-8")
+    monkeypatch.setattr(
+        reproducible_export.importlib.metadata,
+        "version",
+        lambda name: packages[name.lower()].version,
+    )
+    verify_environment(manifest_path)
+    packages["dep"].version = "1.6"
+    with pytest.raises(RuntimeError, match="Expected dep==1.5"):
+        verify_environment(manifest_path)
+    packages["mne-nodes"].direct = '{"dir_info": {"editable": true}}'
+    with pytest.raises(ValueError, match="local or direct source"):
+        reproducible_export.lock_environment({})
+    packages["mne-nodes"].direct = None
+    monkeypatch.setattr(
+        reproducible_export.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="No matching wheel"
+        ),
+    )
+    with pytest.raises(RuntimeError, match="No matching wheel"):
+        reproducible_export.lock_environment({})
 
 
 def test_config_persistence_and_switch(tmp_path, ct, monkeypatch):
@@ -2453,7 +2633,7 @@ def test_config_file_actions_roundtrip(ct, tmp_path, monkeypatch, save_as_method
 @pytest.mark.parametrize("storage", ["memory", "local", "external"])
 @pytest.mark.parametrize("rich_output", [False, True])
 def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_output):
-    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.code_generation import CodeGenerator, export_project
     from mne_nodes.gui.node.node_viewer import NodeViewer
     from tests.conftest import _add_complex_nodes, create_test_controller
 
@@ -2496,20 +2676,24 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
     env = os.environ.copy()
     env["MPLBACKEND"] = "Agg"
 
-    def run_pipeline(sequence=node_sequence):
-        generated_code = CodeGenerator(ct, sequence, rich_output=rich_output).code
+    def run_pipeline(sequence=node_sequence, *, readable=False):
+        generated_code = CodeGenerator(
+            ct, sequence, rich_output=rich_output, readable=readable
+        ).code
         assert ("process_log" in generated_code) == rich_output
         assert ("_log." in generated_code) == rich_output
+        indent = "    " if readable else ""
         generated_code = generated_code.replace(
             "# Load controller\n",
-            "# Load controller\nController.load_recent_plugins = lambda self: self.plugins\n",
+            "# Load controller\n"
+            f"{indent}Controller.load_recent_plugins = lambda self: self.plugins\n",
             1,
         )
         generated_code = generated_code.replace(
-            "\n\n# Inject plugins into global namespace\n",
+            f"\n\n{indent}# Inject plugins into global namespace\n",
             (
-                f"\nct.load_plugin_path('{validation_config_path.as_posix()}')\n\n"
-                "# Inject plugins into global namespace\n"
+                f"\n{indent}ct.load_plugin_path('{validation_config_path.as_posix()}')\n\n"
+                f"{indent}# Inject plugins into global namespace\n"
             ),
             1,
         )
@@ -2529,6 +2713,77 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
         )
 
     run_pipeline()
+    if storage == "memory" and not rich_output:
+        run_pipeline(readable=True)
+        readable_code = script_path.read_text(encoding="utf-8")
+        processing = readable_code.split("# Execution metadata", 1)[0]
+        assert "_prov.compute" not in processing
+        assert "_node_data" not in processing
+        assert "test_epochs(" in processing
+        import importlib.metadata
+        import platform
+        import shutil
+
+        plugin_dir = tmp_path / "validation_plugin"
+        plugin_dir.mkdir()
+        for path in (
+            validation_config_path,
+            validation_config_path.with_name("validation_functions.py"),
+        ):
+            shutil.copy2(path, plugin_dir / path.name)
+        metadata = ct._config["plugin_meta"]["validation_functions"]
+        metadata["config_path"] = plugin_dir / validation_config_path.name
+        metadata["script_path"] = plugin_dir / "validation_functions.py"
+        for sequence in node_sequence.values():
+            for node in sequence:
+                node["checked"] = True
+        environment = {
+            "python": platform.python_version(),
+            "system": platform.system(),
+            "machine": platform.machine(),
+            "packages": {"mne-nodes": importlib.metadata.version("mne-nodes")},
+        }
+        archive_path = export_project(
+            ct,
+            node_sequence,
+            tmp_path / "project.zip",
+            {},
+            environment_lock=("mne-nodes==1\n", json.dumps(environment)),
+        )
+        project_dir = tmp_path / "project"
+        with zipfile.ZipFile(archive_path) as archive:
+            archive.extractall(project_dir)
+        project_env = {**env, "MNENODES_BIDS_ROOT": str(ct.bids_root)}
+        completed = subprocess.run(
+            [sys.executable, str(project_dir / "pipeline.py")],
+            capture_output=True,
+            text=True,
+            env=project_env,
+            timeout=180,
+            check=False,
+        )
+        assert completed.returncode == 0, (
+            f"Exported project failed.\n{completed.stdout}\n{completed.stderr}"
+        )
+        assert list((project_dir / "derivatives").rglob("*_epo.fif"))
+
+        missing_path = tmp_path / "missing 'pipeline'.json"
+        script = script_path.read_text(encoding="utf-8")
+        script = script.replace(
+            f"config_path = Path({str(ct.config_path)!r})",
+            f"config_path = Path({str(missing_path)!r})",
+        )
+        script_path.write_text(script, encoding="utf-8")
+        completed = subprocess.run(
+            [sys.executable, str(script_path)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=180,
+            check=False,
+        )
+        assert completed.returncode != 0
+        assert f"Pipeline file not found: {missing_path}" in completed.stderr
     if storage != "memory":
         import mne
         from mne_bids import get_bids_path_from_fname
@@ -2681,7 +2936,7 @@ def test_relocated_plugin_identity_survives_restart(
     assert prompts == ([] if already_relocated else [True])
 
 
-def test_codegen_multi_type_read_write(ct, caplog):
+def test_codegen_multi_type_read_write(ct, caplog, tmp_path, monkeypatch):
     import json
     import logging
 
@@ -2808,3 +3063,8 @@ def test_codegen_multi_type_read_write(ct, caplog):
     assert (
         "grand_average(all_inst=_inputs['all_inst'], extra=_inputs['extra'], **" in code
     )
+    quoted_path = tmp_path / "pipeline's config.json"
+    monkeypatch.setattr(ct, "ensure_config_path", lambda interactive: quoted_path)
+    code = CodeGenerator(ct, node_sequence).code
+    assert f"config_path = Path({str(quoted_path)!r})" in code
+    compile(code, "<quoted-pipeline-path>", "exec")
