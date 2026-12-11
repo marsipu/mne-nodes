@@ -52,6 +52,10 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   `Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>`.
 - Do not push or open a pull request unless asked.
 - If you open a pull request, add a short "AI assistance disclosure" to the description, indicating which parts of the changes were generated or assisted by AI.
+- When asked to address review comments on a pull request, list its unresolved
+  review threads first (e.g. with `gh api graphql`). After pushing the fixes,
+  reply to each thread with the fixing commit and resolve it. Leave threads you
+  did not fix unresolved and say why in the reply.
 
 ## Project Layout
 
