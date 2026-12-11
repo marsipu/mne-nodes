@@ -256,28 +256,3 @@ def is_test():
 
 def _run_from_script():
     return "__main__.py" in sys.argv[0]
-
-
-def change_file_section(file_path, section, new_content):
-    """Modifies a specified section of a file with new content.
-
-    This function reads a file and alters a defined range of lines, specified
-    by the section parameter, with the provided new content. It then writes
-    the modified lines back to the original file.
-
-    Parameters
-    ----------
-    file_path : Path
-        The path to the file to be modified.
-    section : tuple[int, int]
-        A tuple indicating the start and end line indices (0-based, inclusive of
-        start and exclusive of end) defining the section of the file to be replaced.
-    new_content : str
-        The new string content to replace the specified section of the file.
-    """
-    with open(file_path) as file:
-        lines = file.readlines()
-    start, end = section
-    lines[start:end] = new_content.splitlines(keepends=True)
-    with open(file_path, "w") as file:
-        file.writelines(lines)

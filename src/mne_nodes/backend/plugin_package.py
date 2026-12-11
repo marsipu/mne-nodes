@@ -381,6 +381,23 @@ def get_plugin_source(paths: dict) -> PluginSource:
     )
 
 
+@dataclass(frozen=True)
+class FunctionSource:
+    """Where the code of a node's function is and whether it can be edited.
+
+    ``name`` is the function's name in the plugin configuration. Functions in
+    local plugins and editable plugin packages can be edited. ``start`` and
+    ``end`` are the 0-based indices of the function's first and the line after
+    its last line in ``path``.
+    """
+
+    name: str
+    path: Path
+    start: int
+    end: int
+    editable: bool
+
+
 def copy_plugin_source(
     source: PluginSource, destination: Path, metadata: PluginPackageMetadata
 ) -> PluginSource:

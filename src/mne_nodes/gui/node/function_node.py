@@ -1,6 +1,7 @@
 from copy import deepcopy
 
 import qtawesome as qta
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QCheckBox,
     QFrame,
@@ -11,10 +12,13 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.conditions import condition_parameter
-from mne_nodes.gui.code_editor import CodeEditorWidget
+from mne_nodes.backend.exception_handling import get_exception_tuple
+from mne_nodes.backend.plugin_package import get_plugin_source
+from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
+from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.node.base_node import BaseNode
-from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
+from mne_nodes.gui.widget_registry import dialog_parent
 
 
 class FunctionNode(BaseNode):
@@ -184,26 +188,33 @@ class FunctionNode(BaseNode):
         )
 
     def mouseDoubleClickEvent(self, event):
+        """Open the function in its plugin, editable for local plugin sources."""
         super().mouseDoubleClickEvent(event)
-        _func_code, start, end = self.ct.get_function_code(self.name)
-        # ToDo: fix code editing
-        plugin_config = self.ct.settings.get("plugin_config", {})
         plugin_name = self.ct.get_plugin_from_function(self.name)
-        # Device settings hold "config_path" and "script_path", but no "path".
-        file_path = plugin_config.get(plugin_name, {}).get("path")
-        if file_path is not None:
-            editor_widget = CodeEditorWidget(
-                file_section=(start, end), file_path=file_path
-            )
-            editor_widget.editor.codeSaved.connect(self.ct.reload_modules)
-            self._editor_dialog = SimpleDialog(editor_widget)
-            self._editor_dialog.open()
-        else:
+        try:
+            function = self.ct.get_function_source(self.name)
+            source = get_plugin_source(self.ct.plugin_paths(plugin_name))
+        except (OSError, TypeError) as error:
             raise_user_attention(
-                "Source code not available for this function.",
+                f"The source code of this function is not available: {error}",
                 message_type="info",
-                parent=self,
             )
+            return
+        ct = self.ct
+        try:
+            importer = FunctionImporter(
+                parent=dialog_parent(),
+                source=source,
+                function=function,
+                on_saved=lambda _config_path: ct.reload_plugins(plugin_name),
+            )
+        except Exception:  # noqa: BLE001
+            ErrorDialog(
+                get_exception_tuple(), dialog_parent(), "Could not open the plugin."
+            ).open()
+            return
+        importer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        importer.open()
 
 
 class CommandNode(FunctionNode):

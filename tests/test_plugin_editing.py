@@ -337,6 +337,8 @@ def test_edit_local_plugin_saves_and_reloads(main_window, source, errors, disabl
     assert editor.save()
     editor.close()
     assert "scale=8" in source.script_path.read_text(encoding="utf-8")
+    # Saving keeps the line endings of the file.
+    assert b"\r\n" not in source.script_path.read_bytes()
     assert ct.get("plugin_meta")["edit_fixture"] == original_meta
     if disabled:
         assert "edit_fixture" not in ct.plugins
@@ -650,8 +652,13 @@ def test_installed_sources_are_protected(qtbot, source, info, monkeypatch):
             {"config_path": source.config_path, "script_path": source.script_path}
         )
         assert resolved.installed
-        with pytest.raises(ValueError, match="Copy"):
-            FunctionImporter(source=resolved)
+        # Installed plugins open read-only.
+        viewer = FunctionImporter(source=resolved)
+        qtbot.addWidget(viewer)
+        assert viewer.read_only
+        assert all(editor.isReadOnly() for editor in viewer.package_editors.values())
+        with pytest.raises(ValueError, match="viewed"):
+            viewer._save_existing_plugin()
         with pytest.raises(ValueError, match="environment file"):
             FunctionImporter(source=source)
 

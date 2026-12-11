@@ -10,7 +10,7 @@ from copy import copy, deepcopy
 from functools import partial
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
-from inspect import getsource
+from inspect import getsourcefile, getsourcelines, unwrap
 from os.path import isdir, isfile
 from pathlib import Path
 from time import perf_counter
@@ -77,9 +77,12 @@ from mne_nodes.backend.package_utils import (
 )
 from mne_nodes.backend.pipeline_utils import wait_for_plots
 from mne_nodes.backend.plugin_package import (
+    FunctionSource,
     check_plugin_import_name,
     find_plugin_config,
+    get_plugin_source,
     is_editable_distribution,
+    plugin_source_is_installed,
     plugin_version,
 )
 from mne_nodes.backend.provenance import Provenance, condition_paths
@@ -3044,37 +3047,50 @@ class Controller:
             )
         return output_meta
 
-    @staticmethod
-    def _get_func_start_end(function_name, plugin_code):
-        tree = ast.parse(plugin_code)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == function_name:
-                # lineno and end_lineno are 1-based
-                start_line = node.lineno - 1
-                end_line = (node.end_lineno or node.lineno) - 1
+    def get_function_source(self, function_name: str) -> FunctionSource:
+        """Find where the source code of a node's function is.
 
-                return start_line, end_line
-        logger.warning("Could not find function in module code.")
+        It is editable if it is defined in the files of a local plugin or an
+        editable installed plugin package, not e.g. in a library it uses.
 
-        return None, None
-
-    def get_function_code(self, function_name: str):
-        """Get the code for a specific function from the plugins."""
+        Raises
+        ------
+        OSError
+            If the source code is not available.
+        TypeError
+            If the node's function is not Python code, e.g. a builtin.
+        """
+        metadata = self.get_function_meta(function_name)
+        if "command" in metadata:
+            raise TypeError("This node runs a command, not a Python function.")
         plugin_name = self.get_plugin_from_function(function_name)
-        plugin = self.plugins[plugin_name]
-        function_name = self.get_function_meta(function_name).get(
+        name = metadata.get(
             "callable_name", CodeGenerator.base_func_name(function_name)
         )
-        function = getattr(plugin, function_name)
+        function = resolve_function_object(
+            metadata, name, self.plugins.get(plugin_name)
+        )
         if function is None:
-            raise KeyError(
-                f"Function '{function_name}' not found in plugin '{plugin_name}'."
+            raise OSError(f"'{function_name}' is not available in '{plugin_name}'.")
+        function = unwrap(function)
+        source_file = getsourcefile(function)
+        if source_file is None:
+            raise OSError(f"The source file of '{function_name}' was not found.")
+        path = Path(source_file).resolve()
+        lines, line_number = getsourcelines(function)
+        start = max(line_number - 1, 0)
+        try:
+            plugin_source = get_plugin_source(self.plugin_paths(plugin_name))
+        except (OSError, TypeError):
+            editable = False
+        else:
+            root = plugin_source.project_root or plugin_source.script_path.parent
+            editable = (
+                not plugin_source.installed
+                and path.is_relative_to(root.resolve())
+                and not plugin_source_is_installed(path)
             )
-        plugin_code = getsource(plugin)
-        func_code = getsource(function)
-        start, end = self._get_func_start_end(function_name, plugin_code)
-
-        return func_code, start, end
+        return FunctionSource(name, path, start, start + len(lines), editable)
 
     ####################################################################################
     # config file management
