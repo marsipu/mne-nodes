@@ -249,13 +249,13 @@
   "epoch": {
    "read": "read_epochs",
    "suffix": "epo",
-   "write": "write_evokeds",
+   "write": "Epochs.save",
    "extension": ".fif"
   },
   "epochs": {
    "read": "read_epochs",
    "suffix": "epo",
-   "write": "write_evokeds",
+   "write": "Epochs.save",
    "extension": ".fif"
   },
   "epochs_list": {

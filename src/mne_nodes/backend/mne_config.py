@@ -236,6 +236,13 @@ def _io_function(port, entries, config, save_methods=None):
     """
     candidates = [e for e in entries if port in e["primary_names"]]
     if not candidates:
+        exact_saves = [
+            name
+            for name in sorted((save_methods or {}).get(port, ()))
+            if port in _s_variants(config[name]["class_name"].lower())
+        ]
+        if len(exact_saves) == 1:
+            return exact_saves[0], []
         candidates = [e for e in entries if port in e["aliases"]]
         candidates += [
             {
@@ -275,10 +282,16 @@ def _build_io_ports(config, save_methods):
     """
     # A class's ".save" method is only used if no write_* function covers it
     # (e.g. Covariance.save is replaced by write_cov).
-    covered = {n for e in io_write_entries for n in e["primary_names"] + e["aliases"]}
     save_methods = {
         alias: {
-            name for name in names if config[name]["class_name"].lower() not in covered
+            name
+            for name in names
+            if not any(
+                config[name]["class_name"].lower() in e["aliases"]
+                and set(e["primary_names"])
+                & set(_accepted_aliases(config[name]["class_name"].lower()))
+                for e in io_write_entries
+            )
         }
         for alias, names in save_methods.items()
     }

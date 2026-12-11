@@ -550,6 +550,7 @@ def test_explicit_package_api_import(
 def test_mne_api_generation_keeps_io_registry(tmp_path):
     """The MNE placeholders build node and derivative-I/O configurations."""
     from mne_nodes.backend.api_metadata import ApiMetadataBuilder
+    from mne_nodes.backend.io_registry import find_io_function
     from mne_nodes.backend.mne_config import generate
 
     def example(event_id=None):
@@ -575,6 +576,8 @@ def test_mne_api_generation_keeps_io_registry(tmp_path):
     script.write_text(
         "# mne-nodes-category: epochs\n"
         "# mne-nodes: mne:Epochs.*\n"
+        "# mne-nodes: mne:Covariance.*\n"
+        "# mne-nodes: mne:compute_covariance\n"
         "# mne-nodes: mne:grand_average\n",
         encoding="utf-8",
     )
@@ -585,7 +588,11 @@ def test_mne_api_generation_keeps_io_registry(tmp_path):
     assert "Epochs.save" not in config
     assert registry["ports"]["epochs"]["read"] == "read_epochs"
     assert registry["ports"]["epochs"]["write"] == "Epochs.save"
+    assert registry["ports"]["evoked"]["write"] == "write_evokeds"
+    assert registry["ports"]["cov"]["write"] == "write_cov"
+    assert registry["ports"]["covariance"]["write"] == "Covariance.save"
     assert "read_epochs" in registry["functions"]
+    assert find_io_function("write", ["epochs"]).function == "Epochs.save"
 
 
 def test_saved_plugin_load_failure_is_reported(
