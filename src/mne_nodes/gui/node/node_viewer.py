@@ -906,18 +906,12 @@ class NodeViewer(QGraphicsView):
     def load_nodes(self, config: dict):
         """Replace the graph with a saved one and mark it as loaded on success."""
         self.graph_loaded = False
-        if not isinstance(config, dict) or not all(
-            k in config for k in ("nodes", "connections")
-        ):
-            logger.warning("Invalid configuration dictionary provided.")
-            return
-        if not isinstance(config["nodes"], dict) or not isinstance(
-            config["connections"], dict
-        ):
-            logger.warning(
-                "Invalid configuration structure: nodes and connections must be dicts."
-            )
-            return
+        nodes = config.get("nodes") if isinstance(config, dict) else None
+        connections = config.get("connections") if isinstance(config, dict) else None
+        if not isinstance(nodes, dict) or not isinstance(connections, dict):
+            # A broken graph must not lock the canvas, which setup cannot fix.
+            logger.warning("Invalid node configuration, starting with an empty graph.")
+            config = {"nodes": {}, "connections": {}}
         self.from_dict(config)
         self.graph_loaded = True
         self.ct.check_selection_enable()

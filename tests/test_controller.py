@@ -2028,6 +2028,18 @@ def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     ct.ensure_ready()
     assert ct.deriv_root == moved / "derivatives" / "mne-nodes"
 
+    # Choosing the moved dataset from the menu keeps the selections.
+    ct.set("selected_inputs", {"subject": ["01"]})
+    moved_again = tmp_path / "moved_again"
+    moved.rename(moved_again)
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.ask_user",
+        lambda *args, **kwargs: pytest.fail("Unexpected reset question."),
+    )
+    ct.bids_root = moved_again
+    assert ct.get("selected_inputs") == {"subject": ["01"]}
+    assert ct.ensure_deriv_root() == moved_again / "derivatives" / "mne-nodes"
+
 
 @pytest.mark.parametrize("action", ["accept", "reject", "unchanged"])
 @pytest.mark.parametrize("prompt_for_path", [False, True])

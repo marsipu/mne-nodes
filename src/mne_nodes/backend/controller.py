@@ -593,6 +593,7 @@ class Controller:
 
     @bids_root.setter
     def bids_root(self, value: Any) -> None:
+        stored_root = self._as_path(self.settings.get("bids_root"))
         previous_root = self.bids_root
         new_root = self._set_setting_path(
             key="bids_root",
@@ -604,7 +605,11 @@ class Controller:
             ),
             reprompt_on_none=True,
         )
-        if previous_root == new_root:
+        # A missing stored root, e.g. after a device switch, means the dataset moved.
+        moved = previous_root is None and stored_root is not None
+        if moved:
+            self._reset_moved_deriv_root(stored_root, new_root)
+        if moved or previous_root == new_root:
             self._update_subjects_dir_env()
             self._bids_root_confirmation_pending = False
             dataset_name = self._read_bids_dataset_name(new_root)
@@ -613,17 +618,25 @@ class Controller:
             if viewer is not None and viewer.input_node is not None:
                 viewer.input_node.update_widgets()
             return
-        if previous_root != new_root:
-            ans = ask_user(
-                "When you change the BIDS-root, all input selections, FreeSurfer "
-                "subject mappings, custom groups and output-folder settings will "
-                "be reset. Existing files will not be moved. Do you want to proceed?"
-            )
-            if not ans:
-                self.settings.set("bids_root", previous_root)
-                return
-
+        ans = ask_user(
+            "When you change the BIDS-root, all input selections, FreeSurfer "
+            "subject mappings, custom groups and output-folder settings will "
+            "be reset. Existing files will not be moved. Do you want to proceed?"
+        )
+        if not ans:
+            self.settings.set("bids_root", previous_root)
+            return
         self._activate_bids_root(new_root)
+
+    def _reset_moved_deriv_root(self, old_root: Path | None, new_root: Path) -> None:
+        """Let derivatives inside a moved dataset follow it to the new root."""
+        deriv_root = self._as_path(self.settings.get("deriv_root"))
+        if (
+            old_root not in (None, new_root)
+            and deriv_root is not None
+            and deriv_root.is_relative_to(old_root)
+        ):
+            self.settings.set("deriv_root", None)
 
     def _activate_bids_root(self, new_root: Path) -> None:
         """Select one dataset and discard state associated with the previous root."""
@@ -839,14 +852,7 @@ class Controller:
             ),
             interactive=interactive,
         )
-        deriv_root = self._as_path(self.settings.get("deriv_root"))
-        if (
-            previous_root not in (None, bids_root)
-            and deriv_root is not None
-            and deriv_root.is_relative_to(previous_root)
-        ):
-            # Dataset-local derivatives moved with the dataset.
-            self.settings.set("deriv_root", None)
+        self._reset_moved_deriv_root(previous_root, bids_root)
         self._update_subjects_dir_env()
         return bids_root
 

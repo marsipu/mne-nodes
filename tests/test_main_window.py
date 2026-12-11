@@ -367,6 +367,10 @@ def test_app_start(ct, main_window, qtbot, monkeypatch):
     with open(save_as_path) as f:
         saved = json.load(f, object_hook=type_json_hook)["node_config"]
     assert any(n["name"] == "test_epochs" for n in saved["nodes"].values())
+    # A broken graph falls back to an empty one instead of locking the canvas.
+    retry_window.viewer.load_nodes({"nodes": [], "connections": {}})
+    assert retry_window.viewer.graph_loaded
+    assert retry_window.viewer.node(node_name="test_epochs") is None
     # Switching pipelines unloads the graph, so it is not saved into the new file.
     ct._activate_config_path(config_path.with_name("other_pipeline.json"))
     assert not retry_window.viewer.graph_loaded
