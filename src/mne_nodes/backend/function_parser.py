@@ -208,6 +208,9 @@ def reconcile_default_type(default, types):
         elif isinstance(default, float) and "int" in types:
             if default.is_integer():
                 default = int(default)
+            else:
+                # e.g. np.inf as limit of an integer
+                types = [*types, "float"]
         elif isinstance(default, tuple) and "list" in types:
             default = list(default)
         elif isinstance(default, list) and "tuple" in types:

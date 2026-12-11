@@ -26,6 +26,7 @@ from .path_gui import PathGui
 from .slice_gui import SliceGui
 from .slider_gui import SliderGui
 from .string_gui import StringGui
+from .tuple_gui import TupleGui
 
 
 class MultiTypeGui(Param):
@@ -90,7 +91,12 @@ class MultiTypeGui(Param):
             "str": "StringGui",
             "list": "ListGui",
             "dict": "DictGui",
-            "tuple": "DualTupleGui",
+            # Pairs like (fmin, fmax) are edited in place, other tuples in a dialog
+            "tuple": (
+                "TupleGui"
+                if isinstance(self.default, tuple) and len(self.default) != 2
+                else "DualTupleGui"
+            ),
             "combo": "ComboGui",
             "checklist": "CheckListGui",
             "slider": "SliderGui",
@@ -110,6 +116,7 @@ class MultiTypeGui(Param):
             "ListGui": ListGui,
             "DictGui": DictGui,
             "DualTupleGui": DualTupleGui,
+            "TupleGui": TupleGui,
             "ComboGui": ComboGui,
             "CheckListGui": CheckListGui,
             "SliderGui": SliderGui,

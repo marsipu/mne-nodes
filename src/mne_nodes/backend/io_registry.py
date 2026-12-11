@@ -44,6 +44,11 @@ def io_function_names(kind: str) -> list[str]:
     )
 
 
+def io_port_names() -> set[str]:
+    """Return the names of all ports with registered data types."""
+    return set(_registry()["ports"])
+
+
 @cache
 def _port_functions(kind: str) -> dict[str, str]:
     if kind not in IO_KINDS:

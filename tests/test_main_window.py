@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -9,6 +8,7 @@ from qtpy.QtWidgets import QMenu
 from mne_nodes.backend.io import type_json_hook
 from mne_nodes.gui.main_window import DOCUMENTATION_URL, MainWindow
 from mne_nodes.gui.welcome_tour import WELCOME_CONFIG_PATH
+from tests.conftest import copy_tiny_bids
 
 
 @pytest.fixture(autouse=True)
@@ -31,14 +31,12 @@ def welcome_tour_enabled(ct, gui_mode):
 
 def test_main_window_lifecycle(settings, qtbot, tmp_path):
     """Viewer loading waits for setup; closing old windows keeps replacements."""
-    from shutil import copytree
-
     from mne_nodes.backend.controller import Controller
     from mne_nodes.gui.widget_registry import get_widget
 
     controller = Controller(settings=settings)
     bids_root = tmp_path / "bids"
-    copytree(Path(__file__).parent / "tiny_bids", bids_root)
+    copy_tiny_bids(bids_root)
     settings.set("bids_root", bids_root)
     main_window = MainWindow(controller)
     qtbot.addWidget(main_window)

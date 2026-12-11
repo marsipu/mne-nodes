@@ -1,10 +1,13 @@
 """Saving, loading and error handling of custom function imports."""
 
 import json
+import sys
 
 import pytest
 from qtpy.QtCore import QMimeData, Qt, QUrl
 
+from mne_nodes.backend.api_metadata import generate_api_configs, parse_api_placeholders
+from mne_nodes.backend.plugin_package import PluginSource
 from mne_nodes.gui.function_widgets import FunctionImporter, ParameterConfiguration
 from mne_nodes.gui.gui_utils import is_function_import_mime
 from mne_nodes.gui.parameter import BoolGui, CheckListGui, ComboGui, ListGui
@@ -318,6 +321,321 @@ def test_saved_plugin_is_loaded_and_reloaded(
     assert "scale=3" in importer.file_path.read_text(encoding="utf-8")
     importer.func_config.clear()
     importer.close()
+
+
+def test_explicit_package_api_import(
+    main_window, importer_input, tmp_path, monkeypatch, errors, qtbot
+):
+    """Selected API objects are inspected only with consent and remain callable."""
+    module = tmp_path / "selected_api.py"
+    marker = tmp_path / "imported.txt"
+    module.write_text(
+        "from __future__ import annotations\n"
+        "from pathlib import Path\n"
+        "from os.path import join\n"
+        f"Path({str(marker)!r}).write_text('imported')\n"
+        "calls = []\n"
+        "def scale(raw, factor=2, *, enabled=True):\n"
+        '    """Scale data.\n\n'
+        "    Parameters\n    ----------\n"
+        "    raw : Raw\n        Data.\n"
+        "    factor : int\n        Scale.\n"
+        "    enabled : bool\n        Enable scaling.\n"
+        "    Returns\n    -------\n"
+        '    result : Raw\n        Scaled data.\n    """\n'
+        "    calls.append((raw, factor, enabled))\n"
+        "    return raw * factor if enabled else raw\n"
+        "class Data:\n"
+        '    """A data container."""\n'
+        "    def __init__(self, value: int = 1):\n"
+        "        self.value = value\n"
+        "    def normalize(self, factor: float | None = None):\n"
+        "        calls.append(('normalize', self.value, factor))\n"
+        "        return self\n"
+        "    def shift(data, offset: int = 1, n_jobs=None, epochs=None):\n"
+        "        return data\n"
+        "    def copy(self):\n"
+        "        return self\n"
+        "    @staticmethod\n"
+        "    def create():\n"
+        "        return Data()\n"
+        "def default_data(data: Data = Data(), return_extra=False):\n"
+        '    """Return data.\n\n'
+        "    Parameters\n    ----------\n"
+        "    data : Data\n        Data.\n"
+        "    return_extra : bool\n        Return more.\n"
+        "    Returns\n    -------\n"
+        "    data : Data\n        The data.\n"
+        '    extra : int\n        Only returned if ``return_extra`` is True.\n    """\n'
+        "    return data\n"
+        "def _hidden():\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    code = (
+        "# mne-nodes: selected_api:scale -> result\n"
+        "# mne-nodes-category: data\n"
+        "# mne-nodes: selected_api:Data\n"
+        "# mne-nodes: selected_api:Data.normalize -> data\n"
+        "# mne-nodes: selected_api:*\n"
+        "# mne-nodes: selected_api:Data.*\n"
+    )
+    monkeypatch.setattr(
+        "mne_nodes.gui.function_widgets.ask_user", lambda *a, **k: False
+    )
+    main_window.import_functions(code=code)
+    assert not marker.exists()
+    assert "selected_api" not in sys.modules
+    assert not errors
+    qtbot.waitUntil(lambda: not _importers(main_window))
+
+    monkeypatch.setattr("mne_nodes.gui.function_widgets.ask_user", lambda *a, **k: True)
+    main_window.import_functions(code=code)
+    (importer,) = _importers(main_window)
+    config = importer.func_config["scale"]
+    assert set(config["inputs"]) == {"raw"}
+    assert config["parameters"]["factor"]["default"] == 2
+    assert config["parameters"]["enabled"]["default"] is True
+    assert set(config["outputs"]) == {"result"}
+    assert set(importer.func_config["Data"]["outputs"]) == {"data"}
+    # Wildcards add public functions and methods, explicit entries take precedence
+    assert set(importer.func_config) == {
+        "scale",
+        "Data",
+        "Data.normalize",
+        "Data.shift",
+        "Data.copy",
+        "default_data",
+    }
+    assert importer.func_config["scale"]["category"] == "custom_functions"
+    assert importer.func_config["Data.shift"]["category"] == "data"
+    method = importer.func_config["Data.normalize"]
+    assert set(method["inputs"]) == {"data"}
+    assert set(method["outputs"]) == {"data"}
+    assert method["parameters"]["factor"]["gui"] == "FloatGui"
+    assert method["parameters"]["factor"]["none_select"]
+    assert importer.func_config["default_data"]["inputs"]["data"]["optional"]
+    # A receiver named like the class stays the instance input; untyped
+    # options are inputs only if they name registered data types
+    shift = importer.func_config["Data.shift"]
+    assert set(shift["inputs"]) == {"data", "epochs"}
+    assert shift["parameters"]["n_jobs"]["none_select"]
+    # Values returned only on request are no outputs
+    assert set(importer.func_config["default_data"]["outputs"]) == {"data"}
+    assert importer.get_code() == code
+    assert marker.exists()
+    importer.reanalyze()
+    importer.move_item("factor")
+    importer.reanalyze()
+    assert importer.func_config["scale"]["inputs"]["factor"]["optional"]
+    importer.move_item("factor")
+    importer.reanalyze()
+    assert importer.func_config["scale"]["parameters"]["factor"]["default"] == 2
+    with pytest.raises(ValueError, match="conflict"):
+        importer.analyze_code("class Data:\n    pass\n" + code)
+    assert importer.get_code() == code
+    bad_source = tmp_path / "bad_api.py"
+    bad_source.write_text("# mne-nodes: missing_package_for_mne_nodes:func\n")
+    with pytest.raises(ModuleNotFoundError):
+        importer.load_file(bad_source)
+    assert importer.get_code() == code
+    assert "scale" in importer.func_config
+    # Moving a function between wildcard and explicit placeholders keeps saving
+    importer.analyze_code(code + "# mne-nodes: selected_api:Data.shift -> data\n")
+    assert "api_placeholder" not in importer.func_config["Data.shift"]
+    importer._validate_api_configs(importer.get_code())
+    # A local wrapper replaces the metadata of a placeholder of the same name
+    wrapper = "def scale(raw):\n    return raw\n"
+    importer.analyze_code(wrapper + code.split("\n", 1)[1])
+    assert "api_reference" not in importer.func_config["scale"]
+    importer.analyze_code(code)
+    assert importer.func_config["Data.shift"]["api_placeholder"] == (
+        "selected_api:Data.*"
+    )
+    importer._validate_api_configs(importer.get_code())
+    editor = importer.editors["scale"]
+    editor.setPlainText("# mne-nodes: selected_api:scale -> changed")
+    assert not importer.save()
+    assert not (tmp_path / "pyproject.toml").exists()
+    editor.setPlainText("# mne-nodes: selected_api:scale -> result")
+    importer.reanalyze()
+    assert importer.save()
+    ct = main_window.controller
+    plugin = ct.plugins["custom_functions"]
+    assert plugin.scale(3, factor=4) == 12
+    assert isinstance(plugin.Data(3).normalize(), plugin.Data)
+    from types import SimpleNamespace
+
+    with pytest.raises(ValueError, match="conflicts"):
+        ct._expose_plugin_functions(
+            SimpleNamespace(scale=lambda raw: raw), {"scale": config}, None
+        )
+    # Selections under one attribute must refer to the same object
+    with pytest.raises(ValueError, match="different objects"):
+        ct._expose_plugin_functions(
+            SimpleNamespace(),
+            {
+                "loads": {"api_reference": "json:loads", "module_name": "json"},
+                "loads.x": {"api_reference": "pickle:loads.x", "module_name": "pickle"},
+            },
+            None,
+        )
+    # Missing packages make their functions unavailable, not the plugin
+    missing = {"api_reference": "m:f", "module_name": "missing_package_for_mne_nodes"}
+    assert ct._expose_plugin_functions(SimpleNamespace(), {"f": missing}, None) == ["f"]
+    node = main_window.viewer.add_function_node("scale")
+    assert node.input(port_name="raw") is not None
+    assert node.output(port_name="result") is not None
+
+    from mne_bids import get_bids_path_from_fname
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+
+    source = next(ct.bids_root.rglob("*_eeg.vhdr"))
+    ct.set("selected_inputs", {"eeg": [source.name]})
+    monkeypatch.setattr(ct, "load_raw", lambda *args, **kwargs: (3, {}))
+    monkeypatch.setattr(ct, "wait_for_plots", lambda: None)
+    monkeypatch.setattr(
+        ct,
+        "func_parameters",
+        lambda name: {
+            "scale": {"factor": 4, "enabled": True},
+            "Data": {"value": 7},
+            "Data.normalize": {"factor": 2.0},
+        }[name],
+    )
+    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
+    sequence = {
+        "file": [
+            {
+                "name": "scale",
+                "function_meta": ct.get_function_meta("scale"),
+                "inputs": {"raw": ["tiny_bids"]},
+                "input_ports": {"raw": ["raw"]},
+                "dataset_inputs": ["raw"],
+                "outputs": {"result": ["result"]},
+                "checked": False,
+            },
+            {
+                "name": "Data",
+                "function_meta": ct.get_function_meta("Data"),
+                "inputs": {},
+                "outputs": {"data": ["data"]},
+                "checked": False,
+            },
+            {
+                "name": "Data.normalize",
+                "function_meta": ct.get_function_meta("Data.normalize"),
+                "inputs": {"data": ["Data"]},
+                "input_ports": {"data": ["data"]},
+                "outputs": {"data": []},
+                "checked": False,
+            },
+        ]
+    }
+    generated = CodeGenerator(ct, sequence).code
+    exec(  # noqa: S102 - Exercise the generated pipeline.
+        compile(generated, "<package API pipeline>", "exec"),
+        {
+            "ct": ct,
+            "get_bids_path_from_fname": get_bids_path_from_fname,
+            "custom_functions": plugin,
+        },
+    )
+    assert (3, 4, True) in sys.modules["selected_api"].calls
+    assert ("normalize", 7, 2.0) in sys.modules["selected_api"].calls
+    script_path = importer.file_path
+    assert script_path is not None
+    importer.func_config.clear()
+    importer.close()
+    source = PluginSource(
+        script_path,
+        script_path.with_name("custom_functions_config.json"),
+        tmp_path,
+        False,
+    )
+    reopened = FunctionImporter(source=source)
+    qtbot.addWidget(reopened)
+    reopened.reanalyze()
+    assert set(reopened.func_config) == {
+        "scale",
+        "Data",
+        "Data.normalize",
+        "Data.shift",
+        "Data.copy",
+        "default_data",
+    }
+    assert reopened.save()
+    reopened.close()
+
+    assert not parse_api_placeholders('text = "# mne-nodes: selected_api:scale"\n')
+    with pytest.raises(ValueError, match="positional-only"):
+        generate_api_configs(parse_api_placeholders("# mne-nodes: math:sqrt\n"), "x")
+    for invalid in (
+        "# mne-nodes: invalid\n",
+        "if x:\n    # mne-nodes: a:b\n    pass\n",
+    ):
+        with pytest.raises(ValueError, match="Invalid API placeholder"):
+            parse_api_placeholders(invalid)
+    with pytest.raises(ValueError, match="Invalid documented output"):
+        generate_api_configs(
+            parse_api_placeholders("# mne-nodes: selected_api:scale -> members\n"), "x"
+        )
+    with pytest.raises(ValueError, match="Output names"):
+        parse_api_placeholders("# mne-nodes: selected_api:* -> data\n")
+    _, skipped = generate_api_configs(
+        parse_api_placeholders("# mne-nodes: selected_api:Data.*\n"), "x"
+    )
+    assert set(skipped) == {"selected_api:Data.create"}
+
+
+def test_mne_api_generation_keeps_io_registry(tmp_path):
+    """The MNE placeholders build node and derivative-I/O configurations."""
+    from mne_nodes.backend.api_metadata import ApiMetadataBuilder
+    from mne_nodes.backend.io_registry import find_io_function
+    from mne_nodes.backend.mne_config import generate
+
+    def example(event_id=None):
+        """Example.
+
+        Parameters
+        ----------
+        event_id : int | str
+            Event selector.
+
+        Attributes
+        ----------
+        event_id : dict
+            Recorded events.
+        """
+
+    builder = ApiMetadataBuilder(always_input_names={"event_id"})
+    _, meta = builder.build_object_config(
+        example, module_name="example", category="example", sub_category=None
+    )
+    assert meta["inputs"]["event_id"]["accepted_ports"] == ["event_id", "int", "str"]
+    script = tmp_path / "mne_functions.py"
+    script.write_text(
+        "# mne-nodes-category: epochs\n"
+        "# mne-nodes: mne:Epochs.*\n"
+        "# mne-nodes: mne:Covariance.*\n"
+        "# mne-nodes: mne:compute_covariance\n"
+        "# mne-nodes: mne:grand_average\n",
+        encoding="utf-8",
+    )
+    config, registry, _ = generate(script)
+    assert config["grand_average"]["category"] == "epochs"
+    assert config["grand_average"]["target"] == "group"
+    # Saving and loading is left to mne-nodes, not to nodes
+    assert "Epochs.save" not in config
+    assert registry["ports"]["epochs"]["read"] == "read_epochs"
+    assert registry["ports"]["epochs"]["write"] == "Epochs.save"
+    assert registry["ports"]["evoked"]["write"] == "write_evokeds"
+    assert registry["ports"]["cov"]["write"] == "write_cov"
+    assert registry["ports"]["covariance"]["write"] == "Covariance.save"
+    assert "read_epochs" in registry["functions"]
+    assert find_io_function("write", ["epochs"]).function == "Epochs.save"
 
 
 def test_saved_plugin_load_failure_is_reported(

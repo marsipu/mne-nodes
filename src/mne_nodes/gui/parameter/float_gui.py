@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 from qtpy.QtWidgets import QDoubleSpinBox, QHBoxLayout
@@ -10,13 +11,17 @@ class FloatGui(Param):
 
     def __init__(
         self,
-        min_val: float = -1000.0,
-        max_val: float = 1000.0,
+        min_val: float | None = None,
+        max_val: float | None = None,
         step: float = 0.1,
         decimals: int = 2,
         **kwargs: Any,
     ):
         super().__init__(**kwargs)
+        # Without explicit limits, the range grows to fit values
+        self._limits = (min_val, max_val)
+        min_val = -1000.0 if min_val is None else min_val
+        max_val = 1000.0 if max_val is None else max_val
         self.param_widget = QDoubleSpinBox()
         self.param_widget.setMinimum(min_val)
         self.param_widget.setMaximum(max_val)
@@ -34,7 +39,21 @@ class FloatGui(Param):
         self.init_ui(layout)
 
     def _set_widget_value(self, value):
-        self.param_widget.setValue(float(value))
+        value = float(value)
+        # Fit range and decimals to values like np.inf or 1e-6, which the spin
+        # box would otherwise clamp or round
+        widget = self.param_widget
+        if self._limits[0] is None and value < widget.minimum():
+            widget.setMinimum(value)
+        if self._limits[1] is None and value > widget.maximum():
+            widget.setMaximum(value)
+        decimals = widget.decimals()
+        while (
+            math.isfinite(value) and decimals < 15 and round(value, decimals) != value
+        ):
+            decimals += 1
+        widget.setDecimals(decimals)
+        widget.setValue(value)
 
     def _get_widget_value(self):
         return self.param_widget.value()

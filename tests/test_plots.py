@@ -16,15 +16,6 @@ from mne_nodes.backend.pipeline_utils import (
     wait_for_plots,
 )
 
-EVENT_ID = {
-    "Auditory/Left": 1,
-    "Auditory/Right": 2,
-    "Visual/Left": 3,
-    "Visual/Right": 4,
-    "Smiley": 5,
-    "Button": 32,
-}
-
 
 def test_init_plotting_keeps_show_nonblocking_without_interactive_mode(monkeypatch):
     """Explicit show calls are non-blocking without auto-displaying figures."""
@@ -163,30 +154,6 @@ def test_keep_plots_open_setting(main_window):
     main_window.settings_dialog.close()
 
 
-def _write_meg_bids(bids_root):
-    import mne
-    from mne_bids import BIDSPath, write_raw_bids
-
-    data_path = mne.datasets.testing.data_path()
-    meg_path = data_path / "MEG" / "sample"
-    raw = mne.io.read_raw_fif(meg_path / "sample_audvis_trunc_raw.fif")
-    raw.info["line_freq"] = 60
-    events = mne.read_events(meg_path / "sample_audvis_trunc_raw-eve.fif")
-    events = events[events[:, 2] != 0]
-    bids_path = BIDSPath(
-        subject="01",
-        session="01",
-        task="audiovisual",
-        run="1",
-        datatype="meg",
-        root=bids_root,
-    )
-    write_raw_bids(
-        raw, bids_path, events=events, event_id=EVENT_ID, overwrite=True, verbose=0
-    )
-    return bids_path
-
-
 def _read_lines(stream, queue):
     for line in iter(stream.readline, ""):
         queue.put(line)
@@ -223,9 +190,6 @@ def test_pipeline_plots_stay_open(
     ct = create_test_controller(
         settings=settings, tmp_path=tmp_path, monkeypatch=monkeypatch
     )
-    # Replace the tiny EEG dataset with the MEG testing dataset
-    bids_path = _write_meg_bids(tmp_path / "meg_bids")
-    settings.set("bids_root", tmp_path / "meg_bids")
     settings.set("keep_plots_open", keep_plots_open)
 
     plugin_dir = tmp_path / "plot_pipeline"
@@ -234,7 +198,8 @@ def test_pipeline_plots_stay_open(
     config_path = plugin_dir / "plot_pipeline_config.json"
     config_path.write_text(json.dumps(PLOT_PLUGIN_CONFIG), encoding="utf-8")
     ct.load_plugin_path(config_path)
-    ct.set("selected_inputs", {"meg": [bids_path.fpath.name]})
+    recording = next(ct.bids_root.rglob("*_eeg.vhdr"))
+    ct.set("selected_inputs", {"eeg": [recording.name]})
     ct.flush()
 
     viewer = NodeViewer(ct)
@@ -249,9 +214,9 @@ def test_pipeline_plots_stay_open(
             "plot_evoked_figure",
         )
     }
-    meg_out = in_node.output(port_name="meg")
-    meg_out.connect_to(nodes["plot_raw_browser"].input(port_name="raw"))
-    meg_out.connect_to(nodes["make_epochs"].input(port_name="raw"))
+    eeg_out = in_node.output(port_name="eeg")
+    eeg_out.connect_to(nodes["plot_raw_browser"].input(port_name="raw"))
+    eeg_out.connect_to(nodes["make_epochs"].input(port_name="raw"))
     for source, port, target in (
         ("make_epochs", "epochs", "make_evokeds"),
         ("make_evokeds", "evokeds", "plot_evoked_figure"),
