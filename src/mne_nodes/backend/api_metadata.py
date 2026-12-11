@@ -26,6 +26,30 @@ from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.gui.parameter import DualTupleGui
 from mne_nodes.logger import logger
 
+_CONDITIONAL_RETURN = re.compile(
+    r"only\s+(?:be\s+)?returned|returned\s+only|if\s+requested|^if\b.*\breturned\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _returned_by_default(
+    ret: docstring_parser.DocstringReturns, sig: inspect.Signature
+) -> bool:
+    """Whether a documented return value is returned with default parameters."""
+    # e.g. colorer with return_colorer=False
+    flag = sig.parameters.get(f"return_{ret.return_name}")
+    if flag is not None and flag.default is False:
+        return False
+    description = ret.description or ""
+    if not _CONDITIONAL_RETURN.search(description):
+        return True
+    # e.g. "Only returned if return_itc is True" with return_itc=True
+    return any(
+        sig.parameters[name].default is True
+        for name in re.findall(r"\w+", description)
+        if name in sig.parameters
+    )
+
 
 def _accepted_names(*names: str) -> list[str]:
     accepted = []
@@ -321,7 +345,14 @@ class ApiMetadataBuilder:
             return_config = {"accepted_ports": accepted}
             obj_config["outputs"][output_key] = return_config
         else:
-            for ret in doc.many_returns:
+            # Values returned only on request at the end, e.g. with
+            # return_residual=True, would not match the outputs of a call with
+            # default parameters. Values before others are returned anyway,
+            # e.g. as None.
+            returns = list(doc.many_returns)
+            while len(returns) > 1 and not _returned_by_default(returns[-1], sig):
+                returns.pop()
+            for ret in returns:
                 # Set output name to class name if it is an instance of the class for methods
                 if ret.return_name is None:
                     continue
@@ -347,12 +378,14 @@ class ApiPlaceholder:
 
     ``object_name`` is a function, a class, ``Class.method``, ``*`` for all public
     functions of the module or ``Class.*`` for all public methods of a class.
+    ``category`` is set by a preceding ``# mne-nodes-category:`` directive.
     """
 
     module: str
     object_name: str
     outputs: tuple[str, ...] | None = None
     line: int = 0
+    category: str | None = None
 
     @property
     def name(self) -> str:
@@ -371,9 +404,14 @@ class ApiPlaceholder:
 
 
 def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
-    """Find standalone ``# mne-nodes: module:object`` directives in source."""
+    """Find standalone ``# mne-nodes: module:object`` directives in source.
+
+    A ``# mne-nodes-category: name`` directive sets the node category of the
+    placeholders following it.
+    """
     placeholders = []
     seen = set()
+    category = None
     pattern = re.compile(
         r"mne-nodes:\s*([\w.]+):(\*|[\w.]+(?:\.\*)?)"
         r"(?:\s*->\s*([\w,\s]+))?\s*$"
@@ -382,6 +420,14 @@ def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
         if token.type != tokenize.COMMENT:
             continue
         comment = token.string[1:].strip()
+        if comment.startswith("mne-nodes-category:"):
+            category = comment.removeprefix("mne-nodes-category:").strip()
+            if (
+                not re.fullmatch(r"\w+", category)
+                or token.line[: token.start[1]].strip()
+            ):
+                raise ValueError(f"Invalid category on line {token.start[0]}.")
+            continue
         if not comment.startswith("mne-nodes:"):
             continue
         match = pattern.fullmatch(comment)
@@ -406,7 +452,9 @@ def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
                 not n.isidentifier() or keyword.iskeyword(n) for n in outputs
             ) or len(set(outputs)) != len(outputs):
                 raise ValueError(f"Invalid output names on line {token.start[0]}.")
-        placeholder = ApiPlaceholder(module, object_name, outputs, token.start[0])
+        placeholder = ApiPlaceholder(
+            module, object_name, outputs, token.start[0], category
+        )
         if placeholder.name in seen:
             raise ValueError(f"Duplicate API placeholder: {placeholder.name}.")
         seen.add(placeholder.name)
@@ -479,12 +527,16 @@ def _wildcard_members(module: Any, object_name: str) -> list[str]:
         for name, attribute in vars(owner).items():
             if not name.startswith("_") and name not in methods:
                 methods[name] = attribute
-    return [
-        f"{class_name}.{name}"
-        for name, attribute in methods.items()
-        if inspect.isfunction(attribute)
-        or isinstance(attribute, (staticmethod, classmethod))
-    ]
+    selected = []
+    for name, attribute in methods.items():
+        # Descriptors like mne's lazy docstrings of plot methods return a
+        # function, scikit-learn's set_*_request methods one of scikit-learn
+        function = getattr(cls, name, None)
+        if isinstance(attribute, (staticmethod, classmethod)) or (
+            inspect.isfunction(function) and _belongs_to(function, package)
+        ):
+            selected.append(f"{class_name}.{name}")
+    return selected
 
 
 def _annotation_type_name(annotation: Any) -> str | None:
@@ -516,8 +568,13 @@ def _build_api_config(
     class_name: str | None,
     outputs: tuple[str, ...] | None,
     category: str,
+    node_category: str,
 ) -> dict[str, Any]:
-    """Derive the node metadata of one API object or raise if unsupported."""
+    """Derive the node metadata of one API object or raise if unsupported.
+
+    ``category`` is the plugin's category, whose namespace outputs must not
+    shadow, ``node_category`` the category shown for the node.
+    """
     signature = inspect.signature(obj)
     parameters = list(signature.parameters.values())
     if class_name:
@@ -547,8 +604,11 @@ def _build_api_config(
     result = builder.build_object_config(
         obj,
         module_name=module_name,
-        category=category,
-        sub_category=None,
+        category=node_category,
+        # Submodules group nodes, e.g. mne.preprocessing.nirs in "nirs"
+        sub_category=None
+        if "." not in module_name or module_name.endswith(f".{node_category}")
+        else module_name.rsplit(".", 1)[-1],
         class_name=class_name,
         allow_undocumented=True,
     )
@@ -680,13 +740,21 @@ def generate_api_configs(
     worker_signals: Any = None,
     *,
     reserved: Iterable[str] = (),
+    builder: ApiMetadataBuilder | None = None,
+    skip_unsupported: bool = False,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     """Import explicitly selected API objects and derive their node metadata.
 
     Wildcards select all public functions of a module or methods of a class.
     Names selected explicitly or listed in ``reserved`` (defined by the script)
-    take precedence over them. Returns the configurations by function name and
-    the reasons why functions selected by a wildcard were skipped.
+    take precedence over them. Unsupported objects selected by a wildcard are
+    skipped, explicitly selected ones too with ``skip_unsupported``, otherwise
+    they raise. ``builder`` can add aliases and rules of a package; aliases
+    derived from the selected objects are added to it. Nodes are put in the
+    placeholder's category, else in ``category``.
+
+    Returns the configurations by function name and the reasons why selected
+    functions were skipped.
 
     Importing modules executes package code. Call only after user consent.
     """
@@ -701,8 +769,14 @@ def generate_api_configs(
             worker_signals.pgbar_text.emit(f"Importing {placeholder.module}")
         module = import_module(placeholder.module)
         if not placeholder.is_wildcard:
-            obj, class_name = _resolve_api_object(module, placeholder.object_name)
-            selected[placeholder.name] = (placeholder, obj, class_name)
+            try:
+                obj, class_name = _resolve_api_object(module, placeholder.object_name)
+            except (AttributeError, ValueError) as error:
+                if not skip_unsupported:
+                    raise
+                skipped[placeholder.reference] = str(error)
+            else:
+                selected[placeholder.name] = (placeholder, obj, class_name)
         else:
             for name in _wildcard_members(module, placeholder.object_name):
                 reference = f"{placeholder.module}:{name}"
@@ -724,11 +798,15 @@ def generate_api_configs(
         if worker_signals is not None:
             worker_signals.pgbar_n.emit(index + 1)
 
-    builder = ApiMetadataBuilder(
-        class_alias=derive_class_aliases(
-            (name, obj) for name, (_, obj, _) in selected.items()
-        )
+    if builder is None:
+        builder = ApiMetadataBuilder()
+    # Aliases come from how functions and constructors name their arguments,
+    # method documentation names them too loosely (e.g. "info" for an Evoked).
+    derived = derive_class_aliases(
+        (name, obj) for name, (_, obj, _) in selected.items() if "." not in name
     )
+    for key, names in derived.items():
+        builder.class_alias[key] = sorted({*builder.class_alias.get(key, []), *names})
     if worker_signals is not None:
         worker_signals.pgbar_max.emit(len(placeholders) + len(selected))
     configs = {}
@@ -745,9 +823,10 @@ def generate_api_configs(
                 class_name,
                 placeholder.outputs,
                 category,
+                placeholder.category or category,
             )
         except (TypeError, ValueError) as error:
-            if not placeholder.is_wildcard:
+            if not placeholder.is_wildcard and not skip_unsupported:
                 raise
             skipped[f"{placeholder.module}:{name}"] = str(error)
             continue

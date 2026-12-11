@@ -357,7 +357,14 @@ def test_explicit_package_api_import(
         "    @staticmethod\n"
         "    def create():\n"
         "        return Data()\n"
-        "def default_data(data: Data = Data()):\n"
+        "def default_data(data: Data = Data(), return_extra=False):\n"
+        '    """Return data.\n\n'
+        "    Parameters\n    ----------\n"
+        "    data : Data\n        Data.\n"
+        "    return_extra : bool\n        Return more.\n"
+        "    Returns\n    -------\n"
+        "    data : Data\n        The data.\n"
+        '    extra : int\n        Only returned if ``return_extra`` is True.\n    """\n'
         "    return data\n"
         "def _hidden():\n"
         "    pass\n",
@@ -366,6 +373,7 @@ def test_explicit_package_api_import(
     monkeypatch.syspath_prepend(str(tmp_path))
     code = (
         "# mne-nodes: selected_api:scale -> result\n"
+        "# mne-nodes-category: data\n"
         "# mne-nodes: selected_api:Data\n"
         "# mne-nodes: selected_api:Data.normalize -> data\n"
         "# mne-nodes: selected_api:*\n"
@@ -397,12 +405,16 @@ def test_explicit_package_api_import(
         "Data.shift",
         "default_data",
     }
+    assert importer.func_config["scale"]["category"] == "custom_functions"
+    assert importer.func_config["Data.shift"]["category"] == "data"
     method = importer.func_config["Data.normalize"]
     assert set(method["inputs"]) == {"data"}
     assert set(method["outputs"]) == {"data"}
     assert method["parameters"]["factor"]["gui"] == "FloatGui"
     assert method["parameters"]["factor"]["none_select"]
     assert importer.func_config["default_data"]["inputs"]["data"]["optional"]
+    # Values returned only on request are no outputs
+    assert set(importer.func_config["default_data"]["outputs"]) == {"data"}
     assert importer.get_code() == code
     assert marker.exists()
     importer.reanalyze()
@@ -536,7 +548,7 @@ def test_explicit_package_api_import(
 
 
 def test_mne_api_generation_keeps_io_registry(tmp_path):
-    """The MNE scraper still builds node and derivative-I/O configurations."""
+    """The MNE placeholders build node and derivative-I/O configurations."""
     from mne_nodes.backend.api_metadata import ApiMetadataBuilder
     from mne_nodes.backend.mne_config import generate
 
@@ -559,16 +571,18 @@ def test_mne_api_generation_keeps_io_registry(tmp_path):
         example, module_name="example", category="example", sub_category=None
     )
     assert meta["inputs"]["event_id"]["accepted_ports"] == ["event_id", "int", "str"]
-    (tmp_path / "epochs.rst").write_text(
-        ".. currentmodule:: mne\n\n"
-        ".. autosummary::\n\n"
-        "   Epochs\n"
-        "   grand_average\n"
-        "   read_epochs\n",
+    script = tmp_path / "mne_functions.py"
+    script.write_text(
+        "# mne-nodes-category: epochs\n"
+        "# mne-nodes: mne:Epochs.*\n"
+        "# mne-nodes: mne:grand_average\n",
         encoding="utf-8",
     )
-    config, registry = generate(tmp_path)
-    assert "grand_average" in config
+    config, registry, _ = generate(script)
+    assert config["grand_average"]["category"] == "epochs"
+    assert config["grand_average"]["target"] == "group"
+    # Saving and loading is left to mne-nodes, not to nodes
+    assert "Epochs.save" not in config
     assert registry["ports"]["epochs"]["read"] == "read_epochs"
     assert registry["ports"]["epochs"]["write"] == "Epochs.save"
     assert "read_epochs" in registry["functions"]

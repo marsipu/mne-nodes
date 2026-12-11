@@ -53,6 +53,12 @@ separately to set its outputs. Names that the script itself defines take
 precedence too. The importer shows a wildcard's functions in one tab and skips
 those that can't be represented directly, listing them with the reason.
 
+Nodes appear in the plugin's category. To group them, put a category
+directive before the placeholders: `# mne-nodes-category: preprocessing` sets
+the category of all placeholders below it, up to the next directive. Nodes of
+a submodule, such as `my_package.io`, are grouped in a sub-category named after
+it, methods in one named after their class.
+
 The importer asks before importing the selected modules, because importing
 executes package code. Only inspect packages you trust. Install the package
 in the mne-nodes environment first and add its distribution name to the
@@ -62,7 +68,10 @@ execution time.
 Metadata is inferred from signatures and numpydoc-style docstrings:
 documented object types become input ports, supported primitive types become
 parameters with widgets and signature defaults, and documented return names
-become output ports. Class names and documented argument types help derive
+become output ports. Return values documented as returned only on request, such
+as "Only returned if `return_residual` is True", are left out unless the
+requesting parameter defaults to `True`, so that the outputs match a call with
+the default parameters. Class names and documented argument types help derive
 compatible port aliases. Arguments missing from the docstring are inferred
 from their annotations or defaults; otherwise they become inputs. Review and
 adjust the generated configuration before saving. Use a normal wrapper for

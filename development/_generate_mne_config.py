@@ -1,4 +1,4 @@
-"""Generate the bundled MNE configurations from an MNE documentation checkout."""
+"""Generate the MNE I/O registry of mne-nodes from the installed mne."""
 
 from pathlib import Path
 

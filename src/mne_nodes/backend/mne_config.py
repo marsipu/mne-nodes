@@ -1,22 +1,24 @@
-"""Generate the mne-nodes plugin configurations from the mne-python API.
+"""Generate the mne-functions plugin configuration and the MNE I/O registry.
 
-The public API is taken from the API documentation pages (``doc/api/*.rst``) of
-an mne-python checkout, which must match the installed mne version. Run e.g.::
+The nodes are selected by the API placeholders in the script of the
+mne-functions plugin (``mne_functions.py``), which must match the installed mne
+version. Read/write functions are taken from the modules of the placeholders.
+Default values and descriptions are omitted, since mne-nodes fills them in when
+loading a plugin. Write the I/O registry of mne-nodes with::
 
-    python development/_generate_mne_config.py --api-dir ../mne-python/doc/api
+    python development/_generate_mne_config.py
 
-By default, the function configuration is written to the mne-functions
-repository checked out next to this one, and the registry of read/write
-functions to the resources of mne-nodes. Default values and descriptions are
-omitted, since mne-nodes fills them in when loading a plugin.
+The script is taken from the mne-functions repository checked out next to this
+one. Its node configuration is written by the audit of mne-functions, which
+generates it with :func:`generate` and leaves out nodes that fail.
 """
 
 import argparse
-import importlib
 import inspect
 import json
 import re
 from collections import defaultdict
+from importlib import import_module
 from pathlib import Path
 
 import docstring_parser
@@ -25,7 +27,11 @@ import mne
 from mne_nodes.backend.api_metadata import (
     ApiMetadataBuilder,
     _accepted_names,
+    _resolve_api_object,
+    _wildcard_members,
     derive_class_aliases,
+    generate_api_configs,
+    parse_api_placeholders,
 )
 from mne_nodes.backend.function_meta import compact_plugin_config
 from mne_nodes.backend.function_parser import DEFAULT_TYPE_GUIS as default_type_guis
@@ -34,6 +40,12 @@ from mne_nodes.backend.function_parser import suffix_for_ports as _suffix_for_po
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import resolve_function_object
 
+# The namespace of the plugin in generated pipelines, which outputs must not shadow
+PLUGIN_CATEGORY = "mne_functions"
+
+# Modules with read/write functions but without nodes
+io_modules = {"mne.io.kit"}
+
 group_functions = {"mne.grand_average"}
 
 # These parameter names are always node inputs, regardless of documented type.
@@ -41,17 +53,6 @@ always_input_names = {"event_id", "subject"}
 
 # Alternative port names not captured by the class aliases. List both directions.
 hard_aliases = {"surfs": ["surfaces"], "surfaces": ["surfs"]}
-
-exclude_categories = [
-    "connectivity",
-    "creating_from_arrays",
-    "logging",
-    "misc",
-    "python_reference",
-    "realtime",
-    "file_io",
-    "reading_raw_data",
-]
 
 # State shared by the helpers below, filled by generate().
 class_alias = {}
@@ -73,56 +74,22 @@ _accepted_names_from_type_name = _metadata._accepted_names_from_type_name
 build_object_config = _metadata.build_object_config
 
 
-def _iter_api_objects(api_objects):
-    """Yield (module_name, object_name, object) for importable API entries."""
-    for plugin_name, obj_list in api_objects.items():
-        for obj_item in obj_list:
-            sub_modules = obj_item.split(".")[:-1]
-            obj_name = obj_item.split(".")[-1]
-            module_name = ".".join([plugin_name] + sub_modules)
-            try:
-                module = importlib.import_module(module_name)
-                obj = getattr(module, obj_name)
-            except (ImportError, AttributeError):
-                continue
-            yield module_name, obj_name, obj
+def _selected_objects(placeholders):
+    """Yield (name, object) of the selected functions and classes.
 
-
-def _collect_object_aliases(objects):
-    """Derive object port aliases from how parameters are actually named.
-
-    For every documented parameter whose type resolves to a class name (e.g.
-    "instance of Covariance"), the parameter's own arg_name is recorded as an
-    alias of that class (e.g. Covariance -> {"cov", "noise_cov"}), instead of
-    hand-maintaining a table that easily gets out of sync (and is compared
-    case-sensitively) with the actual class names.
+    Methods are left out, so that aliases are derived as for the API pages:
+    from how functions and constructors name their arguments.
     """
-    return derive_class_aliases(
-        (name, obj)
-        for module_dict in objects.values()
-        for _, name, obj in _iter_api_objects(module_dict)
-    )
-
-
-def parse_rst_functions(path):
-    """Map module names to the objects listed in a page's autosummary blocks."""
-    module_pattern = re.compile(r"\.\.\s*(?:current|auto)module::\s*([\w\.]+)")
-    module = None
-    in_autosummary = False
-    functions = defaultdict(list)
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        match = module_pattern.match(stripped)
-        if match:
-            module = match.group(1)
-            in_autosummary = False
-        elif stripped.startswith(".. autosummary::"):
-            in_autosummary = module is not None
-        elif stripped and not line.startswith(" "):
-            in_autosummary = False
-        elif in_autosummary and stripped[:1].isalpha():
-            functions[module].append(stripped)
-    return dict(functions)
+    for placeholder in placeholders:
+        name = placeholder.object_name.removesuffix(".*")
+        if "." in name or name == "*":
+            continue
+        try:
+            module = import_module(placeholder.module)
+            obj, _ = _resolve_api_object(module, name)
+        except (AttributeError, ImportError, ValueError):
+            continue
+        yield name, obj
 
 
 def _s_variants(name):
@@ -142,34 +109,47 @@ def _expand_alias_variants(names):
     return expanded
 
 
-def _collect_io_entries(api_dir):
-    """Collect read/write functions from every API page.
+def _io_candidates(module_names):
+    """Yield (module_name, name, function) of public read/write functions.
 
-    Not just file_io.rst is searched, since domain-specific I/O functions like
-    mne.time_frequency.write_tfrs live in their own category file. Only
-    functions taking a single fname/filename argument plus (for writers) a
-    single object argument are considered; anything more ambiguous is skipped.
+    A function exposed by several modules is taken from the shortest module path
+    that defines it, e.g. mne.io.read_fiducials rather than mne.coreg's import.
+    """
+    found = {}
+    for module_name in module_names:
+        module = import_module(module_name)
+        for obj_name in _wildcard_members(module, "*"):
+            # Raw file importers (read_raw_fif, read_raw_edf, ...) are handled
+            # by the pipeline's dedicated raw-data import, not as generic I/O.
+            if not obj_name.startswith(("read_", "write_")) or obj_name.startswith(
+                "read_raw"
+            ):
+                continue
+            obj = getattr(module, obj_name)
+            defined = obj.__module__ == module_name or obj.__module__.startswith(
+                f"{module_name}."
+            )
+            key = (module_name.count(".") - defined, module_name)
+            if id(obj) not in found or key < found[id(obj)][0]:
+                found[id(obj)] = key, (module_name, obj_name, obj)
+    yield from sorted((entry for _, entry in found.values()), key=lambda e: e[:2])
+
+
+def _collect_io_entries(module_names):
+    """Collect the public read/write functions of the given modules.
+
+    Not just mne itself is searched, since domain-specific I/O functions like
+    mne.time_frequency.write_tfrs live in their own modules. Only functions
+    taking a single fname/filename argument plus (for writers) a single object
+    argument are considered; anything more ambiguous is skipped.
     """
     read_entries = []
     write_entries = []
-    seen = set()
-    for rst_path in sorted(Path(api_dir).glob("*.rst")):
-        for module_name, obj_name, obj in _iter_api_objects(
-            parse_rst_functions(rst_path)
-        ):
-            if not obj_name.startswith(("read_", "write_")):
-                continue
-            # Raw file importers (read_raw_fif, read_raw_edf, ...) are handled
-            # by the pipeline's dedicated raw-data import, not as generic I/O.
-            if obj_name.startswith("read_raw"):
-                continue
-            if (obj_name, module_name) in seen:
-                continue
-            seen.add((obj_name, module_name))
-            entry = _io_entry(obj, obj_name, module_name)
-            if entry is not None:
-                is_read = obj_name.startswith("read_")
-                (read_entries if is_read else write_entries).append(entry)
+    for module_name, obj_name, obj in _io_candidates(module_names):
+        entry = _io_entry(obj, obj_name, module_name)
+        if entry is not None:
+            is_read = obj_name.startswith("read_")
+            (read_entries if is_read else write_entries).append(entry)
     return read_entries, write_entries
 
 
@@ -232,85 +212,6 @@ def _io_entry(obj, obj_name, module_name):
         "obj": obj,
         "module_name": module_name,
     }
-
-
-def should_skip_object(doc):
-    skip_phrases = [
-        "Direct class instantiation is discouraged",
-        "This class should usually not be instantiated directly",
-        "This class should not be instantiated directly",
-        "This class is generally not meant to be instantiated directly",
-        "Direct class instantiation is not supported",
-        "should be instantiated with",
-    ]
-    return any(d in str(doc.description) for d in skip_phrases)
-
-
-def iter_public_class_methods(cls):
-    seen = set()
-    for owner_cls in cls.__mro__:
-        if owner_cls is object:
-            continue
-        # Only include methods declared on classes that belong to mne.
-        if not owner_cls.__module__.startswith("mne"):
-            continue
-        for method_name, method_obj in owner_cls.__dict__.items():
-            if method_name.startswith("_") or method_name in seen:
-                continue
-            if isinstance(method_obj, (staticmethod, classmethod)):
-                method_obj = method_obj.__func__
-            if inspect.isfunction(method_obj):
-                seen.add(method_name)
-                yield method_name, method_obj
-
-
-def _build_function_configs(objects, progress=None):
-    config = {}
-    for category, module_dict in objects.items():
-        for plugin_name, obj_list in module_dict.items():
-            m_split = plugin_name.split(".")
-            if len(m_split) == 1 or m_split[-1] == category:
-                sub_category = None
-            else:
-                sub_category = m_split[-1]
-            items = progress(obj_list, desc=category) if progress else obj_list
-            for obj_item in items:
-                sub_modules = obj_item.split(".")[:-1]
-                obj_name = obj_item.split(".")[-1]
-                module_name = ".".join([plugin_name] + sub_modules)
-                module = importlib.import_module(module_name)
-                obj = getattr(module, obj_name)
-                if not inspect.isfunction(obj) and not inspect.isclass(obj):
-                    print(f"Skipping {obj_item}: not a function or class.")
-                    continue
-                obj_config_result = build_object_config(
-                    obj,
-                    module_name=module_name,
-                    category=category,
-                    sub_category=sub_category,
-                )
-                if obj_config_result is None:
-                    continue
-                doc, obj_config = obj_config_result
-                if should_skip_object(doc):
-                    print(f"Skipping {obj_item}: direct instantiation is discouraged.")
-                else:
-                    config[obj_name] = obj_config
-
-                if inspect.isclass(obj):
-                    for method_name, method_obj in iter_public_class_methods(obj):
-                        method_config_result = build_object_config(
-                            method_obj,
-                            module_name=module_name,
-                            category=category,
-                            sub_category=sub_category,
-                            class_name=obj_name,
-                        )
-                        if method_config_result is not None:
-                            config[f"{obj_name}.{method_name}"] = method_config_result[
-                                1
-                            ]
-    return config
 
 
 def _is_port_name(name):
@@ -435,25 +336,36 @@ def _file_extension(func_name, func_config):
     return None
 
 
-def generate(api_dir, *, progress=None):
-    """Scrape the mne API and return the function config and the I/O registry."""
-    api_dir = Path(api_dir)
-    if not api_dir.is_dir():
-        raise FileNotFoundError(f"mne-python API docs not found at {api_dir}.")
-    # Group functions by API category
-    objects = {
-        path.stem: parse_rst_functions(path)
-        for path in sorted(api_dir.glob("*.rst"))
-        if path.stem not in exclude_categories
-    }
+def generate(script_path):
+    """Return the function config, the I/O registry and a generation report.
+
+    The nodes are selected by the API placeholders of the plugin script. The
+    report has the selected objects that cannot be nodes with the reason
+    (``skipped``), parameter types without a GUI by parameter names
+    (``missing_types``) and the port aliases of classes (``aliases``).
+    """
+    placeholders = parse_api_placeholders(Path(script_path).read_text("utf-8"))
+    if not placeholders:
+        raise ValueError(f"{script_path} contains no API placeholders.")
+    module_names = io_modules | {placeholder.module for placeholder in placeholders}
+    # Aliases are derived from read/write functions too, e.g. "tfr" of write_tfrs
     class_alias.clear()
-    class_alias.update(_collect_object_aliases(objects))
+    class_alias.update(
+        derive_class_aliases(
+            [
+                *_selected_objects(placeholders),
+                *((name, obj) for _, name, obj in _io_candidates(module_names)),
+            ]
+        )
+    )
     missing_types.clear()
-    read_entries, write_entries = _collect_io_entries(api_dir)
+    read_entries, write_entries = _collect_io_entries(module_names)
     io_read_entries[:] = read_entries
     io_write_entries[:] = write_entries
 
-    config = _build_function_configs(objects, progress=progress)
+    config, skipped = generate_api_configs(
+        placeholders, PLUGIN_CATEGORY, builder=_metadata, skip_unsupported=True
+    )
 
     # Fallback for objects with no free write_* function (e.g. Epochs, saved via
     # Epochs.save()): map each class's accepted port names to "<Class>.save".
@@ -465,8 +377,7 @@ def generate(api_dir, *, progress=None):
                 save_methods[alias].add(key)
 
     # Every read/write function needs its own config entry for its parameters,
-    # reusing it if present via its domain category (e.g. read_cov/write_cov
-    # under "covariance").
+    # reusing it if it is a node.
     for entry in io_read_entries + io_write_entries:
         obj_name = entry["function"]
         if obj_name in config:
@@ -477,7 +388,7 @@ def generate(api_dir, *, progress=None):
             category="file_io",
             sub_category=None,
         )
-        if io_config_result is not None and not should_skip_object(io_config_result[0]):
+        if io_config_result is not None:
             config[obj_name] = io_config_result[1]
 
     ports = _build_io_ports(config, save_methods)
@@ -501,7 +412,17 @@ def generate(api_dir, *, progress=None):
         "ports": ports,
         "functions": compact_plugin_config(io_functions),
     }
-    return config, registry
+    report = {
+        "skipped": dict(sorted(skipped.items())),
+        "missing_types": {
+            type_name: sorted(names)
+            for type_name, names in sorted(
+                missing_types.items(), key=lambda item: len(item[1]), reverse=True
+            )
+        },
+        "aliases": dict(sorted(class_alias.items())),
+    }
+    return config, registry, report
 
 
 def _write_json(path, data):
@@ -513,29 +434,22 @@ def _write_json(path, data):
 
 
 def main(*, mne_nodes_dir: Path | None = None):
-    """Run the MNE configuration generation command."""
-    from tqdm import tqdm
-
+    """Write the MNE I/O registry of mne-nodes."""
     if mne_nodes_dir is None:
         mne_nodes_dir = Path(__file__).resolve().parents[3]
     repos_dir = mne_nodes_dir.parent
     parser = argparse.ArgumentParser(
-        description="Generate the mne-nodes plugin configurations from mne-python."
+        description="Generate the MNE I/O registry of mne-nodes from mne-python."
     )
     parser.add_argument(
-        "--api-dir",
-        type=Path,
-        default=repos_dir / "mne-python" / "doc" / "api",
-        help="The doc/api folder of an mne-python checkout.",
-    )
-    parser.add_argument(
-        "--functions-out",
+        "--script",
         type=Path,
         default=repos_dir
         / "mne-nodes_mne-functions"
         / "src"
-        / "mne_nodes_mne_functions",
-        help="Output folder for the mne-functions configuration and reports.",
+        / "mne_nodes_mne_functions"
+        / "mne_functions.py",
+        help="The mne-functions plugin script with the API placeholders.",
     )
     parser.add_argument(
         "--io-registry",
@@ -545,28 +459,12 @@ def main(*, mne_nodes_dir: Path | None = None):
     )
     args = parser.parse_args()
 
-    config, registry = generate(args.api_dir, progress=tqdm)
-    _write_json(
-        args.functions_out / "mne_functions_config.json", compact_plugin_config(config)
-    )
+    config, registry, report = generate(args.script)
     _write_json(args.io_registry, registry)
-    # Reports to spot-check alias associations and unrecognized types.
-    _write_json(
-        args.functions_out / "object_aliases.json", dict(sorted(class_alias.items()))
-    )
-    missing = sorted(missing_types.items(), key=lambda item: len(item[1]), reverse=True)
-    # Sorted for reproducible reports
-    _write_json(
-        args.functions_out / "missing_types.json",
-        {type_name: sorted(names) for type_name, names in missing},
-    )
-    # The update workflow of mne-functions compares this with new mne releases.
-    (args.functions_out / "mne_version.txt").write_text(
-        f"{mne.__version__}\n", encoding="utf-8"
-    )
     print(
-        f"Scraped {len(config)} functions, {len(registry['functions'])} I/O "
-        f"functions and {len(registry['ports'])} I/O ports."
+        f"Generated {len(registry['functions'])} I/O functions and "
+        f"{len(registry['ports'])} I/O ports with mne {mne.__version__}, from "
+        f"{len(config)} nodes (skipped {len(report['skipped'])})."
     )
 
 

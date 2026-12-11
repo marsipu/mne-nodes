@@ -751,7 +751,9 @@ class FunctionImporter(QDialog):
             name: deepcopy(previous["outputs"].get(name, metadata))
             for name, metadata in generated["outputs"].items()
         }
-        merged["api_optional_arguments"] = generated["api_optional_arguments"]
+        # Where the API places the node follows the placeholder
+        for key in ("category", "sub_category", "api_optional_arguments"):
+            merged[key] = generated[key]
         return merged
 
     def _prepare_api(self, code, function_defs, category):
@@ -1364,6 +1366,10 @@ class FunctionImporter(QDialog):
             for name, reference in configured.items()
             if not self.func_config[name].get("api_placeholder")
         }
+        categories = {
+            entry.reference: entry.category or self.plugin_name
+            for entry in placeholders
+        }
         if (
             expected != explicit
             or wildcards != expanded
@@ -1371,6 +1377,12 @@ class FunctionImporter(QDialog):
                 entry.outputs is not None
                 and list(entry.outputs) != list(self.func_config[entry.name]["outputs"])
                 for entry in placeholders
+            )
+            or any(
+                categories[config.get("api_placeholder", config["api_reference"])]
+                != config["category"]
+                for name, config in self.func_config.items()
+                if name in configured
             )
         ):
             raise ValueError("Re-analyze the API placeholders before saving.")
