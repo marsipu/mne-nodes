@@ -31,6 +31,8 @@ from an installed Python package with standalone placeholders:
 # mne-nodes: my_package.processing:filter_data -> filtered
 # mne-nodes: my_package:Data
 # mne-nodes: my_package:Data.normalize -> data
+# mne-nodes: my_package.io:*
+# mne-nodes: my_package:Data.*
 ```
 
 Use **Add Package API...** in the importer to enter an object, or put these
@@ -40,6 +42,16 @@ not the class constructor; list the constructor separately if needed. The
 optional `->` lists output names in return-value order. Use it when the
 docstring has no suitable return names. Output names must be Python identifiers;
 names reserved by the generated pipeline are rejected.
+
+`module:*` selects all public functions of a module: those in its `__all__`,
+or otherwise those not starting with `_` and defined in the module's package.
+Classes are not included; list them separately. `module:Class.*` selects all
+public instance methods of a class, including those inherited from base
+classes of the same package. A wildcard can't set output names. A function or
+method listed explicitly takes precedence over a wildcard, so list it
+separately to set its outputs. Names that the script itself defines take
+precedence too. The importer shows a wildcard's functions in one tab and skips
+those that can't be represented directly, listing them with the reason.
 
 The importer asks before importing the selected modules, because importing
 executes package code. Only inspect packages you trust. Install the package

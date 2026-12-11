@@ -484,6 +484,7 @@ class FunctionImporter(QDialog):
         self._plugin_name = plugin_name
         self._source_code = ""
         self._function_lines = {}
+        self._tab_functions: dict[str, list[str]] = {}
         self._optional_arguments = {}
         self.plugin_config = {}
         self.func_config = {}
@@ -515,7 +516,7 @@ class FunctionImporter(QDialog):
         tab_layout.addWidget(api_bt)
         # Tab widget
         self.tab_widget = QTabWidget()
-        self.tab_widget.tabBarClicked.connect(self.update_config)
+        self.tab_widget.tabBarClicked.connect(self._tab_selected)
         self.tab_widget.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
@@ -542,11 +543,12 @@ class FunctionImporter(QDialog):
             QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint
         )
         layout.addLayout(config_layout)
+        self.config_layout = config_layout
+        # Selects the function of a plugin source or of a wildcard placeholder
         self.function_cmbx = QComboBox()
         self.function_cmbx.currentIndexChanged.connect(self.update_config)
-        self.function_cmbx.setVisible(source is not None)
-        if source is not None:
-            config_layout.addRow("Function", self.function_cmbx)
+        config_layout.addRow("Function", self.function_cmbx)
+        config_layout.setRowVisible(self.function_cmbx, source is not None)
         # Add target combobox
         self.target_cmbx = QComboBox()
         self.target_cmbx.addItems(["file", "group"])
@@ -666,8 +668,10 @@ class FunctionImporter(QDialog):
 
     def _add_api_clicked(self):
         reference = get_user_input(
-            "Enter module:object or module:Class.method, optionally followed by "
-            "-> output names separated by commas.",
+            "Enter module:function, module:Class or module:Class.method, "
+            "optionally followed by -> output names separated by commas. "
+            "module:* adds all public functions of a module, module:Class.* all "
+            "public methods of a class.",
             parent=self,
         )
         if reference is None:
@@ -782,25 +786,26 @@ class FunctionImporter(QDialog):
             raise ValueError(
                 f"API placeholders conflict with source names: {sorted(duplicates)}."
             )
-        generated = {}
+        generated, skipped = {}, {}
         if placeholders:
             self._confirm_api_import(placeholders)
-            generated = BackgroundTask.run(
+            generated, skipped = BackgroundTask.run(
                 self,
                 generate_api_configs,
                 title="Analyzing package APIs",
                 dialog=True,
                 placeholders=placeholders,
                 category=category,
+                reserved=bindings,
             )
-        return function_names, placeholders, generated
+        return function_names, placeholders, generated, skipped
 
     def analyze_code(self, code, *, prepared_api=None):
         # Analyze the code to extract inputs and parameters
         function_defs = self._parse_functions(code, allow_empty=self.source is not None)
         if prepared_api is None:
             prepared_api = self._prepare_api(code, function_defs, self.plugin_name)
-        function_names, placeholders, generated = prepared_api
+        function_names, placeholders, generated, skipped = prepared_api
         function_names.update(generated)
         function_names.update(
             name
@@ -819,6 +824,7 @@ class FunctionImporter(QDialog):
         }
         self._source_code = code
         self._function_lines = {}
+        self._tab_functions = {}
         self._optional_arguments = {}
         if self.source is None:
             self.clear_editor_tabs()
@@ -826,23 +832,33 @@ class FunctionImporter(QDialog):
             self.source_editor.setPlainText(code)
         code_lines = code.splitlines()
         for placeholder in placeholders:
-            name = placeholder.name
-            new_config = generated[name]
-            old_config = self.func_config.get(name)
-            if (
-                old_config
-                and old_config.get("api_reference") == new_config["api_reference"]
-            ):
-                self.func_config[name] = self._merge_api_config(old_config, new_config)
-            else:
+            names = sorted(
+                name
+                for name, config in generated.items()
+                if name == placeholder.name
+                or config.get("api_placeholder") == placeholder.reference
+            )
+            for name in names:
+                new_config = generated[name]
+                old_config = self.func_config.get(name)
+                if (
+                    old_config
+                    and old_config.get("api_reference") == new_config["api_reference"]
+                ):
+                    new_config = self._merge_api_config(old_config, new_config)
                 self.func_config[name] = new_config
-            self._optional_arguments[name] = set(new_config["api_optional_arguments"])
+                self._optional_arguments[name] = set(
+                    new_config["api_optional_arguments"]
+                )
             if self.source is None:
+                # One tab per placeholder line, which may select several functions
+                tab = placeholder.name
                 editor = Editor()
                 editor.setPlainText(code_lines[placeholder.line - 1])
-                self.editors[name] = editor
-                self.tab_widget.addTab(editor, name)
-                self._function_lines[name] = (placeholder.line - 1, placeholder.line)
+                self.editors[tab] = editor
+                self.tab_widget.addTab(editor, tab)
+                self._function_lines[tab] = (placeholder.line - 1, placeholder.line)
+                self._tab_functions[tab] = names
         namespace = {}
         if self.allow_exec:
             try:
@@ -882,6 +898,7 @@ class FunctionImporter(QDialog):
                 self.editors[func.name] = editor
                 editor.setPlainText(func_code)
                 self.tab_widget.addTab(editor, func.name)
+                self._tab_functions[func.name] = [func.name]
 
             # Extract inputs and parameters from function arguments
             args = func.args.args
@@ -1040,7 +1057,20 @@ class FunctionImporter(QDialog):
         if self.source is not None:
             self._refresh_functions()
         else:
-            self.update_config(self.tab_widget.currentIndex())
+            self._tab_selected(self.tab_widget.currentIndex())
+        if skipped:
+            self._report_skipped_api(skipped)
+
+    def _report_skipped_api(self, skipped: dict[str, str]) -> None:
+        lines = [f"{reference}: {reason}" for reference, reason in skipped.items()]
+        if len(lines) > 15:
+            lines = [*lines[:15], f"... and {len(lines) - 15} more (see the log)."]
+        raise_user_attention(
+            "These functions selected with * are skipped. List them separately "
+            "with output names or use a wrapper function:\n\n" + "\n".join(lines),
+            "info",
+            self,
+        )
 
     def clear_editor_tabs(self):
         # Clear editor tabs
@@ -1055,7 +1085,9 @@ class FunctionImporter(QDialog):
             current_index = self.tab_widget.currentIndex()
             if current_index < 0:
                 return
-            self.update_config(current_index)
+            self._tab_selected(current_index)
+            if self.current_func is None:
+                return
         DescriptionEditor(self.func_config[self.current_func], self).open()
 
     def reanalyze(self):
@@ -1094,13 +1126,27 @@ class FunctionImporter(QDialog):
             bt_layout.addWidget(ip_bt)
             layout.addRow(item, bt_layout)
 
-    def update_config(self, idx):
-        if self.source is not None:
-            function_name = self.function_cmbx.currentText()
-        elif 0 <= idx < self.tab_widget.count():
-            function_name = self.tab_widget.tabText(idx)
-        else:
-            return
+    def _tab_selected(self, idx: int) -> None:
+        """Offer the functions of the selected tab, if it is a script tab."""
+        if self.source is None:
+            names = []
+            if 0 <= idx < self.tab_widget.count():
+                names = self._tab_functions.get(self.tab_widget.tabText(idx), [])
+            current = [
+                self.function_cmbx.itemText(i)
+                for i in range(self.function_cmbx.count())
+            ]
+            if names != current:
+                self.function_cmbx.blockSignals(True)
+                self.function_cmbx.clear()
+                self.function_cmbx.addItems(names)
+                self.function_cmbx.blockSignals(False)
+            self.config_layout.setRowVisible(self.function_cmbx, len(names) > 1)
+        self.update_config()
+
+    def update_config(self, *_):
+        """Show the configuration of the function selected in the combobox."""
+        function_name = self.function_cmbx.currentText()
         if function_name not in self.func_config:
             return
         self.current_func = function_name
@@ -1178,7 +1224,7 @@ class FunctionImporter(QDialog):
             else:
                 # If origin parameter and changed to inputs
                 self.fixed_categories[self.current_func]["inputs"].append(item)
-        self.update_config(self.tab_widget.currentIndex())
+        self.update_config()
 
     def target_cmbx_changed(self, text):
         if self.current_func in self.func_config:
@@ -1216,7 +1262,7 @@ class FunctionImporter(QDialog):
         if selected in self.func_config:
             self.function_cmbx.setCurrentText(selected)
         self.function_cmbx.blockSignals(False)
-        self.update_config(self.function_cmbx.currentIndex())
+        self.update_config()
 
     def _load_plugin_source(self) -> None:
         source = self.source
@@ -1298,17 +1344,34 @@ class FunctionImporter(QDialog):
     def _validate_api_configs(self, code: str) -> None:
         placeholders = parse_api_placeholders(code)
         expected = {
-            entry.name: f"{entry.module}:{entry.object_name}" for entry in placeholders
+            entry.name: entry.reference
+            for entry in placeholders
+            if not entry.is_wildcard
         }
         configured = {
             name: config["api_reference"]
             for name, config in self.func_config.items()
             if config.get("api_reference")
         }
-        if expected != configured or any(
-            entry.outputs is not None
-            and list(entry.outputs) != list(self.func_config[entry.name]["outputs"])
-            for entry in placeholders
+        wildcards = {entry.reference for entry in placeholders if entry.is_wildcard}
+        expanded = {
+            config["api_placeholder"]
+            for config in self.func_config.values()
+            if config.get("api_placeholder")
+        }
+        explicit = {
+            name: reference
+            for name, reference in configured.items()
+            if not self.func_config[name].get("api_placeholder")
+        }
+        if (
+            expected != explicit
+            or wildcards != expanded
+            or any(
+                entry.outputs is not None
+                and list(entry.outputs) != list(self.func_config[entry.name]["outputs"])
+                for entry in placeholders
+            )
         ):
             raise ValueError("Re-analyze the API placeholders before saving.")
         for name in configured:

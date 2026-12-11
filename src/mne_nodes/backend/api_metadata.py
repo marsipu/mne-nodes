@@ -343,7 +343,11 @@ class ApiMetadataBuilder:
 
 @dataclass(frozen=True)
 class ApiPlaceholder:
-    """An explicitly selected API object and optional output names."""
+    """An explicitly selected API object and optional output names.
+
+    ``object_name`` is a function, a class, ``Class.method``, ``*`` for all public
+    functions of the module or ``Class.*`` for all public methods of a class.
+    """
 
     module: str
     object_name: str
@@ -352,8 +356,18 @@ class ApiPlaceholder:
 
     @property
     def name(self) -> str:
-        """Return the configuration key used for this object."""
-        return self.object_name
+        """Return the configuration key, or the reference of a wildcard."""
+        return self.reference if self.is_wildcard else self.object_name
+
+    @property
+    def reference(self) -> str:
+        """Return the placeholder as ``module:object``."""
+        return f"{self.module}:{self.object_name}"
+
+    @property
+    def is_wildcard(self) -> bool:
+        """Whether the placeholder selects all public functions or methods."""
+        return self.object_name.endswith("*")
 
 
 def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
@@ -361,7 +375,7 @@ def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
     placeholders = []
     seen = set()
     pattern = re.compile(
-        r"mne-nodes:\s*([\w.]+):([\w.]+)"
+        r"mne-nodes:\s*([\w.]+):(\*|[\w.]+(?:\.\*)?)"
         r"(?:\s*->\s*([\w,\s]+))?\s*$"
     )
     for token in tokenize.generate_tokens(io.StringIO(code).readline):
@@ -374,25 +388,103 @@ def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
         if not match or token.line[: token.start[1]].strip():
             raise ValueError(f"Invalid API placeholder on line {token.start[0]}.")
         module, object_name, output_text = match.groups()
-        parts = [*module.split("."), *object_name.split(".")]
+        names = object_name.split(".")
+        parts = [*module.split("."), *(names[:-1] if names[-1] == "*" else names)]
         if any(not p.isidentifier() or keyword.iskeyword(p) for p in parts):
             raise ValueError(f"Invalid API placeholder on line {token.start[0]}.")
         if len(object_name.split(".")) > 2:
-            raise ValueError("Select a function, class, or Class.method.")
+            raise ValueError("Select *, a function, a class, Class.method or Class.*.")
         outputs = None
         if output_text is not None:
+            if object_name.endswith("*"):
+                raise ValueError(
+                    f"Output names cannot be set for all functions on line "
+                    f"{token.start[0]}; list a function separately to set them."
+                )
             outputs = tuple(name.strip() for name in output_text.split(","))
             if any(
                 not n.isidentifier() or keyword.iskeyword(n) for n in outputs
             ) or len(set(outputs)) != len(outputs):
                 raise ValueError(f"Invalid output names on line {token.start[0]}.")
-        if object_name in seen:
-            raise ValueError(f"Duplicate API placeholder: {object_name}.")
-        seen.add(object_name)
-        placeholders.append(
-            ApiPlaceholder(module, object_name, outputs, token.start[0])
-        )
+        placeholder = ApiPlaceholder(module, object_name, outputs, token.start[0])
+        if placeholder.name in seen:
+            raise ValueError(f"Duplicate API placeholder: {placeholder.name}.")
+        seen.add(placeholder.name)
+        placeholders.append(placeholder)
     return placeholders
+
+
+def _resolve_api_object(module: Any, object_name: str) -> tuple[Any, str | None]:
+    """Return a supported function, class or method and its class name."""
+    parts = object_name.split(".")
+    owner = getattr(module, parts[0])
+    class_name = None
+    if len(parts) == 2:
+        if not inspect.isclass(owner):
+            raise ValueError(f"{parts[0]} is not a class.")
+        descriptor = inspect.getattr_static(owner, parts[1])
+        if isinstance(descriptor, (staticmethod, classmethod)):
+            raise ValueError("Static and class methods require a wrapper function.")
+        obj = getattr(owner, parts[1])
+        class_name = parts[0]
+    else:
+        obj = owner
+    if (
+        not (inspect.isfunction(obj) or inspect.isbuiltin(obj) or inspect.isclass(obj))
+        or inspect.iscoroutinefunction(obj)
+        or inspect.isgeneratorfunction(obj)
+        or inspect.isasyncgenfunction(obj)
+    ):
+        raise ValueError(
+            f"{object_name} is not a supported synchronous function "
+            "or class; use a wrapper function."
+        )
+    return obj, class_name
+
+
+def _belongs_to(obj: Any, package: str) -> bool:
+    module_name = getattr(obj, "__module__", None) or ""
+    return module_name == package or module_name.startswith(f"{package}.")
+
+
+def _wildcard_members(module: Any, object_name: str) -> list[str]:
+    """Return the names of the public functions or methods a wildcard selects.
+
+    Without ``__all__``, functions imported into the module from other packages
+    are left out. Methods are taken from the class and its base classes of the
+    same package.
+    """
+    if object_name == "*":
+        package = module.__name__.split(".")[0]
+        names = getattr(module, "__all__", None)
+        members = []
+        for name in names if names is not None else dir(module):
+            obj = getattr(module, name, None)
+            if (
+                not name.startswith("_")
+                and (inspect.isfunction(obj) or inspect.isbuiltin(obj))
+                and (names is not None or _belongs_to(obj, package))
+            ):
+                members.append(name)
+        return members
+    class_name = object_name.removesuffix(".*")
+    cls = getattr(module, class_name)
+    if not inspect.isclass(cls):
+        raise ValueError(f"{class_name} is not a class.")
+    package = cls.__module__.split(".")[0]
+    methods = {}
+    for owner in cls.__mro__:
+        if owner is object or not _belongs_to(owner, package):
+            continue
+        for name, attribute in vars(owner).items():
+            if not name.startswith("_") and name not in methods:
+                methods[name] = attribute
+    return [
+        f"{class_name}.{name}"
+        for name, attribute in methods.items()
+        if inspect.isfunction(attribute)
+        or isinstance(attribute, (staticmethod, classmethod))
+    ]
 
 
 def _annotation_type_name(annotation: Any) -> str | None:
@@ -416,219 +508,258 @@ def _annotation_type_name(annotation: Any) -> str | None:
     return annotation if isinstance(annotation, str) else None
 
 
+def _build_api_config(
+    builder: ApiMetadataBuilder,
+    module_name: str,
+    name: str,
+    obj: Any,
+    class_name: str | None,
+    outputs: tuple[str, ...] | None,
+    category: str,
+) -> dict[str, Any]:
+    """Derive the node metadata of one API object or raise if unsupported."""
+    signature = inspect.signature(obj)
+    parameters = list(signature.parameters.values())
+    if class_name:
+        receiver = class_name.lower()
+        if keyword.iskeyword(receiver):
+            raise ValueError(
+                f"{class_name} cannot be used as an instance input name; "
+                "use a wrapper function."
+            )
+        if any(param.name == receiver for param in parameters[1:]):
+            raise ValueError(
+                f"{name} has an argument named {receiver!r}, "
+                "which conflicts with its instance input; use a wrapper function."
+            )
+    try:
+        hints = get_type_hints(obj.__init__ if inspect.isclass(obj) else obj)
+    except (NameError, TypeError, AttributeError) as error:
+        logger.debug(f"Could not resolve annotations for {name}: {error}")
+        hints = {}
+    for index, param in enumerate(parameters):
+        if class_name and index == 0:
+            continue
+        if param.kind == inspect.Parameter.POSITIONAL_ONLY:
+            raise ValueError(
+                f"{name} has positional-only arguments; use a wrapper function."
+            )
+    result = builder.build_object_config(
+        obj,
+        module_name=module_name,
+        category=category,
+        sub_category=None,
+        class_name=class_name,
+        allow_undocumented=True,
+    )
+    if result is None:
+        raise ValueError(f"Cannot inspect {name}.")
+    doc, config = result
+    if class_name and parameters:
+        config["inputs"].pop(parameters[0].name, None)
+        config["parameters"].pop(parameters[0].name, None)
+    if inspect.isclass(obj):
+        output_name = name.lower()
+        config["outputs"] = {
+            output_name: {"accepted_ports": builder._accepted_aliases(output_name)}
+        }
+    documented = {
+        arg.strip(): item.type_name
+        for item in doc.params
+        if "param" in item.args and item.arg_name
+        for arg in item.arg_name.split(",")
+    }
+    for index, param in enumerate(parameters):
+        if class_name and index == 0:
+            continue
+        if param.kind in (
+            inspect.Parameter.VAR_POSITIONAL,
+            inspect.Parameter.VAR_KEYWORD,
+        ):
+            config["inputs"].pop(param.name, None)
+            config["parameters"].pop(param.name, None)
+            continue
+        if not documented.get(param.name):
+            config["inputs"].pop(param.name, None)
+            config["parameters"].pop(param.name, None)
+            type_name = _annotation_type_name(hints.get(param.name, param.annotation))
+            if (
+                not type_name
+                and param.default is not inspect.Parameter.empty
+                and param.default is not None
+            ):
+                type_name = type(param.default).__name__
+            doc_param = docstring_parser.DocstringParam(
+                args=["param"],
+                arg_name=param.name,
+                type_name=type_name,
+                is_optional=param.default is not inspect.Parameter.empty,
+                default=None,
+                description=None,
+            )
+            builder.get_param_config(doc_param, signature, config)
+    if outputs is not None:
+        config["outputs"] = {output: {"accepted_ports": [output]} for output in outputs}
+    for output in config["outputs"]:
+        if (
+            not output.isidentifier()
+            or keyword.iskeyword(output)
+            or output.startswith("_")
+            or output in {"ct", "bp", "item", "group", category}
+        ):
+            raise ValueError(
+                f"Invalid documented output {output!r} in {name}; "
+                "specify output names in the placeholder."
+            )
+    for param_name, param_config in config["parameters"].items():
+        default = signature.parameters[param_name].default
+        if default is not inspect.Parameter.empty:
+            try:
+                json.dumps({"default": default}, cls=TypedJSONEncoder)
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"Unsupported default for {name}."
+                    f"{param_name}; use a wrapper function."
+                ) from error
+        if "types" in param_config:
+            supported = {
+                "int",
+                "float",
+                "bool",
+                "str",
+                "list",
+                "dict",
+                "tuple",
+                "combo",
+                "checklist",
+                "slider",
+                "array",
+                "path",
+                "slice",
+                "dataframe",
+                "datetime",
+                "color",
+                "callable",
+            }
+            type_aliases = {
+                "DataFrame": "dataframe",
+                "function": "callable",
+                "ndarray": "array",
+                "PosixPath": "path",
+                "WindowsPath": "path",
+            }
+            param_config["types"] = list(
+                dict.fromkeys(
+                    type_aliases.get(type_name, type_name)
+                    for type_name in param_config["types"]
+                )
+            )
+            if any(type_name not in supported for type_name in param_config["types"]):
+                raise ValueError(
+                    f"Unsupported parameter types for {name}."
+                    f"{param_name}; use a wrapper function."
+                )
+        try:
+            json.dumps(param_config, cls=TypedJSONEncoder)
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                f"Unsupported default for {name}.{param_name}; use a wrapper function."
+            ) from error
+    config["api_reference"] = f"{module_name}:{name}"
+    config["api_optional_arguments"] = [
+        param.name
+        for param in parameters
+        if param.default is not inspect.Parameter.empty
+    ]
+    return config
+
+
 def generate_api_configs(
-    placeholders: list[ApiPlaceholder], category: str, worker_signals: Any = None
-) -> dict[str, dict[str, Any]]:
+    placeholders: list[ApiPlaceholder],
+    category: str,
+    worker_signals: Any = None,
+    *,
+    reserved: Iterable[str] = (),
+) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     """Import explicitly selected API objects and derive their node metadata.
+
+    Wildcards select all public functions of a module or methods of a class.
+    Names selected explicitly or listed in ``reserved`` (defined by the script)
+    take precedence over them. Returns the configurations by function name and
+    the reasons why functions selected by a wildcard were skipped.
 
     Importing modules executes package code. Call only after user consent.
     """
-    resolved = []
+    explicit = {entry.name for entry in placeholders if not entry.is_wildcard}
+    reserved = set(reserved)
+    selected = {}
+    skipped = {}
     if worker_signals is not None:
-        worker_signals.pgbar_max.emit(2 * len(placeholders))
+        worker_signals.pgbar_max.emit(len(placeholders))
     for index, placeholder in enumerate(placeholders):
         if worker_signals is not None:
             worker_signals.pgbar_text.emit(f"Importing {placeholder.module}")
         module = import_module(placeholder.module)
-        parts = placeholder.object_name.split(".")
-        owner = getattr(module, parts[0])
-        class_name = None
-        if len(parts) == 2:
-            if not inspect.isclass(owner):
-                raise ValueError(f"{parts[0]} is not a class.")
-            descriptor = inspect.getattr_static(owner, parts[1])
-            if isinstance(descriptor, (staticmethod, classmethod)):
-                raise ValueError("Static and class methods require a wrapper function.")
-            obj = getattr(owner, parts[1])
-            class_name = parts[0]
+        if not placeholder.is_wildcard:
+            obj, class_name = _resolve_api_object(module, placeholder.object_name)
+            selected[placeholder.name] = (placeholder, obj, class_name)
         else:
-            obj = owner
-        if (
-            not (
-                inspect.isfunction(obj)
-                or inspect.isbuiltin(obj)
-                or inspect.isclass(obj)
-            )
-            or inspect.iscoroutinefunction(obj)
-            or inspect.isgeneratorfunction(obj)
-            or inspect.isasyncgenfunction(obj)
-        ):
-            raise ValueError(
-                f"{placeholder.object_name} is not a supported synchronous function "
-                "or class; use a wrapper function."
-            )
-        resolved.append((placeholder, obj, class_name))
+            for name in _wildcard_members(module, placeholder.object_name):
+                reference = f"{placeholder.module}:{name}"
+                if name in explicit:
+                    continue
+                if name.split(".")[0] in reserved:
+                    skipped[reference] = "The script defines this name."
+                    continue
+                try:
+                    obj, class_name = _resolve_api_object(module, name)
+                except ValueError as error:
+                    skipped[reference] = str(error)
+                    continue
+                if name not in selected:
+                    selected[name] = (placeholder, obj, class_name)
+                elif selected[name][1] is not obj:
+                    other = selected[name][0].module
+                    skipped[reference] = f"{other}:{name} has the same name."
         if worker_signals is not None:
             worker_signals.pgbar_n.emit(index + 1)
 
     builder = ApiMetadataBuilder(
-        class_alias=derive_class_aliases((p.name, obj) for p, obj, _ in resolved)
-    )
-    configs = {}
-    for index, (placeholder, obj, class_name) in enumerate(resolved):
-        if worker_signals is not None:
-            worker_signals.pgbar_text.emit(f"Analyzing {placeholder.object_name}")
-        signature = inspect.signature(obj)
-        parameters = list(signature.parameters.values())
-        if class_name:
-            receiver = class_name.lower()
-            if keyword.iskeyword(receiver):
-                raise ValueError(
-                    f"{class_name} cannot be used as an instance input name; "
-                    "use a wrapper function."
-                )
-            if any(param.name == receiver for param in parameters[1:]):
-                raise ValueError(
-                    f"{placeholder.object_name} has an argument named {receiver!r}, "
-                    "which conflicts with its instance input; use a wrapper function."
-                )
-        try:
-            hints = get_type_hints(obj.__init__ if inspect.isclass(obj) else obj)
-        except (NameError, TypeError, AttributeError) as error:
-            logger.warning(
-                f"Could not resolve annotations for {placeholder.object_name}: {error}"
-            )
-            hints = {}
-        for index, param in enumerate(parameters):
-            if class_name and index == 0:
-                continue
-            if param.kind == inspect.Parameter.POSITIONAL_ONLY:
-                raise ValueError(
-                    f"{placeholder.object_name} has positional-only arguments; "
-                    "use a wrapper function."
-                )
-        result = builder.build_object_config(
-            obj,
-            module_name=placeholder.module,
-            category=category,
-            sub_category=None,
-            class_name=class_name,
-            allow_undocumented=True,
+        class_alias=derive_class_aliases(
+            (name, obj) for name, (_, obj, _) in selected.items()
         )
-        if result is None:
-            raise ValueError(f"Cannot inspect {placeholder.object_name}.")
-        doc, config = result
-        if class_name and parameters:
-            config["inputs"].pop(parameters[0].name, None)
-            config["parameters"].pop(parameters[0].name, None)
-        if inspect.isclass(obj):
-            output_name = placeholder.name.lower()
-            config["outputs"] = {
-                output_name: {"accepted_ports": builder._accepted_aliases(output_name)}
-            }
-        documented = {
-            name.strip(): item.type_name
-            for item in doc.params
-            if "param" in item.args and item.arg_name
-            for name in item.arg_name.split(",")
-        }
-        for index, param in enumerate(parameters):
-            if class_name and index == 0:
-                continue
-            if param.kind in (
-                inspect.Parameter.VAR_POSITIONAL,
-                inspect.Parameter.VAR_KEYWORD,
-            ):
-                config["inputs"].pop(param.name, None)
-                config["parameters"].pop(param.name, None)
-                continue
-            if not documented.get(param.name):
-                config["inputs"].pop(param.name, None)
-                config["parameters"].pop(param.name, None)
-                type_name = _annotation_type_name(
-                    hints.get(param.name, param.annotation)
-                )
-                if (
-                    not type_name
-                    and param.default is not inspect.Parameter.empty
-                    and param.default is not None
-                ):
-                    type_name = type(param.default).__name__
-                doc_param = docstring_parser.DocstringParam(
-                    args=["param"],
-                    arg_name=param.name,
-                    type_name=type_name,
-                    is_optional=param.default is not inspect.Parameter.empty,
-                    default=None,
-                    description=None,
-                )
-                builder.get_param_config(doc_param, signature, config)
-        if placeholder.outputs is not None:
-            config["outputs"] = {
-                name: {"accepted_ports": [name]} for name in placeholder.outputs
-            }
-        for name in config["outputs"]:
-            if (
-                not name.isidentifier()
-                or keyword.iskeyword(name)
-                or name.startswith("_")
-                or name in {"ct", "bp", "item", "group", category}
-            ):
-                raise ValueError(
-                    f"Invalid documented output {name!r} in {placeholder.object_name}; "
-                    "specify output names in the placeholder."
-                )
-        for param_name, param_config in config["parameters"].items():
-            default = signature.parameters[param_name].default
-            if default is not inspect.Parameter.empty:
-                try:
-                    json.dumps({"default": default}, cls=TypedJSONEncoder)
-                except (TypeError, ValueError) as error:
-                    raise ValueError(
-                        f"Unsupported default for {placeholder.object_name}."
-                        f"{param_name}; use a wrapper function."
-                    ) from error
-            if "types" in param_config:
-                supported = {
-                    "int",
-                    "float",
-                    "bool",
-                    "str",
-                    "list",
-                    "dict",
-                    "tuple",
-                    "combo",
-                    "checklist",
-                    "slider",
-                    "array",
-                    "path",
-                    "slice",
-                    "dataframe",
-                    "datetime",
-                    "color",
-                    "callable",
-                }
-                type_aliases = {
-                    "DataFrame": "dataframe",
-                    "function": "callable",
-                    "ndarray": "array",
-                    "PosixPath": "path",
-                    "WindowsPath": "path",
-                }
-                param_config["types"] = list(
-                    dict.fromkeys(
-                        type_aliases.get(name, name) for name in param_config["types"]
-                    )
-                )
-                if any(name not in supported for name in param_config["types"]):
-                    raise ValueError(
-                        f"Unsupported parameter types for {placeholder.object_name}."
-                        f"{param_name}; use a wrapper function."
-                    )
-            try:
-                json.dumps(param_config, cls=TypedJSONEncoder)
-            except (TypeError, ValueError) as error:
-                raise ValueError(
-                    f"Unsupported default for {placeholder.object_name}.{param_name}; "
-                    "use a wrapper function."
-                ) from error
-        config["api_reference"] = f"{placeholder.module}:{placeholder.object_name}"
-        config["api_optional_arguments"] = [
-            param.name
-            for param in parameters
-            if param.default is not inspect.Parameter.empty
-        ]
-        configs[placeholder.name] = config
+    )
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(len(placeholders) + len(selected))
+    configs = {}
+    for index, (name, (placeholder, obj, class_name)) in enumerate(selected.items()):
         if worker_signals is not None:
-            worker_signals.pgbar_n.emit(len(placeholders) + index + 1)
-    return configs
+            worker_signals.pgbar_text.emit(f"Analyzing {name}")
+            worker_signals.pgbar_n.emit(len(placeholders) + index)
+        try:
+            config = _build_api_config(
+                builder,
+                placeholder.module,
+                name,
+                obj,
+                class_name,
+                placeholder.outputs,
+                category,
+            )
+        except (TypeError, ValueError) as error:
+            if not placeholder.is_wildcard:
+                raise
+            skipped[f"{placeholder.module}:{name}"] = str(error)
+            continue
+        if placeholder.is_wildcard:
+            config["api_placeholder"] = placeholder.reference
+        configs[name] = config
+    for placeholder in placeholders:
+        if placeholder.is_wildcard and not any(
+            config.get("api_placeholder") == placeholder.reference
+            for config in configs.values()
+        ):
+            raise ValueError(f"{placeholder.reference} selects no supported functions.")
+    for reference, reason in skipped.items():
+        logger.info(f"Skipped {reference}: {reason}")
+    return configs, skipped

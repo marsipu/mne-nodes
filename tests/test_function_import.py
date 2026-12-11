@@ -332,6 +332,7 @@ def test_explicit_package_api_import(
     module.write_text(
         "from __future__ import annotations\n"
         "from pathlib import Path\n"
+        "from os.path import join\n"
         f"Path({str(marker)!r}).write_text('imported')\n"
         "calls = []\n"
         "def scale(raw, factor=2, *, enabled=True):\n"
@@ -351,8 +352,15 @@ def test_explicit_package_api_import(
         "    def normalize(self, factor: float | None = None):\n"
         "        calls.append(('normalize', self.value, factor))\n"
         "        return self\n"
+        "    def shift(self, offset: int = 1):\n"
+        "        return self\n"
+        "    @staticmethod\n"
+        "    def create():\n"
+        "        return Data()\n"
         "def default_data(data: Data = Data()):\n"
-        "    return data\n",
+        "    return data\n"
+        "def _hidden():\n"
+        "    pass\n",
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
@@ -360,7 +368,8 @@ def test_explicit_package_api_import(
         "# mne-nodes: selected_api:scale -> result\n"
         "# mne-nodes: selected_api:Data\n"
         "# mne-nodes: selected_api:Data.normalize -> data\n"
-        "# mne-nodes: selected_api:default_data -> data\n"
+        "# mne-nodes: selected_api:*\n"
+        "# mne-nodes: selected_api:Data.*\n"
     )
     monkeypatch.setattr(
         "mne_nodes.gui.function_widgets.ask_user", lambda *a, **k: False
@@ -380,8 +389,17 @@ def test_explicit_package_api_import(
     assert config["parameters"]["enabled"]["default"] is True
     assert set(config["outputs"]) == {"result"}
     assert set(importer.func_config["Data"]["outputs"]) == {"data"}
+    # Wildcards add public functions and methods, explicit entries take precedence
+    assert set(importer.func_config) == {
+        "scale",
+        "Data",
+        "Data.normalize",
+        "Data.shift",
+        "default_data",
+    }
     method = importer.func_config["Data.normalize"]
     assert set(method["inputs"]) == {"data"}
+    assert set(method["outputs"]) == {"data"}
     assert method["parameters"]["factor"]["gui"] == "FloatGui"
     assert method["parameters"]["factor"]["none_select"]
     assert importer.func_config["default_data"]["inputs"]["data"]["optional"]
@@ -498,6 +516,7 @@ def test_explicit_package_api_import(
         "scale",
         "Data",
         "Data.normalize",
+        "Data.shift",
         "default_data",
     }
     assert reopened.save()
@@ -508,6 +527,12 @@ def test_explicit_package_api_import(
         generate_api_configs(parse_api_placeholders("# mne-nodes: math:sqrt\n"), "x")
     with pytest.raises(ValueError, match="Invalid API placeholder"):
         parse_api_placeholders("# mne-nodes: invalid\n")
+    with pytest.raises(ValueError, match="Output names"):
+        parse_api_placeholders("# mne-nodes: selected_api:* -> data\n")
+    _, skipped = generate_api_configs(
+        parse_api_placeholders("# mne-nodes: selected_api:Data.*\n"), "x"
+    )
+    assert set(skipped) == {"selected_api:Data.create"}
 
 
 def test_mne_api_generation_keeps_io_registry(tmp_path):
