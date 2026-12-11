@@ -46,10 +46,24 @@ a dialog asks which one to use.
 The standalone application cannot install or uninstall packages; see
 [installation](../installation.md#standalone-application).
 
+## Open a pipeline on another device
+
+A pipeline file stores which plugins it uses and their versions, not where
+they are. Each device remembers the plugin folders, so you select a plugin
+folder only once per device, not again for every pipeline. If the
+plugin is installed as a package on this device, it is used instead of the
+folder.
+
 When you open a pipeline whose plugin packages are not installed, one message
 lists them. Their nodes are unavailable until you install or load the plugin;
 the pipeline keeps their registration. After moving a plugin folder, load it
 from its new path.
+
+If the pipeline was saved with other plugin versions than those on this
+device, a message lists them, since results can differ between versions. For
+outdated plugins installed from a package index, it offers to update them.
+Update plugin folders and editable installs yourself, e.g. by pulling their
+repository.
 
 Next: [create your own nodes](function_importer.md) or
 [share a plugin](sharing.md).

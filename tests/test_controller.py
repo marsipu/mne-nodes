@@ -1604,10 +1604,10 @@ def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):
     ct.load_plugin_path(test_plugin_config)
     assert "test_module" in ct.plugins, "Custom plugin should be imported"
     assert ct.get_plugin_from_function("test_func1") == "test_module"
-    assert ct.get("plugin_meta")["test_module"] == {
+    assert ct.get("plugin_meta")["test_module"] == {"plugin_type": "path"}
+    assert ct.plugin_paths("test_module") == {
         "config_path": test_plugin_config,
         "script_path": test_script,
-        "plugin_type": "path",
     }
     assert ct.plugins["test_module"].test_func1(2) == 4
 
@@ -1623,7 +1623,8 @@ def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):
     assert test_script.is_file()
     assert "test_module" not in ct.plugins
     assert "test_module" not in ct.get("plugin_meta")
-    assert "test_module" not in ct.settings.get("plugin_config", {})
+    # Other pipelines on this device still find the plugin.
+    assert "test_module" in ct.settings.get("plugin_config", {})
     assert "test_module" not in ct.settings.get("disabled_plugins", [])
 
 
@@ -2543,49 +2544,50 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
 # ToDo: add a test about accessing and modifying config from multiple processes without data loss or race conditions
 
 
-def test_plugin_relocation_uses_device_settings(ct, tmp_path, make_plugin, monkeypatch):
-    """Re-selected plugin paths are stored per device and override stale configs."""
+def test_plugin_paths_stay_on_device(ct, tmp_path, make_plugin, monkeypatch):
+    """Plugin folders are device settings; the pipeline stores plugin versions."""
     plugin_name = "relocate_plugin"
-    new_plugin_dir = tmp_path / "new_location"
-    new_config_path, new_script_path = make_plugin(new_plugin_dir, plugin_name)
+    config_path, script_path = make_plugin(tmp_path / "new_location", plugin_name)
+    with script_path.open("a", encoding="utf-8") as file:
+        file.write('__version__ = "1.0"\n')
     missing_path = tmp_path / "old_location" / f"{plugin_name}_config.json"
+    messages = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.raise_user_attention",
+        lambda message, *args, **kwargs: messages.append(message),
+    )
+    prompts = []
 
-    monkeypatch.setattr(
-        "mne_nodes.backend.controller.raise_user_attention", lambda *a, **k: None
-    )
-    monkeypatch.setattr(
-        "mne_nodes.backend.controller.get_user_input", lambda *a, **k: new_config_path
-    )
+    def relocate(*args, **kwargs):
+        prompts.append(True)
+        return config_path.parent
+
+    monkeypatch.setattr("mne_nodes.backend.controller.get_user_input", relocate)
 
     ct.load_plugin_path(missing_path)
+    assert prompts == [True]
+    assert ct.get("plugin_meta")[plugin_name] == {
+        "plugin_type": "path",
+        "version": "1.0",
+    }
+    device_paths = ct.settings.get("plugin_config")[plugin_name]
+    assert Path(device_paths["config_path"]) == config_path
+    assert Path(device_paths["script_path"]) == script_path
 
-    assert plugin_name in ct.plugins
-    plugin_config = ct.settings.get("plugin_config") or {}
-    assert plugin_name in plugin_config
-    assert Path(plugin_config[plugin_name]["config_path"]) == new_config_path
-    assert Path(plugin_config[plugin_name]["script_path"]) == new_script_path
-
-    # A stale path in the pipeline config must not override the device path
+    # Another device saved a newer version, and older versions saved a path.
     ct.set_dict_value(
         "plugin_meta",
         plugin_name,
-        {
-            "config_path": missing_path,
-            "script_path": missing_path.parent / f"{plugin_name}.py",
-            "plugin_type": "path",
-        },
+        {"plugin_type": "path", "version": "2.0", "config_path": str(missing_path)},
     )
-    loaded_paths = []
-    original = ct.load_plugin_path
-
-    def capture_load(config_path, **kwargs):
-        loaded_paths.append(Path(config_path))
-        return original(config_path, **kwargs)
-
-    monkeypatch.setattr(ct, "load_plugin_path", capture_load)
+    messages.clear()
     ct.load_recent_plugins()
-    assert new_config_path in loaded_paths
-    assert missing_path not in loaded_paths
+    assert prompts == [True]
+    assert ct.get("plugin_meta")[plugin_name] == {
+        "plugin_type": "path",
+        "version": "1.0",
+    }
+    assert any("2.0 in the pipeline, 1.0 on this device" in m for m in messages)
 
 
 @pytest.mark.parametrize("already_relocated", [False, True])

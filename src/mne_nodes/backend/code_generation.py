@@ -1220,8 +1220,13 @@ def export_project(
         if plugin_type == "path":
             if not plugin_name.isidentifier():
                 raise ValueError(f"Invalid plugin name '{plugin_name}'.")
-            config_path = Path(metadata["config_path"]).expanduser().resolve()
-            script_path = Path(metadata["script_path"]).expanduser().resolve()
+            paths = controller.plugin_paths(plugin_name)
+            if "config_path" not in paths or "script_path" not in paths:
+                raise FileNotFoundError(
+                    f"The location of plugin '{plugin_name}' is unknown."
+                )
+            config_path = Path(paths["config_path"]).expanduser().resolve()
+            script_path = Path(paths["script_path"]).expanduser().resolve()
             plugin_root = config_path.parent
             if not config_path.is_file() or not script_path.is_file():
                 raise FileNotFoundError(
@@ -1239,6 +1244,7 @@ def export_project(
                 ):
                     archive_name = Path("plugins", plugin_name, relative_path)
                     plugin_files.append((plugin_file, archive_name))
+            # The exported project brings its plugins, so it stores their paths.
             metadata["config_path"] = Path(
                 "plugins", plugin_name, config_path.relative_to(plugin_root)
             ).as_posix()
