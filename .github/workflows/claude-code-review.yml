@@ -21,7 +21,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # claude[bot] opens pull requests for issues from claude.yml.
-          allowed_bots: "github-actions[bot],claude[bot]"
+          allowed_bots: "github-actions[bot],claude[bot],pre-commit-ci[bot]"
           prompt: |
             Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
             This may be a re-review after new commits: review the current state of the

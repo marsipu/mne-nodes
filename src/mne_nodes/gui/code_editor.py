@@ -1,24 +1,21 @@
 import builtins
 import keyword
-from os.path import isfile
-from pathlib import Path
 
 import darkdetect
-from qtpy.QtCore import QRegularExpression, Signal
+from qtpy.QtCore import QEvent, QRect, QRegularExpression, QSize, Qt, Signal
 from qtpy.QtGui import (
     QColor,
     QFont,
+    QPainter,
+    QPalette,
     QSyntaxHighlighter,
     QTextCharFormat,
     QTextCursor,
     QTextFormat,
 )
-from qtpy.QtWidgets import QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QPlainTextEdit, QTextEdit, QWidget
 
-from mne_nodes.backend.pipeline_utils import change_file_section
 from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.dialogs.user_interaction import get_user_input
-from mne_nodes.logger import logger
 
 # Color palettes for the syntax highlighter, inspired by common editor themes.
 HIGHLIGHT_COLORS = {
@@ -192,6 +189,20 @@ class PythonHighlighter(QSyntaxHighlighter):
         return self.currentBlockState() == state
 
 
+class _LineNumberArea(QWidget):
+    """The margin of a :class:`CodeEditor` showing its line numbers."""
+
+    def __init__(self, editor: "CodeEditor"):
+        super().__init__(editor)
+        self.editor = editor
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.editor.line_number_width(), 0)
+
+    def paintEvent(self, event):
+        self.editor.paint_line_numbers(event)
+
+
 class CodeEditor(QPlainTextEdit):
     """A ``QPlainTextEdit`` with Python syntax highlighting and problem markers.
 
@@ -201,12 +212,16 @@ class CodeEditor(QPlainTextEdit):
         The parent widget.
     theme : str | None
         ``"light"``, ``"dark"`` or ``None``/``"auto"`` to follow the application theme.
+    line_numbers : bool
+        Whether to show line numbers on the left side.
     """
 
     editingFinished = Signal()
 
-    def __init__(self, parent=None, theme=None):
+    def __init__(self, parent=None, theme=None, line_numbers=False):
         super().__init__(parent)
+        self._line_number_area = _LineNumberArea(self) if line_numbers else None
+        self._first_line_number = 1
         self.setFont(QFont("Consolas", 12))
         self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
         self.highlighter = PythonHighlighter(self.document(), theme=theme)
@@ -214,6 +229,84 @@ class CodeEditor(QPlainTextEdit):
         self._focus_text = None
         self.cursorPositionChanged.connect(self._update_extra_selections)
         self._update_extra_selections()
+        if self._line_number_area is not None:
+            self.blockCountChanged.connect(self._update_line_number_width)
+            self.updateRequest.connect(self._update_line_numbers)
+            self._update_line_number_width()
+
+    def line_number_width(self) -> int:
+        """Return the width of the line number margin."""
+        digits = len(str(self.blockCount() + self._first_line_number - 1))
+        return 10 + self.fontMetrics().horizontalAdvance("9") * digits
+
+    def set_first_line_number(self, number: int):
+        """Number the lines from *number*, e.g. for a section of a file."""
+        self._first_line_number = number
+        if self._line_number_area is not None:
+            self._update_line_number_width()
+            self._line_number_area.update()
+
+    def _update_line_number_width(self, *_args):
+        self.setViewportMargins(self.line_number_width(), 0, 0, 0)
+
+    def _update_line_numbers(self, rect, dy):
+        area = self._line_number_area
+        if dy:
+            area.scroll(0, dy)
+        else:
+            area.update(0, rect.y(), area.width(), rect.height())
+        if rect.contains(self.viewport().rect()):
+            self._update_line_number_width()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # Qt can send events before __init__ created the line number area.
+        if (
+            getattr(self, "_line_number_area", None) is not None
+            and event.type() == QEvent.Type.FontChange
+        ):
+            self._update_line_number_width()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if getattr(self, "_line_number_area", None) is not None:
+            rect = self.contentsRect()
+            self._line_number_area.setGeometry(
+                QRect(rect.left(), rect.top(), self.line_number_width(), rect.height())
+            )
+
+    def paint_line_numbers(self, event):
+        """Paint the numbers of the visible lines into the line number margin."""
+        area = self._line_number_area
+        painter = QPainter(area)
+        painter.fillRect(event.rect(), self.palette().color(QPalette.ColorRole.Window))
+        painter.setPen(self.palette().color(QPalette.ColorRole.PlaceholderText))
+        block = self.firstVisibleBlock()
+        top = round(
+            self.blockBoundingGeometry(block).translated(self.contentOffset()).top()
+        )
+        height = self.fontMetrics().height()
+        while block.isValid() and top <= event.rect().bottom():
+            bottom = top + round(self.blockBoundingRect(block).height())
+            if block.isVisible() and bottom >= event.rect().top():
+                painter.drawText(
+                    0,
+                    top,
+                    area.width() - 5,
+                    height,
+                    Qt.AlignmentFlag.AlignRight,
+                    str(block.blockNumber() + self._first_line_number),
+                )
+            block = block.next()
+            top = bottom
+        painter.end()
+
+    def go_to_line(self, lineno: int):
+        """Move the cursor to *lineno* (1-indexed) and show it at the top."""
+        block = self.document().findBlockByNumber(max(lineno - 1, 0))
+        self.setTextCursor(QTextCursor(block))
+        scrollbar = self.verticalScrollBar()
+        scrollbar.setValue(min(block.firstLineNumber(), scrollbar.maximum()))
 
     def set_theme(self, theme):
         """Switch the syntax highlighting to *theme* (``"light"`` or ``"dark"``)."""
@@ -264,75 +357,3 @@ class CodeEditor(QPlainTextEdit):
         super().focusOutEvent(event)
         if self.toPlainText() != self._focus_text:
             self.editingFinished.emit()
-
-
-class CodeFileEditor(CodeEditor):
-    """An editor for Python code.
-
-    Parameters
-    ----------
-    file_path : Path
-        The path to a file with code.
-    parent : QWidget or None
-        The parent widget.
-    file_section : tuple[int, int] or None
-        The section of a code by first and (excluded) last line number, 0-indexed.
-    read_only : bool
-        Set to True to make the code read-only.
-    """
-
-    codeSaved = Signal(Path)
-
-    def __init__(
-        self, file_path, parent=None, file_section=None, read_only=False, theme=None
-    ):
-        super().__init__(parent, theme=theme)
-        self.file_section = file_section
-        self.file_path = self._file_path = file_path
-        self.setReadOnly(read_only)
-
-    @property
-    def file_path(self):
-        return self._file_path
-
-    @file_path.setter
-    def file_path(self, value):
-        if isfile(value):
-            with open(value, encoding="utf-8") as f:
-                code = f.read()
-            if self.file_section is not None:
-                start, end = self.file_section
-                code_lines = code.splitlines()
-                code = "\n".join(code_lines[start:end])
-            self.setPlainText(code)
-        self._file_path = value
-        if value:
-            self.setWindowTitle(f"Editing: {Path(value).name}")
-        else:
-            self.setWindowTitle("New Python File")
-
-    def save(self):
-        if self.file_path is None:
-            folder_path = get_user_input(
-                "Select the folder where the file should be saved", "folder"
-            )
-            file_name = get_user_input("Enter the file name (without '.py')", "string")
-            self.file_path = Path(folder_path) / f"{file_name}.py"
-        code = self.toPlainText()
-        # Insert code into a specific section of a file if defined
-        if self.file_section is not None:
-            change_file_section(self.file_path, self.file_section, code)
-        self.codeSaved.emit(self.file_path)
-        logger.info(f"Saved code to file: {self.file_path}")
-
-
-class CodeEditorWidget(QWidget):
-    def __init__(self, parent=None, **kwargs):
-        super().__init__(parent)
-        self.editor = CodeFileEditor(**kwargs)
-        self.save_button = QPushButton("Save")
-        self.save_button.clicked.connect(self.editor.save)
-        layout = QVBoxLayout()
-        layout.addWidget(self.editor)
-        layout.addWidget(self.save_button)
-        self.setLayout(layout)

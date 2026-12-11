@@ -14,7 +14,6 @@ import pytest
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.io import TypedJSONEncoder
-from mne_nodes.backend.pipeline_utils import change_file_section
 
 
 def test_condition_group_with_missing_members():
@@ -1598,7 +1597,12 @@ def test_codegen_raw_method_uses_connected_receiver(
     assert recording.filter_calls == int(not from_dataset)
 
 
-def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):
+def test_plugin_import_reload_and_remove(
+    ct, qtbot, test_plugin_config, test_script, test_code
+):
+    from mne_nodes.backend.plugin_package import get_plugin_source
+    from mne_nodes.gui.function_widgets import FunctionImporter
+
     assert "validation_functions" in ct.plugins
 
     ct.load_plugin_path(test_plugin_config)
@@ -1611,11 +1615,39 @@ def test_plugin_import_reload_and_remove(ct, test_plugin_config, test_script):
     }
     assert ct.plugins["test_module"].test_func1(2) == 4
 
-    # Modify the module source code and reload
-    _func1_code, start, end = ct.get_function_code("test_func1")
-    new_test_code = "def test_func1(a):\n    return a ** 3\n"
-    change_file_section(test_script, (start, end), new_test_code)
-    ct.reload_plugins()
+    # The function is found in the local plugin source, which can be edited.
+    source = ct.get_function_source("test_func2")
+    assert (source.name, source.path, source.editable) == (
+        "test_func2",
+        test_script.resolve(),
+        True,
+    )
+    assert source.start == test_code.splitlines().index("def test_func2(b):")
+    # Editing a function changes only its lines of the module and reloads it,
+    # keeping the encoding and mixed line endings of the other lines.
+    func1, func2 = test_code.split("\n\n", 1)
+    original = (
+        "# -*- coding: latin-1 -*-\n# café\n"
+        + func1
+        + "\n\n"
+        + func2.replace("\n", "\r\n")
+    ).encode("latin-1")
+    test_script.write_bytes(original)
+    ct.reload_plugins("test_module")
+    source = ct.get_function_source("test_func1")
+    importer = FunctionImporter(
+        source=get_plugin_source(ct.plugin_paths("test_module")),
+        function=source,
+        on_saved=lambda _path: ct.reload_plugins(),
+    )
+    qtbot.addWidget(importer)
+    editor = importer.package_editors[source.path]
+    assert editor.toPlainText() == test_code.split("\n\n")[0]
+    cmbx = importer.function_cmbx
+    assert [cmbx.itemText(i) for i in range(cmbx.count())] == ["test_func1"]
+    editor.setPlainText(editor.toPlainText().replace("a ** 2", "a ** 3"))
+    assert importer.save()
+    assert test_script.read_bytes() == original.replace(b"a ** 2", b"a ** 3")
     assert ct.plugins["test_module"].test_func1(2) == 8
     ct.settings.set("disabled_plugins", ["test_module"])
     ct.remove_plugin("test_module")
