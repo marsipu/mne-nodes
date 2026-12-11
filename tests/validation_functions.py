@@ -30,7 +30,7 @@ def test_epochs(
     raw,
     events=None,
     event_id: dict | None = None,
-    t_epoch: tuple[float, float] = (0, 1),
+    t_epoch: tuple[float, float] = (0, 0.5),
     baseline: tuple[float, float] | None = None,
 ):
     """Create epochs from raw and optional events."""

@@ -63,7 +63,7 @@
                 "default": {
                     "tuple_type": [
                         0,
-                        1
+                        0.5
                     ]
                 },
                 "gui": "DualTupleGui"

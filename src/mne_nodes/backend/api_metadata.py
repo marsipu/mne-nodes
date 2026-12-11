@@ -1,0 +1,880 @@
+"""Derive node metadata from documented Python API objects."""
+
+import inspect
+import io
+import json
+import keyword
+import re
+import tokenize
+from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
+from importlib import import_module
+from types import UnionType
+from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
+
+import docstring_parser
+
+from mne_nodes.backend.function_parser import DEFAULT_TYPE_GUIS as default_type_guis
+from mne_nodes.backend.function_parser import TYPE_DEFAULTS as type_defaults
+from mne_nodes.backend.function_parser import (
+    parse_docstring_type,
+    reconcile_default_type,
+    strip_shape_annotations,
+)
+from mne_nodes.backend.io import TypedJSONEncoder
+from mne_nodes.backend.io_registry import io_port_names
+from mne_nodes.gui.parameter import DualTupleGui
+from mne_nodes.logger import logger
+
+# Names of the generated pipeline script that outputs must not overwrite
+RESERVED_NAMES = frozenset(
+    {
+        "Controller",
+        "artifact_paths",
+        "bids_root",
+        "bp",
+        "condition_base_path",
+        "ct",
+        "data_path",
+        "deepcopy",
+        "get_bids_path_from_fname",
+        "group",
+        "init_plotting",
+        "item",
+        "members",
+        "mne_nodes",
+        "project_root",
+        "read_kwargs",
+        "settings",
+        "write_kwargs",
+    }
+)
+
+_CONDITIONAL_RETURN = re.compile(
+    r"only\s+(?:be\s+)?returned|returned\s+only|if\s+requested|^if\b.*\breturned\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _returned_by_default(
+    ret: docstring_parser.DocstringReturns, sig: inspect.Signature
+) -> bool:
+    """Whether a documented return value is returned with default parameters."""
+    # e.g. colorer with return_colorer=False
+    flag = sig.parameters.get(f"return_{ret.return_name}")
+    if flag is not None and flag.default is False:
+        return False
+    description = ret.description or ""
+    if not _CONDITIONAL_RETURN.search(description):
+        return True
+    # e.g. "Only returned if return_itc is True" with return_itc=True
+    return any(
+        sig.parameters[name].default is True
+        for name in re.findall(r"\w+", description)
+        if name in sig.parameters
+    )
+
+
+def _accepted_names(*names: str) -> list[str]:
+    accepted = []
+    for name in names:
+        if name and name not in accepted:
+            accepted.append(name)
+    return accepted
+
+
+def _extract_type_tokens(type_name: str | None) -> list[str]:
+    """Split a docstring type string into raw class-name tokens.
+
+    Only capitalized tokens (e.g. "Covariance", the X in "instance of X") are
+    kept, since class names are commonly capitalized while primitive type
+    keywords (int, str, array, ...) are not; this keeps the auto-derived
+    aliases below from being polluted by generic type names. Tokens must also
+    look like a single identifier, so junk like "None (default None)" (left
+    over from stripping a "<type> (default ...)" annotation) is rejected
+    instead of being kept as a bogus "class".
+    """
+    if not type_name:
+        return []
+    text = strip_shape_annotations(type_name)
+    text = re.sub(r"(\w+)\s*of\s*length\s*\d+", r"\1", text)
+    tokens = []
+    for part in re.split(r"\s*\|\s*|\s+or\s+|,", text):
+        part = part.strip().strip("`")
+        match = re.match(r"instance of ([\w\.]+)", part)
+        if match:
+            part = match.group(1)
+        else:
+            part = part.split(" of ", 1)[-1].strip()
+            default_match = re.match(r"^(\w+)\s*\(default", part)
+            if default_match:
+                part = default_match.group(1)
+        part = part.rsplit(".", 1)[-1]
+        if re.fullmatch(r"[A-Za-z_]\w*", part) and part[0].isupper() and part != "None":
+            tokens.append(part)
+    return tokens
+
+
+def derive_class_aliases(objects: Iterable[tuple[str, object]]) -> dict[str, list[str]]:
+    """Derive port aliases from selected classes and documented argument types."""
+    aliases = defaultdict(set)
+    for name, obj in objects:
+        if inspect.isclass(obj):
+            aliases.setdefault(name.lower(), set())
+        elif not inspect.isfunction(obj):
+            continue
+        docstring = inspect.getdoc(obj)
+        if not docstring:
+            continue
+        doc = docstring_parser.parse(docstring)
+        for param in doc.params:
+            if "param" not in param.args or not param.arg_name:
+                continue
+            for arg_name in param.arg_name.split(","):
+                arg_name = arg_name.strip().lower()
+                if not arg_name or not arg_name[0].isalpha():
+                    continue
+                for token in _extract_type_tokens(param.type_name):
+                    key = token.lower()
+                    if key and arg_name != key:
+                        aliases[key].add(arg_name)
+    return {key: sorted(names) for key, names in aliases.items()}
+
+
+class ApiMetadataBuilder:
+    """Build function metadata with configurable object and port aliases."""
+
+    def __init__(
+        self,
+        *,
+        class_alias: dict[str, list[str]] | None = None,
+        io_read_entries: list[dict[str, Any]] | None = None,
+        io_write_entries: list[dict[str, Any]] | None = None,
+        hard_aliases: dict[str, list[str]] | None = None,
+        always_input_names: set[str] | None = None,
+        group_functions: set[str] | None = None,
+        missing_types: dict[str, set[str]] | None = None,
+    ) -> None:
+        self.class_alias = class_alias if class_alias is not None else {}
+        self.io_read_entries = io_read_entries if io_read_entries is not None else []
+        self.io_write_entries = io_write_entries if io_write_entries is not None else []
+        self.hard_aliases = hard_aliases if hard_aliases is not None else {}
+        self.always_input_names = (
+            always_input_names if always_input_names is not None else set()
+        )
+        self.group_functions = group_functions if group_functions is not None else set()
+        self.missing_types = (
+            missing_types if missing_types is not None else defaultdict(set)
+        )
+
+    def _accepted_aliases(self, name):
+        """Return class-derived and hardcoded aliases, keeping the port name first."""
+        key = name.lower()
+        return _accepted_names(
+            key, *self.class_alias.get(key, []), *self.hard_aliases.get(key, [])
+        )
+
+    def _accepted_names_from_types(self, types):
+        accepted = []
+        for type_name in types:
+            accepted_type = type_name.split(" of ", 1)[-1].strip()
+            accepted_type = accepted_type.rsplit(".", 1)[-1]
+            for name in self._accepted_aliases(accepted_type):
+                if name not in accepted:
+                    accepted.append(name)
+        return accepted
+
+    def _accepted_names_from_type_name(self, type_name):
+        if not type_name:
+            return []
+        types = re.split(r"\s*\|\s*|\s+or\s+|,", type_name)
+        return self._accepted_names_from_types([type.strip() for type in types])
+
+    def _is_class_alias(self, name):
+        """Whether name (case-insensitive) refers to a recognized class/alias."""
+        key = name.lower()
+        if key in self.class_alias:
+            return True
+        return any(key in aliases for aliases in self.class_alias.values())
+
+    def _is_known_io_name(self, name):
+        """Whether name matches a file_io read/write function's object alias."""
+        key = name.lower()
+        return any(
+            key in entry["aliases"]
+            for entry in self.io_read_entries + self.io_write_entries
+        )
+
+    def get_param_config(
+        self,
+        param: docstring_parser.DocstringParam,
+        sig: inspect.Signature,
+        obj_config: dict[str, Any],
+    ) -> None:
+        """Classify a parameter, honoring self.always_input_names before type heuristics."""
+        # Skip parameters that don't have a valid name (e.g. *args, **kwargs)
+        if not param.arg_name or not param.arg_name.isidentifier():
+            return
+        # Get default from inspection signature
+        default = sig.parameters[param.arg_name].default
+        optional = default is not inspect.Parameter.empty
+        parsed = parse_docstring_type(param.type_name)
+        types = parsed["types"]
+        options = parsed["options"]
+        array_dtypes = parsed["array_dtypes"]
+        is_dual_tuple = parsed["is_dual_tuple"]
+        # Only use the type description's default if the signature had none.
+        if (
+            default is inspect.Parameter.empty
+            and parsed["default"] is not inspect.Parameter.empty
+        ):
+            default = parsed["default"]
+        none_select = parsed["none_select"] or default is None
+        # Non-primitive types (object references) are treated as node inputs.
+        non_primitive = [t for t in types if t not in default_type_guis]
+        # A name matching a known class/io/hard alias only forces a param into being an
+        # input when its type isn't already a clean, GUI-backed primitive (e.g.
+        # "DataFrame") or is a container commonly used for pipeline data (e.g.
+        # array-typed "events"); this avoids sweeping in unrelated params that
+        # merely share a name with an alias (e.g. Epochs' "proj" bool vs.
+        # Projection's "proj"/"projs", or "metadata" vs. the DataFrame class).
+        container_types = ("array", "dict", "list", "tuple")
+        force_input = param.arg_name in self.always_input_names
+        if not force_input and (
+            not types or non_primitive or any(t in container_types for t in types)
+        ):
+            force_input = (
+                self._is_class_alias(param.arg_name)
+                or self._is_known_io_name(param.arg_name)
+                or param.arg_name.lower() in self.hard_aliases
+            )
+        if force_input or len(types) == 0 or len(non_primitive) > 0:
+            # Report only genuinely unrecognized types, not known object classes.
+            for t in non_primitive:
+                if not self._is_class_alias(t):
+                    self.missing_types.setdefault(t, set()).add(param.arg_name)
+            input_config = {
+                "accepted_ports": _accepted_names(
+                    param.arg_name,
+                    *self.hard_aliases.get(param.arg_name.lower(), []),
+                    *self._accepted_names_from_types(types),
+                ),
+                "optional": optional,
+            }
+            obj_config["inputs"][param.arg_name] = input_config
+            return
+        # get rid of empty default
+        if default is inspect.Parameter.empty:
+            default = type_defaults.get(types[0], None)
+            none_select = default is None or none_select
+        default, types = reconcile_default_type(default, types)
+        # If types is "str" and "combo", then remove "str" and keep "combo"
+        if len(types) == 2 and "str" in types and "combo" in types:
+            types.remove("str")
+        # Regular parameters with known types
+        param_config = {}
+        if len(types) > 1:
+            param_config.update({"types": types, "gui": "MultiTypeGui"})
+            type_kwargs = {}
+            if len(options) > 0:
+                type_kwargs["combo"] = {"options": options}
+            for arr_type, dtype in array_dtypes.items():
+                if arr_type in types:
+                    type_kwargs[arr_type] = {"dtype": dtype}
+            if type_kwargs:
+                param_config["type_kwargs"] = type_kwargs
+        else:
+            gui_class = default_type_guis[types[0]]
+            if types[0] == "tuple" and is_dual_tuple:
+                gui_class = DualTupleGui
+            param_config.update({"gui": gui_class.__name__})
+            if len(options) > 0:
+                param_config["options"] = options
+            if types[0] in array_dtypes:
+                param_config["dtype"] = array_dtypes[types[0]]
+
+        param_config.update({"default": default, "none_select": none_select})
+        obj_config["parameters"][param.arg_name] = param_config
+
+    def build_object_config(
+        self,
+        obj: Any,
+        *,
+        module_name: str,
+        category: str,
+        sub_category: str | None,
+        class_name: str | None = None,
+        allow_undocumented: bool = False,
+    ) -> tuple[docstring_parser.Docstring, dict[str, Any]] | None:
+        """Build metadata from an object's documented parameters and returns."""
+        docstring = inspect.getdoc(obj)
+        if not docstring and not allow_undocumented:
+            return None
+        doc = docstring_parser.parse(docstring or "")
+        obj_config = {
+            "inputs": {},
+            "parameters": {},
+            "outputs": {},
+            "target": (
+                "group"
+                if f"{module_name}.{obj.__name__}" in self.group_functions
+                else "file"
+            ),
+            "category": category,
+            "sub_category": sub_category,
+            "module_name": module_name,
+            "class_name": class_name,
+        }
+        try:
+            sig = inspect.signature(obj)
+        except ValueError:
+            print(f"Could not get signature for {module_name}. Skipping.")
+            return None
+        parameters = [param for param in doc.params if "param" in param.args]
+        # add lower class-name as input if class_name is not None
+        if class_name is not None:
+            lower_name = class_name.lower()
+            input_config = {
+                "accepted_ports": _accepted_names(
+                    lower_name, *self._accepted_aliases(lower_name)
+                ),
+                "optional": False,
+            }
+            obj_config["inputs"][lower_name] = input_config
+            # change sub-category
+            obj_config["sub_category"] = (
+                f"{sub_category}.{lower_name}" if sub_category else lower_name
+            )
+        for param in parameters:
+            # If multiple parameters are described in one line, split them.
+            if not param.arg_name:
+                continue
+            for name in [name.strip() for name in param.arg_name.split(",")]:
+                if name not in sig.parameters:
+                    continue
+                param_copy = docstring_parser.DocstringParam(
+                    args=param.args,
+                    is_optional=param.is_optional,
+                    default=param.default,
+                    arg_name=name,
+                    type_name=param.type_name,
+                    description=param.description,
+                )
+                self.get_param_config(param_copy, sig, obj_config)
+
+        if inspect.isclass(obj):
+            output_key = obj.__name__.lower()
+            accepted = self._accepted_aliases(output_key)
+            output_key = accepted[0]
+            return_config = {"accepted_ports": accepted}
+            obj_config["outputs"][output_key] = return_config
+        else:
+            # Values returned only on request at the end, e.g. with
+            # return_residual=True, would not match the outputs of a call with
+            # default parameters. Values before others are returned anyway,
+            # e.g. as None.
+            returns = list(doc.many_returns)
+            while len(returns) > 1 and not _returned_by_default(returns[-1], sig):
+                returns.pop()
+            for ret in returns:
+                # Set output name to class name if it is an instance of the class for methods
+                if ret.return_name is None:
+                    continue
+                if class_name is not None and any(
+                    x in ret.return_name.lower() for x in ["inst", "instance", "self"]
+                ):
+                    output_name = class_name.lower()
+                else:
+                    output_name = ret.return_name
+                accepted = _accepted_names(
+                    output_name,
+                    *self._accepted_aliases(output_name),
+                    *self._accepted_names_from_type_name(ret.type_name),
+                )
+                return_config = {"accepted_ports": accepted}
+                obj_config["outputs"][output_name] = return_config
+        return doc, obj_config
+
+
+@dataclass(frozen=True)
+class ApiPlaceholder:
+    """An explicitly selected API object and optional output names.
+
+    ``object_name`` is a function, a class, ``Class.method``, ``*`` for all public
+    functions of the module or ``Class.*`` for all public methods of a class.
+    ``category`` is set by a preceding ``# mne-nodes-category:`` directive.
+    """
+
+    module: str
+    object_name: str
+    outputs: tuple[str, ...] | None = None
+    line: int = 0
+    category: str | None = None
+
+    @property
+    def name(self) -> str:
+        """Return the configuration key, or the reference of a wildcard."""
+        return self.reference if self.is_wildcard else self.object_name
+
+    @property
+    def reference(self) -> str:
+        """Return the placeholder as ``module:object``."""
+        return f"{self.module}:{self.object_name}"
+
+    @property
+    def is_wildcard(self) -> bool:
+        """Whether the placeholder selects all public functions or methods."""
+        return self.object_name.endswith("*")
+
+
+def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
+    """Find ``# mne-nodes: module:object`` directives at the start of lines.
+
+    A ``# mne-nodes-category: name`` directive sets the node category of the
+    placeholders following it.
+    """
+    placeholders = []
+    seen = set()
+    category = None
+    pattern = re.compile(
+        r"mne-nodes:\s*([\w.]+):(\*|[\w.]+(?:\.\*)?)"
+        r"(?:\s*->\s*([\w,\s]+))?\s*$"
+    )
+    for token in tokenize.generate_tokens(io.StringIO(code).readline):
+        if token.type != tokenize.COMMENT:
+            continue
+        comment = token.string[1:].strip()
+        if comment.startswith("mne-nodes-category:"):
+            category = comment.removeprefix("mne-nodes-category:").strip()
+            if not re.fullmatch(r"\w+", category) or token.start[1]:
+                raise ValueError(f"Invalid category on line {token.start[0]}.")
+            continue
+        if not comment.startswith("mne-nodes:"):
+            continue
+        match = pattern.fullmatch(comment)
+        # Placeholders inside functions or classes would be edited in two tabs
+        if not match or token.start[1]:
+            raise ValueError(f"Invalid API placeholder on line {token.start[0]}.")
+        module, object_name, output_text = match.groups()
+        names = object_name.split(".")
+        parts = [*module.split("."), *(names[:-1] if names[-1] == "*" else names)]
+        if any(not p.isidentifier() or keyword.iskeyword(p) for p in parts):
+            raise ValueError(f"Invalid API placeholder on line {token.start[0]}.")
+        if len(object_name.split(".")) > 2:
+            raise ValueError("Select *, a function, a class, Class.method or Class.*.")
+        outputs = None
+        if output_text is not None:
+            if object_name.endswith("*"):
+                raise ValueError(
+                    f"Output names cannot be set for all functions on line "
+                    f"{token.start[0]}; list a function separately to set them."
+                )
+            outputs = tuple(name.strip() for name in output_text.split(","))
+            if any(
+                not n.isidentifier() or keyword.iskeyword(n) for n in outputs
+            ) or len(set(outputs)) != len(outputs):
+                raise ValueError(f"Invalid output names on line {token.start[0]}.")
+        placeholder = ApiPlaceholder(
+            module, object_name, outputs, token.start[0], category
+        )
+        if placeholder.name in seen:
+            raise ValueError(f"Duplicate API placeholder: {placeholder.name}.")
+        seen.add(placeholder.name)
+        placeholders.append(placeholder)
+    return placeholders
+
+
+def _resolve_api_object(module: Any, object_name: str) -> tuple[Any, str | None]:
+    """Return a supported function, class or method and its class name."""
+    parts = object_name.split(".")
+    owner = getattr(module, parts[0])
+    class_name = None
+    if len(parts) == 2:
+        if not inspect.isclass(owner):
+            raise ValueError(f"{parts[0]} is not a class.")
+        descriptor = inspect.getattr_static(owner, parts[1])
+        if isinstance(descriptor, (staticmethod, classmethod)):
+            raise ValueError("Static and class methods require a wrapper function.")
+        obj = getattr(owner, parts[1])
+        class_name = parts[0]
+    else:
+        obj = owner
+    if (
+        not (inspect.isfunction(obj) or inspect.isbuiltin(obj) or inspect.isclass(obj))
+        or inspect.iscoroutinefunction(obj)
+        or inspect.isgeneratorfunction(obj)
+        or inspect.isasyncgenfunction(obj)
+    ):
+        raise ValueError(
+            f"{object_name} is not a supported synchronous function "
+            "or class; use a wrapper function."
+        )
+    return obj, class_name
+
+
+def _belongs_to(obj: Any, package: str) -> bool:
+    module_name = getattr(obj, "__module__", None) or ""
+    return module_name == package or module_name.startswith(f"{package}.")
+
+
+def _wildcard_members(module: Any, object_name: str) -> list[str]:
+    """Return the names of the public functions or methods a wildcard selects.
+
+    Without ``__all__``, functions imported into the module from other packages
+    are left out. Methods are taken from the class and its base classes of the
+    same package.
+    """
+    if object_name == "*":
+        package = module.__name__.split(".")[0]
+        names = getattr(module, "__all__", None)
+        members = []
+        for name in names if names is not None else dir(module):
+            obj = getattr(module, name, None)
+            if (
+                not name.startswith("_")
+                and (inspect.isfunction(obj) or inspect.isbuiltin(obj))
+                and (names is not None or _belongs_to(obj, package))
+            ):
+                members.append(name)
+        return members
+    class_name = object_name.removesuffix(".*")
+    cls = getattr(module, class_name)
+    if not inspect.isclass(cls):
+        raise ValueError(f"{class_name} is not a class.")
+    package = cls.__module__.split(".")[0]
+    methods = {}
+    for owner in cls.__mro__:
+        if owner is object or not _belongs_to(owner, package):
+            continue
+        for name, attribute in vars(owner).items():
+            if not name.startswith("_") and name not in methods:
+                methods[name] = attribute
+    selected = []
+    for name, attribute in methods.items():
+        # Descriptors like mne's lazy docstrings of plot methods return a
+        # function, scikit-learn's set_*_request methods one of scikit-learn
+        function = getattr(cls, name, None)
+        if isinstance(attribute, (staticmethod, classmethod)) or (
+            inspect.isfunction(function) and _belongs_to(function, package)
+        ):
+            selected.append(f"{class_name}.{name}")
+    return selected
+
+
+def _annotation_type_name(annotation: Any) -> str | None:
+    if annotation is inspect.Parameter.empty:
+        return None
+    if annotation is None or annotation is type(None):
+        return "None"
+    origin = get_origin(annotation)
+    if origin in (Union, UnionType):
+        names = [_annotation_type_name(arg) for arg in get_args(annotation)]
+        return " | ".join(name for name in names if name) or None
+    if origin is Literal:
+        values = get_args(annotation)
+        if all(isinstance(value, str) for value in values):
+            return " | ".join(repr(value) for value in values)
+        return None
+    if origin in (list, tuple, dict):
+        return origin.__name__
+    if isinstance(annotation, type):
+        return annotation.__name__
+    return annotation if isinstance(annotation, str) else None
+
+
+def _is_data_port(builder: ApiMetadataBuilder, param: inspect.Parameter) -> bool:
+    """Whether an argument's name refers to a registered data type or class."""
+    name = param.name.lower()
+    return (
+        name in io_port_names()
+        or name in builder.always_input_names
+        or name in builder.hard_aliases
+        or builder._is_class_alias(name)
+        or builder._is_known_io_name(name)
+    )
+
+
+def _build_api_config(
+    builder: ApiMetadataBuilder,
+    module_name: str,
+    name: str,
+    obj: Any,
+    class_name: str | None,
+    outputs: tuple[str, ...] | None,
+    category: str,
+    node_category: str,
+) -> dict[str, Any]:
+    """Derive the node metadata of one API object or raise if unsupported.
+
+    ``category`` is the plugin's category, whose namespace outputs must not
+    shadow, ``node_category`` the category shown for the node.
+    """
+    signature = inspect.signature(obj)
+    parameters = list(signature.parameters.values())
+    if class_name:
+        receiver = class_name.lower()
+        if keyword.iskeyword(receiver):
+            raise ValueError(
+                f"{class_name} cannot be used as an instance input name; "
+                "use a wrapper function."
+            )
+        if any(param.name == receiver for param in parameters[1:]):
+            raise ValueError(
+                f"{name} has an argument named {receiver!r}, "
+                "which conflicts with its instance input; use a wrapper function."
+            )
+    try:
+        hints = get_type_hints(obj.__init__ if inspect.isclass(obj) else obj)
+    except (NameError, TypeError, AttributeError) as error:
+        logger.debug(f"Could not resolve annotations for {name}: {error}")
+        hints = {}
+    for index, param in enumerate(parameters):
+        if class_name and index == 0:
+            continue
+        if param.kind == inspect.Parameter.POSITIONAL_ONLY:
+            raise ValueError(
+                f"{name} has positional-only arguments; use a wrapper function."
+            )
+    result = builder.build_object_config(
+        obj,
+        module_name=module_name,
+        category=node_category,
+        # Submodules group nodes, e.g. mne.preprocessing.nirs in "nirs"
+        sub_category=None
+        if "." not in module_name or module_name.endswith(f".{node_category}")
+        else module_name.rsplit(".", 1)[-1],
+        class_name=class_name,
+        allow_undocumented=True,
+    )
+    if result is None:
+        raise ValueError(f"Cannot inspect {name}.")
+    doc, config = result
+    # The receiver is the synthetic instance input, which may share its name
+    if class_name and parameters and parameters[0].name != class_name.lower():
+        config["inputs"].pop(parameters[0].name, None)
+        config["parameters"].pop(parameters[0].name, None)
+    if inspect.isclass(obj):
+        output_name = name.lower()
+        config["outputs"] = {
+            output_name: {"accepted_ports": builder._accepted_aliases(output_name)}
+        }
+    documented = {
+        arg.strip(): item.type_name
+        for item in doc.params
+        if "param" in item.args and item.arg_name
+        for arg in item.arg_name.split(",")
+    }
+    for index, param in enumerate(parameters):
+        if class_name and index == 0:
+            continue
+        if param.kind in (
+            inspect.Parameter.VAR_POSITIONAL,
+            inspect.Parameter.VAR_KEYWORD,
+        ):
+            config["inputs"].pop(param.name, None)
+            config["parameters"].pop(param.name, None)
+            continue
+        if not documented.get(param.name):
+            config["inputs"].pop(param.name, None)
+            config["parameters"].pop(param.name, None)
+            type_name = _annotation_type_name(hints.get(param.name, param.annotation))
+            optional = param.default is not inspect.Parameter.empty
+            if not type_name and optional and param.default is not None:
+                type_name = type(param.default).__name__
+            elif not type_name and optional and not _is_data_port(builder, param):
+                # Only names of registered data types become optional inputs
+                type_name = "int | float | str | bool | None"
+            doc_param = docstring_parser.DocstringParam(
+                args=["param"],
+                arg_name=param.name,
+                type_name=type_name,
+                is_optional=param.default is not inspect.Parameter.empty,
+                default=None,
+                description=None,
+            )
+            builder.get_param_config(doc_param, signature, config)
+    if outputs is not None:
+        config["outputs"] = {output: {"accepted_ports": [output]} for output in outputs}
+    for output in config["outputs"]:
+        if (
+            not output.isidentifier()
+            or keyword.iskeyword(output)
+            or output.startswith("_")
+            or output in {*RESERVED_NAMES, category}
+        ):
+            raise ValueError(
+                f"Invalid documented output {output!r} in {name}; "
+                "specify output names in the placeholder."
+            )
+    for param_name, param_config in config["parameters"].items():
+        default = signature.parameters[param_name].default
+        if default is not inspect.Parameter.empty:
+            try:
+                json.dumps({"default": default}, cls=TypedJSONEncoder)
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"Unsupported default for {name}."
+                    f"{param_name}; use a wrapper function."
+                ) from error
+        if "types" in param_config:
+            supported = {
+                "int",
+                "float",
+                "bool",
+                "str",
+                "list",
+                "dict",
+                "tuple",
+                "combo",
+                "checklist",
+                "slider",
+                "array",
+                "path",
+                "slice",
+                "dataframe",
+                "datetime",
+                "color",
+                "callable",
+            }
+            type_aliases = {
+                "DataFrame": "dataframe",
+                "function": "callable",
+                "ndarray": "array",
+                "PosixPath": "path",
+                "WindowsPath": "path",
+            }
+            param_config["types"] = list(
+                dict.fromkeys(
+                    type_aliases.get(type_name, type_name)
+                    for type_name in param_config["types"]
+                )
+            )
+            if any(type_name not in supported for type_name in param_config["types"]):
+                raise ValueError(
+                    f"Unsupported parameter types for {name}."
+                    f"{param_name}; use a wrapper function."
+                )
+        try:
+            json.dumps(param_config, cls=TypedJSONEncoder)
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                f"Unsupported default for {name}.{param_name}; use a wrapper function."
+            ) from error
+    config["api_reference"] = f"{module_name}:{name}"
+    config["api_optional_arguments"] = [
+        param.name
+        for param in parameters
+        if param.default is not inspect.Parameter.empty
+    ]
+    return config
+
+
+def generate_api_configs(
+    placeholders: list[ApiPlaceholder],
+    category: str,
+    worker_signals: Any = None,
+    *,
+    reserved: Iterable[str] = (),
+    builder: ApiMetadataBuilder | None = None,
+    skip_unsupported: bool = False,
+) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    """Import explicitly selected API objects and derive their node metadata.
+
+    Wildcards select all public functions of a module or methods of a class.
+    Names selected explicitly or listed in ``reserved`` (defined by the script)
+    take precedence over them. Unsupported objects selected by a wildcard are
+    skipped, explicitly selected ones too with ``skip_unsupported``, otherwise
+    they raise. ``builder`` can add aliases and rules of a package; aliases
+    derived from the selected objects are added to it. Nodes are put in the
+    placeholder's category, else in ``category``.
+
+    Returns the configurations by function name and the reasons why selected
+    functions were skipped.
+
+    Importing modules executes package code. Call only after user consent.
+    """
+    explicit = {entry.name for entry in placeholders if not entry.is_wildcard}
+    reserved = set(reserved)
+    selected = {}
+    skipped = {}
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(len(placeholders))
+    for index, placeholder in enumerate(placeholders):
+        if worker_signals is not None:
+            worker_signals.pgbar_text.emit(f"Importing {placeholder.module}")
+        module = import_module(placeholder.module)
+        if not placeholder.is_wildcard:
+            try:
+                obj, class_name = _resolve_api_object(module, placeholder.object_name)
+            except (AttributeError, ValueError) as error:
+                if not skip_unsupported:
+                    raise
+                skipped[placeholder.reference] = str(error)
+            else:
+                selected[placeholder.name] = (placeholder, obj, class_name)
+        else:
+            for name in _wildcard_members(module, placeholder.object_name):
+                reference = f"{placeholder.module}:{name}"
+                if name in explicit:
+                    continue
+                if name.split(".")[0] in reserved:
+                    skipped[reference] = "The script defines this name."
+                    continue
+                try:
+                    obj, class_name = _resolve_api_object(module, name)
+                except ValueError as error:
+                    skipped[reference] = str(error)
+                    continue
+                if name not in selected:
+                    selected[name] = (placeholder, obj, class_name)
+                elif selected[name][1] is not obj:
+                    other = selected[name][0].module
+                    skipped[reference] = f"{other}:{name} has the same name."
+        if worker_signals is not None:
+            worker_signals.pgbar_n.emit(index + 1)
+
+    if builder is None:
+        builder = ApiMetadataBuilder()
+    # Aliases come from how functions and constructors name their arguments,
+    # method documentation names them too loosely (e.g. "info" for an Evoked).
+    derived = derive_class_aliases(
+        (name, obj) for name, (_, obj, _) in selected.items() if "." not in name
+    )
+    for key, names in derived.items():
+        builder.class_alias[key] = sorted({*builder.class_alias.get(key, []), *names})
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(len(placeholders) + len(selected))
+    configs = {}
+    for index, (name, (placeholder, obj, class_name)) in enumerate(selected.items()):
+        if worker_signals is not None:
+            worker_signals.pgbar_text.emit(f"Analyzing {name}")
+            worker_signals.pgbar_n.emit(len(placeholders) + index)
+        try:
+            config = _build_api_config(
+                builder,
+                placeholder.module,
+                name,
+                obj,
+                class_name,
+                placeholder.outputs,
+                category,
+                placeholder.category or category,
+            )
+        except (TypeError, ValueError) as error:
+            if not placeholder.is_wildcard and not skip_unsupported:
+                raise
+            skipped[f"{placeholder.module}:{name}"] = str(error)
+            continue
+        if placeholder.is_wildcard:
+            config["api_placeholder"] = placeholder.reference
+        configs[name] = config
+    for placeholder in placeholders:
+        if placeholder.is_wildcard and not any(
+            config.get("api_placeholder") == placeholder.reference
+            for config in configs.values()
+        ):
+            raise ValueError(f"{placeholder.reference} selects no supported functions.")
+    for reference, reason in skipped.items():
+        logger.info(f"Skipped {reference}: {reason}")
+    return configs, skipped

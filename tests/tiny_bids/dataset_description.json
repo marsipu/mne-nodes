@@ -1,10 +1,23 @@
 {
     "Name": "tiny_bids",
-    "BIDSVersion": "1.7.0",
+    "BIDSVersion": "1.9.0",
     "DatasetType": "raw",
     "Authors": [
+        "The MNE-Python developers",
         "The MNE-BIDS developers",
-        "And Friends"
+        "The mne-nodes developers"
     ],
-    "HEDVersion": "8.3.0"
+    "GeneratedBy": [
+        {
+            "Name": "MNE-BIDS",
+            "Version": "0.21.0.dev14+g495832ad4",
+            "CodeURL": "https://mne.tools/mne-bids/"
+        }
+    ],
+    "SourceDatasets": [
+        {
+            "URL": "https://github.com/mne-tools/mne-testing-data",
+            "Version": "0.176"
+        }
+    ]
 }

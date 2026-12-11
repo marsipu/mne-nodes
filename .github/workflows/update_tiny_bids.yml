@@ -1,0 +1,67 @@
+name: Update tiny_bids
+# Regenerate the tiny_bids test dataset and its derivatives when the latest
+# stable mne release uses a new version of its testing dataset, and open a pull
+# request with the changes.
+on:
+  schedule:
+    # On the first day of every month
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.8"
+      - name: Install mne
+        run: uv pip install --system mne mne-bids nibabel pooch tqdm pybv defusedxml
+      - name: Check for a new testing dataset
+        id: testing
+        run: |
+          version=$(python -c "from mne.datasets.config import RELEASES; print(RELEASES['testing'])")
+          current=$(python -c "import json; print(json.load(open('tests/tiny_bids/dataset_description.json'))['SourceDatasets'][0]['Version'])")
+          branch="update-tiny-bids-$version"
+          if [ "$version" = "$current" ]; then
+            echo "tiny_bids is up to date with testing dataset $version."
+            version=""
+          elif git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "A pull request branch for testing dataset $version exists already."
+            version=""
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Regenerate tiny_bids
+        if: steps.testing.outputs.version
+        run: |
+          python -c "import mne; mne.datasets.testing.data_path(); mne.datasets.fetch_fsaverage()"
+          python tests/tiny_bids/code/make_tiny_bids_dataset.py
+      - name: Open a pull request
+        if: steps.testing.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.testing.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "update-tiny-bids-$VERSION"
+          git add tests/tiny_bids
+          git commit -m "Regenerate tiny_bids from testing dataset $VERSION"
+          git push origin "update-tiny-bids-$VERSION"
+          gh pr create --base main \
+            --title "Regenerate tiny_bids from testing dataset $VERSION" \
+            --body "tests/tiny_bids was regenerated from version $VERSION of the \
+          MNE testing dataset by the update workflow. Tests do not start \
+          automatically for pull requests opened by GitHub Actions: close and \
+          reopen this pull request to run them."

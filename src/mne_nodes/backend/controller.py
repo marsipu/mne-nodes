@@ -5,6 +5,7 @@ import keyword
 import os
 import re
 import sys
+from collections import defaultdict
 from collections.abc import Callable
 from copy import copy, deepcopy
 from functools import partial
@@ -2057,13 +2058,60 @@ class Controller:
                         f"Cannot expose functions from '{script_path}' for plugin "
                         f"'{plugin.__name__}'."
                     )
+        # Selections sharing a plugin attribute, e.g. a:Data and b:Data.normalize,
+        # must refer to one object. Modules are only imported where this or the
+        # plugin's own attributes could conflict.
+        api_modules = defaultdict(dict)
+        for function_name, func_meta in functions.items():
+            if not func_meta.get("api_reference"):
+                continue
+            module_name = func_meta.get("module_name")
+            if not module_name:
+                raise ValueError(f"Missing API module for '{function_name}'.")
+            api_modules[function_name.split(".", 1)[0]][function_name] = module_name
         unavailable = []
+        for attribute, selections in api_modules.items():
+            defined = [
+                actual
+                for source in (plugin, script_module)
+                if (actual := getattr(source, attribute, None)) is not None
+            ]
+            if not defined and len(set(selections.values())) == 1:
+                continue
+            expected = {}
+            for function_name, module_name in selections.items():
+                try:
+                    obj = getattr(import_module(module_name), attribute, None)
+                except ImportError as error:
+                    logger.warning(f"Cannot import '{module_name}': {error}")
+                    unavailable.append(function_name)
+                    continue
+                if obj is not None:
+                    expected[function_name] = obj
+            if len({id(obj) for obj in expected.values()}) > 1:
+                raise ValueError(
+                    f"API placeholders {sorted(expected)} refer to different "
+                    f"objects named '{attribute}'."
+                )
+            for actual in defined:
+                if expected and actual is not next(iter(expected.values())):
+                    raise ValueError(
+                        f"The plugin's '{attribute}' conflicts with API "
+                        f"placeholders {sorted(expected)}."
+                    )
         for function_name in missing_functions:
+            if function_name in unavailable:
+                continue
             function = getattr(script_module, function_name, None)
             func_meta = functions[function_name]
             module_name = func_meta.get("module_name")
             if function is None and module_name and not func_meta.get("class_name"):
-                function = getattr(import_module(module_name), function_name, None)
+                try:
+                    module = import_module(module_name)
+                except ImportError as error:
+                    logger.warning(f"Cannot import '{module_name}': {error}")
+                    module = None
+                function = getattr(module, function_name, None)
                 if function is None:
                     unavailable.append(function_name)
             if function is not None:
