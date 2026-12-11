@@ -1,6 +1,7 @@
 """Lock the installed Python environment for a reproducible project export."""
 
 import importlib.metadata
+import importlib.util
 import json
 import platform
 import shutil
@@ -16,6 +17,29 @@ from packaging.version import Version
 
 from mne_nodes.backend.package_utils import _bundled_uv
 from mne_nodes.backend.plugin_package import find_plugin_project
+
+
+def _check_source(distribution) -> None:
+    """Raise if an imported top-level module is not from the distribution."""
+    root = Path(distribution.locate_file("")).resolve()
+    names = {
+        Path(str(file)).parts[0].removesuffix(".py")
+        for file in distribution.files or []
+        if str(file).endswith(".py") and not str(file).startswith("..")
+    }
+    for name in sorted(names):
+        spec = importlib.util.find_spec(name)
+        found = list(spec.submodule_search_locations or []) if spec else []
+        locations = [spec.origin, *found] if spec else []
+        if any(
+            loc and loc != "namespace" and not Path(loc).resolve().is_relative_to(root)
+            for loc in locations
+        ):
+            raise ValueError(
+                f"Module '{name}' is not imported from the installed distribution "
+                f"'{distribution.metadata['Name']}'; it may be shadowed by another "
+                "copy. Install and run a published wheel."
+            )
 
 
 def lock_environment(
@@ -67,6 +91,17 @@ def lock_environment(
                 "install it as a distribution or use a local plugin."
             )
 
+    # The code that runs must come from these installed distributions.
+    checked = {canonicalize_name(roots[0].name)}
+    for name, metadata in plugin_meta.items():
+        if metadata.get("plugin_type") == "entry_point":
+            checked.add(canonicalize_name(metadata["distribution_name"]))
+        elif metadata.get("plugin_type") == "module":
+            module = metadata.get("module_name", name).split(".", 1)[0]
+            checked.update(
+                canonicalize_name(dist)
+                for dist in importlib.metadata.packages_distributions().get(module, [])
+            )
     pinned = {}
     seen_extras = {}
     pending = roots
@@ -95,17 +130,8 @@ def lock_environment(
                 f"Package '{requirement.name}' was installed from a local or direct "
                 "source and cannot be locked by version. Install a published wheel."
             )
-        if key == "mne-nodes" and not getattr(sys, "frozen", False):
-            import mne_nodes
-
-            installed = Path(
-                distribution.locate_file("mne_nodes/__init__.py")
-            ).resolve()
-            if installed != Path(mne_nodes.__file__).resolve():
-                raise ValueError(
-                    "The running mne-nodes code does not match the installed "
-                    "distribution. Install and run a published wheel."
-                )
+        if key in checked and not getattr(sys, "frozen", False):
+            _check_source(distribution)
         pinned[key] = (requirement.name, str(Version(distribution.version)))
         extras = set(requirement.extras)
         previous = seen_extras.get(key)
