@@ -305,7 +305,7 @@ def test_restart_welcome_tour_does_not_nest_active_tour(ct, main_window, monkeyp
     assert ct.welcome_tour is tour
 
 
-def test_app_start(ct, main_window, qtbot):
+def test_app_start(ct, main_window, qtbot, monkeypatch):
     """Test the application startup process with a controller and main
     window."""
     # Ensure the main window is created and visibl
@@ -354,11 +354,21 @@ def test_app_start(ct, main_window, qtbot):
     failed_window.close()
     ct.load()
     assert ct.get("node_config") == saved_nodes
-    # The graph is loaded once setup succeeds.
+    # The graph is loaded once setup succeeds after choosing the BIDS root.
     retry_window = MainWindow(ct)
     qtbot.addWidget(retry_window)
-    retry_window.retry_controller_setup()
+    monkeypatch.setattr(
+        "mne_nodes.gui.main_window.get_user_input", lambda *a, **k: ct.bids_root
+    )
+    retry_window.change_bids_root()
     assert retry_window.viewer.node(node_name="test_epochs") is not None
+    # Save As keeps the graph loaded and writes it into the new file.
+    save_as_path = config_path.with_name("saved_as.json")
+    ct.save_config_as(save_as_path)
+    assert retry_window.viewer.graph_loaded
+    with open(save_as_path) as f:
+        saved = json.load(f, object_hook=type_json_hook)["node_config"]
+    assert any(n["name"] == "test_epochs" for n in saved["nodes"].values())
     # Switching pipelines unloads the graph, so it is not saved into the new file.
     ct._activate_config_path(config_path.with_name("other_pipeline.json"))
     assert not retry_window.viewer.graph_loaded

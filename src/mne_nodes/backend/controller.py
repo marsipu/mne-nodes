@@ -297,12 +297,12 @@ class Controller:
             return self._pipeline_name_to_path(name, config_path)
         return config_path
 
-    def _activate_config_path(self, config_path: Any) -> Path:
+    def _activate_config_path(self, config_path: Any, keep_graph: bool = False) -> Path:
         config_path = self._normalize_config_path(config_path)
         config_path.parent.mkdir(parents=True, exist_ok=True)
         if self._paths_config_path != config_path:
             # The viewer shows another pipeline's graph until the new one loads.
-            if self.viewer is not None:
+            if self.viewer is not None and not keep_graph:
                 self.viewer.graph_loaded = False
             self.settings.set("deriv_root", None)
             self.settings.set("plot_root", None)
@@ -3220,7 +3220,10 @@ class Controller:
                 logger.warning("Save pipeline cancelled by user.")
                 return None
 
-        self._activate_config_path(export_path)
+        # The viewer keeps showing this pipeline's graph, now saved in the new file.
+        if self.viewer is not None and self.viewer.graph_loaded:
+            self._config["node_config"] = self.viewer.to_dict()
+        self._activate_config_path(export_path, keep_graph=True)
         self.flush()
         self._confirm_config_bids_root(interactive=True)
         return self._config_path

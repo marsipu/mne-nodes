@@ -58,6 +58,9 @@ from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, MissingInputError, Node
 from mne_nodes.gui.widget_registry import widget_registry
 
 DOCUMENTATION_URL = "https://marsipu.github.io/mne-nodes/"
+GRAPH_LOCKED_MESSAGE = (
+    "The node graph is locked until setup finishes. Fix the folders from the BIDS menu."
+)
 
 
 class MainWindow(QMainWindow):
@@ -102,7 +105,7 @@ class MainWindow(QMainWindow):
         # Edits before the saved graph loads would be lost on closing or replaced
         # when the setup is retried.
         self.viewer.setEnabled(self.viewer.graph_loaded)
-        self.viewer.GraphLoadedChanged.connect(self.viewer.setEnabled)
+        self.viewer.GraphLoadedChanged.connect(self._graph_loaded_changed)
 
         # Init Console-Widget (manages per-process consoles & errors)
         self.console_dock = ConsoleDock(controller, self)
@@ -430,6 +433,16 @@ class MainWindow(QMainWindow):
         )
         self._refresh_dataset_inputs()
         self.controller.refresh_input_outputs()
+        self.retry_controller_setup()
+
+    def _graph_loaded_changed(self, loaded: bool) -> None:
+        """Lock the graph until it has loaded and tell the user how to unlock it."""
+        self.viewer.setEnabled(loaded)
+        status_bar = self.statusBar()
+        if not loaded:
+            status_bar.showMessage(GRAPH_LOCKED_MESSAGE)
+        elif status_bar.currentMessage() == GRAPH_LOCKED_MESSAGE:
+            status_bar.clearMessage()
 
     def finalize_controller_setup(self):
         """Load startup nodes unless controller setup has already populated the viewer."""
@@ -438,14 +451,16 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{self.controller.name} is ready.")
 
     def retry_controller_setup(self) -> None:
-        """Finish a failed startup setup once the user has repaired the folders."""
+        """Finish a failed setup once the user has repaired the folders."""
         if self.viewer.graph_loaded:
             return
         try:
             self.controller.ensure_ready(interactive=False)
         except RuntimeError as error:
             message = str(error).replace("\n", " ")
-            self.statusBar().showMessage(f"Setup is still incomplete. {message}")
+            self.statusBar().showMessage(
+                f"Setup is still incomplete. {message} {GRAPH_LOCKED_MESSAGE}"
+            )
             return
         self.finalize_controller_setup()
 
@@ -813,9 +828,9 @@ class MainWindow(QMainWindow):
 
     def change_bids_root(self):
         """Choose a dataset using the same cancelable action as the input node."""
-        node = self.viewer.input_node
-        if node is not None:
-            node.input_widget.set_root()
+        # Without a loaded graph, the input node would be created on a locked canvas.
+        if self.viewer.graph_loaded:
+            self.viewer.input_node.input_widget.set_root()
             return
         root = get_user_input(
             "Select BIDS root directory", "folder", parent=self, cancel_allowed=True

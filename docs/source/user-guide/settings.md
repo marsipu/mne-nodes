@@ -31,5 +31,6 @@ asks for its new location. Results inside the dataset move with it. For a
 missing separate folder, you choose between the folder inside the dataset and
 another folder.
 
-If setup cannot finish at startup, the window stays open with the error, and the
-node graph is locked until you have fixed the folders from the **BIDS** menu.
+If setup cannot finish, for example at startup or when you open another
+pipeline, the window stays open with the error. The node graph is locked until
+you have fixed the folders from the **BIDS** menu.
