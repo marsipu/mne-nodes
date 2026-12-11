@@ -23,8 +23,33 @@ from mne_nodes.backend.function_parser import (
     strip_shape_annotations,
 )
 from mne_nodes.backend.io import TypedJSONEncoder
+from mne_nodes.backend.io_registry import io_port_names
 from mne_nodes.gui.parameter import DualTupleGui
 from mne_nodes.logger import logger
+
+# Names of the generated pipeline script that outputs must not overwrite
+RESERVED_NAMES = frozenset(
+    {
+        "Controller",
+        "artifact_paths",
+        "bids_root",
+        "bp",
+        "condition_base_path",
+        "ct",
+        "data_path",
+        "deepcopy",
+        "get_bids_path_from_fname",
+        "group",
+        "init_plotting",
+        "item",
+        "members",
+        "mne_nodes",
+        "project_root",
+        "read_kwargs",
+        "settings",
+        "write_kwargs",
+    }
+)
 
 _CONDITIONAL_RETURN = re.compile(
     r"only\s+(?:be\s+)?returned|returned\s+only|if\s+requested|^if\b.*\breturned\b",
@@ -404,7 +429,7 @@ class ApiPlaceholder:
 
 
 def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
-    """Find standalone ``# mne-nodes: module:object`` directives in source.
+    """Find ``# mne-nodes: module:object`` directives at the start of lines.
 
     A ``# mne-nodes-category: name`` directive sets the node category of the
     placeholders following it.
@@ -422,16 +447,14 @@ def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
         comment = token.string[1:].strip()
         if comment.startswith("mne-nodes-category:"):
             category = comment.removeprefix("mne-nodes-category:").strip()
-            if (
-                not re.fullmatch(r"\w+", category)
-                or token.line[: token.start[1]].strip()
-            ):
+            if not re.fullmatch(r"\w+", category) or token.start[1]:
                 raise ValueError(f"Invalid category on line {token.start[0]}.")
             continue
         if not comment.startswith("mne-nodes:"):
             continue
         match = pattern.fullmatch(comment)
-        if not match or token.line[: token.start[1]].strip():
+        # Placeholders inside functions or classes would be edited in two tabs
+        if not match or token.start[1]:
             raise ValueError(f"Invalid API placeholder on line {token.start[0]}.")
         module, object_name, output_text = match.groups()
         names = object_name.split(".")
@@ -560,6 +583,18 @@ def _annotation_type_name(annotation: Any) -> str | None:
     return annotation if isinstance(annotation, str) else None
 
 
+def _is_data_port(builder: ApiMetadataBuilder, param: inspect.Parameter) -> bool:
+    """Whether an argument's name refers to a registered data type or class."""
+    name = param.name.lower()
+    return (
+        name in io_port_names()
+        or name in builder.always_input_names
+        or name in builder.hard_aliases
+        or builder._is_class_alias(name)
+        or builder._is_known_io_name(name)
+    )
+
+
 def _build_api_config(
     builder: ApiMetadataBuilder,
     module_name: str,
@@ -615,7 +650,8 @@ def _build_api_config(
     if result is None:
         raise ValueError(f"Cannot inspect {name}.")
     doc, config = result
-    if class_name and parameters:
+    # The receiver is the synthetic instance input, which may share its name
+    if class_name and parameters and parameters[0].name != class_name.lower():
         config["inputs"].pop(parameters[0].name, None)
         config["parameters"].pop(parameters[0].name, None)
     if inspect.isclass(obj):
@@ -643,12 +679,12 @@ def _build_api_config(
             config["inputs"].pop(param.name, None)
             config["parameters"].pop(param.name, None)
             type_name = _annotation_type_name(hints.get(param.name, param.annotation))
-            if (
-                not type_name
-                and param.default is not inspect.Parameter.empty
-                and param.default is not None
-            ):
+            optional = param.default is not inspect.Parameter.empty
+            if not type_name and optional and param.default is not None:
                 type_name = type(param.default).__name__
+            elif not type_name and optional and not _is_data_port(builder, param):
+                # Only names of registered data types become optional inputs
+                type_name = "int | float | str | bool | None"
             doc_param = docstring_parser.DocstringParam(
                 args=["param"],
                 arg_name=param.name,
@@ -665,7 +701,7 @@ def _build_api_config(
             not output.isidentifier()
             or keyword.iskeyword(output)
             or output.startswith("_")
-            or output in {"ct", "bp", "item", "group", category}
+            or output in {*RESERVED_NAMES, category}
         ):
             raise ValueError(
                 f"Invalid documented output {output!r} in {name}; "

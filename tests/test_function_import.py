@@ -352,7 +352,9 @@ def test_explicit_package_api_import(
         "    def normalize(self, factor: float | None = None):\n"
         "        calls.append(('normalize', self.value, factor))\n"
         "        return self\n"
-        "    def shift(self, offset: int = 1):\n"
+        "    def shift(data, offset: int = 1, n_jobs=None, epochs=None):\n"
+        "        return data\n"
+        "    def copy(self):\n"
         "        return self\n"
         "    @staticmethod\n"
         "    def create():\n"
@@ -403,6 +405,7 @@ def test_explicit_package_api_import(
         "Data",
         "Data.normalize",
         "Data.shift",
+        "Data.copy",
         "default_data",
     }
     assert importer.func_config["scale"]["category"] == "custom_functions"
@@ -413,6 +416,11 @@ def test_explicit_package_api_import(
     assert method["parameters"]["factor"]["gui"] == "FloatGui"
     assert method["parameters"]["factor"]["none_select"]
     assert importer.func_config["default_data"]["inputs"]["data"]["optional"]
+    # A receiver named like the class stays the instance input; untyped
+    # options are inputs only if they name registered data types
+    shift = importer.func_config["Data.shift"]
+    assert set(shift["inputs"]) == {"data", "epochs"}
+    assert shift["parameters"]["n_jobs"]["none_select"]
     # Values returned only on request are no outputs
     assert set(importer.func_config["default_data"]["outputs"]) == {"data"}
     assert importer.get_code() == code
@@ -433,6 +441,19 @@ def test_explicit_package_api_import(
         importer.load_file(bad_source)
     assert importer.get_code() == code
     assert "scale" in importer.func_config
+    # Moving a function between wildcard and explicit placeholders keeps saving
+    importer.analyze_code(code + "# mne-nodes: selected_api:Data.shift -> data\n")
+    assert "api_placeholder" not in importer.func_config["Data.shift"]
+    importer._validate_api_configs(importer.get_code())
+    # A local wrapper replaces the metadata of a placeholder of the same name
+    wrapper = "def scale(raw):\n    return raw\n"
+    importer.analyze_code(wrapper + code.split("\n", 1)[1])
+    assert "api_reference" not in importer.func_config["scale"]
+    importer.analyze_code(code)
+    assert importer.func_config["Data.shift"]["api_placeholder"] == (
+        "selected_api:Data.*"
+    )
+    importer._validate_api_configs(importer.get_code())
     editor = importer.editors["scale"]
     editor.setPlainText("# mne-nodes: selected_api:scale -> changed")
     assert not importer.save()
@@ -450,6 +471,19 @@ def test_explicit_package_api_import(
         ct._expose_plugin_functions(
             SimpleNamespace(scale=lambda raw: raw), {"scale": config}, None
         )
+    # Selections under one attribute must refer to the same object
+    with pytest.raises(ValueError, match="different objects"):
+        ct._expose_plugin_functions(
+            SimpleNamespace(),
+            {
+                "loads": {"api_reference": "json:loads", "module_name": "json"},
+                "loads.x": {"api_reference": "pickle:loads.x", "module_name": "pickle"},
+            },
+            None,
+        )
+    # Missing packages make their functions unavailable, not the plugin
+    missing = {"api_reference": "m:f", "module_name": "missing_package_for_mne_nodes"}
+    assert ct._expose_plugin_functions(SimpleNamespace(), {"f": missing}, None) == ["f"]
     node = main_window.viewer.add_function_node("scale")
     assert node.input(port_name="raw") is not None
     assert node.output(port_name="result") is not None
@@ -529,6 +563,7 @@ def test_explicit_package_api_import(
         "Data",
         "Data.normalize",
         "Data.shift",
+        "Data.copy",
         "default_data",
     }
     assert reopened.save()
@@ -537,8 +572,16 @@ def test_explicit_package_api_import(
     assert not parse_api_placeholders('text = "# mne-nodes: selected_api:scale"\n')
     with pytest.raises(ValueError, match="positional-only"):
         generate_api_configs(parse_api_placeholders("# mne-nodes: math:sqrt\n"), "x")
-    with pytest.raises(ValueError, match="Invalid API placeholder"):
-        parse_api_placeholders("# mne-nodes: invalid\n")
+    for invalid in (
+        "# mne-nodes: invalid\n",
+        "if x:\n    # mne-nodes: a:b\n    pass\n",
+    ):
+        with pytest.raises(ValueError, match="Invalid API placeholder"):
+            parse_api_placeholders(invalid)
+    with pytest.raises(ValueError, match="Invalid documented output"):
+        generate_api_configs(
+            parse_api_placeholders("# mne-nodes: selected_api:scale -> members\n"), "x"
+        )
     with pytest.raises(ValueError, match="Output names"):
         parse_api_placeholders("# mne-nodes: selected_api:* -> data\n")
     _, skipped = generate_api_configs(

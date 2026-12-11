@@ -73,7 +73,11 @@ as "Only returned if `return_residual` is True", are left out unless the
 requesting parameter defaults to `True`, so that the outputs match a call with
 the default parameters. Class names and documented argument types help derive
 compatible port aliases. Arguments missing from the docstring are inferred
-from their annotations or defaults; otherwise they become inputs. Review and
+from their annotations or defaults. Untyped arguments defaulting to `None`
+become inputs only if their name is a registered data type, such as `raw` or
+`epochs`, and parameters otherwise; required untyped arguments become inputs.
+Placeholders must start at the beginning of a line, outside functions and
+classes. Review and
 adjust the generated configuration before saving. Use a normal wrapper for
 positional-only arguments, static/class methods, unsupported defaults, or
 other APIs that cannot be represented directly. Variadic arguments are not

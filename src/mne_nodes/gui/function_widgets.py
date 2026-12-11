@@ -7,6 +7,7 @@ import tomllib
 from collections.abc import Callable
 from copy import deepcopy
 from functools import partial
+from importlib import import_module
 from os import PathLike
 from os.path import isfile
 from pathlib import Path
@@ -797,6 +798,10 @@ class FunctionImporter(QDialog):
         # Where the API places the node follows the placeholder
         for key in ("category", "sub_category", "api_optional_arguments"):
             merged[key] = generated[key]
+        # A function may move between a wildcard and an explicit placeholder
+        merged.pop("api_placeholder", None)
+        if "api_placeholder" in generated:
+            merged["api_placeholder"] = generated["api_placeholder"]
         return merged
 
     def _prepare_api(self, code, function_defs, category):
@@ -834,6 +839,10 @@ class FunctionImporter(QDialog):
         generated, skipped = {}, {}
         if placeholders:
             self._confirm_api_import(placeholders)
+            # Packages may set up Qt or matplotlib on import, which must happen
+            # on the GUI thread, so only the analysis runs in the worker.
+            for module in dict.fromkeys(entry.module for entry in placeholders):
+                import_module(module)
             generated, skipped = BackgroundTask.run(
                 self,
                 generate_api_configs,
@@ -862,10 +871,13 @@ class FunctionImporter(QDialog):
                 or "command" in config
             )
         )
+        # API metadata of names no longer selected is dropped, e.g. when a
+        # local wrapper of the same name replaces a placeholder.
         self.func_config = {
             name: config
             for name, config in self.func_config.items()
             if name in function_names
+            and (not config.get("api_reference") or name in generated)
         }
         self._source_code = code
         self._function_lines = {}
@@ -1547,6 +1559,7 @@ class FunctionImporter(QDialog):
                 # Function edits keep the encoding of the rest of the file.
                 if path not in self._sections:
                     contents[path] = normalize_source_encoding(text)
+        self._validate_api_configs(self.get_code())
         if not isinstance(self.func_config, dict) or not all(
             isinstance(value, dict) for value in self.func_config.values()
         ):
@@ -1608,7 +1621,6 @@ class FunctionImporter(QDialog):
     def save(self) -> bool:
         """Save the plugin, displaying errors and reporting whether it succeeded."""
         try:
-            self._validate_api_configs(self.get_code())
             if self.source is not None:
                 config_path = self._save_existing_plugin()
             elif not self.func_config:
@@ -1618,6 +1630,7 @@ class FunctionImporter(QDialog):
                 validate_plugin_name(plugin_name)
                 code = normalize_source_encoding(self.get_code())
                 ast.parse(code)
+                self._validate_api_configs(code)
             if self.source is None and not self._created_file:
                 config_path = create_plugin_folder(
                     self.pkg_dir(), plugin_name, code, self.func_config
