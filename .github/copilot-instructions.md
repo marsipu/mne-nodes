@@ -55,6 +55,31 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 - Do not push or open a pull request unless asked.
 - If you open a pull request, add a short "AI assistance disclosure" to the description, indicating which parts of the changes were generated or assisted by AI.
 
+## GitHub Labels
+
+- When creating or updating an issue or pull request, check the repository's
+  existing labels and apply the most relevant ones to the issue or pull request.
+  Prefer specific labels such as `bug`, `enhancement`, `documentation`,
+  `maintenance`, `gui`, or `backend` when they fit.
+- Do not create new labels unless asked, and do not add labels that do not
+  describe the work.
+- Keep commit subjects clean: do not prefix them with issue or pull-request
+  labels (for example, `bug:` or `enhancement:`). Use a short, imperative
+  subject instead.
+
+## Code Review
+
+- When reviewing, report only problems the change introduces or makes
+  reachable. Mention problems in older code at most in one line of the summary.
+  Do not report style, wording or hypothetical issues without a concrete
+  failure scenario.
+- Suggest a fix only when it is small. If fixing a problem needs new state, a
+  new mechanism or a design change, raise it as a question for the maintainer.
+- When addressing review findings, make the smallest change that fixes each
+  one and add a regression test for it (see Testing). Do not build new
+  mechanisms or change behavior beyond the finding without the maintainer's
+  approval; describe the proposal in your reply instead.
+
 ## Project Layout
 
 - `src/mne_nodes/gui/`: Qt GUI components, including node and parameter widgets.
