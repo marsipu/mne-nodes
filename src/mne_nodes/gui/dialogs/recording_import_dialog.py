@@ -3,8 +3,10 @@
 from dataclasses import replace
 from pathlib import Path
 
+import pandas as pd
 from qtpy.QtCore import QSize, Qt, QTimer
 from qtpy.QtWidgets import (
+    QAbstractItemView,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -14,8 +16,6 @@ from qtpy.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
 )
 
@@ -46,6 +46,12 @@ from mne_nodes.gui.gui_utils import (
     recording_mime_paths,
 )
 from mne_nodes.gui.widget_registry import dialog_parent
+from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
+
+# Table columns of the BIDS labels, in the order of BIDSRecording
+_LABEL_COLUMNS = ("Participant", "Task", "Session", "Run")
+_READ_ONLY_COLUMNS = ("Recording", "Type")
+_COLUMNS = (*_READ_ONLY_COLUMNS, *_LABEL_COLUMNS, "Line Hz")
 
 
 class RecordingImportDialog(QDialog):
@@ -54,7 +60,7 @@ class RecordingImportDialog(QDialog):
     def __init__(self, controller, parent=None) -> None:
         super().__init__(dialog_parent(parent))
         self.ct = controller
-        self.infos: list[RecordingInfo] = []
+        self._infos: dict[str, RecordingInfo] = {}
         self.setWindowTitle("Import recordings into BIDS")
         self._accepts_drop = False
         self.setAcceptDrops(True)
@@ -95,14 +101,19 @@ class RecordingImportDialog(QDialog):
         buttons.addWidget(remove)
         buttons.addStretch()
         layout.addLayout(buttons)
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(
-            ["Recording", "Type", "Participant", "Task", "Session", "Run", "Line Hz"]
+        self.table = EditPandasTable(
+            pd.DataFrame(columns=_COLUMNS),
+            ui_buttons=False,
+            parent=self,
+            read_only_columns=_READ_ONLY_COLUMNS,
+            parse_values=False,
         )
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.Stretch
-        )
+        view = self.table.view
+        view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        # Show the end of the path with the file name.
+        view.setTextElideMode(Qt.TextElideMode.ElideLeft)
+        view.verticalHeader().hide()
+        view.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.table)
         table_help = QLabel(
             "Labels use letters and digits only. Run is a positive number. "
@@ -143,6 +154,11 @@ class RecordingImportDialog(QDialog):
         footer.accepted.connect(self._import)
         footer.rejected.connect(self.reject)
         layout.addWidget(footer)
+
+    @property
+    def infos(self) -> list[RecordingInfo]:
+        """The recordings in the order of the table rows."""
+        return [self._infos[source] for source in self.table.dataframe["Recording"]]
 
     def sizeHint(self) -> QSize:
         """Prefer a readable table without exceeding the available screen."""
@@ -240,36 +256,30 @@ class RecordingImportDialog(QDialog):
                 else set()
             )
             used.update(
-                self.table.item(row, 2).text().strip()
-                for row in range(self.table.rowCount())
+                subject.strip() for subject in self.table.dataframe["Participant"]
             )
             number = 1
+            rows = []
             for info in infos:
                 while f"{number:03}" in used:
                     number += 1
                 subject = f"{number:03}"
                 used.add(subject)
-                self.infos.append(info)
-                row = self.table.rowCount()
-                self.table.insertRow(row)
+                self._infos[str(info.source)] = info
                 frequency = info.info["line_freq"]
-                values = [
-                    info.source.name,
-                    info.datatype.upper(),
-                    subject,
-                    "task",
-                    "",
-                    "",
-                    "" if frequency is None else str(frequency),
-                ]
-                for column, value in enumerate(values):
-                    item = QTableWidgetItem(value)
-                    if column < 2:
-                        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                    if column == 0:
-                        item.setToolTip(str(info.source))
-                    self.table.setItem(row, column, item)
-            self.table.resizeColumnsToContents()
+                rows.append(
+                    [
+                        str(info.source),
+                        info.datatype.upper(),
+                        subject,
+                        "task",
+                        "",
+                        "",
+                        "" if frequency is None else str(frequency),
+                    ]
+                )
+            self.table.model.append_rows(pd.DataFrame(rows, columns=_COLUMNS))
+            self.table.view.resizeColumnsToContents()
 
     def _report_skipped(self, skipped: dict[Path, str], limit: int = 10) -> None:
         """Tell the user which files could not be read as recordings."""
@@ -288,14 +298,11 @@ class RecordingImportDialog(QDialog):
         )
 
     def _remove_selected(self) -> None:
-        rows = sorted(
-            {index.row() for index in self.table.selectedIndexes()}, reverse=True
-        )
-        for row in rows:
-            self.table.removeRow(row)
-            self.infos.pop(row)
+        self.table.remove_row()
 
     def _mapping(self, *, filenames: bool = False) -> list[BIDSRecording]:
+        labels = self.table.dataframe[list(_LABEL_COLUMNS)]
+        labels = labels.itertuples(index=False)
         return [
             BIDSRecording(
                 (
@@ -305,12 +312,9 @@ class RecordingImportDialog(QDialog):
                 )
                 if filenames
                 else str(info.source),
-                self.table.item(row, 2).text().strip(),
-                self.table.item(row, 3).text().strip(),
-                self.table.item(row, 4).text().strip(),
-                self.table.item(row, 5).text().strip(),
+                *(label.strip() for label in row),
             )
-            for row, info in enumerate(self.infos)
+            for info, row in zip(self.infos, labels)
         ]
 
     def _apply_pattern(self) -> None:
@@ -336,10 +340,8 @@ class RecordingImportDialog(QDialog):
                 if recording.name not in matched_names:
                     continue
                 result = next(iterator)
-                for column, value in enumerate(
-                    (result.subject, result.task, result.session, result.run), start=2
-                ):
-                    self.table.item(row, column).setText(value)
+                labels = (result.subject, result.task, result.session, result.run)
+                self.table.model.set_row(row, dict(zip(_LABEL_COLUMNS, labels)))
             self.pattern_status.setText(
                 f"Matched {len(matched)} recording(s)."
                 + (f" Not matched: {', '.join(skipped)}" if skipped else "")
@@ -358,8 +360,9 @@ class RecordingImportDialog(QDialog):
                 infos=infos,
                 title="Inferring sessions",
             )
-            for row, recording in enumerate(inferred):
-                self.table.item(row, 4).setText(recording.session)
+            self.table.model.set_column(
+                "Session", [recording.session for recording in inferred]
+            )
 
     def _import(self) -> None:
         with gui_error():
@@ -371,8 +374,9 @@ class RecordingImportDialog(QDialog):
             root = Path(destination).expanduser().resolve(strict=True)
             mappings = self._mapping()
             recordings = []
-            for row, (info, mapping) in enumerate(zip(self.infos, mappings)):
-                text = self.table.item(row, 6).text().strip()
+            frequencies = self.table.dataframe["Line Hz"]
+            for info, mapping, text in zip(self.infos, mappings, frequencies):
+                text = text.strip()
                 try:
                     frequency = float(text) if text else None
                 except ValueError as error:

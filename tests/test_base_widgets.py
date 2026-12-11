@@ -130,6 +130,17 @@ def test_widget_reference_preservation(
     elif data_type == "dataframe":
         assert widget.model._data.shape[0] == 4
         assert widget.model._data.iloc[3, 0] == 10
+        # Sorting keeps the DataFrame reference.
+        widget.model.sort(0, Qt.SortOrder.DescendingOrder)
+        assert widget.dataframe is original_data
+        assert widget.dataframe.iloc[0, 0] == 10
+        if widget_name == "EditPandasTable":
+            # Text columns keep entered text instead of evaluating it.
+            widget.dataframe = pd.DataFrame({"label": ["01"]}, dtype="string")
+            widget.model.setData(
+                widget.model.index(0, 0), "1", Qt.ItemDataRole.EditRole
+            )
+            assert widget.dataframe.iloc[0, 0] == "1"
     elif data_type == "tree_dict":
         assert "level1_c" in widget.model._data
         assert widget.model._data["level1_c"] == "new_value"

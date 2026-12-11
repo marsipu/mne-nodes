@@ -62,7 +62,6 @@ class RecordingEditorDialog(QDialog):
         layout.addWidget(help_text)
         self.filter = QLineEdit()
         self.filter.setPlaceholderText("Filter recordings")
-        self.filter.textChanged.connect(self._filter)
         layout.addWidget(self.filter)
         self.table = EditPandasTable(
             ui_buttons=False,
@@ -78,6 +77,7 @@ class RecordingEditorDialog(QDialog):
             QHeaderView.ResizeMode.ResizeToContents
         )
         self.table.view.horizontalHeader().setStretchLastSection(True)
+        self.filter.textChanged.connect(self.table.filter_rows)
         layout.addWidget(self.table)
         buttons = QHBoxLayout()
         remove = QPushButton("Remove selected...")
@@ -122,29 +122,23 @@ class RecordingEditorDialog(QDialog):
                 [recording.fpath.name, recording.datatype.upper()]
                 + [labels[label] for label in _LABEL_COLUMNS]
             )
-        self.table.replace_data(
-            pd.DataFrame(rows, columns=[*_READ_ONLY_COLUMNS, *_LABEL_COLUMNS.values()])
+        self.table.dataframe = pd.DataFrame(
+            rows, columns=[*_READ_ONLY_COLUMNS, *_LABEL_COLUMNS.values()]
         )
-        self._filter(self.filter.text())
+        self.table.filter_rows(self.filter.text())
 
     def _edited(self) -> dict[str, dict[str, str]]:
         """Return the changed labels by recording file name."""
-        data = self.table.model._data
+        data = self.table.dataframe
         edited = {}
         for row, recording in enumerate(self.recordings):
             labels = {
-                label: str(data.iloc[row][column]).strip()
+                label: data.iloc[row][column].strip()
                 for label, column in _LABEL_COLUMNS.items()
             }
             if labels != _labels(recording):
                 edited[recording.fpath.name] = labels
         return edited
-
-    def _filter(self, text: str) -> None:
-        text = text.strip().lower()
-        for row, recording in enumerate(self.recordings):
-            hidden = bool(text) and text not in recording.fpath.name.lower()
-            self.table.view.setRowHidden(row, hidden)
 
     def _apply(self) -> None:
         with gui_error():
@@ -174,14 +168,7 @@ class RecordingEditorDialog(QDialog):
 
     def _remove_selected(self) -> None:
         with gui_error():
-            view = self.table.view
-            rows = sorted(
-                {
-                    index.row()
-                    for index in view.selectedIndexes()
-                    if not view.isRowHidden(index.row())
-                }
-            )
+            rows = self.table.selected_rows()
             if not rows:
                 return
             prompt = (

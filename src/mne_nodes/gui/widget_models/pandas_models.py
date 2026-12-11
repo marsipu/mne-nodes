@@ -30,10 +30,16 @@ class BasePandasModel(QAbstractTableModel):
             self._data = data
 
     def getData(self, index):
+        if not index.isValid():
+            return None
         return self._data.iloc[index.row(), index.column()]
 
     def data(self, index, role=None):
-        if role == Qt.ItemDataRole.DisplayRole or role == Qt.ItemDataRole.EditRole:
+        if role in (
+            Qt.ItemDataRole.DisplayRole,
+            Qt.ItemDataRole.EditRole,
+            Qt.ItemDataRole.ToolTipRole,
+        ):
             return str(self.getData(index))
 
     def headerData(self, idx, orientation, role=None):
@@ -49,6 +55,25 @@ class BasePandasModel(QAbstractTableModel):
     def columnCount(self, parent=None, *args, **kwargs):
         return len(self._data.columns)
 
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        """Sort the rows in place by a column, numbers before text."""
+        kwargs = {
+            "by": self._data.columns[column],
+            "ascending": order == Qt.SortOrder.AscendingOrder,
+            "kind": "stable",
+            "inplace": True,
+        }
+        self.beginResetModel()
+        try:
+            self._data.sort_values(**kwargs)
+        except TypeError:
+            # Numbers and text cannot be compared directly.
+            self._data.sort_values(
+                key=lambda values: values.map(lambda v: (isinstance(v, str), v)),
+                **kwargs,
+            )
+        self.endResetModel()
+
 
 class EditPandasModel(BasePandasModel):
     """Editable TableModel for Pandas DataFrames.
@@ -62,7 +87,7 @@ class EditPandasModel(BasePandasModel):
         Names of columns that cannot be edited.
     parse_values : bool
         Convert edited text to Python literals, e.g. numbers. Disable to keep
-        text such as labels unchanged.
+        text such as labels unchanged. Text in string columns is always kept.
 
     Notes
     -----
@@ -78,8 +103,9 @@ class EditPandasModel(BasePandasModel):
 
     def setData(self, index, value, role=None):
         if role == Qt.ItemDataRole.EditRole:
+            dtype = self._data.dtypes.iloc[index.column()]
             try:
-                if self.parse_values:
+                if self.parse_values and not isinstance(dtype, pd.StringDtype):
                     value = literal_eval(value)
                 # List or Dictionary not allowed here as PandasDataFrame-Item
                 if isinstance(value, (dict, list)):
@@ -119,6 +145,31 @@ class EditPandasModel(BasePandasModel):
         if self._data.columns[index.column()] in self.read_only_columns:
             return flags
         return flags | Qt.ItemFlag.ItemIsEditable
+
+    def set_row(self, row, values):
+        """Set cells of a row by column label and update the views."""
+        for column, value in values.items():
+            self._data.iloc[row, self._data.columns.get_loc(column)] = value
+        self.dataChanged.emit(
+            self.index(row, 0), self.index(row, self.columnCount() - 1)
+        )
+
+    def set_column(self, column, values):
+        """Set all cells of a column by its label and update the views."""
+        position = self._data.columns.get_loc(column)
+        self._data.iloc[:, position] = values
+        self.dataChanged.emit(
+            self.index(0, position), self.index(self.rowCount() - 1, position)
+        )
+
+    def append_rows(self, rows):
+        """Append the rows of a DataFrame with the same columns."""
+        if rows.empty:
+            return
+        first = len(self._data.index)
+        self.beginInsertRows(QModelIndex(), first, first + len(rows.index) - 1)
+        self._data = rows if self._data.empty else pd.concat([self._data, rows])
+        self.endInsertRows()
 
     def insertRows(self, row, count, parent=None, *args, **kwargs):
         self.beginInsertRows(parent or QModelIndex(), row, row + count - 1)

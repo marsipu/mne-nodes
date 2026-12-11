@@ -82,6 +82,20 @@ class BasePandasTable(Base):
             model.layoutChanged.connect(self.view.resizeColumnsToContents)
             model.layoutChanged.emit()
 
+    @property
+    def dataframe(self):
+        """The displayed DataFrame. Assign a new one to show it instead.
+
+        Edits in the table can replace the DataFrame, so read it from here.
+        Change cells with ``model.set_row`` or ``model.set_column`` to update
+        the view automatically.
+        """
+        return self.model._data
+
+    @dataframe.setter
+    def dataframe(self, data):
+        self.replace_data(data)
+
     def get_rowcol_by_index(self, index, data_list):
         """Get the data at index and the row and column of this data.
 
@@ -97,6 +111,8 @@ class BasePandasTable(Base):
         Because this function is supposed to be called consecutively,
         the information is stored in an existing list (data_list)
         """
+        if not index.isValid():
+            return
         data = self.model.getData(index)
         row = self.model.headerData(
             index.row(),
@@ -142,6 +158,16 @@ class BasePandasTable(Base):
         self.selectionChanged.emit(selection_list)
 
         logger.debug(f"Selection changed to {selection_list}")
+
+    def selected_rows(self):
+        """Return the sorted positions of rows with selected, visible cells."""
+        return sorted({index.row() for index in self.view.selectedIndexes()})
+
+    def filter_rows(self, text, column=0):
+        """Hide the rows whose cell in ``column`` doesn't contain ``text``."""
+        text = text.strip().lower()
+        for row, value in enumerate(self.dataframe.iloc[:, column]):
+            self.view.setRowHidden(row, bool(text) and text not in str(value).lower())
 
     def select(self, values=None, rows=None, columns=None, clear_selection=True):
         """Select items in Pandas DataFrame by value or select complete
@@ -210,8 +236,7 @@ class SimplePandasTable(BasePandasTable):
 
     Notes
     -----
-    If you change the Reference to data outside of this class,
-    give the changed DataFrame to replace_data to update this widget
+    Read the current DataFrame from ``dataframe``, as edits can replace it.
     """
 
     def __init__(
@@ -259,8 +284,7 @@ class EditPandasTable(BasePandasTable):
 
     Notes
     -----
-    If you change the Reference to data outside of this class,
-    give the changed DataFrame to replace_data to update this widget
+    Read the current DataFrame from ``dataframe``, as edits can replace it.
     """
 
     def __init__(
@@ -377,31 +401,12 @@ class EditPandasTable(BasePandasTable):
         else:
             self.setLayout(layout)
 
-    def update_data(self):
-        """Has to be called, when model._data is rereferenced by for example
-        add_row to keep external data updated.
-
-        Returns
-        -------
-        data : pandas.DataFrame
-            The DataFrame of this widget
-
-        Notes
-        -----
-        You can overwrite this function in a subclass
-         to update an objects attribute.
-        (e.g. obj.data = self.model._data)
-        """
-
-        return self.model._data
-
     def add_row(self):
         row = self.view.selectionModel().currentIndex().row() + 1
         # Add row at the bottom if nothing is selected
         if row == -1 or len(self.view.selectionModel().selectedIndexes()) == 0:
             row = 0
         self.model.insertRows(row, self.rows_chkbx.value())
-        self.update_data()
 
     def add_column(self):
         column = self.view.selectionModel().currentIndex().column() + 1
@@ -409,16 +414,10 @@ class EditPandasTable(BasePandasTable):
         if column == -1 or len(self.view.selectionModel().selectedIndexes()) == 0:
             column = 0
         self.model.insertColumns(column, self.cols_chkbx.value())
-        self.update_data()
 
     def remove_row(self):
-        rows = sorted(
-            {ix.row() for ix in self.view.selectionModel().selectedIndexes()},
-            reverse=True,
-        )
-        for row in rows:
+        for row in reversed(self.selected_rows()):
             self.model.removeRow(row)
-        self.update_data()
 
     def remove_column(self):
         columns = sorted(
@@ -427,7 +426,6 @@ class EditPandasTable(BasePandasTable):
         )
         for column in columns:
             self.model.removeColumn(column)
-        self.update_data()
 
     def edit_item(self):
         self.view.edit(self.view.selectionModel().currentIndex())
