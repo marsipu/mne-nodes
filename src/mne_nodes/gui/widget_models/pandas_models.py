@@ -14,10 +14,16 @@ class BasePandasModel(QAbstractTableModel):
     data : pandas.DataFrame | None
         pandas DataFrame with contents to be displayed,
         defaults to empty DataFrame
+    formatters : dict | None
+        Functions returning the data of a cell value for a Qt item role, e.g.
+        an icon for ``DecorationRole``. Without one, the display, edit and
+        tooltip roles show the value as text. Sorting uses the ``UserRole``
+        function as key if there is one.
     """
 
-    def __init__(self, data=None, **kwargs):
+    def __init__(self, data=None, formatters=None, **kwargs):
         super().__init__(**kwargs)
+        self.formatters = formatters or {}
         if data is None:
             self._data = pd.DataFrame([])
         elif not isinstance(data, pd.DataFrame):
@@ -35,12 +41,17 @@ class BasePandasModel(QAbstractTableModel):
         return self._data.iloc[index.row(), index.column()]
 
     def data(self, index, role=None):
+        if not index.isValid():
+            return None
+        if role in self.formatters:
+            return self.formatters[role](self.getData(index))
         if role in (
             Qt.ItemDataRole.DisplayRole,
             Qt.ItemDataRole.EditRole,
             Qt.ItemDataRole.ToolTipRole,
         ):
             return str(self.getData(index))
+        return None
 
     def headerData(self, idx, orientation, role=None):
         if role == Qt.ItemDataRole.DisplayRole:
@@ -63,9 +74,15 @@ class BasePandasModel(QAbstractTableModel):
             "kind": "stable",
             "inplace": True,
         }
+        sort_key = self.formatters.get(Qt.ItemDataRole.UserRole)
         self.beginResetModel()
         try:
-            self._data.sort_values(**kwargs)
+            if sort_key is None:
+                self._data.sort_values(**kwargs)
+            else:
+                self._data.sort_values(
+                    key=lambda values: values.map(sort_key), **kwargs
+                )
         except TypeError:
             # Numbers and text cannot be compared directly.
             self._data.sort_values(
