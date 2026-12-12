@@ -43,8 +43,8 @@ canvas. For example, average referencing above filtering feeds the referenced ra
 data into the filter, then passes the filtered result to the common epoching
 input. Moving these nodes changes that order. This does not chain branches with
 different sources, output datatypes or destination inputs.
-For overlapping groups of converging transforms, connect the intended sequence
-explicitly to avoid ambiguous shared steps.
+Overlapping groups of converging transforms are ambiguous and their connections
+are rejected with a warning. Connect the intended sequence explicitly instead.
 
 ## 4. Set parameters
 
