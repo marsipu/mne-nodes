@@ -40,7 +40,9 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           BASE_REF: origin/${{ github.event.pull_request.base.ref }}
         run: |
-          last=$(gh pr view "$PR" --json comments --jq '[.comments[].body
+          # Trust only markers from the review bot, not from any commenter.
+          last=$(gh pr view "$PR" --json comments --jq '[.comments[]
+            | select(.author.login == "claude") | .body
             | capture("<!-- claude-review: (?<sha>[0-9a-f]{40}) -->").sha] | last // ""')
           mode=full
           if [ "${{ github.event.action }}" = synchronize ] && [ -n "$last" ] \
@@ -51,7 +53,8 @@ jobs:
             fi
             for merge in $(git rev-list --merges "$last..$HEAD" \
               --not "$BASE_REF"); do
-              if [ -n "$(git show --cc --format= "$merge")" ]; then
+              # Unlike --cc, this also shows resolutions that take one side.
+              if [ -n "$(git show --remerge-diff --format= "$merge")" ]; then
                 mode=incremental
               fi
             done
@@ -63,7 +66,7 @@ jobs:
           review the whole pull request again. Review only the changes since then:
           see git log --first-parent $last..$HEAD and git diff $last $HEAD. Ignore
           changes that only came in by merging the base branch; of merge commits,
-          review only the conflict resolutions that git show --cc shows. Use
+          review only the conflict resolutions that git show --remerge-diff shows. Use
           gh pr diff and gh pr view for context. Report only problems in these new
           changes, including problems they cause in the rest of the pull request."
           else
