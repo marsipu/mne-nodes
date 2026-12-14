@@ -824,64 +824,70 @@ class NodeViewer(QGraphicsView):
         """
         self.clear()
         self._unavailable_nodes = {}
-        # Create nodes
+        node_classes = {
+            "InputNode": InputNode,
+            "FunctionNode": FunctionNode,
+            "CommandNode": CommandNode,
+        }
+        # A node that cannot be loaded is kept unchanged in the saved pipeline.
         for node_id, node_info in viewer_dict["nodes"].items():
-            node_classes = {
-                "InputNode": InputNode,
-                "FunctionNode": FunctionNode,
-                "CommandNode": CommandNode,
-            }
-            node_class = node_classes.get(node_info["class"])
-            if node_class is None:
-                logger.warning(
-                    f"Node class '{node_info['class']}' not found. Skipping node."
-                )
-                self._unavailable_nodes[node_id] = deepcopy(node_info)
-                continue
-            try:
-                node = node_class.from_dict(self.ct, node_info)
-            except KeyError:
-                logger.warning(
-                    f"Could not load node '{node_info.get('name')}', e.g. because "
-                    "its plugin is missing. It is kept in the saved pipeline."
-                )
-                self._unavailable_nodes[node_id] = deepcopy(node_info)
-                continue
-            if node_info["class"] == "InputNode":
-                self.add_input_node(node=node, pos=node.pos())
-            elif node_info["class"] in ("FunctionNode", "CommandNode"):
-                self.add_function_node(node=node, pos=node.pos())
-            else:
-                raise RuntimeError(f"Unknown node type '{node_class}'.")
-        self._unavailable_connections = [
-            (node_id, port_id, con_node_id, con_port_id)
-            for node_id, port_dict in viewer_dict["connections"].items()
-            for port_id, connected_dict in port_dict.items()
-            for con_node_id, con_port_id in connected_dict.items()
-            if node_id in self._unavailable_nodes
-            or con_node_id in self._unavailable_nodes
-        ]
-        # Initialize connections
-        for node_id, port_dict in viewer_dict["connections"].items():
-            node = self.node(old_id=node_id)
+            node = None
+            if isinstance(node_info, dict):
+                node_class = node_classes.get(node_info.get("class"))
+                try:
+                    if node_class is not None:
+                        node = node_class.from_dict(self.ct, node_info)
+                except (KeyError, TypeError, ValueError, AttributeError) as error:
+                    logger.warning(f"Could not load node '{node_id}': {error!r}")
             if node is None:
+                self._unavailable_nodes[node_id] = deepcopy(node_info)
+            elif isinstance(node, InputNode):
+                self.add_input_node(node=node, pos=node.pos())
+            else:
+                self.add_function_node(node=node, pos=node.pos())
+        if self._unavailable_nodes:
+            names = ", ".join(
+                str(info.get("name", node_id) if isinstance(info, dict) else node_id)
+                for node_id, info in self._unavailable_nodes.items()
+            )
+            raise_user_attention(
+                f"These nodes could not be loaded, e.g. because their plugin is "
+                f"missing or the pipeline file is damaged: {names}. "
+                "They are kept unchanged in the saved pipeline.",
+                parent=self,
+            )
+        connections = list(self._saved_connections(viewer_dict["connections"]))
+        self._unavailable_connections = [
+            connection
+            for connection in connections
+            if connection[0] in self._unavailable_nodes
+            or connection[2] in self._unavailable_nodes
+        ]
+        for node_id, port_id, con_node_id, con_port_id in connections:
+            node = self.node(old_id=node_id)
+            connected_node = self.node(old_id=con_node_id)
+            if node is None or connected_node is None:
                 continue
-            for port_id, connected_dict in port_dict.items():
-                port = node.port(old_id=port_id)
-                if port is None:
-                    continue
-                for con_node_id, con_port_id in connected_dict.items():
-                    connected_node = self.node(old_id=con_node_id)
-                    if connected_node is None:
-                        continue
-                    connected_port = connected_node.port(old_id=con_port_id)
-                    if not isinstance(connected_port, Port):
-                        continue
-                    port.connect_to(connected_port)
+            port = node.port(old_id=port_id)
+            connected_port = connected_node.port(old_id=con_port_id)
+            if port is not None and isinstance(connected_port, Port):
+                port.connect_to(connected_port)
 
         # Check if an input node exists
         if self.input_node is None:
             self.add_input_node()
+
+    @staticmethod
+    def _saved_connections(connections: dict):
+        """Yield the saved connections as tuples, skipping malformed entries."""
+        for node_id, port_dict in connections.items():
+            if not isinstance(port_dict, dict):
+                continue
+            for port_id, connected_dict in port_dict.items():
+                if not isinstance(connected_dict, dict):
+                    continue
+                for con_node_id, con_port_id in connected_dict.items():
+                    yield node_id, port_id, con_node_id, con_port_id
 
     def get_unique_functions(self):
         func_names = [

@@ -61,6 +61,10 @@ DOCUMENTATION_URL = "https://marsipu.github.io/mne-nodes/"
 GRAPH_LOCKED_MESSAGE = (
     "The node graph is locked until setup finishes. Fix the folders from the BIDS menu."
 )
+GRAPH_LOAD_FAILED_MESSAGE = (
+    "The node graph could not be loaded and is kept unchanged in the pipeline file. "
+    "Load or create another pipeline from the File menu."
+)
 
 
 class MainWindow(QMainWindow):
@@ -446,8 +450,23 @@ class MainWindow(QMainWindow):
 
     def finalize_controller_setup(self):
         """Load startup nodes unless controller setup has already populated the viewer."""
-        if not self.viewer.graph_loaded:
+        if self.viewer.graph_loaded:
+            self.statusBar().showMessage(f"{self.controller.name} is ready.")
+        else:
+            self.load_graph()
+
+    def load_graph(self) -> None:
+        """Load the pipeline's saved graph, or lock it and explain why it failed."""
+        try:
             self.viewer.load_nodes(self.controller.get("node_config"))
+        except Exception:  # noqa: BLE001
+            # The graph stays unloaded, so closing does not save over the file.
+            self.viewer.clear()
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not load the node graph."
+            ).open()
+            self.statusBar().showMessage(GRAPH_LOAD_FAILED_MESSAGE)
+            return
         self.statusBar().showMessage(f"{self.controller.name} is ready.")
 
     def retry_controller_setup(self) -> None:
@@ -534,18 +553,14 @@ class MainWindow(QMainWindow):
         if config_path is None:
             return
         self.controller.ensure_ready()
-        if self.viewer is not None:
-            self.viewer.load_nodes(self.controller.get("node_config"))
-        self.statusBar().showMessage(f"{self.controller.name} is ready.")
+        self.load_graph()
 
     def load_pipeline(self):
         config_path = self.controller.load_config()
         if config_path is None:
             return
         self.controller.ensure_ready()
-        if self.viewer is not None:
-            self.viewer.load_nodes(self.controller.get("node_config"))
-        self.statusBar().showMessage(f"{self.controller.name} is ready.")
+        self.load_graph()
 
     def save_pipeline(self):
         config_path = self.controller.save_config()
