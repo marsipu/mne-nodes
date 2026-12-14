@@ -64,8 +64,7 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 - Do not create new labels unless asked, and do not add labels that do not
   describe the work.
 - Keep commit subjects clean: do not prefix them with issue or pull-request
-  labels (for example, `bug:` or `enhancement:`). Use a short, imperative
-  subject instead.
+  labels (for example, `bug:` or `enhancement:`).
 
 ## Code Review
 
