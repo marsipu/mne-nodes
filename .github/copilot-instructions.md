@@ -156,6 +156,9 @@ Keep the test suite small and easy to overview. Write fewer tests, not more.
 - Register the top-level widget of a test with `qtbot.addWidget`. Its children
   are deleted with it; registering only a child can leave the parent alive
   until a later test, where its deletion may crash.
+- To execute generated pipelines in-process in Qt tests with visible fixture
+  windows, use `monkeypatch.setattr(ct, "wait_for_plots", lambda: None)` when
+  plot waiting is outside the test's scope.
 
 
 ## Documentation
