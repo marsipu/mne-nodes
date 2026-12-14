@@ -49,7 +49,8 @@ jobs:
             if [ -n "$(git rev-list --no-merges "$last..$HEAD" --not "$BASE_REF")" ]; then
               mode=incremental
             fi
-            for merge in $(git rev-list --merges "$last..$HEAD"); do
+            for merge in $(git rev-list --merges "$last..$HEAD" \
+              --not "$BASE_REF"); do
               if [ -n "$(git show --cc --format= "$merge")" ]; then
                 mode=incremental
               fi
