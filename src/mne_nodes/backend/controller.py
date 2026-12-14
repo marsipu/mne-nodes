@@ -13,7 +13,7 @@ from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
 from inspect import getsourcefile, getsourcelines, unwrap
 from os.path import isdir, isfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from time import perf_counter
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
@@ -128,6 +128,11 @@ default_config = {
 
 
 PLUGIN_SOURCE_KEYS = ("config_path", "script_path")
+BIDS_ROOT_RESET_MESSAGE = (
+    "When you change the BIDS-root, all input selections, FreeSurfer subject "
+    "mappings, custom groups and output-folder settings will be reset. Existing "
+    "files will not be moved. Do you want to proceed?"
+)
 
 
 def _comparable_version(version: str) -> Version | str:
@@ -605,10 +610,12 @@ class Controller:
             ),
             reprompt_on_none=True,
         )
-        # A missing stored root, e.g. after a device switch, means the dataset moved.
-        moved = previous_root is None and stored_root is not None
-        if moved:
-            self._reset_moved_deriv_root(stored_root, new_root)
+        # A missing stored root, e.g. after a device switch, may have moved here.
+        moved = (
+            previous_root is None
+            and stored_root is not None
+            and self._follow_moved_dataset(stored_root, new_root)
+        )
         if moved or previous_root == new_root:
             self._update_subjects_dir_env()
             self._bids_root_confirmation_pending = False
@@ -618,25 +625,38 @@ class Controller:
             if viewer is not None and viewer.input_node is not None:
                 viewer.input_node.update_widgets()
             return
-        ans = ask_user(
-            "When you change the BIDS-root, all input selections, FreeSurfer "
-            "subject mappings, custom groups and output-folder settings will "
-            "be reset. Existing files will not be moved. Do you want to proceed?"
-        )
-        if not ans:
-            self.settings.set("bids_root", previous_root)
+        if not ask_user(BIDS_ROOT_RESET_MESSAGE):
+            self.settings.set("bids_root", stored_root)
             return
         self._activate_bids_root(new_root)
 
-    def _reset_moved_deriv_root(self, old_root: Path | None, new_root: Path) -> None:
-        """Let derivatives inside a moved dataset follow it to the new root."""
+    def _follow_moved_dataset(self, old_root: Path, new_root: Path) -> bool:
+        """Let paths of a dataset moved to ``new_root`` follow it.
+
+        Returns whether ``new_root`` is the same dataset as the missing
+        ``old_root``, judged by its BIDS name or else by its folder name.
+        """
+        old_name = self.get("bids_dataset_name")
+        new_name = self._read_bids_dataset_name(new_root)
+        if old_name and new_name:
+            same = old_name == new_name
+        else:
+            # Parses Windows and POSIX paths from another device alike.
+            same = PureWindowsPath(old_root).name == new_root.name
+        if not same:
+            return False
         deriv_root = self._as_path(self.settings.get("deriv_root"))
-        if (
-            old_root not in (None, new_root)
-            and deriv_root is not None
-            and deriv_root.is_relative_to(old_root)
-        ):
-            self.settings.set("deriv_root", None)
+        if deriv_root is not None and deriv_root.is_relative_to(old_root):
+            moved_deriv = new_root / deriv_root.relative_to(old_root)
+            self.settings.set(
+                "deriv_root", moved_deriv if moved_deriv.is_dir() else None
+            )
+        subjects_dirs = self.settings.get("subjects_dirs", {})
+        subjects_dir = subjects_dirs.pop(str(old_root.resolve()), None)
+        if subjects_dir is not None:
+            subjects_dirs.setdefault(str(new_root.resolve()), subjects_dir)
+            self.settings.set("subjects_dirs", subjects_dirs)
+        return True
 
     def _activate_bids_root(self, new_root: Path) -> None:
         """Select one dataset and discard state associated with the previous root."""
@@ -852,7 +872,14 @@ class Controller:
             ),
             interactive=interactive,
         )
-        self._reset_moved_deriv_root(previous_root, bids_root)
+        changed = previous_root not in (None, bids_root)
+        # Selections of another dataset do not apply here.
+        if (
+            changed
+            and not self._follow_moved_dataset(previous_root, bids_root)
+            and ask_user(BIDS_ROOT_RESET_MESSAGE)
+        ):
+            self._activate_bids_root(bids_root)
         self._update_subjects_dir_env()
         return bids_root
 
@@ -892,7 +919,11 @@ class Controller:
         )
         if inside is None:
             raise RuntimeError(message)
-        return None if inside else self._prompt_path("Please select/create a folder.")
+        if inside:
+            return None
+        folder = self._prompt_path("Please select/create a folder.")
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
     def provenance(self, item: str, sources: list) -> Provenance:
         """Return the provenance record of a pipeline item from ``sources``."""

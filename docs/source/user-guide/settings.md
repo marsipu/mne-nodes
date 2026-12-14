@@ -27,9 +27,10 @@ Settings and folders belong to this device, not to the pipeline file.
 When you open another pipeline, you choose whether to keep the current dataset.
 
 If a folder is missing, for example after moving to another device, mne-nodes
-asks for its new location. Results inside the dataset move with it. For a
-missing separate folder, you choose between the folder inside the dataset and
-another folder.
+asks for its new location. If you choose the same dataset (by its BIDS name),
+its selections are kept and results inside the dataset move with it. For another
+dataset, you are asked whether to reset them. For a missing separate folder, you
+choose between the folder inside the dataset and another folder.
 
 If setup cannot finish, for example at startup or when you open another
 pipeline, the window stays open with the error. The node graph is locked until

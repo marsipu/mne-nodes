@@ -2010,7 +2010,7 @@ def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     ct.plot_root = None
     assert ct.plot_root is None
 
-    # On another device, the dataset is elsewhere and stale roots are replaced.
+    # On another device, the dataset is elsewhere and its derivatives follow it.
     moved = tmp_path / "moved_bids"
     ct.bids_root.rename(moved)
     monkeypatch.setattr(
@@ -2018,7 +2018,7 @@ def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     )
     ct.ensure_ready()
     assert ct.bids_root == moved
-    assert ct.deriv_root == moved / "derivatives" / "mne-nodes"
+    assert ct.deriv_root == moved / "derivatives" / "mne-nodes" / "custom"
     separate = tmp_path / "separate"
     separate.mkdir()
     ct.deriv_root = separate
@@ -2028,17 +2028,35 @@ def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     ct.ensure_ready()
     assert ct.deriv_root == moved / "derivatives" / "mne-nodes"
 
-    # Choosing the moved dataset from the menu keeps the selections.
+    # Choosing the moved dataset from the menu keeps the selections and folders.
     ct.set("selected_inputs", {"subject": ["01"]})
+    custom = moved / "derivatives" / "custom"
+    custom.mkdir()
+    ct.deriv_root = custom
+    separate.mkdir()
+    ct.subjects_dir = separate
     moved_again = tmp_path / "moved_again"
     moved.rename(moved_again)
+    questions = []
     monkeypatch.setattr(
         "mne_nodes.backend.controller.ask_user",
-        lambda *args, **kwargs: pytest.fail("Unexpected reset question."),
+        lambda *args, **kwargs: questions.append(args) and False,
     )
     ct.bids_root = moved_again
+    assert not questions
     assert ct.get("selected_inputs") == {"subject": ["01"]}
-    assert ct.ensure_deriv_root() == moved_again / "derivatives" / "mne-nodes"
+    assert ct.ensure_deriv_root() == moved_again / "derivatives" / "custom"
+    assert ct.subjects_dir == separate.resolve()
+
+    # Another dataset is no move: the reset is asked and declining keeps the root.
+    gone = tmp_path / "gone"
+    moved_again.rename(gone)
+    other = tmp_path / "other"
+    other.mkdir()
+    ct.bids_root = other
+    assert len(questions) == 1
+    assert ct.get("selected_inputs") == {"subject": ["01"]}
+    assert Path(ct.settings.get("bids_root")) == moved_again
 
 
 @pytest.mark.parametrize("action", ["accept", "reject", "unchanged"])

@@ -828,6 +828,7 @@ class MainWindow(QMainWindow):
                 bids_root=sample_root,
             ).wait()
             self.controller.bids_root = sample_root
+            self.retry_controller_setup()
 
     def change_bids_root(self):
         """Choose a dataset using the same cancelable action as the input node."""

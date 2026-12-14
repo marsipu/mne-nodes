@@ -367,7 +367,10 @@ def test_app_start(ct, main_window, qtbot, monkeypatch):
     with open(save_as_path) as f:
         saved = json.load(f, object_hook=type_json_hook)["node_config"]
     assert any(n["name"] == "test_epochs" for n in saved["nodes"].values())
-    # A broken graph falls back to an empty one instead of locking the canvas.
+    # A broken graph keeps its valid part instead of locking the canvas.
+    nodes = retry_window.viewer.to_dict()["nodes"]
+    retry_window.viewer.load_nodes({"nodes": nodes, "connections": None})
+    assert retry_window.viewer.node(node_name="test_epochs") is not None
     retry_window.viewer.load_nodes({"nodes": [], "connections": {}})
     assert retry_window.viewer.graph_loaded
     assert retry_window.viewer.node(node_name="test_epochs") is None

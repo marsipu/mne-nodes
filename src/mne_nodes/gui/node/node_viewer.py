@@ -910,8 +910,12 @@ class NodeViewer(QGraphicsView):
         connections = config.get("connections") if isinstance(config, dict) else None
         if not isinstance(nodes, dict) or not isinstance(connections, dict):
             # A broken graph must not lock the canvas, which setup cannot fix.
-            logger.warning("Invalid node configuration, starting with an empty graph.")
-            config = {"nodes": {}, "connections": {}}
+            # Its valid part is kept, since the loaded graph is saved on closing.
+            logger.warning("Invalid node configuration, loading only its valid part.")
+            config = {
+                "nodes": nodes if isinstance(nodes, dict) else {},
+                "connections": connections if isinstance(connections, dict) else {},
+            }
         self.from_dict(config)
         self.graph_loaded = True
         self.ct.check_selection_enable()
