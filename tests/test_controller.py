@@ -625,7 +625,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
             .fpath
         )
 
-    monkeypatch.setattr(ct, "start", execute)
+    monkeypatch.setattr(viewer, "run_sequence", execute)
     for recording, scale in zip(recordings, (1, 2, 7)):
         ct.set("selected_inputs", {"eeg": [recording.basename]})
         source.parameter_guis["scale"].value = scale
@@ -2254,10 +2254,6 @@ def test_freesurfer_directory_is_dataset_local(ct, tmp_path, monkeypatch, nested
 
 
 def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
-    class DummyViewer:
-        def load_nodes(self, *_args, **_kwargs):
-            return None
-
     broken_dir = tmp_path / "broken_plugin"
     broken_dir.mkdir()
     (broken_dir / "broken_plugin.py").write_text("raise AttributeError('x')\n")
@@ -2286,8 +2282,6 @@ def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
         "mne_nodes.backend.controller.raise_user_attention",
         lambda message, *args, **kwargs: messages.append(message),
     )
-    viewer = DummyViewer()
-    monkeypatch.setattr(type(ct), "viewer", property(lambda self: viewer))
 
     ct.config_path = import_path
 
@@ -2617,7 +2611,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
         evokeds.parameter_guis["conditions"].value = [
             next(iter(mne.read_epochs(epochs_path).event_id))
         ]
-        monkeypatch.setattr(ct, "start", run_pipeline)
+        monkeypatch.setattr(viewer, "run_sequence", run_pipeline)
         sequence = viewer.update_changed_nodes()
         assert [node["name"] for node in sequence["file"]] == [
             "test_evokeds",

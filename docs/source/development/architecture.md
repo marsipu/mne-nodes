@@ -16,6 +16,32 @@ serializes the graph, and determines the selected execution sequence.
 `gui.node.function_node.FunctionNode` constructs ports and parameter widgets
 from plugin metadata.
 
+## Controller and GUI
+
+The GUI depends on the controller, never the other way around. The controller
+does not call widgets. When its state changes, it emits a signal of
+`ct.signals` (`backend.controller_signals.ControllerSignals`), and the GUI
+subscribes to it. For example, the viewer marks its graph as not loaded when the
+active pipeline changes. This keeps the backend usable without a GUI.
+Questions to the user still go through the helpers in
+`gui.dialogs.user_interaction`, which ask in a dialog or in the terminal.
+
+Each kind of state has one owner:
+
+| Owner | Responsible for |
+|---|---|
+| `Controller` | Pipeline configuration, dataset paths, plugins, and data |
+| `NodeViewer` | The graph, its conversion to and from `node_config`, and its `GraphState` |
+| `MainWindow` | User-facing flows: menus, startup order, welcome tour, and status bar |
+
+The graph is loaded only through `NodeViewer.load_nodes` (or
+`load_active_graph`), which shows load errors and never marks a partial graph as
+loaded. It is written into the configuration only through
+`NodeViewer.store_graph`, which the controller requests through
+`signals.saving` before Save and Save As. Until a graph is loaded, the main
+window keeps the canvas disabled, so an empty or partial graph is never saved
+over the pipeline file.
+
 ## From graph to execution
 
 ```mermaid
@@ -29,8 +55,8 @@ flowchart LR
    and their downstream dependencies.
 2. `backend.code_generation.CodeGenerator` converts that sequence into Python,
    including data loading, function calls, and configured output writing.
-3. The controller starts the generated script in a separate process.
-   `gui.console` displays streamed output and progress.
+3. The controller writes the generated script, and the viewer starts it in a
+   separate process. `gui.console` displays streamed output and progress.
 4. `backend.execution` also provides workers for background GUI operations;
    their signals report results, errors, progress, and cooperative cancellation.
 

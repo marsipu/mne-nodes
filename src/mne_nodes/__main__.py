@@ -147,7 +147,7 @@ def main() -> None:
     main_window = MainWindow(controller)
     # Raised before the event loop, errors would close the application.
     try:
-        controller.initialize_welcome_tour()
+        main_window.initialize_welcome_tour()
     except Exception:  # noqa: BLE001
         # The tour can be restarted from the help menu.
         error = get_exception_tuple()

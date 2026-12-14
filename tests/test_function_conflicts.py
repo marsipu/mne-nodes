@@ -127,7 +127,7 @@ def test_controller_hides_source_rename_for_installed_plugins(
     )
     _load(ct, _plugin("first", 1))
 
-    def resolve(conflicts, occupied, parent, *, source_renamable):
+    def resolve(conflicts, occupied, parent=None, *, source_renamable):
         dialog = FunctionConflictDialog(
             conflicts, occupied, parent, source_renamable=source_renamable
         )

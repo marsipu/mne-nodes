@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 import mne
@@ -8,6 +9,7 @@ from qtpy.QtCore import QMimeData, QProcess, QSignalBlocker, Qt, QTimer, QUrl, S
 from qtpy.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox
 
+import mne_nodes
 from mne_nodes import iswin
 from mne_nodes.backend.code_generation import CodeGenerator, export_project
 from mne_nodes.backend.data_import import load_sample_bids
@@ -54,7 +56,12 @@ from mne_nodes.gui.gui_utils import (
     recording_mime_paths,
     set_ratio_geometry,
 )
-from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, MissingInputError, NodeViewer
+from mne_nodes.gui.node.node_viewer import (
+    PIPE_LAYOUTS,
+    GraphState,
+    MissingInputError,
+    NodeViewer,
+)
 from mne_nodes.gui.widget_registry import widget_registry
 
 DOCUMENTATION_URL = "https://marsipu.github.io/mne-nodes/"
@@ -109,7 +116,8 @@ class MainWindow(QMainWindow):
         # Edits before the saved graph loads would be lost on closing or replaced
         # when the setup is retried.
         self.viewer.setEnabled(self.viewer.graph_loaded)
-        self.viewer.GraphLoadedChanged.connect(self._graph_loaded_changed)
+        self.viewer.GraphStateChanged.connect(self._graph_state_changed)
+        self.welcome_tour = None
 
         # Init Console-Widget (manages per-process consoles & errors)
         self.console_dock = ConsoleDock(controller, self)
@@ -439,39 +447,36 @@ class MainWindow(QMainWindow):
         self.controller.refresh_input_outputs()
         self.retry_controller_setup()
 
-    def _graph_loaded_changed(self, loaded: bool) -> None:
+    def _graph_state_changed(self, state: GraphState) -> None:
         """Lock the graph until it has loaded and tell the user how to unlock it."""
-        self.viewer.setEnabled(loaded)
+        self.viewer.setEnabled(state is GraphState.LOADED)
+        messages = {
+            GraphState.WAITING: GRAPH_LOCKED_MESSAGE,
+            GraphState.FAILED: GRAPH_LOAD_FAILED_MESSAGE,
+        }
         status_bar = self.statusBar()
-        if not loaded:
-            status_bar.showMessage(GRAPH_LOCKED_MESSAGE)
-        elif status_bar.currentMessage() == GRAPH_LOCKED_MESSAGE:
+        if state in messages:
+            status_bar.showMessage(messages[state])
+        elif status_bar.currentMessage() in messages.values():
             status_bar.clearMessage()
 
-    def finalize_controller_setup(self):
-        """Load startup nodes unless controller setup has already populated the viewer."""
+    def finalize_controller_setup(self, *, reload: bool = False) -> None:
+        """Load the active pipeline's graph once setup is complete.
+
+        Parameters
+        ----------
+        reload : bool
+            Load the graph from the pipeline file even if it is already shown.
+        """
+        if reload or not self.viewer.graph_loaded:
+            self.viewer.load_active_graph()
         if self.viewer.graph_loaded:
             self.statusBar().showMessage(f"{self.controller.name} is ready.")
-        else:
-            self.load_graph()
-
-    def load_graph(self) -> None:
-        """Load the pipeline's saved graph, or lock it and explain why it failed."""
-        try:
-            self.viewer.load_nodes(self.controller.get("node_config"))
-        except Exception:  # noqa: BLE001
-            # The graph stays unloaded, so closing does not save over the file.
-            self.viewer.clear()
-            ErrorDialog(
-                get_exception_tuple(), self, "Could not load the node graph."
-            ).open()
-            self.statusBar().showMessage(GRAPH_LOAD_FAILED_MESSAGE)
-            return
-        self.statusBar().showMessage(f"{self.controller.name} is ready.")
 
     def retry_controller_setup(self) -> None:
         """Finish a failed setup once the user has repaired the folders."""
-        if self.viewer.graph_loaded:
+        # A graph that failed to load stays locked until another pipeline loads.
+        if self.viewer.graph_state is not GraphState.WAITING:
             return
         try:
             self.controller.ensure_ready(interactive=False)
@@ -501,7 +506,44 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def restart_welcome_tour(self) -> None:
         """Start the welcome tour again without restarting the application."""
-        self.controller.initialize_welcome_tour(force=True)
+        self.initialize_welcome_tour(force=True)
+
+    def initialize_welcome_tour(self, *, force: bool = False) -> None:
+        """Start the tour using a disposable copy of the packaged pipeline."""
+        if not mne_nodes.gui_mode:
+            return
+        if self.welcome_tour is not None and not self.welcome_tour._finished:
+            return
+        if not force and not self.settings.get("first_start", True):
+            return
+
+        from mne_nodes.gui.welcome_tour import start_welcome_tour
+
+        # A pipeline open with a dataset is reopened after the tour, which also
+        # restores the dataset.
+        ct = self.controller
+        previous_pipeline = ct.config_path if ct.bids_root is not None else None
+        tour = start_welcome_tour(ct, self)
+        if tour is not None:
+            self.welcome_tour = tour
+            tour.finished.connect(partial(self._finish_welcome_tour, previous_pipeline))
+        self.settings.set("first_start", False)
+
+    def _finish_welcome_tour(self, previous_pipeline: Path | None = None) -> None:
+        """Discard the demo and reopen the previous pipeline, or prompt for one."""
+        self.viewer.clear()
+        self.controller.close_pipeline()
+        if previous_pipeline is not None and previous_pipeline.is_file():
+            self.controller.config_path = previous_pipeline
+        else:
+            self.controller.config_path = None
+        self.controller.ensure_ready()
+        self.finalize_controller_setup()
+
+    def cancel_welcome_tour(self) -> None:
+        """Stop the tour without starting pipeline setup when the window closes."""
+        if self.welcome_tour is not None:
+            self.welcome_tour.finish(notify=False)
 
     def set_pipe_layout(self, action):
         """Apply and persist the pipe style chosen in the View menu."""
@@ -553,14 +595,14 @@ class MainWindow(QMainWindow):
         if config_path is None:
             return
         self.controller.ensure_ready()
-        self.load_graph()
+        self.finalize_controller_setup(reload=True)
 
     def load_pipeline(self):
         config_path = self.controller.load_config()
         if config_path is None:
             return
         self.controller.ensure_ready()
-        self.load_graph()
+        self.finalize_controller_setup(reload=True)
 
     def save_pipeline(self):
         config_path = self.controller.save_config()
@@ -970,10 +1012,9 @@ class MainWindow(QMainWindow):
         widget_registry().unregister("main_window", self)
         widget_registry().unregister("ui_progress", self.ui_progress)
         widget_registry().unregister("viewer", self.viewer)
-        if self.viewer.graph_loaded:
-            self.controller.set("node_config", self.viewer.to_dict())
+        self.viewer.store_graph()
         self.controller.flush()
-        self.controller.cancel_welcome_tour()
+        self.cancel_welcome_tour()
         # A queued refresh would start background work in the closed window.
         self.viewer.cancel_pending_refresh()
         event.accept()

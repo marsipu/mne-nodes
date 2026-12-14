@@ -1,7 +1,9 @@
 import math
 import re
+import sys
 from collections import OrderedDict
 from copy import deepcopy
+from enum import Enum
 from itertools import pairwise
 from typing import TypeGuard
 
@@ -32,6 +34,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.provenance import ParameterConflict, SavedParameterHistory
 from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
@@ -44,6 +47,7 @@ from mne_nodes.backend.selection_analysis import (
     stale_recordings,
 )
 from mne_nodes.gui.background_task import BackgroundTask
+from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.gui_utils import (
     invert_rgb_color,
@@ -59,7 +63,7 @@ from mne_nodes.gui.node.node_scene import NodeScene
 from mne_nodes.gui.node.pipes import LivePipeItem, Pipe, SlicerPipeItem
 from mne_nodes.gui.node.ports import Port
 from mne_nodes.gui.node.routing import separate_overlaps
-from mne_nodes.gui.widget_registry import widget_registry
+from mne_nodes.gui.widget_registry import dialog_parent, get_widget, widget_registry
 from mne_nodes.logger import logger
 
 # Available pipe layouts with their display names.
@@ -82,6 +86,16 @@ class MissingInputError(ValueError):
     """A function node has an unconnected required input."""
 
 
+class GraphState(Enum):
+    """Whether the viewer shows the active pipeline's saved graph."""
+
+    # Not loaded yet: setup is incomplete or another pipeline was activated.
+    WAITING = "waiting"
+    LOADED = "loaded"
+    # Loading raised, so the saved graph is kept unchanged and not shown.
+    FAILED = "failed"
+
+
 class NodeViewer(QGraphicsView):
     """The NodeGraph displays the nodes and connections and manages them.
 
@@ -102,12 +116,13 @@ class NodeViewer(QGraphicsView):
 
     MovedNodes = Signal(object)
     ConnectionChanged = Signal(list, list)
-    GraphLoadedChanged = Signal(bool)
+    GraphStateChanged = Signal(object)
     InsertNode = Signal(object, str, dict)
     NodeNameChanged = Signal(str, str)
 
     def __init__(self, ct, parent=None):
         super().__init__(parent)
+        self._ct = None
         self.ct = ct
 
         self.default_x_distance = 200
@@ -128,7 +143,7 @@ class NodeViewer(QGraphicsView):
         self._unavailable_nodes: dict = {}
         self._unavailable_connections: list[tuple] = []
         # Saving an unloaded or partly loaded graph would overwrite the pipeline.
-        self._graph_loaded = False
+        self._graph_state = GraphState.WAITING
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
@@ -899,19 +914,53 @@ class NodeViewer(QGraphicsView):
         return func_names
 
     @property
+    def ct(self):
+        """The controller whose pipeline this viewer shows."""
+        return self._ct
+
+    @ct.setter
+    def ct(self, ct) -> None:
+        connections = {
+            "pipeline_switched": self._pipeline_switched,
+            "saving": self.store_graph,
+            "dataset_changed": self._dataset_changed,
+            "selection_replaced": self._selection_replaced,
+            "selection_changed": self.enable_start_buttons,
+            "outputs_changed": self._outputs_changed,
+            "functions_changed": self.refresh_function_nodes,
+            "functions_removed": self._remove_function_nodes,
+        }
+        old_signals = getattr(self._ct, "signals", None)
+        new_signals = getattr(ct, "signals", None)
+        for name, slot in connections.items():
+            if old_signals is not None:
+                getattr(old_signals, name).disconnect(slot)
+            if new_signals is not None:
+                getattr(new_signals, name).connect(slot)
+        self._ct = ct
+
+    @property
+    def graph_state(self) -> GraphState:
+        """Whether the active pipeline's graph is loaded, pending or broken."""
+        return self._graph_state
+
+    def _set_graph_state(self, state: GraphState) -> None:
+        if state is not self._graph_state:
+            self._graph_state = state
+            self.GraphStateChanged.emit(state)
+
+    @property
     def graph_loaded(self) -> bool:
         """Whether the viewer shows the active pipeline's saved graph."""
-        return self._graph_loaded
+        return self._graph_state is GraphState.LOADED
 
-    @graph_loaded.setter
-    def graph_loaded(self, value: bool) -> None:
-        if value != self._graph_loaded:
-            self._graph_loaded = value
-            self.GraphLoadedChanged.emit(value)
+    def load_nodes(self, config: dict) -> bool:
+        """Replace the graph with a saved one and return whether that worked.
 
-    def load_nodes(self, config: dict):
-        """Replace the graph with a saved one and mark it as loaded on success."""
-        self.graph_loaded = False
+        If loading fails, the error is shown and the graph is not marked as
+        loaded, so the saved graph is not overwritten.
+        """
+        self._set_graph_state(GraphState.WAITING)
         nodes = config.get("nodes") if isinstance(config, dict) else None
         connections = config.get("connections") if isinstance(config, dict) else None
         if not isinstance(nodes, dict) or not isinstance(connections, dict):
@@ -922,10 +971,30 @@ class NodeViewer(QGraphicsView):
                 "nodes": nodes if isinstance(nodes, dict) else {},
                 "connections": connections if isinstance(connections, dict) else {},
             }
-        self.from_dict(config)
-        self.graph_loaded = True
+        try:
+            self.from_dict(config)
+        except Exception:  # noqa: BLE001
+            self.clear()
+            ErrorDialog(
+                get_exception_tuple(),
+                dialog_parent(self),
+                "Could not load the node graph.",
+            ).open()
+            self._set_graph_state(GraphState.FAILED)
+            return False
+        self._set_graph_state(GraphState.LOADED)
         self.ct.check_selection_enable()
         self.zoom_to_nodes()
+        return True
+
+    def load_active_graph(self) -> bool:
+        """Load the graph of the controller's active pipeline."""
+        return self.load_nodes(self.ct.get("node_config"))
+
+    def store_graph(self) -> None:
+        """Write the shown graph into the pipeline's config, if it belongs to it."""
+        if self.graph_loaded:
+            self.ct.set("node_config", self.to_dict())
 
     def clear(self):
         """Clear the node graph.
@@ -936,10 +1005,39 @@ class NodeViewer(QGraphicsView):
         because self.nodes is mutated during iteration.
         """
         # An empty canvas must not be saved over the pipeline.
-        self.graph_loaded = False
+        self._set_graph_state(GraphState.WAITING)
         # list conversion necessary because self.nodes is mutated
         for node in list(self.nodes.values()):
             self.remove_node(node, force=True)
+
+    def _pipeline_switched(self) -> None:
+        # The shown graph belongs to the previous pipeline until the new one loads.
+        self._set_graph_state(GraphState.WAITING)
+
+    def _dataset_changed(self) -> None:
+        if self._input_node is not None:
+            self._input_node.update_widgets()
+
+    def _selection_replaced(self) -> None:
+        if self._input_node is not None:
+            self._input_node.input_widget.update_widgets()
+
+    def _outputs_changed(self, selection_only: bool) -> None:
+        if self._input_node is not None:
+            self._input_node.update_output_availability(selection_only=selection_only)
+
+    def _remove_function_nodes(self, function_names: list[str]) -> None:
+        for node in list(self.nodes.values()):
+            if getattr(node, "name", None) in function_names:
+                self.remove_node(node, force=True)
+
+    def run_sequence(self, node_sequence):
+        """Generate the pipeline code and run it in the main window's console."""
+        arguments = self.ct.prepare_run(node_sequence)
+        main_window = get_widget("main_window")
+        if main_window is None:
+            raise RuntimeError("Pipelines run in the console of the main window.")
+        return main_window.console_dock.start_process(sys.executable, arguments)
 
     def invalidate_execution_connections(self, *_args, canvas_change=False):
         """Invalidate derived data flow after connection or canvas-order changes."""
@@ -1499,7 +1597,7 @@ class NodeViewer(QGraphicsView):
         node_revisions = {
             node: self._dirty_revisions.get(node, 0) for node in executed_nodes
         }
-        process = self.ct.start(node_sequence)
+        process = self.run_sequence(node_sequence)
         if process is not None and hasattr(process, "allFinished"):
             process.allFinished.connect(
                 lambda exit_code, exit_status: (

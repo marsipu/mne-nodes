@@ -8,7 +8,6 @@ import sys
 from collections import defaultdict
 from collections.abc import Callable
 from copy import copy, deepcopy
-from functools import partial
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
 from inspect import getsourcefile, getsourcelines, unwrap
@@ -16,7 +15,7 @@ from os.path import isdir, isfile
 from pathlib import Path, PureWindowsPath
 from time import perf_counter
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 import mne
 from filelock import FileLock, Timeout
@@ -47,6 +46,7 @@ from mne_nodes.backend.conditions import (
     recording_conditions,
     recording_event_id,
 )
+from mne_nodes.backend.controller_signals import ControllerSignals
 from mne_nodes.backend.coregistration import find_trans
 from mne_nodes.backend.events import events_from_raw, read_event_id
 from mne_nodes.backend.execution import build_command
@@ -95,12 +95,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
     get_user_input,
     raise_user_attention,
 )
-from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.logger import logger
-
-if TYPE_CHECKING:
-    from mne_nodes.gui.main_window import MainWindow
-    from mne_nodes.gui.node.node_viewer import NodeViewer
 
 default_config = {
     # BIDS
@@ -165,6 +160,8 @@ class Controller:
         self, config_path: str | Path | None = None, settings: Settings | None = None
     ):
         self.settings = settings or Settings()
+        # The GUI subscribes to these; the controller never calls widgets.
+        self.signals = ControllerSignals()
         # These hidden attributes should not be set directly
         self._config = deepcopy(default_config)
         self._config_path: Path | None = None
@@ -201,7 +198,7 @@ class Controller:
         # handled explicitly via ensure_* methods after QApplication startup.
         self._initialize_startup_config_path(config_path)
         self._update_subjects_dir_env()
-        # Initialize plugins
+        # Also discovers installed plugins, which need no pipeline.
         self.load_recent_plugins()
 
     ####################################################################################
@@ -230,7 +227,10 @@ class Controller:
         startup_path = self._resolve_startup_config_path(config_path)
         if startup_path is not None:
             self._set_config_path(
-                startup_path, reprompt_on_none=False, interactive=False
+                startup_path,
+                reprompt_on_none=False,
+                interactive=False,
+                load_plugins=False,
             )
 
     def _prompt_config_path(self) -> Path:
@@ -307,9 +307,9 @@ class Controller:
         config_path = self._normalize_config_path(config_path)
         config_path.parent.mkdir(parents=True, exist_ok=True)
         if self._paths_config_path != config_path:
-            # The viewer shows another pipeline's graph until the new one loads.
-            if self.viewer is not None and not keep_graph:
-                self.viewer.graph_loaded = False
+            # The shown graph belongs to the previous pipeline.
+            if not keep_graph:
+                self.signals.pipeline_switched.emit()
             self.settings.set("deriv_root", None)
             self.settings.set("plot_root", None)
             self._bids_root_confirmation_pending = (
@@ -326,22 +326,25 @@ class Controller:
         config_path: Path,
         *,
         interactive: bool = True,
+        load_plugins: bool = True,
         prepare_bids_root: Callable[[], None] | None = None,
     ) -> None:
         config_path = self._activate_config_path(config_path)
         if config_path.is_file():
-            self.load(plugins=True)
+            self.load(plugins=load_plugins)
         else:
             self.flush()
         self._confirm_config_bids_root(interactive=interactive)
         if prepare_bids_root is not None:
             prepare_bids_root()
-        if self.viewer is not None:
-            self.ensure_bids_root(interactive=interactive)
-            self.viewer.load_nodes(self._config["node_config"])
 
     def _set_config_path(
-        self, value: Any, *, reprompt_on_none: bool = False, interactive: bool = True
+        self,
+        value: Any,
+        *,
+        reprompt_on_none: bool = False,
+        interactive: bool = True,
+        load_plugins: bool = True,
     ) -> Path:
         config_path = self._set_setting_file(
             key="config_path",
@@ -353,7 +356,9 @@ class Controller:
             ),
             reprompt_on_none=reprompt_on_none,
         )
-        self._apply_config_path(config_path, interactive=interactive)
+        self._apply_config_path(
+            config_path, interactive=interactive, load_plugins=load_plugins
+        )
         return config_path
 
     @config_path.setter
@@ -369,55 +374,14 @@ class Controller:
             )
         return self._config_lock
 
-    def initialize_welcome_tour(self, *, force: bool = False) -> None:
-        """Start the tour using a disposable copy of the packaged pipeline."""
-        if not mne_nodes.gui_mode:
-            return
-        active_tour = getattr(self, "welcome_tour", None)
-        if active_tour is not None and not active_tour._finished:
-            return
-        main_window = cast("MainWindow | None", get_widget("main_window"))
-        if main_window is None:
-            logger.debug(
-                "Welcome tour skipped because the main window is not ready yet."
-            )
-            return
-
-        if not force and not self.settings.get("first_start", True):
-            return
-
-        from mne_nodes.gui.welcome_tour import start_welcome_tour
-
-        # A pipeline open with a dataset is reopened after the tour, which also
-        # restores the dataset.
-        previous_pipeline = self._config_path if self.bids_root is not None else None
-        tour = start_welcome_tour(self, main_window)
-        if tour is not None:
-            self.welcome_tour = tour
-            tour.finished.connect(partial(self._finish_welcome_tour, previous_pipeline))
-        self.settings.set("first_start", False)
-
-    def _finish_welcome_tour(self, previous_pipeline: Path | None = None) -> None:
-        """Discard the demo and reopen the previous pipeline, or prompt for one."""
+    def close_pipeline(self) -> None:
+        """Forget the active pipeline file without saving it."""
         self._config_path = None
         self._config_lock = None
         self._config = deepcopy(default_config)
         self._last_load = 0
         self._local_set = False
         self.settings.set("config_path", None)
-        self.main_window.viewer.clear()
-        if previous_pipeline is not None and previous_pipeline.is_file():
-            self.config_path = previous_pipeline
-        else:
-            self.config_path = None
-        self.ensure_ready()
-        self.main_window.finalize_controller_setup()
-
-    def cancel_welcome_tour(self) -> None:
-        """Stop the tour without starting pipeline setup when the window closes."""
-        tour = getattr(self, "welcome_tour", None)
-        if tour is not None:
-            tour.finish(notify=False)
 
     @staticmethod
     def _as_path(value: Any) -> Path | None:
@@ -621,9 +585,7 @@ class Controller:
             self._bids_root_confirmation_pending = False
             dataset_name = self._read_bids_dataset_name(new_root)
             self.set("bids_dataset_name", dataset_name)
-            viewer = self.viewer
-            if viewer is not None and viewer.input_node is not None:
-                viewer.input_node.update_widgets()
+            self.signals.dataset_changed.emit()
             return
         if not ask_user(BIDS_ROOT_RESET_MESSAGE):
             self.settings.set("bids_root", stored_root)
@@ -673,10 +635,7 @@ class Controller:
         self.set("coreg_subjects", {})
         self.settings.set("deriv_root", None)
         self.settings.set("plot_root", None)
-        # Update input widget when viewer is available.
-        viewer = self.viewer
-        if viewer is not None and viewer.input_node is not None:
-            viewer.input_node.update_widgets()
+        self.signals.dataset_changed.emit()
 
     @property
     def deriv_root(self) -> Path | None:
@@ -988,6 +947,8 @@ class Controller:
         snapshot._config = deepcopy(self._config)
         snapshot.function_meta = deepcopy(self.function_meta)
         snapshot._config_path = None
+        # Workers must not notify the GUI.
+        snapshot.signals = ControllerSignals()
         return snapshot
 
     def ensure_plot_root(self, interactive: bool = True) -> Path:
@@ -1084,8 +1045,8 @@ class Controller:
         config["custom_groups"] = deepcopy(default_config["custom_groups"])
         config["bids_dataset_name"] = actual_name
 
-    def _load_config(self, *, nodes: bool = False, plugins: bool = False):
-        """Load config from disk and optionally resolve nodes and pipeline dependencies."""
+    def _load_config(self):
+        """Load the config from disk, falling back to defaults if it is broken."""
         config_path = self.ensure_config_path(interactive=False)
         try:
             config = load_json(config_path, no_gui=True)
@@ -1125,13 +1086,11 @@ class Controller:
             return
         try:
             with self.config_lock:
-                self._config = self._load_config(nodes=nodes, plugins=plugins)
+                self._config = self._load_config()
                 self._last_load = perf_counter()
                 self._local_set = False
-                if plugins and self.viewer:
+                if plugins:
                     self.load_recent_plugins()
-                if nodes and self.viewer is not None:
-                    self.viewer.load_nodes(self._config["node_config"])
 
         except Timeout:
             logger.warning(
@@ -1204,21 +1163,6 @@ class Controller:
         local_config_path.mkdir(parents=True, exist_ok=True)
 
         return local_config_path
-
-    @property
-    def viewer(self) -> "NodeViewer | None":
-        """Get the registered viewer if it is available."""
-        return cast("NodeViewer | None", get_widget("viewer"))
-
-    @property
-    def main_window(self) -> "MainWindow":
-        """Get the registered main window, raising if it is unavailable."""
-        main_window = cast("MainWindow | None", get_widget("main_window"))
-        if main_window is None:
-            raise RuntimeError(
-                "Main window is not initialized. Please initialize the main window first."
-            )
-        return main_window
 
     ####################################################################################
     # BIDS
@@ -1417,9 +1361,7 @@ class Controller:
 
     def refresh_input_outputs(self, *, selection_only: bool = False) -> None:
         """Refresh availability without rebuilding ports or removing connections."""
-        viewer = self.viewer
-        if viewer is not None and viewer.input_node is not None:
-            viewer.input_node.update_output_availability(selection_only=selection_only)
+        self.signals.outputs_changed.emit(selection_only)
 
     def selected_recordings(self) -> list[BIDSPath]:
         """Return the raw recordings selected directly or through groups."""
@@ -1462,9 +1404,7 @@ class Controller:
                 names.append(recording.basename)
         self.set("selected_inputs", selected)
         self.flush()
-        viewer = self.viewer
-        if viewer is not None and viewer._input_node is not None:
-            viewer.input_node.input_widget.update_widgets()
+        self.signals.selection_replaced.emit()
         self.check_selection_enable()
         self.refresh_input_outputs(selection_only=True)
 
@@ -1499,9 +1439,7 @@ class Controller:
             },
         )
         self.flush()
-        viewer = self.viewer
-        if viewer is not None and viewer._input_node is not None:
-            viewer.input_node.input_widget.update_widgets()
+        self.signals.selection_replaced.emit()
         self.check_selection_enable()
         self.refresh_input_outputs()
 
@@ -1676,8 +1614,7 @@ class Controller:
             for datatype, values in self.get("selected_inputs").items()
             if datatype not in self.non_selectable_datatypes
         )
-        if self.viewer is not None:
-            self.viewer.enable_start_buttons(any_selected)
+        self.signals.selection_changed.emit(any_selected)
 
     def load_raw(self, items):
         """Load raw data and event-id for one or multiple bids-paths.
@@ -2294,7 +2231,6 @@ class Controller:
                 choices = resolve_function_conflicts(
                     conflicts,
                     set(self.function_meta) | set(functions),
-                    get_widget("main_window"),
                     source_renamable={
                         name
                         for name in duplicate_functions
@@ -2365,8 +2301,7 @@ class Controller:
         )
         self.plugins[plugin_name] = plugin
         self.function_meta.update(functions)
-        if self.viewer is not None:
-            self.viewer.refresh_function_nodes(old_functions)
+        self.signals.functions_changed.emit(old_functions)
 
     def register_plugin(self, plugin_name: str, plugin_meta: dict) -> None:
         """Register a plugin in the project and its source paths on this device.
@@ -2599,8 +2534,7 @@ class Controller:
                 if meta.get("plugin") == alias
             }
             self._unload_plugin_session(alias, remove_nodes=False)
-            if self.viewer is not None:
-                self.viewer.refresh_function_nodes(old_functions)
+            self.signals.functions_changed.emit(old_functions)
             registrations.pop(alias)
             if plugin_config.pop(alias, None) is not None:
                 self.settings.set("plugin_config", plugin_config)
@@ -2969,15 +2903,8 @@ class Controller:
         for fn in functions_to_remove:
             self.function_meta.pop(fn, None)
 
-        # Remove matching nodes from the viewer if it is available
-        if self.viewer is not None and remove_nodes:
-            nodes_to_remove = [
-                node
-                for node in list(self.viewer.nodes.values())
-                if getattr(node, "name", None) in functions_to_remove
-            ]
-            for node in nodes_to_remove:
-                self.viewer.remove_node(node, force=True)
+        if remove_nodes:
+            self.signals.functions_removed.emit(functions_to_remove)
 
         return functions_to_remove
 
@@ -3294,6 +3221,7 @@ class Controller:
         """Write the current pipeline state to the active pipeline file."""
         if self._config_path is None:
             return self.save_config_as()
+        self.signals.saving.emit()
         self.flush()
         return self._config_path
 
@@ -3305,9 +3233,8 @@ class Controller:
                 logger.warning("Save pipeline cancelled by user.")
                 return None
 
-        # The viewer keeps showing this pipeline's graph, now saved in the new file.
-        if self.viewer is not None and self.viewer.graph_loaded:
-            self._config["node_config"] = self.viewer.to_dict()
+        # The shown graph stays loaded, now saved in the new file.
+        self.signals.saving.emit()
         self._activate_config_path(export_path, keep_graph=True)
         self.flush()
         self._confirm_config_bids_root(interactive=True)
@@ -3322,7 +3249,8 @@ class Controller:
         if self.settings.get("keep_plots_open"):
             wait_for_plots()
 
-    def start(self, node_sequence):
+    def prepare_run(self, node_sequence) -> list[str]:
+        """Write the pipeline code and return the arguments to run it with."""
         self.ensure_ready(interactive=False)
         self.flush()
         # Generate code file
@@ -3331,10 +3259,6 @@ class Controller:
         with open(run_file_path, "w") as file:
             file.write(code)
         logger.info(f"Pipeline code generated at {run_file_path}.\nStarting execution.")
-        arguments = (
-            ["--run-script", str(run_file_path)]
-            if getattr(sys, "frozen", False)
-            else [str(run_file_path)]
-        )
-        # Start process in Console-Dock (handle processes there)
-        return self.main_window.console_dock.start_process(sys.executable, arguments)
+        if getattr(sys, "frozen", False):
+            return ["--run-script", str(run_file_path)]
+        return [str(run_file_path)]

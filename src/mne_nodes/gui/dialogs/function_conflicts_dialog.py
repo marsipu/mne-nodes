@@ -12,6 +12,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
 
 # Resolutions by their text in the table
@@ -127,7 +128,7 @@ def resolve_function_conflicts(
 ) -> dict[str, tuple[str, str]] | None:
     """Return explicit resolutions, or None if loading was cancelled."""
     dialog = FunctionConflictDialog(
-        conflicts, occupied, parent, source_renamable=source_renamable
+        conflicts, occupied, dialog_parent(parent), source_renamable=source_renamable
     )
     if dialog.exec() == QDialog.DialogCode.Accepted:
         return dialog.choices
