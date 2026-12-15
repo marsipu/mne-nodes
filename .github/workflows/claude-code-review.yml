@@ -1,18 +1,36 @@
 name: Code Review
 
+# Review once when a pull request is opened or ready for review. Add the label
+# claude-review to review it again; it is removed so it can be added next time.
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review, reopened]
+    types: [opened, ready_for_review, labeled]
 
-# Review only the newest commit of a pull request: a new push cancels a running
-# review, so no findings are posted on outdated code.
+# Adding the label again cancels a running review and starts a new one, so no
+# findings are posted on outdated code. Other labels cancel nothing.
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number }}
+  group: >-
+    claude-review-${{ github.event.pull_request.number }}-${{
+    github.event.action == 'labeled' && github.event.label.name != 'claude-review'
+    && github.run_id || 'review' }}
   cancel-in-progress: true
 
 jobs:
+  unlabel:
+    if: github.event.action == 'labeled' && github.event.label.name == 'claude-review'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - run: gh pr edit "$PR" --repo "$REPO" --remove-label claude-review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
   review:
-    if: github.event.pull_request.draft == false
+    if: >-
+      github.event.pull_request.draft == false &&
+      (github.event.action != 'labeled' || github.event.label.name == 'claude-review')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -29,8 +47,8 @@ jobs:
           fetch-depth: 0
       - name: Find what to review
         # Each review summary ends with a marker naming the commit it reviewed.
-        # After new pushes, review only the commits since then. Skip pushes
-        # that only merge the base branch without resolving conflicts.
+        # A requested re-review covers only the commits since then, apart from
+        # merges of the base branch that resolve no conflicts.
         # Also collect the earlier review threads here, with the read-only token,
         # so the reviewer needs no access to the GraphQL API.
         id: scope
@@ -45,9 +63,10 @@ jobs:
             | select(.author.login == "claude") | .body
             | capture("<!-- claude-review: (?<sha>[0-9a-f]{40}) -->").sha] | last // ""')
           mode=full
-          if [ "${{ github.event.action }}" = synchronize ] && [ -n "$last" ] \
+          # Asked again: review only the changes since then, or the whole pull
+          # request if there are none.
+          if [ "${{ github.event.action }}" = labeled ] && [ -n "$last" ] \
             && git merge-base --is-ancestor "$last" "$HEAD"; then
-            mode=skip
             if [ -n "$(git rev-list --no-merges "$last..$HEAD" --not "$BASE_REF")" ]; then
               mode=incremental
             fi
@@ -98,10 +117,8 @@ jobs:
             echo "threads<<$delim"; echo "${threads:-(none)}"; echo "$delim"
           } >> "$GITHUB_OUTPUT"
       # Same environment as run_tests.yml, so Claude can verify findings.
-      - if: steps.scope.outputs.mode != 'skip'
-        uses: ./.github/actions/setup-claude-tests
-      - if: steps.scope.outputs.mode != 'skip'
-        uses: anthropics/claude-code-action@v1
+      - uses: ./.github/actions/setup-claude-tests
+      - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # claude[bot] opens pull requests for issues from claude.yml.
