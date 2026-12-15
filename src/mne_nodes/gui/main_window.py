@@ -539,7 +539,13 @@ class MainWindow(QMainWindow):
             ErrorDialog(get_exception_tuple(), self, "Welcome tour failed").exec()
             # The demo pipeline may already be open.
             if ct.config_path != config_before:
-                self._reopen_pipeline(config_before)
+                try:
+                    self._reopen_pipeline(config_before)
+                except Exception:  # noqa: BLE001
+                    # Setup asks again for what is missing, or keeps the graph
+                    # locked until it is fixed.
+                    error = get_exception_tuple()
+                    ErrorDialog(error, self, "Could not reopen the pipeline").exec()
             return
         if tour is not None:
             self.welcome_tour = tour

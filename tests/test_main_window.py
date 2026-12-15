@@ -834,6 +834,17 @@ def test_welcome_tour_decline_or_failure_keeps_session(
     assert ct.plugins.keys() == previous_plugins.keys()
     assert ct.function_meta == previous_functions
     assert ct.settings.get("config_path") == previous_settings_config
+    if failure:
+        # A failure to reopen is shown too, instead of closing the app at startup.
+        reopen = main_window._reopen_pipeline
+
+        def reopen_and_fail(pipeline):
+            reopen(pipeline)
+            raise ValueError("Path None does not exist")
+
+        monkeypatch.setattr(main_window, "_reopen_pipeline", reopen_and_fail)
+        main_window.initialize_welcome_tour(force=True)
+        assert "Path None does not exist" in str(errors[-1])
 
 
 def _write_sample_anatomy(root):
