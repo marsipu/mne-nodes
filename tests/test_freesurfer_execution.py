@@ -83,7 +83,9 @@ def test_wsl_argv_and_paths_are_not_shell_interpolated(monkeypatch):
 
     monkeypatch.setattr(freesurfer, "_capture", capture)
     streamed = []
-    monkeypatch.setattr(freesurfer, "stream_subprocess", streamed.append)
+    monkeypatch.setattr(
+        freesurfer, "stream_subprocess", lambda argv, **kwargs: streamed.append(argv)
+    )
     command = ["tool", "-i", r"C:\subjects with spaces", "$(touch SHOULD_NOT_EXIST)"]
     original = command.copy()
     runtime = freesurfer.FreeSurferRuntime("/opt/fs", None, "Ubuntu")
@@ -149,7 +151,8 @@ def test_native_setup_isolated_and_arguments_literal(tmp_path, monkeypatch, caps
             "-c",
             (
                 "import os,sys; print(os.environ['MNE_NODES_TEST_FS']); "
-                "print(os.environ['SUBJECTS_DIR']); print(sys.argv[1])"
+                "print(os.environ['SUBJECTS_DIR']); print(sys.argv[1]); "
+                "print('own session:', os.getsid(0) == os.getpid())"
             ),
             "$(echo INJECTION)",
         ],
@@ -160,6 +163,8 @@ def test_native_setup_isolated_and_arguments_literal(tmp_path, monkeypatch, caps
     assert "ready" in output
     assert str(tmp_path / "subjects with spaces") in output
     assert "$(echo INJECTION)" in output
+    # Without a terminal, the interactive bash can't stop a backgrounded app.
+    assert "own session: True" in output
     assert "MNE_NODES_TEST_FS" not in os.environ
 
 

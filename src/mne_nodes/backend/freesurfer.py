@@ -1,12 +1,15 @@
 """FreeSurfer subject import and isolated native/WSL execution."""
 
+import os
 import pickle
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import sysconfig
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from inspect import getmodule, unwrap
 from pathlib import Path, PureWindowsPath
@@ -167,6 +170,8 @@ def _wsl_prefix(distribution: str | None) -> list[str]:
 def _capture(command: list[str]) -> str:
     result = subprocess.run(
         command,
+        # An interactive bash must not take over the terminal, see stream_subprocess.
+        start_new_session=True,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -206,10 +211,19 @@ def _linux_path(value: str | Path, distribution: str | None) -> str:
     return text
 
 
-def stream_subprocess(command: Sequence[str]) -> None:
-    """Stream all merged output and raise on a nonzero exit status."""
+def stream_subprocess(command: Sequence[str], *, new_session: bool = False) -> None:
+    """Stream all merged output and raise on a nonzero exit status.
+
+    With ``new_session``, the command runs without the controlling terminal. An
+    interactive bash with a terminal starts job control and stops its whole
+    process group, including this process, while that group is in the background,
+    e.g. after ``mne-nodes &``. The command's process group is stopped if
+    streaming is interrupted, since Ctrl+C in the terminal no longer reaches it.
+    """
+    new_session = new_session and not iswin
     with subprocess.Popen(
         list(command),
+        start_new_session=new_session,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -219,10 +233,16 @@ def stream_subprocess(command: Sequence[str]) -> None:
     ) as process:
         if process.stdout is None:
             raise RuntimeError("Subprocess output pipe was not created.")
-        for line in process.stdout:
-            sys.stdout.write(line)
-            sys.stdout.flush()
-        returncode = process.wait()
+        try:
+            for line in process.stdout:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+            returncode = process.wait()
+        except BaseException:
+            if new_session:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+            raise
     if returncode:
         raise subprocess.CalledProcessError(returncode, list(command))
 
@@ -260,7 +280,8 @@ def run_freesurfer_subprocess(
             runtime.fs_path,
             directory,
             *argv,
-        ]
+        ],
+        new_session=True,
     )
 
 
