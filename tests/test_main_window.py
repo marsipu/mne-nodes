@@ -384,13 +384,13 @@ def test_app_start(ct, main_window, qtbot, monkeypatch):
     nodes = retry_window.viewer.to_dict()["nodes"]
     retry_window.viewer.load_nodes({"nodes": nodes, "connections": None})
     assert retry_window.viewer.node(node_name="test_epochs") is not None
-    # Broken nodes and connections are skipped and kept unchanged when saving.
+    # Broken nodes and connections are skipped and removed from the pipeline.
     broken = {"broken": {"name": "no_class"}, "not_a_dict": None}
     retry_window.viewer.load_nodes(
         {"nodes": nodes | broken, "connections": {"broken": None}}
     )
     assert retry_window.viewer.node(node_name="test_epochs") is not None
-    assert broken.items() <= retry_window.viewer.to_dict()["nodes"].items()
+    assert not broken.keys() & ct.get("node_config")["nodes"].keys()
     # Unexpected load errors leave the graph locked and unsaved instead of crashing.
     with monkeypatch.context() as patch:
         patch.setattr(retry_window.viewer, "from_dict", lambda _: 1 / 0)
