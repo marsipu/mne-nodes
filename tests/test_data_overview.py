@@ -23,8 +23,9 @@ def meg_associations(ct):
         extension=".fif",
     )
     second = first.copy().update(run="02")
+    # The empty-room recording of tiny_bids
     empty_room = first.copy().update(
-        subject="emptyroom", session="20260101", task="noise", run=None
+        subject="emptyroom", session="20021203", task="noise", run=None
     )
     import json
 
@@ -183,6 +184,16 @@ def test_codegen_routes_empty_room_to_raw_parameters(
 def test_conditional_associated_ports_preserve_connections(nodeviewer, monkeypatch):
     node = nodeviewer.input_node
     ct = nodeviewer.ct
+    original = ct.get_datatype_items
+    available = False
+
+    def items(datatype):
+        if datatype in ("subject", "emptyroom"):
+            return ["auxiliary-data"] if available else []
+        return original(datatype)
+
+    monkeypatch.setattr(ct, "get_datatype_items", items)
+    ct.refresh_input_outputs()
     subject = node.output(port_name="subject")
     empty_room = node.output(port_name="raw_er")
     assert not subject.isVisible()
@@ -191,15 +202,7 @@ def test_conditional_associated_ports_preserve_connections(nodeviewer, monkeypat
     function = nodeviewer.node(node_name="test_filter")
     target = function.input(port_name="raw")
     empty_room.connect_to(target)
-    original = ct.get_datatype_items
     available = True
-
-    def items(datatype):
-        if datatype in ("subject", "emptyroom"):
-            return ["auxiliary-data"] if available else []
-        return original(datatype)
-
-    monkeypatch.setattr(ct, "get_datatype_items", items)
     ct.refresh_input_outputs()
     assert subject.isVisible()
     assert empty_room.isVisible()

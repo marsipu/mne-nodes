@@ -95,7 +95,8 @@ class ErrorDialog(QDialog):
         report_help.setWordWrap(True)
         report_layout.addWidget(report_help)
         self.include_diagnostics = QCheckBox(
-            "Include anonymized system info, loaded plugins and dataset summary"
+            "Include anonymized system info, installation method, loaded plugins "
+            "and dataset summary"
         )
         report_layout.addWidget(self.include_diagnostics)
         layout.addWidget(report_group)
@@ -118,8 +119,44 @@ class ErrorDialog(QDialog):
         """Copy the original plain-text traceback, without redaction."""
         QApplication.clipboard().setText(self.traceback_text)
 
+    def issue_title(self) -> str:
+        """Summarize the error in one redacted line for the issue title."""
+        lines = str(self.err[1]).strip().splitlines()
+        title = anonymize_report(
+            f"{self.error_name}: {lines[0]}" if lines else self.error_name
+        )
+        return title if len(title) <= 100 else f"{title[:99]}…"
+
+    def _ask_diagnostics(self) -> bool | None:
+        """Ask whether to include diagnostics after all; None cancels the report."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Report without diagnostics?")
+        box.setText(
+            "Diagnostics help to reproduce the error. They contain anonymized "
+            "system information, the installation method, loaded plugins and a "
+            "dataset summary, and you can review them before sharing. Do you "
+            "really want to report the error without them?"
+        )
+        include = box.addButton("Include diagnostics", QMessageBox.ButtonRole.YesRole)
+        without = box.addButton("Report without", QMessageBox.ButtonRole.NoRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(include)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked == include:
+            return True
+        if clicked == without:
+            return False
+        return None
+
     def open_issue(self) -> None:
         """Preview a redacted report before opening GitHub."""
+        if not self.include_diagnostics.isChecked():
+            include = self._ask_diagnostics()
+            if include is None:
+                return
+            self.include_diagnostics.setChecked(include)
         text = self.traceback_text
         if self.title:
             text = f"{self.title}\n\n{text}"
@@ -141,7 +178,7 @@ class ErrorDialog(QDialog):
                 partial(self._schedule_diagnostics_collected, report)
             )
             return
-        IssueReportDialog(report, self).exec()
+        IssueReportDialog(report, self, self.issue_title()).exec()
 
     def _schedule_diagnostics_collected(self, report: str, diagnostics: object) -> None:
         QTimer.singleShot(0, partial(self._diagnostics_collected, report, diagnostics))
@@ -160,7 +197,9 @@ class ErrorDialog(QDialog):
             return
         if not isinstance(diagnostics, str):
             raise TypeError("Diagnostics collection must return report text.")
-        IssueReportDialog(report + "\n\n### Diagnostics\n\n" + diagnostics, self).exec()
+        IssueReportDialog(
+            report + "\n\n### Diagnostics\n\n" + diagnostics, self, self.issue_title()
+        ).exec()
 
 
 def show_error_dialog(exc_str):

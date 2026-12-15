@@ -22,6 +22,67 @@ def example_filter(raw, highpass=1, lowpass=30):
 Return plain variable names, such as `return raw` or `return epochs, evoked`.
 Keep imports and helper functions in the same file.
 
+### Use an existing package API
+
+Instead of writing a wrapper, select functions, classes or instance methods
+from an installed Python package with standalone placeholders:
+
+```python
+# mne-nodes: my_package.processing:filter_data -> filtered
+# mne-nodes: my_package:Data
+# mne-nodes: my_package:Data.normalize -> data
+# mne-nodes: my_package.io:*
+# mne-nodes: my_package:Data.*
+```
+
+Use **Add Package API...** in the importer to enter an object, or put these
+lines in the script. Only the listed objects are selected; mne-nodes does not
+search the whole package. `module:Class.method` selects an instance method,
+not the class constructor; list the constructor separately if needed. The
+optional `->` lists output names in return-value order. Use it when the
+docstring has no suitable return names. Output names must be Python identifiers;
+names reserved by the generated pipeline are rejected.
+
+`module:*` selects all public functions of a module: those in its `__all__`,
+or otherwise those not starting with `_` and defined in the module's package.
+Classes are not included; list them separately. `module:Class.*` selects all
+public instance methods of a class, including those inherited from base
+classes of the same package. A wildcard can't set output names. A function or
+method listed explicitly takes precedence over a wildcard, so list it
+separately to set its outputs. Names that the script itself defines take
+precedence too. The importer shows a wildcard's functions in one tab and skips
+those that can't be represented directly, listing them with the reason.
+
+Nodes appear in the plugin's category. To group them, put a category
+directive before the placeholders: `# mne-nodes-category: preprocessing` sets
+the category of all placeholders below it, up to the next directive. Nodes of
+a submodule, such as `my_package.io`, are grouped in a sub-category named after
+it, methods in one named after their class.
+
+The importer asks before importing the selected modules, because importing
+executes package code. Only inspect packages you trust. Install the package
+in the mne-nodes environment first and add its distribution name to the
+plugin's dependencies when saving. The plugin also needs the package at
+execution time.
+
+Metadata is inferred from signatures and numpydoc-style docstrings:
+documented object types become input ports, supported primitive types become
+parameters with widgets and signature defaults, and documented return names
+become output ports. Return values documented as returned only on request, such
+as "Only returned if `return_residual` is True", are left out unless the
+requesting parameter defaults to `True`, so that the outputs match a call with
+the default parameters. Class names and documented argument types help derive
+compatible port aliases. Arguments missing from the docstring are inferred
+from their annotations or defaults. Untyped arguments defaulting to `None`
+become inputs only if their name is a registered data type, such as `raw` or
+`epochs`, and parameters otherwise; required untyped arguments become inputs.
+Placeholders must start at the beginning of a line, outside functions and
+classes. Review and
+adjust the generated configuration before saving. Use a normal wrapper for
+positional-only arguments, static/class methods, unsupported defaults, or
+other APIs that cannot be represented directly. Variadic arguments are not
+exposed.
+
 ## 2. Import it
 
 Choose **Plugins > Import Functions...** and click **Load File**. You can also
@@ -64,7 +125,8 @@ To change the plugin later, use **Plugins > Manage Plugins > Edit...**. Saving
 there overwrites the local plugin files.
 
 !!! warning
-    Loading a file into the importer only analyzes it. Saving loads the plugin,
-    which runs its code. Only import code you trust.
+    Ordinary source analysis does not execute the script. API placeholders
+    import the selected packages after confirmation. Saving loads the plugin,
+    which runs its code. Only import code and packages you trust.
 
 Next: [share the plugin](sharing.md).

@@ -59,6 +59,27 @@ def unload_plugin_modules(
     return previous_modules
 
 
+def unload_source_modules(source_paths: Iterable[Path]) -> None:
+    """Drop the modules loaded from *source_paths* and their bytecode.
+
+    This makes a reload pick up edits of e.g. helper modules a plugin imports
+    outside of its namespace.
+    """
+    paths = {Path(path).resolve() for path in source_paths}
+    for name, module in sys.modules.copy().items():
+        module_file = getattr(module, "__file__", None)
+        if module_file is not None and Path(module_file).resolve() in paths:
+            sys.modules.pop(name)
+    for path in paths:
+        try:
+            os.remove(cache_from_source(str(path)))
+        except FileNotFoundError:
+            pass
+        except PermissionError as exc:
+            logger.debug("Could not remove module bytecode cache: %s", exc)
+    importlib.invalidate_caches()
+
+
 def get_plugin_entry_points() -> list[metadata.EntryPoint]:
     """List installed plugin registrations without importing plugin code."""
     return sorted(

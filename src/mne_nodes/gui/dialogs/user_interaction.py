@@ -82,15 +82,11 @@ def ask_user(prompt, cancel_allowed=True, close_on_cancel=False, parent=None):
         )
         ok = True
     else:
-        if cancel_allowed:
-            prompt += " (yes/no/cancel): "
-        else:
-            prompt += " (yes/no): "
-        # Use input() for terminal interaction
-        ans = input(f"{prompt} (yes/no): ")
-        ok = ans in ["yes", "y", "no", "n"]
-        cancel = ans in ["cancel", "c"]
-        ans = ans.strip().lower() in ["yes", "y"]
+        options = "yes/no/cancel" if cancel_allowed else "yes/no"
+        answer = input(f"{prompt} ({options}): ").strip().lower()
+        ok = answer in ["yes", "y", "no", "n"]
+        cancel = answer in ["cancel", "c"]
+        ans = answer in ["yes", "y"]
     if cancel and cancel_allowed:
         if close_on_cancel:
             logger.info("User canceled, closing app.")
@@ -99,7 +95,7 @@ def ask_user(prompt, cancel_allowed=True, close_on_cancel=False, parent=None):
             logger.info("User cancelled the operation.")
             return None
     if not ok or ans is None:
-        message = "You need to provide an appropriate input to proceed (yes/n or no/n)!"
+        message = "You need to provide an appropriate input to proceed (yes/y or no/n)!"
     else:
         message = None
     if message is not None:
@@ -107,7 +103,12 @@ def ask_user(prompt, cancel_allowed=True, close_on_cancel=False, parent=None):
             warning_message(message, parent=parent)
         else:
             logger.warning(message)
-        return ask_user(prompt)
+        return ask_user(
+            prompt,
+            cancel_allowed=cancel_allowed,
+            close_on_cancel=close_on_cancel,
+            parent=parent,
+        )
 
     return ans
 

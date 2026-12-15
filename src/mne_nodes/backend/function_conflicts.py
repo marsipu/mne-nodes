@@ -1,20 +1,107 @@
-"""Safe source renaming for locally maintained plugin functions."""
+"""Resolve function names shared by plugins and rename plugin sources safely."""
 
 import ast
 import io
 import json
 import keyword
+import sys
 import tokenize
 from pathlib import Path
 
 from filelock import FileLock, Timeout
 
+import mne_nodes
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.plugin_package import (
     normalize_source_encoding,
     plugin_source_is_installed,
 )
-from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
+from mne_nodes.gui.dialogs.user_interaction import ask_user_custom, raise_user_attention
+from mne_nodes.logger import logger
+
+
+def _stdin_is_terminal() -> bool:
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    if not mne_nodes.iswin:
+        return True
+    # On Windows, the NUL device counts as a tty, but only a console has a mode.
+    import ctypes
+    import msvcrt
+
+    try:
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+    except (OSError, ValueError):
+        return False
+    mode = ctypes.c_ulong()
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+
+
+def can_ask_user() -> bool:
+    """Return whether conflicts can be resolved in a dialog or the terminal."""
+    return mne_nodes.gui_mode or _stdin_is_terminal()
+
+
+def new_name_error(name: str, new_name: str, occupied: set[str]) -> str | None:
+    """Return why ``new_name`` can't replace the function ``name``, or None."""
+    if not new_name.isidentifier() or keyword.iskeyword(new_name):
+        return f"Enter a valid Python identifier for {name}."
+    if new_name in occupied:
+        return f"The name {new_name!r} is already in use."
+    return None
+
+
+def resolve_function_conflicts(
+    conflicts: dict[str, tuple[str, str]],
+    occupied: set[str],
+    *,
+    source_renamable: set[str] | None = None,
+) -> dict[str, tuple[str, str]] | None:
+    """Ask how to resolve each conflict, in a dialog or the terminal.
+
+    Return the resolution mode and new name by function, or None if the user
+    cancelled.
+    """
+    source_renamable = source_renamable or set()
+    if mne_nodes.gui_mode:
+        from mne_nodes.gui.dialogs.function_conflicts_dialog import (
+            ask_function_conflicts,
+        )
+
+        return ask_function_conflicts(
+            conflicts, occupied, source_renamable=source_renamable
+        )
+    choices = {}
+    occupied = set(occupied)
+    for name, origins in conflicts.items():
+        existing, incoming = (origin.replace("\n", ", ") for origin in origins)
+        modes = ["existing", "incoming", "alias"]
+        both = "a node alias"
+        if name in source_renamable:
+            modes.append("source")
+            both += " or a renamed Python source"
+        prompt = (
+            f"Two plugins provide the function {name!r}.\n"
+            f"  existing: {existing}\n  incoming: {incoming}\n"
+            f"Keep the existing one, use the incoming one, or keep both with {both}"
+        )
+        mode = ask_user_custom(prompt, buttons=modes)
+        if mode is None:
+            return None
+        new_name = ""
+        if mode in ("alias", "source"):
+            while True:
+                new_name = input(f"New name for the incoming {name!r} (c/cancel): ")
+                new_name = new_name.strip()
+                if new_name.lower() in ("c", "cancel"):
+                    return None
+                error = new_name_error(name, new_name, occupied)
+                if error is None:
+                    break
+                logger.warning(error)
+            occupied.add(new_name)
+        choices[name] = (mode, new_name)
+    return choices
 
 
 def can_rename_plugin_source(plugin_meta: dict) -> bool:

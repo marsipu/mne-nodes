@@ -5,17 +5,17 @@ import keyword
 import os
 import re
 import sys
+from collections import defaultdict
 from collections.abc import Callable
 from copy import copy, deepcopy
-from functools import partial
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
-from inspect import getsource
+from inspect import getsourcefile, getsourcelines, unwrap
 from os.path import isdir, isfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from time import perf_counter
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 import mne
 from filelock import FileLock, Timeout
@@ -28,6 +28,7 @@ from mne_bids import (
 )
 from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS
 from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
 
 import mne_nodes
 from mne_nodes.backend.code_generation import CodeGenerator
@@ -45,6 +46,7 @@ from mne_nodes.backend.conditions import (
     recording_conditions,
     recording_event_id,
 )
+from mne_nodes.backend.controller_signals import ControllerSignals
 from mne_nodes.backend.coregistration import find_trans
 from mne_nodes.backend.events import events_from_raw, read_event_id
 from mne_nodes.backend.execution import build_command
@@ -56,8 +58,10 @@ from mne_nodes.backend.freesurfer import (
     stream_subprocess,
 )
 from mne_nodes.backend.function_conflicts import (
+    can_ask_user,
     can_rename_plugin_source,
     rename_plugin_functions,
+    resolve_function_conflicts,
 )
 from mne_nodes.backend.function_meta import docstring_descriptions, expand_function_meta
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
@@ -72,27 +76,27 @@ from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
     get_plugin_entry_points,
     unload_plugin_modules,
+    update_pip_packages,
 )
 from mne_nodes.backend.pipeline_utils import wait_for_plots
 from mne_nodes.backend.plugin_package import (
+    FunctionSource,
     check_plugin_import_name,
     find_plugin_config,
+    get_plugin_source,
+    is_editable_distribution,
+    plugin_source_is_installed,
+    plugin_version,
 )
 from mne_nodes.backend.provenance import Provenance, condition_paths
 from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.dialogs.function_conflicts_dialog import resolve_function_conflicts
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
     ask_user_custom,
     get_user_input,
     raise_user_attention,
 )
-from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.logger import logger
-
-if TYPE_CHECKING:
-    from mne_nodes.gui.main_window import MainWindow
-    from mne_nodes.gui.node.node_viewer import NodeViewer
 
 default_config = {
     # BIDS
@@ -110,13 +114,29 @@ default_config = {
     "save_plots": True,
     "overwrite": False,
     "shutdown": False,
-    # Plugins
+    # Plugins: type, identity and version. Their paths are device settings.
     "plugin_meta": {},
     "function_aliases": {},
     # Nodes
     "node_config": {"nodes": {}, "connections": {}},
     "coreg_subjects": {},
 }
+
+
+PLUGIN_SOURCE_KEYS = ("config_path", "script_path")
+BIDS_ROOT_RESET_MESSAGE = (
+    "When you change the BIDS-root, all input selections, FreeSurfer subject "
+    "mappings, custom groups and output-folder settings will be reset. Existing "
+    "files will not be moved. Do you want to proceed?"
+)
+
+
+def _comparable_version(version: str) -> Version | str:
+    """Parse a version without its local part, which e.g. marks dirty builds."""
+    try:
+        return Version(Version(version).public)
+    except InvalidVersion:
+        return version
 
 
 class MissingPluginError(LookupError):
@@ -141,6 +161,8 @@ class Controller:
         self, config_path: str | Path | None = None, settings: Settings | None = None
     ):
         self.settings = settings or Settings()
+        # The GUI subscribes to these; the controller never calls widgets.
+        self.signals = ControllerSignals()
         # These hidden attributes should not be set directly
         self._config = deepcopy(default_config)
         self._config_path: Path | None = None
@@ -150,6 +172,8 @@ class Controller:
         self._last_load = 0
         self._local_set = False
         self.plugins = {}
+        # Source files of installed plugins, found again in each session
+        self.package_plugin_paths: dict[str, dict[str, Any]] = {}
         self.function_meta = {}
         # Built-in read/write functions, which are not shown as nodes
         self.io_meta = io_functions()
@@ -175,7 +199,7 @@ class Controller:
         # handled explicitly via ensure_* methods after QApplication startup.
         self._initialize_startup_config_path(config_path)
         self._update_subjects_dir_env()
-        # Initialize plugins
+        # Also discovers installed plugins, which need no pipeline.
         self.load_recent_plugins()
 
     ####################################################################################
@@ -204,7 +228,10 @@ class Controller:
         startup_path = self._resolve_startup_config_path(config_path)
         if startup_path is not None:
             self._set_config_path(
-                startup_path, reprompt_on_none=False, interactive=False
+                startup_path,
+                reprompt_on_none=False,
+                interactive=False,
+                load_plugins=False,
             )
 
     def _prompt_config_path(self) -> Path:
@@ -277,10 +304,13 @@ class Controller:
             return self._pipeline_name_to_path(name, config_path)
         return config_path
 
-    def _activate_config_path(self, config_path: Any) -> Path:
+    def _activate_config_path(self, config_path: Any, keep_graph: bool = False) -> Path:
         config_path = self._normalize_config_path(config_path)
         config_path.parent.mkdir(parents=True, exist_ok=True)
         if self._paths_config_path != config_path:
+            # The shown graph belongs to the previous pipeline.
+            if not keep_graph:
+                self.signals.pipeline_switched.emit()
             self.settings.set("deriv_root", None)
             self.settings.set("plot_root", None)
             self._bids_root_confirmation_pending = (
@@ -297,22 +327,25 @@ class Controller:
         config_path: Path,
         *,
         interactive: bool = True,
+        load_plugins: bool = True,
         prepare_bids_root: Callable[[], None] | None = None,
     ) -> None:
         config_path = self._activate_config_path(config_path)
         if config_path.is_file():
-            self.load(plugins=True)
+            self.load(plugins=load_plugins)
         else:
             self.flush()
         self._confirm_config_bids_root(interactive=interactive)
         if prepare_bids_root is not None:
             prepare_bids_root()
-        if self.viewer is not None:
-            self.ensure_bids_root(interactive=interactive)
-            self.viewer.load_nodes(self._config["node_config"])
 
     def _set_config_path(
-        self, value: Any, *, reprompt_on_none: bool = False, interactive: bool = True
+        self,
+        value: Any,
+        *,
+        reprompt_on_none: bool = False,
+        interactive: bool = True,
+        load_plugins: bool = True,
     ) -> Path:
         config_path = self._set_setting_file(
             key="config_path",
@@ -324,7 +357,9 @@ class Controller:
             ),
             reprompt_on_none=reprompt_on_none,
         )
-        self._apply_config_path(config_path, interactive=interactive)
+        self._apply_config_path(
+            config_path, interactive=interactive, load_plugins=load_plugins
+        )
         return config_path
 
     @config_path.setter
@@ -340,55 +375,14 @@ class Controller:
             )
         return self._config_lock
 
-    def initialize_welcome_tour(self, *, force: bool = False) -> None:
-        """Start the tour using a disposable copy of the packaged pipeline."""
-        if not mne_nodes.gui_mode:
-            return
-        active_tour = getattr(self, "welcome_tour", None)
-        if active_tour is not None and not active_tour._finished:
-            return
-        main_window = cast("MainWindow | None", get_widget("main_window"))
-        if main_window is None:
-            logger.debug(
-                "Welcome tour skipped because the main window is not ready yet."
-            )
-            return
-
-        if not force and not self.settings.get("first_start", True):
-            return
-
-        from mne_nodes.gui.welcome_tour import start_welcome_tour
-
-        # A pipeline open with a dataset is reopened after the tour, which also
-        # restores the dataset.
-        previous_pipeline = self._config_path if self.bids_root is not None else None
-        tour = start_welcome_tour(self, main_window)
-        if tour is not None:
-            self.welcome_tour = tour
-            tour.finished.connect(partial(self._finish_welcome_tour, previous_pipeline))
-        self.settings.set("first_start", False)
-
-    def _finish_welcome_tour(self, previous_pipeline: Path | None = None) -> None:
-        """Discard the demo and reopen the previous pipeline, or prompt for one."""
+    def close_pipeline(self) -> None:
+        """Forget the active pipeline file without saving it."""
         self._config_path = None
         self._config_lock = None
         self._config = deepcopy(default_config)
         self._last_load = 0
         self._local_set = False
         self.settings.set("config_path", None)
-        self.main_window.viewer.clear()
-        if previous_pipeline is not None and previous_pipeline.is_file():
-            self.config_path = previous_pipeline
-        else:
-            self.config_path = None
-        self.ensure_ready()
-        self.main_window.finalize_controller_setup()
-
-    def cancel_welcome_tour(self) -> None:
-        """Stop the tour without starting pipeline setup when the window closes."""
-        tour = getattr(self, "welcome_tour", None)
-        if tour is not None:
-            tour.finish(notify=False)
 
     @staticmethod
     def _as_path(value: Any) -> Path | None:
@@ -569,6 +563,7 @@ class Controller:
 
     @bids_root.setter
     def bids_root(self, value: Any) -> None:
+        stored_root = self._as_path(self.settings.get("bids_root"))
         previous_root = self.bids_root
         new_root = self._set_setting_path(
             key="bids_root",
@@ -580,26 +575,51 @@ class Controller:
             ),
             reprompt_on_none=True,
         )
-        if previous_root == new_root:
+        # A missing stored root, e.g. after a device switch, may have moved here.
+        moved = (
+            previous_root is None
+            and stored_root is not None
+            and self._follow_moved_dataset(stored_root, new_root)
+        )
+        if moved or previous_root == new_root:
             self._update_subjects_dir_env()
             self._bids_root_confirmation_pending = False
             dataset_name = self._read_bids_dataset_name(new_root)
             self.set("bids_dataset_name", dataset_name)
-            viewer = self.viewer
-            if viewer is not None and viewer.input_node is not None:
-                viewer.input_node.update_widgets()
+            self.signals.dataset_changed.emit()
             return
-        if previous_root != new_root:
-            ans = ask_user(
-                "When you change the BIDS-root, all input selections, FreeSurfer "
-                "subject mappings, custom groups and output-folder settings will "
-                "be reset. Existing files will not be moved. Do you want to proceed?"
-            )
-            if not ans:
-                self.settings.set("bids_root", previous_root)
-                return
-
+        if not ask_user(BIDS_ROOT_RESET_MESSAGE):
+            self.settings.set("bids_root", stored_root)
+            return
         self._activate_bids_root(new_root)
+
+    def _follow_moved_dataset(self, old_root: Path, new_root: Path) -> bool:
+        """Let paths of a dataset moved to ``new_root`` follow it.
+
+        Returns whether ``new_root`` is the same dataset as the missing
+        ``old_root``, judged by its BIDS name or else by its folder name.
+        """
+        old_name = self.get("bids_dataset_name")
+        new_name = self._read_bids_dataset_name(new_root)
+        if old_name and new_name:
+            same = old_name == new_name
+        else:
+            # Parses Windows and POSIX paths from another device alike.
+            same = PureWindowsPath(old_root).name == new_root.name
+        if not same:
+            return False
+        deriv_root = self._as_path(self.settings.get("deriv_root"))
+        if deriv_root is not None and deriv_root.is_relative_to(old_root):
+            moved_deriv = new_root / deriv_root.relative_to(old_root)
+            self.settings.set(
+                "deriv_root", moved_deriv if moved_deriv.is_dir() else None
+            )
+        subjects_dirs = self.settings.get("subjects_dirs", {})
+        subjects_dir = subjects_dirs.pop(str(old_root.resolve()), None)
+        if subjects_dir is not None:
+            subjects_dirs.setdefault(str(new_root.resolve()), subjects_dir)
+            self.settings.set("subjects_dirs", subjects_dirs)
+        return True
 
     def _activate_bids_root(self, new_root: Path) -> None:
         """Select one dataset and discard state associated with the previous root."""
@@ -616,10 +636,7 @@ class Controller:
         self.set("coreg_subjects", {})
         self.settings.set("deriv_root", None)
         self.settings.set("plot_root", None)
-        # Update input widget when viewer is available.
-        viewer = self.viewer
-        if viewer is not None and viewer.input_node is not None:
-            viewer.input_node.update_widgets()
+        self.signals.dataset_changed.emit()
 
     @property
     def deriv_root(self) -> Path | None:
@@ -805,6 +822,7 @@ class Controller:
                 )
                 self.set("bids_dataset_name", self._read_bids_dataset_name(active_root))
             self._bids_root_confirmation_pending = False
+        previous_root = self._as_path(self.settings.get("bids_root"))
         bids_root = self._ensure_setting_path(
             key="bids_root",
             prompt="Please select/create a folder for the bids-root.",
@@ -814,6 +832,14 @@ class Controller:
             ),
             interactive=interactive,
         )
+        changed = previous_root not in (None, bids_root)
+        # Selections of another dataset do not apply here.
+        if (
+            changed
+            and not self._follow_moved_dataset(previous_root, bids_root)
+            and ask_user(BIDS_ROOT_RESET_MESSAGE)
+        ):
+            self._activate_bids_root(bids_root)
         self._update_subjects_dir_env()
         return bids_root
 
@@ -824,9 +850,15 @@ class Controller:
     def ensure_deriv_root(self, interactive: bool = True) -> Path:
         """Use an explicit root or create the dataset-local default."""
         bids_root = self.ensure_bids_root(interactive=interactive)
-        configured = self.settings.get("deriv_root")
+        configured = self._as_path(self.settings.get("deriv_root"))
+        if configured is not None and not configured.is_dir():
+            message = f"The derivatives root {configured} does not exist."
+            if not interactive:
+                raise RuntimeError(message)
+            configured = self._replace_missing_folder(message)
+            self.settings.set("deriv_root", configured)
         if configured is not None:
-            deriv_root = self._validate_existing_dir(configured, key="deriv_root")
+            deriv_root = configured
         else:
             deriv_root = bids_root / "derivatives" / "mne-nodes"
             if not deriv_root.resolve().is_relative_to(bids_root.resolve()):
@@ -836,6 +868,22 @@ class Controller:
             deriv_root.mkdir(parents=True, exist_ok=True)
             self.settings.set("deriv_root", deriv_root)
         return deriv_root
+
+    def _replace_missing_folder(self, message: str) -> Path | None:
+        """Ask for a folder replacing a missing one, None for the dataset default."""
+        logger.warning(message)
+        inside = ask_user_custom(
+            f"{message} If you moved from another device, use the folder inside "
+            "the BIDS dataset or select another folder.",
+            buttons=("Inside BIDS dataset", "Select folder"),
+        )
+        if inside is None:
+            raise RuntimeError(message)
+        if inside:
+            return None
+        folder = self._prompt_path("Please select/create a folder.")
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
     def provenance(self, item: str, sources: list) -> Provenance:
         """Return the provenance record of a pipeline item from ``sources``."""
@@ -900,6 +948,8 @@ class Controller:
         snapshot._config = deepcopy(self._config)
         snapshot.function_meta = deepcopy(self.function_meta)
         snapshot._config_path = None
+        # Workers must not notify the GUI.
+        snapshot.signals = ControllerSignals()
         return snapshot
 
     def ensure_plot_root(self, interactive: bool = True) -> Path:
@@ -918,8 +968,14 @@ class Controller:
         configured = self.settings.get("subjects_dirs", {}).get(
             str(bids_root.resolve())
         )
+        if configured is not None and not Path(configured).is_dir():
+            message = f"The FreeSurfer subjects directory {configured} does not exist."
+            if not interactive:
+                raise RuntimeError(message)
+            configured = self._replace_missing_folder(message)
+            self.subjects_dir = configured
         if configured is not None:
-            return self._validate_existing_dir(configured, key="subjects_dir")
+            return Path(configured)
         self.ensure_deriv_root(interactive=False)
         subjects_dir = self.subjects_dir or bids_root / "derivatives" / "freesurfer"
         if not subjects_dir.resolve().is_relative_to(bids_root.resolve()):
@@ -950,11 +1006,11 @@ class Controller:
                 raise ValueError(f"Unknown required controller state: {item}")
             try:
                 ensure_func(interactive=interactive)
-            except RuntimeError:
-                missing.append(item)
+            except (RuntimeError, ValueError, OSError) as error:
+                missing.append(f"{item} ({error})")
         if missing:
-            missing_str = ", ".join(missing)
-            raise RuntimeError(f"Missing required controller state: {missing_str}")
+            missing_str = "\n".join(missing)
+            raise RuntimeError(f"Missing required controller state:\n{missing_str}")
 
     @staticmethod
     def default(key):
@@ -990,8 +1046,8 @@ class Controller:
         config["custom_groups"] = deepcopy(default_config["custom_groups"])
         config["bids_dataset_name"] = actual_name
 
-    def _load_config(self, *, nodes: bool = False, plugins: bool = False):
-        """Load config from disk and optionally resolve nodes and pipeline dependencies."""
+    def _load_config(self):
+        """Load the config from disk, falling back to defaults if it is broken."""
         config_path = self.ensure_config_path(interactive=False)
         try:
             config = load_json(config_path, no_gui=True)
@@ -1031,13 +1087,11 @@ class Controller:
             return
         try:
             with self.config_lock:
-                self._config = self._load_config(nodes=nodes, plugins=plugins)
+                self._config = self._load_config()
                 self._last_load = perf_counter()
                 self._local_set = False
-                if plugins and self.viewer:
+                if plugins:
                     self.load_recent_plugins()
-                if nodes and self.viewer is not None:
-                    self.viewer.load_nodes(self._config["node_config"])
 
         except Timeout:
             logger.warning(
@@ -1110,21 +1164,6 @@ class Controller:
         local_config_path.mkdir(parents=True, exist_ok=True)
 
         return local_config_path
-
-    @property
-    def viewer(self) -> "NodeViewer | None":
-        """Get the registered viewer if it is available."""
-        return cast("NodeViewer | None", get_widget("viewer"))
-
-    @property
-    def main_window(self) -> "MainWindow":
-        """Get the registered main window, raising if it is unavailable."""
-        main_window = cast("MainWindow | None", get_widget("main_window"))
-        if main_window is None:
-            raise RuntimeError(
-                "Main window is not initialized. Please initialize the main window first."
-            )
-        return main_window
 
     ####################################################################################
     # BIDS
@@ -1237,7 +1276,7 @@ class Controller:
             return []
         if data_type == "subject":
             subjects_dir = self.subjects_dir
-            if subjects_dir is None:
+            if subjects_dir is None or not subjects_dir.is_dir():
                 return []
             return [path.name for path in find_freesurfer_subjects(subjects_dir)]
         if data_type == "emptyroom":
@@ -1323,9 +1362,7 @@ class Controller:
 
     def refresh_input_outputs(self, *, selection_only: bool = False) -> None:
         """Refresh availability without rebuilding ports or removing connections."""
-        viewer = self.viewer
-        if viewer is not None and viewer.input_node is not None:
-            viewer.input_node.update_output_availability(selection_only=selection_only)
+        self.signals.outputs_changed.emit(selection_only)
 
     def selected_recordings(self) -> list[BIDSPath]:
         """Return the raw recordings selected directly or through groups."""
@@ -1368,11 +1405,44 @@ class Controller:
                 names.append(recording.basename)
         self.set("selected_inputs", selected)
         self.flush()
-        viewer = self.viewer
-        if viewer is not None and viewer._input_node is not None:
-            viewer.input_node.input_widget.update_widgets()
+        self.signals.selection_replaced.emit()
         self.check_selection_enable()
         self.refresh_input_outputs(selection_only=True)
+
+    def rename_recordings(self, renamed: dict[str, str | None]) -> None:
+        """Follow relabelled recordings, or forget removed ones (``None``).
+
+        Selections, custom groups and FreeSurfer-subject mappings refer to
+        recordings by file name.
+        """
+
+        def rename(names: list[str]) -> list[str]:
+            result = (renamed.get(name, name) for name in names)
+            return list(dict.fromkeys(name for name in result if name is not None))
+
+        selected = self.get("selected_inputs")
+        self.set(
+            "selected_inputs",
+            {
+                key: rename(names) if key in self.raw_types else names
+                for key, names in selected.items()
+            },
+        )
+        groups = self.get("custom_groups")
+        self.set("custom_groups", {key: rename(names) for key, names in groups.items()})
+        subjects = self.get("coreg_subjects", {})
+        self.set(
+            "coreg_subjects",
+            {
+                renamed.get(name, name): subject
+                for name, subject in subjects.items()
+                if renamed.get(name, name) is not None
+            },
+        )
+        self.flush()
+        self.signals.selection_replaced.emit()
+        self.check_selection_enable()
+        self.refresh_input_outputs()
 
     def execution_inputs(self) -> dict[str, list[str]]:
         """Include selected group members in file-level dependency execution."""
@@ -1545,8 +1615,7 @@ class Controller:
             for datatype, values in self.get("selected_inputs").items()
             if datatype not in self.non_selectable_datatypes
         )
-        if self.viewer is not None:
-            self.viewer.enable_start_buttons(any_selected)
+        self.signals.selection_changed.emit(any_selected)
 
     def load_raw(self, items):
         """Load raw data and event-id for one or multiple bids-paths.
@@ -2000,13 +2069,60 @@ class Controller:
                         f"Cannot expose functions from '{script_path}' for plugin "
                         f"'{plugin.__name__}'."
                     )
+        # Selections sharing a plugin attribute, e.g. a:Data and b:Data.normalize,
+        # must refer to one object. Modules are only imported where this or the
+        # plugin's own attributes could conflict.
+        api_modules = defaultdict(dict)
+        for function_name, func_meta in functions.items():
+            if not func_meta.get("api_reference"):
+                continue
+            module_name = func_meta.get("module_name")
+            if not module_name:
+                raise ValueError(f"Missing API module for '{function_name}'.")
+            api_modules[function_name.split(".", 1)[0]][function_name] = module_name
         unavailable = []
+        for attribute, selections in api_modules.items():
+            defined = [
+                actual
+                for source in (plugin, script_module)
+                if (actual := getattr(source, attribute, None)) is not None
+            ]
+            if not defined and len(set(selections.values())) == 1:
+                continue
+            expected = {}
+            for function_name, module_name in selections.items():
+                try:
+                    obj = getattr(import_module(module_name), attribute, None)
+                except ImportError as error:
+                    logger.warning(f"Cannot import '{module_name}': {error}")
+                    unavailable.append(function_name)
+                    continue
+                if obj is not None:
+                    expected[function_name] = obj
+            if len({id(obj) for obj in expected.values()}) > 1:
+                raise ValueError(
+                    f"API placeholders {sorted(expected)} refer to different "
+                    f"objects named '{attribute}'."
+                )
+            for actual in defined:
+                if expected and actual is not next(iter(expected.values())):
+                    raise ValueError(
+                        f"The plugin's '{attribute}' conflicts with API "
+                        f"placeholders {sorted(expected)}."
+                    )
         for function_name in missing_functions:
+            if function_name in unavailable:
+                continue
             function = getattr(script_module, function_name, None)
             func_meta = functions[function_name]
             module_name = func_meta.get("module_name")
             if function is None and module_name and not func_meta.get("class_name"):
-                function = getattr(import_module(module_name), function_name, None)
+                try:
+                    module = import_module(module_name)
+                except ImportError as error:
+                    logger.warning(f"Cannot import '{module_name}': {error}")
+                    module = None
+                function = getattr(module, function_name, None)
                 if function is None:
                     unavailable.append(function_name)
             if function is not None:
@@ -2091,22 +2207,24 @@ class Controller:
             if meta.get("plugin") == plugin_name
         }
         if duplicate_functions:
-            if not mne_nodes.gui_mode:
+            if not can_ask_user():
                 raise ValueError(
                     f"Unresolved function conflicts in {plugin_name!r}: "
-                    f"{duplicate_functions}. Resolve them in the GUI first."
+                    f"{duplicate_functions}. Resolve them in the GUI or an "
+                    "interactive terminal first."
                 )
 
             def origin(name, meta):
                 source = meta.get("script_path") or meta.get("module_name")
                 return f"{name}\n{source or meta.get('config_path', '')}"
 
+            def existing_origin(name):
+                meta = self.get("plugin_meta")[name]
+                return origin(name, {**meta, **self.plugin_paths(name)})
+
             conflicts = {
                 name: (
-                    origin(
-                        self.function_meta[name]["plugin"],
-                        self.get("plugin_meta")[self.function_meta[name]["plugin"]],
-                    ),
+                    existing_origin(self.function_meta[name]["plugin"]),
                     origin(plugin_name, plugin_meta),
                 )
                 for name in duplicate_functions
@@ -2115,7 +2233,6 @@ class Controller:
                 choices = resolve_function_conflicts(
                     conflicts,
                     set(self.function_meta) | set(functions),
-                    get_widget("main_window"),
                     source_renamable={
                         name
                         for name in duplicate_functions
@@ -2180,11 +2297,68 @@ class Controller:
             self.set("function_aliases", aliases)
             logger.info("Resolved function conflicts for plugin %s", plugin_name)
         self._unload_plugin_session(plugin_name, remove_nodes=False)
-        self.set_dict_value("plugin_meta", plugin_name, plugin_meta)
+        version = plugin_version(plugin, plugin_meta)
+        self.register_plugin(
+            plugin_name, {**plugin_meta, "version": version} if version else plugin_meta
+        )
         self.plugins[plugin_name] = plugin
         self.function_meta.update(functions)
-        if self.viewer is not None:
-            self.viewer.refresh_function_nodes(old_functions)
+        self.signals.functions_changed.emit(old_functions)
+
+    def register_plugin(self, plugin_name: str, plugin_meta: dict) -> None:
+        """Register a plugin in the project and its source paths on this device.
+
+        The project keeps only the plugin's type, identity and version, so it
+        can be shared between devices. Paths of local plugins are device
+        settings, those of installed plugins are found again in each session.
+        """
+        registration = {
+            key: value
+            for key, value in plugin_meta.items()
+            if key not in PLUGIN_SOURCE_KEYS or isinstance(value, dict)
+        }
+        # Exported projects bring their plugins at paths relative to the project.
+        previous = self.get("plugin_meta", {}).get(plugin_name, {})
+        registration |= {
+            key: previous[key]
+            for key in PLUGIN_SOURCE_KEYS
+            if isinstance(previous.get(key), str)
+            and not Path(previous[key]).is_absolute()
+        }
+        paths = {
+            key: Path(plugin_meta[key])
+            for key in PLUGIN_SOURCE_KEYS
+            if isinstance(plugin_meta.get(key), (str, Path))
+        }
+        if plugin_meta.get("plugin_type") == "path":
+            plugin_config = self.settings.get("plugin_config", {})
+            if paths and plugin_config.get(plugin_name) != paths:
+                plugin_config[plugin_name] = paths
+                self.settings.set("plugin_config", plugin_config)
+        else:
+            self.package_plugin_paths[plugin_name] = paths
+        self.set_dict_value("plugin_meta", plugin_name, registration)
+
+    def plugin_paths(self, plugin_name: str) -> dict[str, Any]:
+        """Return the source paths of a registered plugin on this device.
+
+        Exported projects and pipelines of older versions store the paths in
+        the project. Existing paths known on this device take precedence.
+        """
+        meta = self.get("plugin_meta", {}).get(plugin_name, {})
+        paths = {
+            key: meta[key]
+            for key in PLUGIN_SOURCE_KEYS
+            if isinstance(meta.get(key), (str, Path))
+        }
+        if meta.get("plugin_type") == "path":
+            device = self.settings.get("plugin_config", {}).get(plugin_name, {})
+        else:
+            device = self.package_plugin_paths.get(plugin_name, {})
+        config_path = device.get("config_path")
+        if not paths or (config_path is not None and Path(config_path).is_file()):
+            paths |= device
+        return paths
 
     def load_plugin_module(self, plugin, *, source: dict | None = None):
         """Load a package, preserving its actual activation source."""
@@ -2261,25 +2435,27 @@ class Controller:
         self.load_plugin_module(plugin)
 
     def load_plugin_path(
-        self, config_path: str | Path, *, previous_name: str | None = None
+        self, config_path: str | Path | None, *, previous_name: str | None = None
     ):
-        """Load a local plugin, migrating legacy registrations after success."""
-        config_path = Path(config_path).resolve()
-        path_was_missing = False
-        if not config_path.is_file():
-            path_was_missing = True
+        """Load a local plugin, migrating legacy registrations after success.
+
+        If ``config_path`` is None or missing, the user selects the plugin's
+        folder. Its location is saved in the settings of this device.
+        """
+        if config_path is None or not Path(config_path).is_file():
+            name = previous_name or Path(config_path or "").stem
             raise_user_attention(
-                f"Plugin config file '{config_path}' not found. Please select "
-                "the new location.",
+                f"The plugin '{name}' was not found on this device. Please select "
+                "its folder. The location is remembered for all pipelines.",
                 message_type="info",
             )
             folder = get_user_input(
-                f"Select the current folder of the plugin {config_path.stem}.",
-                input_type="folder",
+                f"Select the current folder of the plugin {name}.", input_type="folder"
             )
             if folder is None:
                 return
-            config_path = find_plugin_config(Path(folder)).resolve()
+            config_path = find_plugin_config(Path(folder))
+        config_path = Path(config_path).resolve()
         pattern = r"([\w_]+)_config\.json$"
         match = re.search(pattern, str(config_path))
         if match:
@@ -2342,15 +2518,17 @@ class Controller:
             if added_import_root:
                 sys.path.remove(str(import_root))
             raise
+        # Remove registrations of this plugin under its file name or old name.
         aliases = {plugin_name, previous_name} - {None, registered_name}
         registrations = self.get("plugin_meta", {})
         plugin_config = self.settings.get("plugin_config", {})
-        migrated_override = False
         for alias in aliases:
-            meta = registrations.get(alias, {})
-            if meta.get("plugin_type") != "path":
+            if registrations.get(alias, {}).get("plugin_type") != "path":
                 continue
-            if Path(meta["config_path"]).name != config_path.name:
+            alias_path = self.plugin_paths(alias).get(
+                "config_path", f"{alias}_config.json"
+            )
+            if Path(alias_path).name != config_path.name:
                 continue
             old_functions = {
                 fn: deepcopy(meta)
@@ -2358,18 +2536,11 @@ class Controller:
                 if meta.get("plugin") == alias
             }
             self._unload_plugin_session(alias, remove_nodes=False)
-            if self.viewer is not None:
-                self.viewer.refresh_function_nodes(old_functions)
+            self.signals.functions_changed.emit(old_functions)
             registrations.pop(alias)
-            migrated_override |= plugin_config.pop(alias, None) is not None
+            if plugin_config.pop(alias, None) is not None:
+                self.settings.set("plugin_config", plugin_config)
         self.set("plugin_meta", registrations)
-        if path_was_missing or migrated_override:
-            # Keep device-specific paths separate from shared project metadata.
-            plugin_config[registered_name] = {
-                "config_path": config_path,
-                "script_path": script_path,
-            }
-        self.settings.set("plugin_config", plugin_config)
 
     def load_recent_plugins(self, plugin_name: str | None = None) -> None:
         """Load plugins registered in the project config.
@@ -2380,7 +2551,6 @@ class Controller:
             If given, only this specific plugin is loaded.  If ``None`` (the
             default), all non-disabled plugins in ``plugin_meta`` are loaded.
         """
-        device_plugin_config = self.settings.get("plugin_config", {})
         disabled_plugins = set(self.settings.get("disabled_plugins", []))
         plugin_meta_all = self.get("plugin_meta", {})
         if plugin_name is None:
@@ -2389,9 +2559,14 @@ class Controller:
             plugin_names = [plugin_name]
         else:
             return
+        saved_versions = {
+            name: plugin_meta_all[name].get("version") for name in plugin_names
+        }
 
         missing = {}
         failed = {}
+        # Local plugins without a known location on this device
+        unlocated = []
         for pname in plugin_names:
             if pname not in self.get("plugin_meta", {}):
                 continue
@@ -2400,64 +2575,73 @@ class Controller:
                 logger.debug(f"Skipping disabled plugin '{pname}'.")
                 continue
             plugin_type = plugin_meta.get("plugin_type")
-            match plugin_type:
-                case "path":
-                    # Prefer device-specific path stored in settings over the
-                    # shared config path (which may not be valid on this device).
-                    device_override = device_plugin_config.get(pname, {})
-                    config_path = device_override.get(
-                        "config_path", plugin_meta["config_path"]
-                    )
-                    if not Path(config_path).is_file() and not device_override:
-                        # Older versions saved relocations under PLUGIN_NAME but
-                        # left the filename-based registration in the project.
-                        relocated = [
-                            override["config_path"]
-                            for override in device_plugin_config.values()
-                            if override.get("config_path") is not None
-                            and Path(override["config_path"]).name
-                            == Path(config_path).name
-                            and Path(override["config_path"]).is_file()
-                        ]
-                        if len(relocated) == 1:
-                            config_path = relocated[0]
-                    try:
+            try:
+                match plugin_type:
+                    case "path":
+                        config_path = self.plugin_paths(pname).get("config_path")
+                        located = (
+                            config_path is not None and Path(config_path).is_file()
+                        )
+                        if not located and plugin_name is None:
+                            # An installed package may provide it, see discovery.
+                            unlocated.append(pname)
+                            continue
                         self.load_plugin_path(config_path, previous_name=pname)
-                    except Exception as error:
-                        # One broken plugin must not keep the app from starting.
-                        if plugin_name is not None:
-                            raise
-                        logger.exception("Could not load plugin %s", pname)
-                        failed[pname] = f"{type(error).__name__}: {error}"
-                case "entry_point" | "module" | "github":
-                    try:
-                        self._load_package_plugin(pname, plugin_meta)
-                    except MissingPluginError as error:
-                        if plugin_name is not None:
-                            raise
-                        missing[pname] = str(error)
-                    except Exception as error:
-                        if plugin_name is not None:
-                            raise
-                        logger.exception("Could not load installed plugin %s", pname)
-                        failed[pname] = f"{type(error).__name__}: {error}"
-                        if "distribution_name" in plugin_meta:
-                            distribution = plugin_meta["distribution_name"]
-                            entry_name = plugin_meta["entry_point_name"]
-                            identity = f"{canonicalize_name(distribution)}:{entry_name}"
-                            self.installed_plugins[identity] = {
-                                "distribution_name": distribution,
-                                "entry_point_name": entry_name,
-                                "version": "",
-                                "plugin_name": pname,
-                                "error": failed[pname],
-                            }
-                case _:
-                    logger.warning(
-                        f"Unknown plugin type '{plugin_type}' for plugin '{pname}'. Skipping."
-                    )
+                    case "entry_point" | "module" | "github":
+                        try:
+                            self._load_package_plugin(pname, plugin_meta)
+                        except MissingPluginError:
+                            # Another device may have used an installed package of
+                            # a plugin that is a local folder on this device.
+                            local = self.settings.get("plugin_config", {}).get(pname)
+                            if (
+                                local is None
+                                or not Path(local["config_path"]).is_file()
+                            ):
+                                raise
+                            self.load_plugin_path(
+                                local["config_path"], previous_name=pname
+                            )
+                    case _:
+                        logger.warning(
+                            f"Unknown plugin type '{plugin_type}' for plugin "
+                            f"'{pname}'. Skipping."
+                        )
+            except MissingPluginError as error:
+                if plugin_name is not None:
+                    raise
+                missing[pname] = str(error)
+            except Exception as error:
+                # One broken plugin must not keep the app from starting.
+                if plugin_name is not None:
+                    raise
+                logger.exception("Could not load plugin %s", pname)
+                failed[pname] = f"{type(error).__name__}: {error}"
+                if "distribution_name" in plugin_meta:
+                    distribution = plugin_meta["distribution_name"]
+                    entry_name = plugin_meta["entry_point_name"]
+                    identity = f"{canonicalize_name(distribution)}:{entry_name}"
+                    self.installed_plugins[identity] = {
+                        "distribution_name": distribution,
+                        "entry_point_name": entry_name,
+                        "version": "",
+                        "plugin_name": pname,
+                        "error": failed[pname],
+                    }
         if plugin_name is None:
             self.discover_installed_plugins()
+            for pname in unlocated:
+                if pname in self.plugins or pname not in self.get("plugin_meta", {}):
+                    continue
+                try:
+                    self.load_plugin_path(None, previous_name=pname)
+                except Exception as error:  # noqa: BLE001
+                    # Reported to the user with the other failed plugins below.
+                    logger.exception("Could not load plugin %s", pname)
+                    failed[pname] = f"{type(error).__name__}: {error}"
+                    continue
+                if pname not in self.plugins and pname in self.get("plugin_meta", {}):
+                    missing[pname] = "Its folder was not selected."
             # Discovery also finds packages of registrations from older versions.
             missing = {n: r for n, r in missing.items() if n not in self.plugins}
             failed = {n: r for n, r in failed.items() if n not in self.plugins}
@@ -2474,6 +2658,65 @@ class Controller:
                     + "\n\nSee the log for details. After fixing a plugin, restart "
                     "MNE-Nodes."
                 )
+            self._report_plugin_versions(saved_versions)
+
+    def _report_plugin_versions(self, saved_versions: dict[str, str | None]) -> None:
+        """Tell the user about plugins whose version differs from the pipeline's.
+
+        Offers to update outdated plugins installed from a package index.
+        """
+        registrations = self.get("plugin_meta", {})
+        changed = {}
+        for name, saved in saved_versions.items():
+            current = registrations.get(name, {}).get("version")
+            if (
+                saved
+                and current
+                and name in self.plugins
+                and _comparable_version(saved) != _comparable_version(current)
+            ):
+                changed[name] = (saved, current)
+        if not changed:
+            return
+        message = (
+            "This pipeline was saved with other plugin versions than those on "
+            "this device:\n"
+            + "\n".join(
+                f"- {name}: {saved} in the pipeline, {current} on this device"
+                for name, (saved, current) in changed.items()
+            )
+            + "\n\nResults can differ between plugin versions."
+        )
+        updates = {}
+        for name, (saved, current) in changed.items():
+            distribution = registrations[name].get("distribution_name")
+            saved_version = _comparable_version(saved)
+            current_version = _comparable_version(current)
+            if (
+                distribution
+                and isinstance(saved_version, Version)
+                and isinstance(current_version, Version)
+                and current_version < saved_version
+                and not is_editable_distribution(distribution)
+            ):
+                updates[name] = f"{distribution}>={saved_version}"
+        if not updates or not mne_nodes.gui_mode or getattr(sys, "frozen", False):
+            raise_user_attention(
+                message + "\n\nUpdate outdated plugins, e.g. with pip or by pulling "
+                "their repository.",
+                message_type="info",
+            )
+            return
+        if not ask_user(message + f"\n\nUpdate {', '.join(updates)} now?"):
+            return
+        try:
+            update_pip_packages(list(updates.values()))
+            for name in updates:
+                self.reload_plugins(name)
+        except Exception as error:  # noqa: BLE001
+            # The user is shown why the update failed.
+            logger.exception("Could not update plugins")
+            raise_user_attention(f"Updating plugins failed: {error}", "error")
 
     @staticmethod
     def _report_missing_plugins(missing: dict[str, str]) -> None:
@@ -2552,11 +2795,23 @@ class Controller:
                     meta = {**registered[name], **source}
                     meta.pop("plugin_github", None)
                     self.set_dict_value("plugin_meta", name, meta)
+                if name is not None and name not in self.package_plugin_paths:
+                    # The manager shows nodes and source of disabled plugins too.
+                    plugin = entry.load()
+                    self.package_plugin_paths[name] = {
+                        key: Path(getattr(plugin, attribute))
+                        for key, attribute in (
+                            ("config_path", "CONFIG_PATH"),
+                            ("script_path", "SCRIPT_PATH"),
+                        )
+                        if getattr(plugin, attribute, None) is not None
+                    }
                 if name is None:
                     plugin = entry.load()
                     if not isinstance(plugin, ModuleType):
                         raise TypeError("Plugin entry points must reference modules.")
                     name = getattr(plugin, "PLUGIN_NAME", None) or plugin.__name__
+                    disabled = name in self.settings.get("disabled_plugins", [])
                     if name in registered:
                         meta = registered[name]
                         if meta.get("plugin_type") != "path":
@@ -2564,13 +2819,18 @@ class Controller:
                                 f"Plugin name '{name}' is already registered from "
                                 "another source. Resolve the name conflict first."
                             )
+                        config = self.plugin_paths(name).get("config_path")
+                        located = config is not None and Path(config).is_file()
+                        if name not in self.plugins and not disabled and not located:
+                            # Use the installed package of a local plugin, whose
+                            # folder is unknown on this device.
+                            self.load_plugin_module(plugin, source=source)
                     else:
-                        if name in self.settings.get("disabled_plugins", []):
+                        if disabled:
                             config = getattr(plugin, "CONFIG_PATH", None)
                             if config is None:
                                 raise ValueError("Plugin must define CONFIG_PATH.")
-                            self.set_dict_value(
-                                "plugin_meta",
+                            self.register_plugin(
                                 name,
                                 {
                                     **source,
@@ -2594,11 +2854,10 @@ class Controller:
 
     def plugin_node_count(self, plugin_name: str) -> int:
         """Read a plugin's node count even while it is disabled."""
-        meta = self.get("plugin_meta")[plugin_name]
-        override = self.settings.get("plugin_config", {}).get(plugin_name, {})
-        config = override.get("config_path", meta["config_path"])
+        config = self.get("plugin_meta")[plugin_name].get("config_path")
         if isinstance(config, dict):
             return len(config)
+        config = self.plugin_paths(plugin_name)["config_path"]
         with Path(config).open(encoding="utf-8") as stream:
             nodes = json.load(stream)
         if not isinstance(nodes, dict):
@@ -2646,15 +2905,8 @@ class Controller:
         for fn in functions_to_remove:
             self.function_meta.pop(fn, None)
 
-        # Remove matching nodes from the viewer if it is available
-        if self.viewer is not None and remove_nodes:
-            nodes_to_remove = [
-                node
-                for node in list(self.viewer.nodes.values())
-                if getattr(node, "name", None) in functions_to_remove
-            ]
-            for node in nodes_to_remove:
-                self.viewer.remove_node(node, force=True)
+        if remove_nodes:
+            self.signals.functions_removed.emit(functions_to_remove)
 
         return functions_to_remove
 
@@ -2700,8 +2952,8 @@ class Controller:
     def remove_plugin(self, plugin_name: str) -> None:
         """Unload a plugin and remove its registration from the project.
 
-        Plugin files and installed distributions are intentionally left in
-        place so the plugin can be registered again later.
+        Plugin files, installed distributions and the plugin's location in the
+        device settings are left in place so the plugin can be registered again.
 
         Parameters
         ----------
@@ -2715,11 +2967,8 @@ class Controller:
         plugin_meta_config = self.get("plugin_meta", {})
         plugin_meta_config.pop(plugin_name, None)
         self.set("plugin_meta", plugin_meta_config)
-
-        # Remove device-specific settings entry
-        plugin_config = self.settings.get("plugin_config", {})
-        plugin_config.pop(plugin_name, None)
-        self.settings.set("plugin_config", plugin_config)
+        # The device path stays known for other pipelines using the plugin.
+        self.package_plugin_paths.pop(plugin_name, None)
         disabled_plugins = set(self.settings.get("disabled_plugins", []))
         disabled_plugins.discard(plugin_name)
         self.settings.set("disabled_plugins", list(disabled_plugins))
@@ -2885,37 +3134,50 @@ class Controller:
             )
         return output_meta
 
-    @staticmethod
-    def _get_func_start_end(function_name, plugin_code):
-        tree = ast.parse(plugin_code)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == function_name:
-                # lineno and end_lineno are 1-based
-                start_line = node.lineno - 1
-                end_line = (node.end_lineno or node.lineno) - 1
+    def get_function_source(self, function_name: str) -> FunctionSource:
+        """Find where the source code of a node's function is.
 
-                return start_line, end_line
-        logger.warning("Could not find function in module code.")
+        It is editable if it is defined in the files of a local plugin or an
+        editable installed plugin package, not e.g. in a library it uses.
 
-        return None, None
-
-    def get_function_code(self, function_name: str):
-        """Get the code for a specific function from the plugins."""
+        Raises
+        ------
+        OSError
+            If the source code is not available.
+        TypeError
+            If the node's function is not Python code, e.g. a builtin.
+        """
+        metadata = self.get_function_meta(function_name)
+        if "command" in metadata:
+            raise TypeError("This node runs a command, not a Python function.")
         plugin_name = self.get_plugin_from_function(function_name)
-        plugin = self.plugins[plugin_name]
-        function_name = self.get_function_meta(function_name).get(
+        name = metadata.get(
             "callable_name", CodeGenerator.base_func_name(function_name)
         )
-        function = getattr(plugin, function_name)
+        function = resolve_function_object(
+            metadata, name, self.plugins.get(plugin_name)
+        )
         if function is None:
-            raise KeyError(
-                f"Function '{function_name}' not found in plugin '{plugin_name}'."
+            raise OSError(f"'{function_name}' is not available in '{plugin_name}'.")
+        function = unwrap(function)
+        source_file = getsourcefile(function)
+        if source_file is None:
+            raise OSError(f"The source file of '{function_name}' was not found.")
+        path = Path(source_file).resolve()
+        lines, line_number = getsourcelines(function)
+        start = max(line_number - 1, 0)
+        try:
+            plugin_source = get_plugin_source(self.plugin_paths(plugin_name))
+        except (OSError, TypeError):
+            editable = False
+        else:
+            root = plugin_source.project_root or plugin_source.script_path.parent
+            editable = (
+                not plugin_source.installed
+                and path.is_relative_to(root.resolve())
+                and not plugin_source_is_installed(path)
             )
-        plugin_code = getsource(plugin)
-        func_code = getsource(function)
-        start, end = self._get_func_start_end(function_name, plugin_code)
-
-        return func_code, start, end
+        return FunctionSource(name, path, start, start + len(lines), editable)
 
     ####################################################################################
     # config file management
@@ -2961,6 +3223,7 @@ class Controller:
         """Write the current pipeline state to the active pipeline file."""
         if self._config_path is None:
             return self.save_config_as()
+        self.signals.saving.emit()
         self.flush()
         return self._config_path
 
@@ -2972,7 +3235,9 @@ class Controller:
                 logger.warning("Save pipeline cancelled by user.")
                 return None
 
-        self._activate_config_path(export_path)
+        # The shown graph stays loaded, now saved in the new file.
+        self.signals.saving.emit()
+        self._activate_config_path(export_path, keep_graph=True)
         self.flush()
         self._confirm_config_bids_root(interactive=True)
         return self._config_path
@@ -2986,7 +3251,8 @@ class Controller:
         if self.settings.get("keep_plots_open"):
             wait_for_plots()
 
-    def start(self, node_sequence):
+    def prepare_run(self, node_sequence) -> list[str]:
+        """Write the pipeline code and return the arguments to run it with."""
         self.ensure_ready(interactive=False)
         self.flush()
         # Generate code file
@@ -2995,10 +3261,6 @@ class Controller:
         with open(run_file_path, "w") as file:
             file.write(code)
         logger.info(f"Pipeline code generated at {run_file_path}.\nStarting execution.")
-        arguments = (
-            ["--run-script", str(run_file_path)]
-            if getattr(sys, "frozen", False)
-            else [str(run_file_path)]
-        )
-        # Start process in Console-Dock (handle processes there)
-        return self.main_window.console_dock.start_process(sys.executable, arguments)
+        if getattr(sys, "frozen", False):
+            return ["--run-script", str(run_file_path)]
+        return [str(run_file_path)]

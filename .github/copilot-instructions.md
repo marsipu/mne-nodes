@@ -7,13 +7,17 @@ MNE-Python.
 
 - Run tests, application commands, scripts, and other executable validation in
   the existing `mnedev` Conda environment when it is available. For example:
-  `conda run -n mnedev pytest tests/test_controller.py`.
+  `conda run -n mnedev pytest tests/test_controller.py`. In GitHub Actions the
+  workflow installs mne-nodes with its test dependencies into the runner's
+  Python; run `python -m pytest` there directly.
 - Do not install dependencies or create a new environment unless required to
   complete the task.
 - Run the narrowest relevant test after a change. GUI tests use `pytest-qt` and
   render offscreen by default (see `tests/conftest.py`). Tests marked
   `native_window` still require a native display or headless-display setup.
-- The full test suite can download large MNE datasets; allow it to finish.
+- Tests use the small `tests/tiny_bids` dataset and its derivatives in
+  `tests/tiny_bids/derivatives/test-data` (see its README), not the MNE
+  testing or sample datasets, so that they stay fast, also in CI.
 - Pre-commit handles formatting and linting. Do not run Ruff separately unless
   the task specifically requires it.
 - Only if necessary (e.g. for significant GUI changes), use computer-use to check on a running mne-nodes application
@@ -31,6 +35,11 @@ MNE-Python.
 The user reviews changes first, then asks the assistant to commit them (e.g.
 "please commit your changes"). Never commit before being asked.
 
+Exception: when you run unattended in GitHub Actions on an issue or pull request
+(e.g. triggered by an `@claude` comment), that request covers the whole task.
+Commit, push and open a pull request (or push to the pull request you were
+triggered on) without asking. The maintainer reviews the pull request instead.
+
 - Do not commit on `main`; create a branch first.
 - Stage only the changes made for the task; split unrelated changes into
   separate commits.
@@ -45,6 +54,34 @@ The user reviews changes first, then asks the assistant to commit them (e.g.
   `Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>`.
 - Do not push or open a pull request unless asked.
 - If you open a pull request, add a short "AI assistance disclosure" to the description, indicating which parts of the changes were generated or assisted by AI.
+- When asked to address review comments on a pull request, list its unresolved
+  review threads first (e.g. with `gh api graphql`). After pushing the fixes,
+  reply to each thread with the fixing commit and resolve it. Leave threads you
+  did not fix unresolved and say why in the reply.
+
+## GitHub Labels
+
+- When creating or updating an issue or pull request, check the repository's
+  existing labels and apply the most relevant ones to the issue or pull request.
+  Prefer specific labels such as `bug`, `enhancement`, `documentation`,
+  `maintenance`, `gui`, or `backend` when they fit.
+- Do not create new labels unless asked, and do not add labels that do not
+  describe the work.
+- Keep commit subjects clean: do not prefix them with issue or pull-request
+  labels (for example, `bug:` or `enhancement:`).
+
+## Code Review
+
+- When reviewing, report only problems the change introduces or makes
+  reachable. Mention problems in older code at most in one line of the summary.
+  Do not report style, wording or hypothetical issues without a concrete
+  failure scenario.
+- Suggest a fix only when it is small. If fixing a problem needs new state, a
+  new mechanism or a design change, raise it as a question for the maintainer.
+- When addressing review findings, make the smallest change that fixes each
+  one and add a regression test for it (see Testing). Do not build new
+  mechanisms or change behavior beyond the finding without the maintainer's
+  approval; describe the proposal in your reply instead.
 
 ## Project Layout
 
@@ -68,10 +105,19 @@ The user reviews changes first, then asks the assistant to commit them (e.g.
 - Give new files unique names, also across folders (e.g. not
   `backend/recording_selection.py` and `gui/widgets/recording_selection.py`).
 - Preserve existing UI patterns.
+- Build lists, tables and trees from the shared model/view widgets in
+  `gui/widgets/` (e.g. `CheckList`, `EditDict`, `EditPandasTable`) instead of
+  `QListWidget`, `QTableWidget`, `QTreeWidget` or new one-off models. If a
+  widget lacks a feature, add it there as a reusable option, so behavior and
+  bugs stay in one place.
 - Keep the GUI responsive for large datasets and bulk selections. Avoid repeated
   scans and redundant computation; move potentially slow analysis or I/O to a
   worker with visible progress. Workers must not access Qt widgets; apply their
   results on the GUI thread.
+- Keep `backend/` independent of widgets. The controller emits `ct.signals`
+  (`backend/controller_signals.py`) and the GUI subscribes. Do not call widgets
+  or `get_widget` from the backend. See
+  `docs/source/development/architecture.md` for who owns which state.
 - Run GUI background work through `BackgroundTask`. Report brief, frequent
   UI-response work (selection checks, planning) in the right-hand status-bar
   area (the default). Use its dialog options (`dialog`, `console`, `cancelable`,
@@ -118,6 +164,9 @@ Keep the test suite small and easy to overview. Write fewer tests, not more.
 - Register the top-level widget of a test with `qtbot.addWidget`. Its children
   are deleted with it; registering only a child can leave the parent alive
   until a later test, where its deletion may crash.
+- To execute generated pipelines in-process in Qt tests with visible fixture
+  windows, use `monkeypatch.setattr(ct, "wait_for_plots", lambda: None)` when
+  plot waiting is outside the test's scope.
 
 
 ## Documentation

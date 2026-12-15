@@ -1,5 +1,5 @@
 import json
-from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -8,7 +8,9 @@ from qtpy.QtWidgets import QMenu
 
 from mne_nodes.backend.io import type_json_hook
 from mne_nodes.gui.main_window import DOCUMENTATION_URL, MainWindow
+from mne_nodes.gui.node.node_viewer import GraphState
 from mne_nodes.gui.welcome_tour import WELCOME_CONFIG_PATH
+from tests.conftest import copy_tiny_bids
 
 
 @pytest.fixture(autouse=True)
@@ -31,19 +33,17 @@ def welcome_tour_enabled(ct, gui_mode):
 
 def test_main_window_lifecycle(settings, qtbot, tmp_path):
     """Viewer loading waits for setup; closing old windows keeps replacements."""
-    from shutil import copytree
-
     from mne_nodes.backend.controller import Controller
     from mne_nodes.gui.widget_registry import get_widget
 
     controller = Controller(settings=settings)
     bids_root = tmp_path / "bids"
-    copytree(Path(__file__).parent / "tiny_bids", bids_root)
+    copy_tiny_bids(bids_root)
     settings.set("bids_root", bids_root)
     main_window = MainWindow(controller)
     qtbot.addWidget(main_window)
-    assert controller.main_window is main_window
-    assert controller.viewer is main_window.viewer
+    assert get_widget("main_window") is main_window
+    assert get_widget("viewer") is main_window.viewer
 
     assert main_window.viewer._input_node is None
     assert len(main_window.viewer.nodes) == 0
@@ -59,11 +59,11 @@ def test_main_window_lifecycle(settings, qtbot, tmp_path):
     replacement = MainWindow(controller)
     qtbot.addWidget(replacement)
     main_window.close()
-    assert controller.main_window is replacement
-    assert controller.viewer is replacement.viewer
+    assert get_widget("main_window") is replacement
+    assert get_widget("viewer") is replacement.viewer
     replacement.close()
     assert get_widget("main_window") is None
-    assert controller.viewer is None
+    assert get_widget("viewer") is None
 
 
 def test_documentation_action_opens_online_docs(main_window, monkeypatch):
@@ -211,7 +211,7 @@ def test_restart_welcome_tour_action(ct, main_window, monkeypatch):
     calls = []
     ct.settings.set("first_start", False)
     monkeypatch.setattr(
-        ct, "initialize_welcome_tour", lambda **kwargs: calls.append(kwargs)
+        main_window, "initialize_welcome_tour", lambda **kwargs: calls.append(kwargs)
     )
     help_menu = next(
         menu
@@ -293,7 +293,7 @@ def test_restart_welcome_tour_does_not_nest_active_tour(ct, main_window, monkeyp
     from types import SimpleNamespace
 
     tour = SimpleNamespace(_finished=False, finish=lambda **kwargs: None)
-    ct.welcome_tour = tour
+    main_window.welcome_tour = tour
 
     def unexpected_start(*args, **kwargs):
         pytest.fail("An active tour must not be started again.")
@@ -302,10 +302,10 @@ def test_restart_welcome_tour_does_not_nest_active_tour(ct, main_window, monkeyp
         "mne_nodes.gui.welcome_tour.start_welcome_tour", unexpected_start
     )
     main_window.restart_welcome_tour()
-    assert ct.welcome_tour is tour
+    assert main_window.welcome_tour is tour
 
 
-def test_app_start(ct, main_window, qtbot):
+def test_app_start(ct, main_window, qtbot, monkeypatch):
     """Test the application startup process with a controller and main
     window."""
     # Ensure the main window is created and visibl
@@ -342,6 +342,56 @@ def test_app_start(ct, main_window, qtbot):
     assert new_main_window.controller.name == "test2"
     assert new_main_window.controller.get("show_plots") is False
     assert new_main_window.viewer.node(node_name="test_epochs") is not None
+
+    # Closing a window whose setup failed keeps the saved graph.
+    new_main_window.close()
+    ct.load()
+    saved_nodes = ct.get("node_config")
+    failed_window = MainWindow(ct)
+    qtbot.addWidget(failed_window)
+    # Edits would be lost, so the graph is locked until it has loaded.
+    assert not failed_window.viewer.isEnabled()
+    failed_window.close()
+    ct.load()
+    assert ct.get("node_config") == saved_nodes
+    # The graph is loaded once setup succeeds after choosing the BIDS root.
+    retry_window = MainWindow(ct)
+    qtbot.addWidget(retry_window)
+    monkeypatch.setattr(
+        "mne_nodes.gui.main_window.get_user_input", lambda *a, **k: ct.bids_root
+    )
+    retry_window.change_bids_root()
+    assert retry_window.viewer.node(node_name="test_epochs") is not None
+    # Save and Save As write the shown graph; Save As keeps it loaded.
+    retry_window.viewer.add_function_node("test_evokeds")
+    save_as_path = config_path.with_name("saved_as.json")
+    for save in (ct.save_config, lambda: ct.save_config_as(save_as_path)):
+        with open(save()) as f:
+            saved = json.load(f, object_hook=type_json_hook)["node_config"]
+        assert any(n["name"] == "test_evokeds" for n in saved["nodes"].values())
+    assert retry_window.viewer.graph_loaded
+    # A broken graph keeps its valid part instead of locking the canvas.
+    nodes = retry_window.viewer.to_dict()["nodes"]
+    retry_window.viewer.load_nodes({"nodes": nodes, "connections": None})
+    assert retry_window.viewer.node(node_name="test_epochs") is not None
+    # Broken nodes and connections are skipped and kept unchanged when saving.
+    broken = {"broken": {"name": "no_class"}, "not_a_dict": None}
+    retry_window.viewer.load_nodes(
+        {"nodes": nodes | broken, "connections": {"broken": None}}
+    )
+    assert retry_window.viewer.node(node_name="test_epochs") is not None
+    assert broken.items() <= retry_window.viewer.to_dict()["nodes"].items()
+    # Unexpected load errors leave the graph locked and unsaved instead of crashing.
+    with monkeypatch.context() as patch:
+        patch.setattr(retry_window.viewer, "from_dict", lambda _: 1 / 0)
+        retry_window.finalize_controller_setup(reload=True)
+    assert retry_window.viewer.graph_state is GraphState.FAILED
+    retry_window.viewer.load_nodes({"nodes": [], "connections": {}})
+    assert retry_window.viewer.graph_loaded
+    assert retry_window.viewer.node(node_name="test_epochs") is None
+    # Switching pipelines unloads the graph, so it is not saved into the new file.
+    ct._activate_config_path(config_path.with_name("other_pipeline.json"))
+    assert not retry_window.viewer.graph_loaded
 
 
 @pytest.mark.parametrize("relocate_sample", [False, True])
@@ -419,8 +469,8 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
     monkeypatch.setattr(
         "mne_nodes.backend.controller.get_user_input", select_output_parent
     )
-    ct.initialize_welcome_tour()
-    tour = ct.welcome_tour
+    main_window.initialize_welcome_tour()
+    tour = main_window.welcome_tour
     try:
         assert ct.settings.get("first_start") is False
         assert set(ct.plugins) == {"example_plugin"}
@@ -569,8 +619,8 @@ def test_welcome_tour_finish_selects_user_pipeline(
     monkeypatch.setattr(
         "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
     )
-    ct.initialize_welcome_tour()
-    tour = ct.welcome_tour
+    main_window.initialize_welcome_tour()
+    tour = main_window.welcome_tour
     demo_config = ct.config_path
     assert demo_config != packaged_config
     assert ct.settings.get("config_path") == previous_config
@@ -642,8 +692,8 @@ def test_welcome_tour_creation_and_connection_tasks(
     monkeypatch.setattr(
         "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
     )
-    ct.initialize_welcome_tour()
-    tour = ct.welcome_tour
+    main_window.initialize_welcome_tour()
+    tour = main_window.welcome_tour
     completed = []
     tour.task_completed.connect(completed.append)
     viewer = main_window.viewer
@@ -706,7 +756,7 @@ def test_closing_welcome_tour_does_not_save_packaged_pipeline(
     monkeypatch.setattr(
         "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
     )
-    ct.initialize_welcome_tour()
+    main_window.initialize_welcome_tour()
     assert "example_filter" in ct.function_meta
     main_window.viewer.add_function_node("example_filter")
     main_window.viewer.add_function_node("example_filter")
@@ -714,8 +764,8 @@ def test_closing_welcome_tour_does_not_save_packaged_pipeline(
     main_window.close()
     assert packaged_config.read_bytes() == packaged_bytes
     assert ct.settings.get("config_path") == previous_config
-    assert not ct.welcome_tour._refresh_timer.isActive()
-    assert ct.welcome_tour.demo_directory is None
+    assert not main_window.welcome_tour._refresh_timer.isActive()
+    assert main_window.welcome_tour.demo_directory is None
     assert "example_plugin" not in ct.plugins
     assert "example_filter" not in ct.function_meta
     assert not main_window.viewer.function_nodes
@@ -751,9 +801,7 @@ def test_welcome_plugin_restores_existing_session(ct, main_window):
 def test_welcome_tour_decline_or_failure_keeps_session(
     ct, main_window, monkeypatch, welcome_tour_enabled, failure
 ):
-    """Declining or failing to start the tour leaves no example plugin behind."""
-    from mne_nodes.gui.welcome_tour import start_welcome_tour
-
+    """Declining or failing to start the tour keeps the user's pipeline."""
     monkeypatch.setattr(
         "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: failure
     )
@@ -768,17 +816,35 @@ def test_welcome_tour_decline_or_failure_keeps_session(
             raise RuntimeError("Tour construction failed")
 
         monkeypatch.setattr("mne_nodes.gui.welcome_tour.WelcomeTour", fail_tour)
-        with pytest.raises(RuntimeError, match="Tour construction failed"):
-            start_welcome_tour(ct, main_window)
+        errors = []
+        monkeypatch.setattr(
+            "mne_nodes.gui.main_window.ErrorDialog",
+            lambda *args: SimpleNamespace(exec=lambda: errors.append(args[0])),
+        )
+        # The help menu sets up the reopened pipeline, as startup does.
+        main_window.restart_welcome_tour()
+        assert "Tour construction failed" in str(errors[0])
         assert "example_plugin" not in ct.get("plugin_meta")
-        assert not ct.config_path.exists()
+        assert main_window.viewer.graph_state is GraphState.LOADED
     else:
-        ct.initialize_welcome_tour()
-        assert ct.config_path == previous_config
-        assert ct.bids_root == previous_bids_root
-    assert ct.plugins == previous_plugins
+        main_window.initialize_welcome_tour()
+    assert ct.config_path == previous_config
+    assert ct.bids_root == previous_bids_root
+    # Reopening the pipeline reloads its plugin modules.
+    assert ct.plugins.keys() == previous_plugins.keys()
     assert ct.function_meta == previous_functions
     assert ct.settings.get("config_path") == previous_settings_config
+    if failure:
+        # A failure to reopen is shown too, instead of closing the app at startup.
+        reopen = main_window._reopen_pipeline
+
+        def reopen_and_fail(pipeline):
+            reopen(pipeline)
+            raise ValueError("Path None does not exist")
+
+        monkeypatch.setattr(main_window, "_reopen_pipeline", reopen_and_fail)
+        main_window.initialize_welcome_tour(force=True)
+        assert "Path None does not exist" in str(errors[-1])
 
 
 def _write_sample_anatomy(root):

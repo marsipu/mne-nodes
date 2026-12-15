@@ -197,7 +197,7 @@ def test_package_build_install_and_entry_point_round_trip(
     assert saved_meta["plugin_type"] == "entry_point"
     assert saved_meta["distribution_name"] == package_metadata.distribution_name
     assert saved_meta["entry_point_name"] == "packaging_fixture"
-    assert get_plugin_source(saved_meta).installed
+    assert get_plugin_source(ct.plugin_paths("packaging_fixture")).installed
     ct.reload_plugins("packaging_fixture")
     assert ct.plugins["packaging_fixture"] is not plugin
     assert ct.plugins["packaging_fixture"].transform(3) == 6
@@ -309,11 +309,22 @@ def test_installed_plugin_discovery_respects_disable(settings, installed_entry):
     assert restarted.plugins["discovered"].transform(2) == 4
 
 
-def test_discovery_preserves_path_registration(ct, installed_entry):
+def test_discovery_preserves_path_registration(ct, installed_entry, monkeypatch):
     ct.load_plugin_path(Path(sys.path[0]) / "discovery_plugin_config.json")
     original = ct.get("plugin_meta")["discovered"].copy()
     ct.discover_installed_plugins()
     assert ct.get("plugin_meta")["discovered"] == original
+
+    # On a device without the plugin folder, its installed package is used.
+    ct.settings.set("plugin_config", {})
+    ct._unload_plugin_session("discovered")
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.get_user_input",
+        lambda *args, **kwargs: pytest.fail("The folder must not be requested."),
+    )
+    ct.load_recent_plugins()
+    assert ct.plugins["discovered"].transform(3) == 6
+    assert ct.get("plugin_meta")["discovered"]["plugin_type"] == "entry_point"
 
 
 def test_installed_plugin_errors_do_not_block_others(

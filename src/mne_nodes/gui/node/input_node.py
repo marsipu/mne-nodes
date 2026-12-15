@@ -32,8 +32,11 @@ from mne_nodes.gui.dialogs.parameter_history_dialog import (
     ApplyParametersDialog,
     ParameterHistoryDialog,
 )
+from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
+from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.node.base_node import BaseNode
+from mne_nodes.gui.widget_registry import dialog_parent, get_widget
 from mne_nodes.gui.widgets.list_widgets import CheckListProgress
 from mne_nodes.gui.widgets.tree_widgets import CustomGroupTreeWidget, ShallowTreeWidget
 from mne_nodes.logger import logger
@@ -111,6 +114,12 @@ class InputWidget(QWidget):
         self.root_bt = QPushButton("Set BIDS Root")
         self.root_bt.clicked.connect(self.set_root)
         hbox.addWidget(self.root_bt)
+        self.import_bt = QPushButton("Import recordings...")
+        self.import_bt.clicked.connect(self.import_recordings)
+        hbox.addWidget(self.import_bt)
+        self.manage_bt = QPushButton("Manage recordings...")
+        self.manage_bt.clicked.connect(self.manage_recordings)
+        hbox.addWidget(self.manage_bt)
         self.overview_bt = QPushButton("Data overview")
         self.overview_bt.clicked.connect(self.show_data_overview)
         hbox.addWidget(self.overview_bt)
@@ -204,7 +213,7 @@ class InputWidget(QWidget):
 
     def _parameter_policy_changed(self, allow_mixed: bool) -> None:
         with gui_error():
-            viewer = self.ct.viewer
+            viewer = get_widget("viewer")
             if viewer is not None:
                 viewer.set_parameter_policy(allow_mixed)
             else:
@@ -214,7 +223,7 @@ class InputWidget(QWidget):
 
     def show_parameter_history(self) -> None:
         """Show differing settings and their affected processing steps."""
-        viewer = self.ct.viewer
+        viewer = get_widget("viewer")
         if viewer is not None:
             with gui_error():
                 dialog = ParameterHistoryDialog(
@@ -226,7 +235,7 @@ class InputWidget(QWidget):
 
     def show_apply_parameters(self) -> None:
         """Choose the recording scope before explicitly applying and running."""
-        viewer = self.ct.viewer
+        viewer = get_widget("viewer")
         if viewer is not None:
             with gui_error():
                 dialog = ApplyParametersDialog(viewer)
@@ -274,6 +283,14 @@ class InputWidget(QWidget):
         # Update enable/disable of start button
         self.ct.check_selection_enable()
 
+    def import_recordings(self) -> None:
+        """Import original recordings into a source dataset."""
+        RecordingImportDialog(self.ct, dialog_parent(self)).exec()
+
+    def manage_recordings(self) -> None:
+        """Relabel or remove recordings of the current dataset."""
+        RecordingEditorDialog(self.ct, dialog_parent(self)).exec()
+
     def set_root(self):
         new_root = get_user_input(
             "Select BIDS root directory", "folder", cancel_allowed=True
@@ -282,7 +299,7 @@ class InputWidget(QWidget):
             return
         self.ct.bids_root = new_root
         # The controller refreshes only the viewer's input node.
-        viewer = self.ct.viewer
+        viewer = get_widget("viewer")
         input_node = getattr(viewer, "input_node", None)
         if getattr(input_node, "input_widget", None) is not self:
             self.update_widgets()
@@ -330,7 +347,7 @@ class InputWidget(QWidget):
 
     def show_data_overview(self) -> None:
         """Show availability in a native dialog outside the node's graphics proxy."""
-        dialog = DataOverviewDialog(self.ct, self.ct.viewer)
+        dialog = DataOverviewDialog(self.ct, get_widget("viewer"))
         dialog.open()
         dialog.update_widgets()
 
@@ -435,7 +452,7 @@ class InputNode(BaseNode):
     def update_output_availability(self, *, selection_only: bool = False) -> None:
         """Disable unavailable outputs while retaining their existing connections."""
         unavailable, subjects, empty_rooms = BackgroundTask.run(
-            self.ct.viewer,
+            self.viewer,
             inspect_input_availability,
             title="Checking selected recordings",
             controller=self.ct.analysis_copy(),

@@ -1,13 +1,15 @@
 import os
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 import mne
-from qtpy.QtCore import QMimeData, QProcess, QSignalBlocker, Qt, QUrl, Signal
+from qtpy.QtCore import QMimeData, QProcess, QSignalBlocker, Qt, QTimer, QUrl, Signal
 from qtpy.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox
 
+import mne_nodes
 from mne_nodes import iswin
 from mne_nodes.backend.code_generation import CodeGenerator, export_project
 from mne_nodes.backend.data_import import load_sample_bids
@@ -35,6 +37,8 @@ from mne_nodes.gui.dialogs.freesurfer_dialogs import (
     FreeSurferSetupDialog,
 )
 from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
+from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
+from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
 from mne_nodes.gui.dialogs.user_interaction import (
@@ -44,13 +48,30 @@ from mne_nodes.gui.dialogs.user_interaction import (
     information_message,
     raise_user_attention,
 )
-from mne_nodes.gui.function_widgets import FunctionImporter
+from mne_nodes.gui.function_widgets import ApiAnalysisCancelled, FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
-from mne_nodes.gui.gui_utils import center, is_function_import_mime, set_ratio_geometry
-from mne_nodes.gui.node.node_viewer import PIPE_LAYOUTS, MissingInputError, NodeViewer
+from mne_nodes.gui.gui_utils import (
+    center,
+    is_function_import_mime,
+    recording_mime_paths,
+    set_ratio_geometry,
+)
+from mne_nodes.gui.node.node_viewer import (
+    PIPE_LAYOUTS,
+    GraphState,
+    MissingInputError,
+    NodeViewer,
+)
 from mne_nodes.gui.widget_registry import widget_registry
 
 DOCUMENTATION_URL = "https://marsipu.github.io/mne-nodes/"
+GRAPH_LOCKED_MESSAGE = (
+    "The node graph is locked until setup finishes. Fix the folders from the BIDS menu."
+)
+GRAPH_LOAD_FAILED_MESSAGE = (
+    "The node graph could not be loaded and is kept unchanged in the pipeline file. "
+    "Load or create another pipeline from the File menu."
+)
 
 
 class MainWindow(QMainWindow):
@@ -71,6 +92,7 @@ class MainWindow(QMainWindow):
         self._controller = controller
         self.settings = controller.settings
         self.settings_dialog = None
+        self._accepts_drop = False
         self.setAcceptDrops(True)
         self.ui_progress = UIProgress(self.statusBar())
         self.statusBar().addPermanentWidget(self.ui_progress)
@@ -90,7 +112,12 @@ class MainWindow(QMainWindow):
         # still need to finish first-run setup and welcome-tour prompting.
         self.viewer = NodeViewer(controller, self)
         self.setCentralWidget(self.viewer)
-        self.viewer.DataDropped.connect(self.import_function_mime)
+        self.viewer.DataDropped.connect(self.import_mime)
+        # Edits before the saved graph loads would be lost on closing or replaced
+        # when the setup is retried.
+        self.viewer.setEnabled(self.viewer.graph_loaded)
+        self.viewer.GraphStateChanged.connect(self._graph_state_changed)
+        self.welcome_tour = None
 
         # Init Console-Widget (manages per-process consoles & errors)
         self.console_dock = ConsoleDock(controller, self)
@@ -167,6 +194,12 @@ class MainWindow(QMainWindow):
         )
         root_action.triggered.connect(self.change_bids_root)
         bids_menu.addAction(root_action)
+        import_recordings_action = QAction("&Import recordings...", parent=self)
+        import_recordings_action.triggered.connect(self.import_recordings)
+        bids_menu.addAction(import_recordings_action)
+        manage_recordings_action = QAction("&Manage recordings...", parent=self)
+        manage_recordings_action.triggered.connect(self.manage_recordings)
+        bids_menu.addAction(manage_recordings_action)
         bids_menu.addAction(sample_action)
         overview_action = QAction("&Data overview...", parent=self)
         overview_action.triggered.connect(self.show_data_overview)
@@ -374,6 +407,7 @@ class MainWindow(QMainWindow):
             "Existing files have not been moved."
         )
         self.controller.refresh_input_outputs()
+        self.retry_controller_setup()
 
     def change_subjects_dir(self) -> None:
         """Choose a FreeSurfer subjects directory for the active BIDS dataset."""
@@ -411,12 +445,48 @@ class MainWindow(QMainWindow):
         )
         self._refresh_dataset_inputs()
         self.controller.refresh_input_outputs()
+        self.retry_controller_setup()
 
-    def finalize_controller_setup(self):
-        """Load startup nodes unless controller setup has already populated the viewer."""
-        if not self.viewer.nodes:
-            self.viewer.load_nodes(self.controller.get("node_config"))
-        self.statusBar().showMessage(f"{self.controller.name} is ready.")
+    def _graph_state_changed(self, state: GraphState) -> None:
+        """Lock the graph until it has loaded and tell the user how to unlock it."""
+        self.viewer.setEnabled(state is GraphState.LOADED)
+        messages = {
+            GraphState.WAITING: GRAPH_LOCKED_MESSAGE,
+            GraphState.FAILED: GRAPH_LOAD_FAILED_MESSAGE,
+        }
+        status_bar = self.statusBar()
+        if state in messages:
+            status_bar.showMessage(messages[state])
+        elif status_bar.currentMessage() in messages.values():
+            status_bar.clearMessage()
+
+    def finalize_controller_setup(self, *, reload: bool = False) -> None:
+        """Load the active pipeline's graph once setup is complete.
+
+        Parameters
+        ----------
+        reload : bool
+            Load the graph from the pipeline file even if it is already shown.
+        """
+        if reload or not self.viewer.graph_loaded:
+            self.viewer.load_active_graph()
+        if self.viewer.graph_loaded:
+            self.statusBar().showMessage(f"{self.controller.name} is ready.")
+
+    def retry_controller_setup(self) -> None:
+        """Finish a failed setup once the user has repaired the folders."""
+        # A graph that failed to load stays locked until another pipeline loads.
+        if self.viewer.graph_state is not GraphState.WAITING:
+            return
+        try:
+            self.controller.ensure_ready(interactive=False)
+        except RuntimeError as error:
+            message = str(error).replace("\n", " ")
+            self.statusBar().showMessage(
+                f"Setup is still incomplete. {message} {GRAPH_LOCKED_MESSAGE}"
+            )
+            return
+        self.finalize_controller_setup()
 
     @property
     def controller(self):
@@ -436,7 +506,71 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def restart_welcome_tour(self) -> None:
         """Start the welcome tour again without restarting the application."""
-        self.controller.initialize_welcome_tour(force=True)
+        self.initialize_welcome_tour(force=True)
+        # After a failed start, set up the reopened pipeline.
+        if self.viewer.graph_state is GraphState.WAITING:
+            self.controller.ensure_ready()
+            self.finalize_controller_setup()
+
+    def initialize_welcome_tour(self, *, force: bool = False) -> None:
+        """Start the tour using a disposable copy of the packaged pipeline.
+
+        If the tour fails to start, the error is shown and the pipeline that
+        was open before is reopened; the caller sets it up.
+        """
+        if not mne_nodes.gui_mode:
+            return
+        if self.welcome_tour is not None and not self.welcome_tour._finished:
+            return
+        if not force and not self.settings.get("first_start", True):
+            return
+
+        from mne_nodes.gui.welcome_tour import start_welcome_tour
+
+        # A pipeline open with a dataset is reopened after the tour, which also
+        # restores the dataset.
+        ct = self.controller
+        config_before = ct.config_path
+        previous_pipeline = config_before if ct.bids_root is not None else None
+        try:
+            tour = start_welcome_tour(ct, self)
+        except Exception:  # noqa: BLE001
+            # The tour can be restarted from the help menu.
+            ErrorDialog(get_exception_tuple(), self, "Welcome tour failed").exec()
+            # The demo pipeline may already be open.
+            if ct.config_path != config_before:
+                try:
+                    self._reopen_pipeline(config_before)
+                except Exception:  # noqa: BLE001
+                    # Setup asks again for what is missing, or keeps the graph
+                    # locked until it is fixed.
+                    error = get_exception_tuple()
+                    ErrorDialog(error, self, "Could not reopen the pipeline").exec()
+            return
+        if tour is not None:
+            self.welcome_tour = tour
+            tour.finished.connect(partial(self._finish_welcome_tour, previous_pipeline))
+        self.settings.set("first_start", False)
+
+    def _reopen_pipeline(self, pipeline: Path | None) -> None:
+        """Close the active pipeline and open another one, or none if missing."""
+        self.viewer.clear()
+        self.controller.close_pipeline()
+        if pipeline is not None and pipeline.is_file():
+            self.controller.config_path = pipeline
+        else:
+            self.controller.config_path = None
+
+    def _finish_welcome_tour(self, previous_pipeline: Path | None = None) -> None:
+        """Discard the demo and reopen the previous pipeline, or prompt for one."""
+        self._reopen_pipeline(previous_pipeline)
+        self.controller.ensure_ready()
+        self.finalize_controller_setup()
+
+    def cancel_welcome_tour(self) -> None:
+        """Stop the tour without starting pipeline setup when the window closes."""
+        if self.welcome_tour is not None:
+            self.welcome_tour.finish(notify=False)
 
     def set_pipe_layout(self, action):
         """Apply and persist the pipe style chosen in the View menu."""
@@ -488,18 +622,14 @@ class MainWindow(QMainWindow):
         if config_path is None:
             return
         self.controller.ensure_ready()
-        if self.viewer is not None:
-            self.viewer.load_nodes(self.controller.get("node_config"))
-        self.statusBar().showMessage(f"{self.controller.name} is ready.")
+        self.finalize_controller_setup(reload=True)
 
     def load_pipeline(self):
         config_path = self.controller.load_config()
         if config_path is None:
             return
         self.controller.ensure_ready()
-        if self.viewer is not None:
-            self.viewer.load_nodes(self.controller.get("node_config"))
-        self.statusBar().showMessage(f"{self.controller.name} is ready.")
+        self.finalize_controller_setup(reload=True)
 
     def save_pipeline(self):
         config_path = self.controller.save_config()
@@ -704,13 +834,16 @@ class MainWindow(QMainWindow):
     def import_functions(
         self, code: str | None = None, file_path: str | Path | None = None
     ) -> None:
-        """Open the function importer without executing the supplied code."""
+        """Open the importer without executing the supplied script."""
         importer = FunctionImporter(parent=self, on_saved=self._load_saved_plugin)
         try:
             if code is not None:
                 importer.analyze_code(code)
             elif file_path is not None:
                 importer.load_file(file_path)
+        except ApiAnalysisCancelled:
+            importer.deleteLater()
+            return
         except Exception:  # noqa: BLE001
             importer.deleteLater()
             ErrorDialog(
@@ -723,6 +856,14 @@ class MainWindow(QMainWindow):
     def _load_saved_plugin(self, config_path: Path) -> None:
         self.controller.load_plugin_path(config_path)
         self.statusBar().showMessage(f"Plugin saved and loaded from {config_path}.")
+
+    def import_mime(self, mime: QMimeData) -> None:
+        """Import dropped recordings, or Python files and code as functions."""
+        if is_function_import_mime(mime):
+            self.import_function_mime(mime)
+        elif paths := recording_mime_paths(mime):
+            # Let the file manager finish the drop before the dialog opens.
+            QTimer.singleShot(0, lambda: self.import_recordings(paths))
 
     def import_function_mime(self, mime: QMimeData) -> None:
         """Open an importer for each Python file, or for dropped code text."""
@@ -747,6 +888,17 @@ class MainWindow(QMainWindow):
 
         PluginManagerDlg(self, self.controller)
 
+    def import_recordings(self, sources: list[Path] | None = None) -> None:
+        """Create or extend a source dataset from original recordings."""
+        dialog = RecordingImportDialog(self.controller, self)
+        if sources:
+            QTimer.singleShot(0, dialog, lambda: dialog.add_sources(sources))
+        dialog.exec()
+
+    def manage_recordings(self) -> None:
+        """Relabel or remove recordings of the current dataset."""
+        RecordingEditorDialog(self.controller, self).exec()
+
     def add_sample_bids(self):
         sample_root = get_user_input(
             "Enter the BIDS root directory for the sample data:", "folder", parent=self
@@ -760,18 +912,20 @@ class MainWindow(QMainWindow):
                 bids_root=sample_root,
             ).wait()
             self.controller.bids_root = sample_root
+            self.retry_controller_setup()
 
     def change_bids_root(self):
         """Choose a dataset using the same cancelable action as the input node."""
-        node = self.viewer.input_node
-        if node is not None:
-            node.input_widget.set_root()
+        # Without a loaded graph, the input node would be created on a locked canvas.
+        if self.viewer.graph_loaded:
+            self.viewer.input_node.input_widget.set_root()
             return
         root = get_user_input(
             "Select BIDS root directory", "folder", parent=self, cancel_allowed=True
         )
         if root is not None:
             self.controller.bids_root = root
+            self.retry_controller_setup()
 
     def restart(self):
         self.close()
@@ -851,22 +1005,24 @@ class MainWindow(QMainWindow):
     # Events
     # ------------------------------------------------------------------
     def dragEnterEvent(self, event):
-        if is_function_import_mime(event.mimeData()):
-            event.setDropAction(Qt.DropAction.CopyAction)
-            event.accept()
-        else:
-            event.ignore()
+        mime = event.mimeData()
+        # Checked once per drag, since recording paths are checked on disk.
+        self._accepts_drop = bool(
+            is_function_import_mime(mime) or recording_mime_paths(mime)
+        )
+        self.dragMoveEvent(event)
 
     def dragMoveEvent(self, event):
-        self.dragEnterEvent(event)
-
-    def dropEvent(self, event):
-        if is_function_import_mime(event.mimeData()):
+        if self._accepts_drop:
             event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
-            self.import_function_mime(event.mimeData())
         else:
             event.ignore()
+
+    def dropEvent(self, event):
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        self.import_mime(event.mimeData())
 
     def keyPressEvent(self, event):
         if event.matches(QKeySequence.StandardKey.Paste):
@@ -883,9 +1039,9 @@ class MainWindow(QMainWindow):
         widget_registry().unregister("main_window", self)
         widget_registry().unregister("ui_progress", self.ui_progress)
         widget_registry().unregister("viewer", self.viewer)
-        self.controller.set("node_config", self.viewer.to_dict())
+        self.viewer.store_graph()
         self.controller.flush()
-        self.controller.cancel_welcome_tour()
+        self.cancel_welcome_tour()
         # A queued refresh would start background work in the closed window.
         self.viewer.cancel_pending_refresh()
         event.accept()

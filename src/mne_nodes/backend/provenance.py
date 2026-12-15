@@ -8,6 +8,7 @@ folder is described as a BIDS derivative dataset.
 """
 
 import hashlib
+import inspect
 import json
 import os
 from dataclasses import asdict, dataclass, is_dataclass
@@ -541,18 +542,29 @@ class Provenance(dict):
     def artifact_paths(data, path, function_name, parameters):
         """Return the files written by an I/O function for this data."""
         path = _file_path(path)
-        if (
+        if not (
             function_name.endswith("SourceEstimate.save")
-            and parameters.get("ftype", "stc") in ("stc", "w")
             and hasattr(data, "lh_data")
             and hasattr(data, "rh_data")
         ):
-            extension = parameters.get("ftype", "stc")
-            return [
-                path.with_name(f"{path.name}-lh.{extension}"),
-                path.with_name(f"{path.name}-rh.{extension}"),
-            ]
-        return [path]
+            return [path]
+        # Since mne 1.14, "auto" infers the format and strips its extension
+        default = inspect.signature(data.save).parameters["ftype"].default
+        ftype = parameters.get("ftype", default)
+        if ftype == "auto":
+            ftype = {".h5": "h5", ".w": "w"}.get(path.suffix, "stc")
+        if ftype not in ("stc", "w"):
+            return [path]
+        stem = path.name
+        if default == "auto":
+            for tag in (f"-lh.{ftype}", f"-rh.{ftype}", f".{ftype}"):
+                if stem.endswith(tag):
+                    stem = stem[: -len(tag)]
+                    break
+        return [
+            path.with_name(f"{stem}-lh.{ftype}"),
+            path.with_name(f"{stem}-rh.{ftype}"),
+        ]
 
     def needs_saving(self, name, path, force, configuration=None, artifacts=None):
         """Whether the data of ``name`` has to be (over)written to ``path``."""

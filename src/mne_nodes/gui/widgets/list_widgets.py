@@ -142,13 +142,6 @@ class EditList(BaseList):
             rmrow_bt.clicked.connect(self.remove_row)
             bt_layout.addWidget(rmrow_bt)
 
-            edit_bt = QPushButton("Edit")
-            edit_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            edit_bt.clicked.connect(self.edit_item)
-            bt_layout.addWidget(edit_bt)
-
             layout.addLayout(bt_layout)
 
         if self.ui_button_pos in ["top", "left"]:
@@ -166,20 +159,17 @@ class EditList(BaseList):
         else:
             self.setLayout(layout)
 
-    # Todo: Add Rows at all possible positions
     def add_row(self):
-        row = self.view.selectionModel().currentIndex().row() + 1
-        if row == -1:
-            row = 0
+        """Add an item after the selected ones, or at the end, and edit it."""
+        row = self.insert_position()
         self.model.insertRow(row)
+        self.edit_new_item(self.model.index(row, 0))
 
     def remove_row(self):
-        row_idxs = self.view.selectionModel().selectedRows()
-        for row_idx in row_idxs:
-            self.model.removeRow(row_idx.row())
-
-    def edit_item(self):
-        self.view.edit(self.view.selectionModel().currentIndex())
+        # From the bottom, since removing a row moves the rows below it.
+        rows = {index.row() for index in self.view.selectionModel().selectedRows()}
+        for row in sorted(rows, reverse=True):
+            self.model.removeRow(row)
 
 
 class CheckList(BaseList):
@@ -249,10 +239,14 @@ class CheckList(BaseList):
             bt_layout = QVBoxLayout()
 
         if self.ui_buttons:
-            all_bt = QPushButton("All")
-            all_bt.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum)
-            all_bt.clicked.connect(self.select_all)
-            bt_layout.addWidget(all_bt)
+            # Checking all items would contradict a single check.
+            if not self.model.one_check:
+                all_bt = QPushButton("All")
+                all_bt.setSizePolicy(
+                    QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+                )
+                all_bt.clicked.connect(self.select_all)
+                bt_layout.addWidget(all_bt)
 
             clear_bt = QPushButton("Clear")
             clear_bt.setSizePolicy(

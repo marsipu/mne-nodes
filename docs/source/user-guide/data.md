@@ -1,8 +1,71 @@
 # Datasets and recordings
 
-mne-nodes reads recordings from a [BIDS](https://bids.neuroimaging.io/) dataset.
-It does not convert raw files: create the dataset with
-[MNE-BIDS](https://mne.tools/mne-bids/) and check it with a BIDS validator first.
+mne-nodes reads recordings from a [BIDS](https://bids.neuroimaging.io/) source
+dataset. You can use an existing dataset or import original recordings into a
+new or existing dataset.
+
+## Import recordings
+
+Choose **Import recordings...** on the input node or under **BIDS**. Select an
+empty folder for a new source dataset, or an existing raw BIDS dataset to add
+to it. Add one or more original MEG, EEG or intracranial EEG recordings with
+**Add recordings...**, or drop files and folders onto the dialog. **Add
+folder...** adds a directory-based recording such as CTF `.ds`, or all
+recordings in a folder and its subfolders. Files that MNE-Python cannot read
+as a recording are skipped and listed. Keep companion files together, for
+example the `.vhdr`, `.vmrk` and `.eeg` files of a BrainVision recording.
+
+Review the suggested labels:
+
+* **Participant** identifies the person. The generated numbers are placeholders,
+  not information inferred about the person. Recordings from the same person
+  should have the same participant label.
+* **Task** describes the activity, for example `rest`. The initial `task` label
+  is a placeholder.
+* **Session** and **Run** distinguish visits and repeated recordings when
+  needed. Run is a positive number. Labels use letters and digits only.
+* **Line Hz** is the power-line frequency; a value already present in the
+  recording is filled in. Leave it empty if unknown.
+
+Under **Label assistance**, apply a filename pattern such as
+`{subject}_{task}_{run}` to the complete filename without its extension.
+Python regular expressions with named groups also work. **Infer sessions**
+groups recordings of the same participant by digitization, or by recording
+date when digitization is absent; review the suggested sessions.
+
+Import copies or converts the recordings using
+[MNE-BIDS](https://mne.tools/mne-bids/), selects them for analysis, and leaves
+the originals untouched. It preserves existing recordings and participant
+metadata, and stops if labels or shared coordinate files conflict. Do not edit
+the destination from another application while import is running. Some formats
+require loading the recording into memory for conversion.
+
+!!! warning
+    Import does **not** anonymize the recordings or their metadata. Review the
+    resulting dataset for identifying information before sharing it, and check
+    it with a BIDS validator. Annotations are imported as events, but triggers in
+    stimulus channels are not automatically extracted.
+
+Processing results are separate from the source recordings; see
+[Save results](derivatives.md).
+
+## Relabel or remove recordings
+
+**Manage recordings...** on the input node or under **BIDS** lists the
+recordings of the dataset. Edit their participant, task, session or run and
+choose **Apply**, or select recordings and choose **Remove selected...**.
+
+Relabelling rewrites a recording under its new name with MNE-BIDS and keeps
+its sidecars, events and table rows. Its [saved results](derivatives.md) are
+renamed with it and stay available, but the next pipeline run recomputes them
+because the recording's identity changed. Selections, custom groups and
+FreeSurfer-subject assignments follow the new name. Relabelling stops if a
+recording with the new labels already exists; to swap two recordings' labels,
+first give one of them a temporary label.
+
+Removing deletes the recording's files and its rows in the scans and, for the
+last recording of a participant, participants tables. You can delete its
+saved results as well. Removal cannot be undone.
 
 ## Try the sample dataset
 

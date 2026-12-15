@@ -27,3 +27,15 @@ def test_marker_controls_json_and_notification_routing(expected, tmp_path, monke
     assert warning.call_count == int(expected)
     load_json(path, no_gui=True)
     assert ui_loader.call_count == int(expected)
+
+
+def test_terminal_question_keeps_options_when_asking_again(monkeypatch):
+    prompts, answers = [], ["cancel", " Yes "]
+
+    def answer(prompt):
+        prompts.append(prompt)
+        return answers.pop(0)
+
+    monkeypatch.setattr("builtins.input", answer)
+    assert user_interaction.ask_user("Proceed?", cancel_allowed=False) is True
+    assert prompts == ["Proceed? (yes/no): "] * 2

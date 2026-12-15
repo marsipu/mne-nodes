@@ -130,6 +130,17 @@ def test_widget_reference_preservation(
     elif data_type == "dataframe":
         assert widget.model._data.shape[0] == 4
         assert widget.model._data.iloc[3, 0] == 10
+        # Sorting keeps the DataFrame reference.
+        widget.model.sort(0, Qt.SortOrder.DescendingOrder)
+        assert widget.dataframe is original_data
+        assert widget.dataframe.iloc[0, 0] == 10
+        if widget_name == "EditPandasTable":
+            # Text columns keep entered text instead of evaluating it.
+            widget.dataframe = pd.DataFrame({"label": ["01"]}, dtype="string")
+            widget.model.setData(
+                widget.model.index(0, 0), "1", Qt.ItemDataRole.EditRole
+            )
+            assert widget.dataframe.iloc[0, 0] == "1"
     elif data_type == "tree_dict":
         assert "level1_c" in widget.model._data
         assert widget.model._data["level1_c"] == "new_value"
@@ -201,6 +212,10 @@ def test_checklist_functionality(qtbot, widget_name, data_type, test_data):
         assert checked == ["group_a", "group_b"]
         widget.clear_all()
         assert checked == []
+        # Group edits are reported, so the input node saves them.
+        with qtbot.waitSignal(widget.dataChanged):
+            widget.model.add_group("group_c")
+        assert "group_c" in original_data
 
     elif widget_name == "CheckDictEditList":
         # For CheckDict widgets, we need a check_dict parameter
@@ -217,3 +232,39 @@ def test_checklist_functionality(qtbot, widget_name, data_type, test_data):
         assert widget.model._check_dict is new_check_dict
 
     qtbot.addWidget(widget)
+
+
+def test_edit_models_keep_data():
+    """Removing, adding and renaming rows changes only the intended entries."""
+    from mne_nodes.gui.widget_models.dict_models import EditDictModel
+    from mne_nodes.gui.widget_models.list_models import EditListModel
+
+    items = ["a", "b", "a", "c"]
+    EditListModel(items).removeRows(2, 1)
+    assert items == ["a", "b", "c"]
+
+    data = {"a": 1, "b": 2, "c": 3}
+    model = EditDictModel(data)
+    edit = Qt.ItemDataRole.EditRole
+    # A renamed key must not overwrite another one, and keeps its position.
+    assert not model.setData(model.index(0, 0), "b", edit)
+    assert model.setData(model.index(0, 0), "x", edit)
+    assert data == {"x": 1, "b": 2, "c": 3} and list(data) == ["x", "b", "c"]
+    model.removeRows(0, 2)
+    model.insertRows(0, 1)
+    assert list(data) == ["", "c"]
+
+    # Editable trees write edits back in place, also below renamed keys.
+    from mne_nodes.gui.widget_models.tree_models import ShallowTreeModel, TreeModel
+
+    tree = {"a": {"b": 1, "c": 2}, "d": 3}
+    model = TreeModel(tree, editable=True)
+    branch = model.index(0, 0)
+    assert not model.setData(model.index(1, 0), "a", edit)
+    assert model.setData(branch, "x", edit)
+    assert model.setData(model.index(0, 1, branch), "5", edit)
+    assert tree == {"x": {"b": 5, "c": 2}, "d": 3} and list(tree) == ["x", "d"]
+    groups, checked = {"g1": ["i1"], "g2": []}, ["g1"]
+    model = ShallowTreeModel(groups, checked, editable=True)
+    assert model.setData(model.index(0, 0), "G1", edit)
+    assert list(groups) == ["G1", "g2"] and checked == ["G1"]

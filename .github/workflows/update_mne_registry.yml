@@ -47,12 +47,18 @@ jobs:
             version=""
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The placeholders of the mne-functions script select the modules
+      - uses: actions/checkout@v7
+        if: steps.release.outputs.version
+        with:
+          repository: marsipu/mne-nodes_mne-functions
+          path: mne-functions
       - name: Generate the I/O registry
         if: steps.release.outputs.version
         uses: ./.github/actions/generate-mne-configs
         with:
           mne-version: ${{ steps.release.outputs.version }}
-          functions-out: ${{ runner.temp }}/mne-functions
+          functions-script: mne-functions/src/mne_nodes_mne_functions/mne_functions.py
           io-registry: src/mne_nodes/resources/mne_io.json
       - name: Check the registry
         if: steps.release.outputs.version

@@ -140,12 +140,17 @@ class BaseWidgetTester(QWidget):
         )
         self._add_tab(
             "TreeWidget",
-            TreeWidget(data=deepcopy(data["tree_dict"]), title="TreeWidget"),
+            TreeWidget(
+                data=deepcopy(data["tree_dict"]), title="TreeWidget", editable=True
+            ),
         )
         self._add_tab(
             "ShallowTreeWidget",
             ShallowTreeWidget(
-                data=deepcopy(data["group_tree"]), checked=[], title="ShallowTreeWidget"
+                data=deepcopy(data["group_tree"]),
+                checked=[],
+                title="ShallowTreeWidget",
+                editable=True,
             ),
         )
         self._add_tab(
@@ -181,6 +186,5 @@ class BaseWidgetTester(QWidget):
 if __name__ == "__main__":
     app = QApplication.instance() or QApplication(sys.argv)
     widget = BaseWidgetTester()
-    widget.resize(1200, 900)
     widget.show()
     sys.exit(app.exec())

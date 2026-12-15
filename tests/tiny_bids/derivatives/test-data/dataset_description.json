@@ -1,0 +1,19 @@
+{
+    "Name": "tiny_bids test derivatives",
+    "BIDSVersion": "1.9.0",
+    "DatasetType": "derivative",
+    "GeneratedBy": [
+        {
+            "Name": "make_tiny_bids_dataset.py",
+            "Description": "Small derivatives for the tests of mne-nodes"
+        }
+    ],
+    "SourceDatasets": [
+        {
+            "URL": "../../"
+        },
+        {
+            "URL": "https://surfer.nmr.mgh.harvard.edu"
+        }
+    ]
+}

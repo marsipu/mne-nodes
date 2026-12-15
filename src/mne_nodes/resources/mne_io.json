@@ -1,5 +1,5 @@
 {
- "mne_version": "1.14.0.dev134+g1816be05e",
+ "mne_version": "1.13.2",
  "ports": {
   "EpochsEEGLAB": {
    "read": "read_epochs_eeglab"
@@ -261,13 +261,11 @@
   "epochs_list": {
    "read": "read_epochs",
    "suffix": "epo",
-   "write": "Epochs.save",
    "extension": ".fif"
   },
   "epochs_lists": {
    "read": "read_epochs",
    "suffix": "epo",
-   "write": "Epochs.save",
    "extension": ".fif"
   },
   "epochs_tfr": {
@@ -590,10 +588,16 @@
    "read": "read_dig_curry"
   },
   "orig": {
-   "write": "Covariance.save"
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "Covariance.save",
+   "extension": ".fif"
   },
   "origs": {
-   "write": "Covariance.save"
+   "read": "read_cov",
+   "suffix": "cov",
+   "write": "Covariance.save",
+   "extension": ".fif"
   },
   "other": {
    "write": "Raw.save",
@@ -2678,7 +2682,7 @@
      "none_select": true
     }
    },
-   "module_name": "mne.io"
+   "module_name": "mne.coreg"
   },
   "read_fine_calibration": {
    "parameters": {
@@ -2788,7 +2792,7 @@
      "none_select": true
     }
    },
-   "module_name": "mne.io"
+   "module_name": "mne.coreg"
   },
   "read_inverse_operator": {
    "parameters": {
@@ -3292,7 +3296,7 @@
      "none_select": true
     }
    },
-   "module_name": "mne.io"
+   "module_name": "mne.coreg"
   },
   "write_fine_calibration": {
    "parameters": {

@@ -7,8 +7,6 @@ from qtpy.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
-    QTreeWidget,
-    QTreeWidgetItem,
     QVBoxLayout,
 )
 
@@ -18,6 +16,7 @@ from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.recording_selection_widget import RecordingSelectionWidget
+from mne_nodes.gui.widgets.tree_widgets import TreeWidget
 
 
 class ParameterHistoryDialog(QDialog):
@@ -39,34 +38,35 @@ class ParameterHistoryDialog(QDialog):
         )
         description.setWordWrap(True)
         layout.addWidget(description)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(
-            [
-                "Recording / node",
-                "Changed setting",
-                "Saved",
-                "Current",
-                "Affected nodes",
-            ]
-        )
-        self.tree.setWordWrap(True)
-        self.tree.header().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        layout.addWidget(self.tree)
         recordings = {}
         for conflict in conflicts:
-            if conflict.item not in recordings:
-                recordings[conflict.item] = QTreeWidgetItem(self.tree, [conflict.item])
-            QTreeWidgetItem(
-                recordings[conflict.item],
+            recordings.setdefault(conflict.item, []).append(
                 [
                     conflict.node,
                     conflict.setting,
                     conflict.saved,
                     conflict.current,
                     ", ".join(conflict.affected_nodes),
-                ],
+                ]
             )
-        self.tree.expandAll()
+        self.tree = TreeWidget(
+            recordings,
+            headers=[
+                "Recording / node",
+                "Changed setting",
+                "Saved",
+                "Current",
+                "Affected nodes",
+            ],
+            parent=self,
+            item_counts=False,
+        )
+        view = self.tree.view
+        view.setWordWrap(True)
+        view.setUniformRowHeights(False)
+        view.header().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        view.expandAll()
+        layout.addWidget(self.tree)
         if not conflicts:
             layout.addWidget(
                 QLabel(

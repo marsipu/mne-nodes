@@ -1,7 +1,9 @@
-name: Generate mne configurations
+name: Generate the mne I/O registry
 description: >
-  Scrape an mne-python release into the mne-functions configuration and the
-  I/O registry of mne-nodes with development/_generate_mne_config.py.
+  Generate the I/O registry of mne-nodes for an mne-python release with
+  development/_generate_mne_config.py, from the modules of the API placeholders
+  of the mne-functions script. The configuration of mne-functions is generated
+  by its audit.
 inputs:
   mne-version:
     description: The stable mne release to scrape, e.g. 1.13.2.
@@ -9,8 +11,8 @@ inputs:
   mne-nodes-dir:
     description: Checkout of mne-nodes providing the generator.
     default: .
-  functions-out:
-    description: Output folder of the mne-functions configuration.
+  functions-script:
+    description: The mne-functions plugin script with the API placeholders.
     required: true
   io-registry:
     description: Output file of the I/O registry.
@@ -30,19 +32,11 @@ runs:
         uv pip install --python python "${{ inputs.mne-nodes-dir }}"
         # Optional dependencies make all functions importable.
         uv pip install --python python "mne[full-pyside6]==${{ inputs.mne-version }}"
-    - name: Get the API documentation of mne ${{ inputs.mne-version }}
-      shell: bash
-      run: |
-        git clone --quiet --depth 1 --branch "v${{ inputs.mne-version }}" \
-          --filter=blob:none --sparse https://github.com/mne-tools/mne-python \
-          "$RUNNER_TEMP/mne-python"
-        git -C "$RUNNER_TEMP/mne-python" sparse-checkout set doc/api
-    - name: Generate the configurations
+    - name: Generate the I/O registry
       shell: bash
       env:
         QT_QPA_PLATFORM: offscreen
       run: |
         python "${{ inputs.mne-nodes-dir }}/development/_generate_mne_config.py" \
-          --api-dir "$RUNNER_TEMP/mne-python/doc/api" \
-          --functions-out "${{ inputs.functions-out }}" \
+          --script "${{ inputs.functions-script }}" \
           --io-registry "${{ inputs.io-registry }}"

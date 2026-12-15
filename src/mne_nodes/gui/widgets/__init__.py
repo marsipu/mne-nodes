@@ -10,8 +10,13 @@ from .list_widgets import (
     SimpleList,
 )
 from .misc_widgets import AssignWidget, ComboBox, SimpleDialog, TimedMessageBox
-from .pandas_widgets import BasePandasTable, EditPandasTable, SimplePandasTable
-from .tree_widgets import ShallowTreeWidget, TreeWidget
+from .pandas_widgets import (
+    BasePandasTable,
+    ChoiceDelegate,
+    EditPandasTable,
+    SimplePandasTable,
+)
+from .tree_widgets import BaseTree, ShallowTreeWidget, TreeWidget
 
 __all__ = [
     "AssignWidget",
@@ -19,9 +24,11 @@ __all__ = [
     "BaseDict",
     "BaseList",
     "BasePandasTable",
+    "BaseTree",
     "CheckDictEditList",
     "CheckList",
     "CheckListProgress",
+    "ChoiceDelegate",
     "ComboBox",
     "EditDict",
     "EditList",

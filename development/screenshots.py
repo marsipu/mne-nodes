@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping
 from fnmatch import fnmatch
 from importlib.resources import files
 from pathlib import Path
-from shutil import copytree
+from shutil import copytree, ignore_patterns
 from tempfile import TemporaryDirectory
 from typing import Any
 
@@ -205,7 +205,12 @@ class Scenario:
         settings.set("keep_plots_open", False)
         settings.set("log_file_path", self.workdir / "mne_nodes.log")
         bids_root = self.workdir / "bids"
-        copytree(resolve_path(project["dataset"], self.base), bids_root)
+        copytree(
+            resolve_path(project["dataset"], self.base),
+            bids_root,
+            # Test derivatives of tiny_bids are not shown
+            ignore=ignore_patterns("test-data"),
+        )
         settings.set("bids_root", bids_root)
         set_app_theme()
         set_app_font_size(project.get("font_size", 12))

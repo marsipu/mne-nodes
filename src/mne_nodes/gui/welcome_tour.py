@@ -49,6 +49,7 @@ from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.user_interaction import ask_user
 from mne_nodes.gui.gui_theme import WELCOME_TOUR_STYLE
 from mne_nodes.gui.node.node_viewer import ARROW_KEY_DIRECTIONS
+from mne_nodes.gui.widget_registry import get_widget
 
 if TYPE_CHECKING:
     from mne_nodes.backend.controller import Controller
@@ -1351,7 +1352,8 @@ def _load_welcome_plugin(ct: "Controller") -> Callable[[], None]:
     previous_plugins = ct.plugins.copy()
     previous_functions = ct.function_meta.copy()
     previous_meta = deepcopy(ct.get("plugin_meta", {}))
-    viewer = ct.viewer
+    previous_paths = ct.settings.get("plugin_config", {})
+    viewer = get_widget("viewer")
 
     def cleanup() -> None:
         if viewer is not None:
@@ -1370,6 +1372,7 @@ def _load_welcome_plugin(ct: "Controller") -> Callable[[], None]:
         ct.plugins.update(previous_plugins)
         ct.function_meta.update(previous_functions)
         ct.set("plugin_meta", previous_meta)
+        ct.settings.set("plugin_config", previous_paths)
 
     try:
         ct.plugins.clear()
@@ -1487,8 +1490,7 @@ def start_welcome_tour(
     if not ask_user("Would you like to start the welcome tour?", parent=main_window):
         return None
     # Save pending changes before the demo replaces the user's pipeline.
-    if main_window.viewer.nodes:
-        ct.set("node_config", main_window.viewer.to_dict())
+    main_window.viewer.store_graph()
     ct.flush()
     restore_paths = _remember_user_paths(ct)
     try:
@@ -1512,6 +1514,8 @@ def start_welcome_tour(
             )
         finally:
             ct.settings.set("config_path", previous_config_path)
+        ct.ensure_bids_root()
+        main_window.viewer.load_active_graph()
         cleanup_plugin = _load_welcome_plugin(ct)
         tour = WelcomeTour(
             main_window,

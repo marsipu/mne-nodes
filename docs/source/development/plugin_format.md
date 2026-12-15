@@ -34,6 +34,12 @@ connection compatibility. An input is required unless `"optional": true` is
 specified; use it for an input argument with a default value. Do not confuse
 these definitions with a pipeline's saved parameter values.
 
+The script may also contain explicit package API placeholders. The importer
+resolves them and saves the resulting metadata in the JSON configuration;
+the comments themselves do not execute Python code. See
+[package API placeholders](../user-guide/function_importer.md#use-an-existing-package-api)
+for syntax, metadata inference and limitations.
+
 ### Loading and saving data
 
 mne-nodes loads and saves [derivatives](../user-guide/derivatives.md) with the
