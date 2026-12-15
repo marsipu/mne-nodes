@@ -145,13 +145,8 @@ def main() -> None:
     from mne_nodes.gui.main_window import MainWindow
 
     main_window = MainWindow(controller)
-    # Raised before the event loop, errors would close the application.
-    try:
-        main_window.initialize_welcome_tour()
-    except Exception:  # noqa: BLE001
-        # The tour can be restarted from the help menu.
-        error = get_exception_tuple()
-        ErrorDialog(error, main_window, "Welcome tour failed").exec()
+    # Shows its own errors, which would otherwise close the application here.
+    main_window.initialize_welcome_tour()
     try:
         controller.ensure_ready()
         main_window.finalize_controller_setup()

@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -800,9 +801,7 @@ def test_welcome_plugin_restores_existing_session(ct, main_window):
 def test_welcome_tour_decline_or_failure_keeps_session(
     ct, main_window, monkeypatch, welcome_tour_enabled, failure
 ):
-    """Declining or failing to start the tour leaves no example plugin behind."""
-    from mne_nodes.gui.welcome_tour import start_welcome_tour
-
+    """Declining or failing to start the tour keeps the user's pipeline."""
     monkeypatch.setattr(
         "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: failure
     )
@@ -817,15 +816,22 @@ def test_welcome_tour_decline_or_failure_keeps_session(
             raise RuntimeError("Tour construction failed")
 
         monkeypatch.setattr("mne_nodes.gui.welcome_tour.WelcomeTour", fail_tour)
-        with pytest.raises(RuntimeError, match="Tour construction failed"):
-            start_welcome_tour(ct, main_window)
+        errors = []
+        monkeypatch.setattr(
+            "mne_nodes.gui.main_window.ErrorDialog",
+            lambda *args: SimpleNamespace(exec=lambda: errors.append(args[0])),
+        )
+        # The help menu sets up the reopened pipeline, as startup does.
+        main_window.restart_welcome_tour()
+        assert "Tour construction failed" in str(errors[0])
         assert "example_plugin" not in ct.get("plugin_meta")
-        assert not ct.config_path.exists()
+        assert main_window.viewer.graph_state is GraphState.LOADED
     else:
         main_window.initialize_welcome_tour()
-        assert ct.config_path == previous_config
-        assert ct.bids_root == previous_bids_root
-    assert ct.plugins == previous_plugins
+    assert ct.config_path == previous_config
+    assert ct.bids_root == previous_bids_root
+    # Reopening the pipeline reloads its plugin modules.
+    assert ct.plugins.keys() == previous_plugins.keys()
     assert ct.function_meta == previous_functions
     assert ct.settings.get("config_path") == previous_settings_config
 

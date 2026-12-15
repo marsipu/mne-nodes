@@ -507,9 +507,17 @@ class MainWindow(QMainWindow):
     def restart_welcome_tour(self) -> None:
         """Start the welcome tour again without restarting the application."""
         self.initialize_welcome_tour(force=True)
+        # After a failed start, set up the reopened pipeline.
+        if self.viewer.graph_state is GraphState.WAITING:
+            self.controller.ensure_ready()
+            self.finalize_controller_setup()
 
     def initialize_welcome_tour(self, *, force: bool = False) -> None:
-        """Start the tour using a disposable copy of the packaged pipeline."""
+        """Start the tour using a disposable copy of the packaged pipeline.
+
+        If the tour fails to start, the error is shown and the pipeline that
+        was open before is reopened; the caller sets it up.
+        """
         if not mne_nodes.gui_mode:
             return
         if self.welcome_tour is not None and not self.welcome_tour._finished:
@@ -522,21 +530,34 @@ class MainWindow(QMainWindow):
         # A pipeline open with a dataset is reopened after the tour, which also
         # restores the dataset.
         ct = self.controller
-        previous_pipeline = ct.config_path if ct.bids_root is not None else None
-        tour = start_welcome_tour(ct, self)
+        config_before = ct.config_path
+        previous_pipeline = config_before if ct.bids_root is not None else None
+        try:
+            tour = start_welcome_tour(ct, self)
+        except Exception:  # noqa: BLE001
+            # The tour can be restarted from the help menu.
+            ErrorDialog(get_exception_tuple(), self, "Welcome tour failed").exec()
+            # The demo pipeline may already be open.
+            if ct.config_path != config_before:
+                self._reopen_pipeline(config_before)
+            return
         if tour is not None:
             self.welcome_tour = tour
             tour.finished.connect(partial(self._finish_welcome_tour, previous_pipeline))
         self.settings.set("first_start", False)
 
-    def _finish_welcome_tour(self, previous_pipeline: Path | None = None) -> None:
-        """Discard the demo and reopen the previous pipeline, or prompt for one."""
+    def _reopen_pipeline(self, pipeline: Path | None) -> None:
+        """Close the active pipeline and open another one, or none if missing."""
         self.viewer.clear()
         self.controller.close_pipeline()
-        if previous_pipeline is not None and previous_pipeline.is_file():
-            self.controller.config_path = previous_pipeline
+        if pipeline is not None and pipeline.is_file():
+            self.controller.config_path = pipeline
         else:
             self.controller.config_path = None
+
+    def _finish_welcome_tour(self, previous_pipeline: Path | None = None) -> None:
+        """Discard the demo and reopen the previous pipeline, or prompt for one."""
+        self._reopen_pipeline(previous_pipeline)
         self.controller.ensure_ready()
         self.finalize_controller_setup()
 
