@@ -1046,15 +1046,38 @@ class NodeViewer(QGraphicsView):
         self._execution_connections_cache = None
         self._canvas_order_changed |= canvas_change
 
-    def execution_connections(self):
-        """Resolve direct same-type fan-out/fan-in as top-to-bottom transforms."""
-        if self._execution_connections_cache is not None:
-            return self._execution_connections_cache
-        inputs = {
+    def _connected_inputs(self) -> dict[Port, list[Port]]:
+        """Return the outputs connected to each input port, as drawn."""
+        return {
             port: list(port.connected_ports)
             for node in self.nodes.values()
             for port in node.inputs
         }
+
+    def execution_connections(self):
+        """Resolve direct same-type fan-out/fan-in as top-to-bottom transforms."""
+        if self._execution_connections_cache is not None:
+            return self._execution_connections_cache
+        inputs = self._connected_inputs()
+        connections = self._resolve_execution_connections(inputs)
+        self._execution_connections_cache = connections
+        previous, self._previous_execution_connections = (
+            self._previous_execution_connections,
+            None,
+        )
+        check_order, self._canvas_order_changed = self._canvas_order_changed, False
+        if check_order and previous is not None:
+            changed = {
+                port.node
+                for port in inputs
+                if port in previous and previous[port] != connections[port]
+            }
+            for node in changed:
+                self.mark_dirty(node, refresh=False)
+        return connections
+
+    def _resolve_execution_connections(self, inputs):
+        """Chain converging transforms; raise ValueError if groups overlap."""
         resolved = {port: list(sources) for port, sources in inputs.items()}
         chains = {}
         for sink, sources in inputs.items():
@@ -1106,20 +1129,6 @@ class NodeViewer(QGraphicsView):
             connections[port] = sources
             for source in sources:
                 connections[source].append(port)
-        self._execution_connections_cache = connections
-        previous, self._previous_execution_connections = (
-            self._previous_execution_connections,
-            None,
-        )
-        check_order, self._canvas_order_changed = self._canvas_order_changed, False
-        if check_order and previous is not None:
-            changed = {
-                port.node
-                for port in inputs
-                if port in previous and previous[port] != connections[port]
-            }
-            for node in changed:
-                self.mark_dirty(node, refresh=False)
         return connections
 
     @staticmethod
@@ -2387,8 +2396,7 @@ class NodeViewer(QGraphicsView):
                     self._previous_pos.y() - origin_pos.y(),
                 )
                 if dist <= 2.0:  # cursor pos threshold.
-                    start_port.connect_to(self._detached_port)
-                    self._detached_port = None
+                    self._restore_detached_connection(start_port)
                 else:
                     start_port.disconnect_from(self._detached_port)
 
@@ -2412,12 +2420,11 @@ class NodeViewer(QGraphicsView):
         # constrain check
         compatible = self._ports_can_connect(start_port, end_port, verbose=True)
 
-        # restore connection if ports are not compatible
-        if not compatible:
-            if self._detached_port:
-                to_port = self._detached_port or end_port
-                start_port.connect_to(to_port)
-                self._detached_port = None
+        # restore connection if ports are not compatible or the flow is ambiguous
+        if not compatible or not self._validate_execution_connection(
+            output_port, input_port, start_port
+        ):
+            self._restore_detached_connection(start_port)
             self.end_live_connection()
             return
 
@@ -2441,6 +2448,44 @@ class NodeViewer(QGraphicsView):
 
         self._detached_port = None
         self.end_live_connection()
+
+    def _restore_detached_connection(self, start_port: Port) -> None:
+        """Redraw the connection whose pipe was removed when dragging started."""
+        if self._detached_port is None:
+            return
+        # The ports are still connected, only the pipe was deleted on press.
+        if start_port.connected(self._detached_port):
+            start_port.disconnect_from(self._detached_port)
+        start_port.connect_to(self._detached_port)
+        self._detached_port = None
+
+    def _validate_execution_connection(
+        self, output_port: Port, input_port: Port, start_port: Port
+    ) -> bool:
+        """Warn and return False if the connection makes the data flow ambiguous."""
+        inputs = self._connected_inputs()
+        if (detached := self._detached_port) is not None:
+            old_output, old_input = (
+                (start_port, detached)
+                if start_port.port_type == "out"
+                else (detached, start_port)
+            )
+            if old_output in inputs.get(old_input, []):
+                inputs[old_input].remove(old_output)
+        if not input_port.multi_connection:
+            inputs[input_port] = []
+        if not output_port.multi_connection:
+            for sources in inputs.values():
+                if output_port in sources:
+                    sources.remove(output_port)
+        if output_port not in inputs[input_port]:
+            inputs[input_port].append(output_port)
+        try:
+            self._resolve_execution_connections(inputs)
+        except ValueError as error:
+            raise_user_attention(str(error), message_type="warning", parent=self)
+            return False
+        return True
 
     def start_live_connection(self, selected_port: Port | None):
         """Create new pipe for the connection.
