@@ -20,9 +20,26 @@ from mne_nodes.gui.dialogs.user_interaction import ask_user_custom, raise_user_a
 from mne_nodes.logger import logger
 
 
+def _stdin_is_terminal() -> bool:
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    if not mne_nodes.iswin:
+        return True
+    # On Windows, the NUL device counts as a tty, but only a console has a mode.
+    import ctypes
+    import msvcrt
+
+    try:
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+    except (OSError, ValueError):
+        return False
+    mode = ctypes.c_ulong()
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+
+
 def can_ask_user() -> bool:
     """Return whether conflicts can be resolved in a dialog or the terminal."""
-    return mne_nodes.gui_mode or (sys.stdin is not None and sys.stdin.isatty())
+    return mne_nodes.gui_mode or _stdin_is_terminal()
 
 
 def new_name_error(name: str, new_name: str, occupied: set[str]) -> str | None:
