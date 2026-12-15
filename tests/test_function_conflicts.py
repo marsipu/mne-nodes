@@ -72,16 +72,21 @@ def test_cancel_and_headless_conflicts_do_not_replace(ct, monkeypatch):
     monkeypatch.setattr("mne_nodes.gui_mode", False)
     with pytest.raises(ValueError, match="Unresolved function conflicts"):
         _load(ct, second)
-    monkeypatch.setattr("mne_nodes.gui_mode", True)
-    monkeypatch.setattr(
-        "mne_nodes.backend.controller.resolve_function_conflicts",
-        lambda *args, **kwargs: None,
-    )
+    # An interactive terminal asks instead of the dialog.
+    monkeypatch.setattr("mne_nodes.backend.controller.can_ask_user", lambda: True)
+    answers = ["cancel"]
+    monkeypatch.setattr("builtins.input", lambda prompt: answers.pop(0))
     with pytest.raises(RuntimeError, match="cancelled"):
         _load(ct, second)
     assert ct.get_plugin_from_function("shared") == "first"
     assert "second" not in ct.plugins
     assert ct.get("function_aliases") == {}
+    # An occupied name is asked again.
+    answers[:] = ["alias", "shared", "renamed"]
+    _load(ct, second)
+    assert not answers
+    assert ct.get_plugin_from_function("shared") == "first"
+    assert ct.get_plugin_from_function("renamed") == "second"
 
 
 def test_alias_generated_pipeline_calls_original(ct, monkeypatch):

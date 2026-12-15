@@ -25,6 +25,9 @@ subscribes to it. For example, the viewer marks its graph as not loaded when the
 active pipeline changes. This keeps the backend usable without a GUI.
 Questions to the user still go through the helpers in
 `gui.dialogs.user_interaction`, which ask in a dialog or in the terminal.
+`backend.function_conflicts.resolve_function_conflicts` does the same for
+function names shared by plugins. Without the GUI, the controller needs no
+`QApplication` or event loop, as in generated pipeline scripts.
 
 Each kind of state has one owner:
 

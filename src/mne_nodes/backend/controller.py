@@ -58,8 +58,10 @@ from mne_nodes.backend.freesurfer import (
     stream_subprocess,
 )
 from mne_nodes.backend.function_conflicts import (
+    can_ask_user,
     can_rename_plugin_source,
     rename_plugin_functions,
+    resolve_function_conflicts,
 )
 from mne_nodes.backend.function_meta import docstring_descriptions, expand_function_meta
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
@@ -88,7 +90,6 @@ from mne_nodes.backend.plugin_package import (
 )
 from mne_nodes.backend.provenance import Provenance, condition_paths
 from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.dialogs.function_conflicts_dialog import resolve_function_conflicts
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
     ask_user_custom,
@@ -2206,10 +2207,11 @@ class Controller:
             if meta.get("plugin") == plugin_name
         }
         if duplicate_functions:
-            if not mne_nodes.gui_mode:
+            if not can_ask_user():
                 raise ValueError(
                     f"Unresolved function conflicts in {plugin_name!r}: "
-                    f"{duplicate_functions}. Resolve them in the GUI first."
+                    f"{duplicate_functions}. Resolve them in the GUI or an "
+                    "interactive terminal first."
                 )
 
             def origin(name, meta):

@@ -25,7 +25,9 @@ folder.
 
 The functions of a loaded plugin appear in the menu that opens with a
 right-click on the canvas. If two plugins define a function with the same name,
-a dialog asks which one to use.
+a dialog asks which one to use. Without the GUI (`--nogui`), the terminal asks
+instead. A pipeline running in the background stops with an error, so resolve
+such conflicts before you start it.
 
 ## Manage plugins
 
