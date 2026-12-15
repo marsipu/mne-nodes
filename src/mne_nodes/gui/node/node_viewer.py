@@ -2,7 +2,6 @@ import math
 import re
 import sys
 from collections import OrderedDict
-from copy import deepcopy
 from enum import Enum
 from itertools import pairwise
 from typing import TypeGuard
@@ -138,10 +137,8 @@ class NodeViewer(QGraphicsView):
         self._execution_connections_cache = None
         self._previous_execution_connections = None
         self._canvas_order_changed = False
-        # Nodes that could not be loaded (e.g. from a missing plugin) and their
-        # connections, kept so saving the pipeline does not delete them.
-        self._unavailable_nodes: dict = {}
-        self._unavailable_connections: list[tuple] = []
+        # Names of nodes dropped by the last load, e.g. from a missing plugin.
+        self._removed_nodes: list[str] = []
         # Saving an unloaded or partly loaded graph would overwrite the pipeline.
         self._graph_state = GraphState.WAITING
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
@@ -809,24 +806,6 @@ class NodeViewer(QGraphicsView):
                         connected_port.id
                     )
 
-        # Keep unavailable nodes with their original ids and translate the ids of
-        # loaded nodes, which change on every load.
-        viewer_dict["nodes"].update(deepcopy(self._unavailable_nodes))
-
-        def current_ids(node_id, port_id):
-            if node_id in self._unavailable_nodes:
-                return node_id, port_id
-            node = self.node(old_id=node_id)
-            port = node.port(old_id=port_id) if node is not None else None
-            return (node.id, port.id) if isinstance(port, Port) else None
-
-        for node_id, port_id, con_node_id, con_port_id in self._unavailable_connections:
-            source = current_ids(node_id, port_id)
-            target = current_ids(con_node_id, con_port_id)
-            if source is not None and target is not None:
-                node_ports = connections.setdefault(source[0], {})
-                node_ports.setdefault(source[1], {})[target[0]] = target[1]
-
         return viewer_dict
 
     def from_dict(self, viewer_dict):
@@ -838,13 +817,13 @@ class NodeViewer(QGraphicsView):
             Dictionary containing nodes and connections data.
         """
         self.clear()
-        self._unavailable_nodes = {}
+        self._removed_nodes = []
         node_classes = {
             "InputNode": InputNode,
             "FunctionNode": FunctionNode,
             "CommandNode": CommandNode,
         }
-        # A node that cannot be loaded is kept unchanged in the saved pipeline.
+        # A node that cannot be loaded is reported and removed with its connections.
         for node_id, node_info in viewer_dict["nodes"].items():
             node = None
             if isinstance(node_info, dict):
@@ -855,30 +834,23 @@ class NodeViewer(QGraphicsView):
                 except (KeyError, TypeError, ValueError, AttributeError) as error:
                     logger.warning(f"Could not load node '{node_id}': {error!r}")
             if node is None:
-                self._unavailable_nodes[node_id] = deepcopy(node_info)
+                name = node_info.get("name") if isinstance(node_info, dict) else None
+                self._removed_nodes.append(str(name or node_id))
             elif isinstance(node, InputNode):
                 self.add_input_node(node=node, pos=node.pos())
             else:
                 self.add_function_node(node=node, pos=node.pos())
-        if self._unavailable_nodes:
-            names = ", ".join(
-                str(info.get("name", node_id) if isinstance(info, dict) else node_id)
-                for node_id, info in self._unavailable_nodes.items()
-            )
+        if self._removed_nodes:
             raise_user_attention(
-                f"These nodes could not be loaded, e.g. because their plugin is "
-                f"missing or the pipeline file is damaged: {names}. "
-                "They are kept unchanged in the saved pipeline.",
+                "These nodes could not be loaded, e.g. because their plugin is "
+                f"missing or the pipeline file is damaged: "
+                f"{', '.join(self._removed_nodes)}. "
+                "They were removed from the pipeline.",
                 parent=self,
             )
-        connections = list(self._saved_connections(viewer_dict["connections"]))
-        self._unavailable_connections = [
-            connection
-            for connection in connections
-            if connection[0] in self._unavailable_nodes
-            or connection[2] in self._unavailable_nodes
-        ]
-        for node_id, port_id, con_node_id, con_port_id in connections:
+        for node_id, port_id, con_node_id, con_port_id in self._saved_connections(
+            viewer_dict["connections"]
+        ):
             node = self.node(old_id=node_id)
             connected_node = self.node(old_id=con_node_id)
             if node is None or connected_node is None:
@@ -983,6 +955,9 @@ class NodeViewer(QGraphicsView):
             self._set_graph_state(GraphState.FAILED)
             return False
         self._set_graph_state(GraphState.LOADED)
+        if self._removed_nodes:
+            # Remove them from the pipeline file, so they are only reported once.
+            self.store_graph()
         self.ct.check_selection_enable()
         self.zoom_to_nodes()
         return True

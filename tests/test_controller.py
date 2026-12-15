@@ -161,9 +161,8 @@ def test_codegen_conditions(ct, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from mne_bids import get_bids_path_from_fname
-
     from mne_nodes.backend.code_generation import CodeGenerator
+    from tests._test_utils import run_generated
 
     source = next(ct.bids_root.rglob("*_eeg.vhdr"))
     ct.set("selected_inputs", {"eeg": [source.name]})
@@ -208,14 +207,17 @@ def test_codegen_conditions(ct, monkeypatch):
     )
     ct.set_parameter("condition", ["a", "b"], "make_evokeds")
     compare = Mock()
-    plugin = SimpleNamespace(
-        make_evokeds=lambda condition: f"{condition.name}: {condition.events}",
-        process=lambda evoked: f"{evoked}!",
-        compare=compare,
-        save=lambda path, data: Path(path).write_text(data),
-        load=lambda path: Path(path).read_text(),
+    monkeypatch.setitem(
+        ct.plugins,
+        "cond_plugin",
+        SimpleNamespace(
+            make_evokeds=lambda condition: f"{condition.name}: {condition.events}",
+            process=lambda evoked: f"{evoked}!",
+            compare=compare,
+            save=lambda path, data: Path(path).write_text(data),
+            load=lambda path: Path(path).read_text(),
+        ),
     )
-    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
     nodes = [
         {
             "name": "make_evokeds",
@@ -244,15 +246,7 @@ def test_codegen_conditions(ct, monkeypatch):
         node["function_meta"] = ct.function_meta[node["name"]]
 
     def run(sequence):
-        code = CodeGenerator(ct, {"file": sequence}).code
-        namespace = {
-            "ct": ct,
-            "get_bids_path_from_fname": get_bids_path_from_fname,
-            "cond_plugin": plugin,
-        }
-        exec(  # noqa: S102 - Validate generated pipeline execution.
-            compile(code, "<conditions>", "exec"), namespace
-        )
+        run_generated(ct, CodeGenerator(ct, {"file": sequence}))
         return compare.call_args.kwargs["stc"]
 
     expected = {"a": "a: ['show_stimulus']!", "b": "b: ['start_experiment']!"}
@@ -326,6 +320,31 @@ def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
         False,
         configuration=("plugin.write", {"scale": np.array([2, 3])}),
     )
+    saved_path = tmp_path / "saved.txt"
+    writes = []
+
+    def write():
+        writes.append(True)
+        saved_path.write_text("data", encoding="utf-8")
+
+    def save(force=False):
+        provenance.save(
+            "result",
+            saved_path,
+            "data",
+            "plugin.write",
+            {},
+            write,
+            "process",
+            dict,
+            force=force,
+        )
+
+    save()
+    save()
+    assert len(writes) == 1
+    save(force=True)
+    assert len(writes) == 2
     provenance.load("loaded", json_path, "plugin.read", {"proj": False})
     first_read_fingerprint = provenance["loaded"][0]
     provenance.load("loaded", json_path, "plugin.read", {"proj": True})
@@ -486,12 +505,12 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     """Mixed histories stay truthful; enforcement reconciles selected inputs only."""
     from types import SimpleNamespace
 
-    from mne_bids import get_bids_path_from_fname
     from qtpy.QtCore import QObject, QProcess, Signal
 
     from mne_nodes.backend.code_generation import CodeGenerator
     from mne_nodes.backend.provenance import sidecar_path
     from mne_nodes.gui.node.node_viewer import NodeViewer
+    from tests._test_utils import run_generated
 
     class Process(QObject):
         allFinished = Signal(int, QProcess.ExitStatus)
@@ -576,7 +595,6 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
         history_write=lambda path, value: Path(path).write_text(str(value)),
     )
     monkeypatch.setattr(ct, "load_raw", lambda path: (path.basename, {}))
-    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
     viewer = NodeViewer(ct)
     qtbot.addWidget(viewer)
     input_node = viewer.add_input_node()
@@ -590,27 +608,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     notebook_mode = False
 
     def execute(sequence):
-        namespace = {
-            "ct": ct,
-            "get_bids_path_from_fname": get_bids_path_from_fname,
-            CodeGenerator._plugin_namespace("history_plugin"): ct.plugins[
-                "history_plugin"
-            ],
-        }
-        generator = CodeGenerator(ct, sequence, rich_output=False)
-        codes = (
-            [
-                "".join(cell["source"])
-                for cell in json.loads(generator.jupyter_notebook)["cells"]
-                if cell["cell_type"] == "code"
-            ]
-            if notebook_mode
-            else [generator.code]
-        )
-        for code in codes:
-            exec(  # noqa: S102 - Exercise generated execution and saved provenance.
-                compile(code, "<history>", "exec"), namespace
-            )
+        run_generated(ct, CodeGenerator(ct, sequence), notebook=notebook_mode)
         process = Process()
         processes.append(process)
         return process
@@ -887,10 +885,9 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
     """Only converging same-source transforms chain; other branches stay isolated."""
     from types import SimpleNamespace
 
-    from mne_bids import get_bids_path_from_fname
-
     from mne_nodes.backend.code_generation import CodeGenerator
     from mne_nodes.gui.node.node_viewer import NodeViewer
+    from tests._test_utils import run_generated
 
     ct.settings.set("keep_plots_open", False)
 
@@ -933,7 +930,6 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         branch_first=first, branch_second=second, branch_sink=sink
     )
     monkeypatch.setattr(ct, "load_raw", load)
-    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
     ct.set("selected_inputs", {"eeg": [ct.get_datatype_items("eeg")[0]]})
     viewer = NodeViewer(ct)
     qtbot.addWidget(viewer)
@@ -950,32 +946,16 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         node.output(port_name="raw").connect_to(target.input(port_name="raw"))
 
     def execute(*, notebook=False):
-        namespace = {
-            "ct": ct,
-            "get_bids_path_from_fname": get_bids_path_from_fname,
-            "branch_plugin": ct.plugins["branch_plugin"],
-        }
-        generator = CodeGenerator(
-            ct, viewer.get_node_sequence([viewer.input_node]), rich_output=False
-        )
-        blocks = (
-            [
-                "".join(cell["source"])
-                for cell in json.loads(generator.jupyter_notebook)["cells"]
-                if cell["cell_type"] == "code"
-            ]
-            if notebook
-            else [generator.code]
-        )
-        for code in blocks:
-            exec(compile(code, "<branch flow>", "exec"), namespace)  # noqa: S102
-        return namespace["_prov"]
+        generator = CodeGenerator(ct, viewer.get_node_sequence([viewer.input_node]))
+        namespace = run_generated(ct, generator, notebook=notebook)
+        return namespace["recording"].provenance
 
     provenance = execute()
     assert originals == [["dataset"]]
     if converged:
         assert results == [["dataset", "first", "second"]]
-        assert {entry["Node"] for entry in provenance.histories["epochs"]} == {
+        history = provenance.histories[f"{first_sink.name}:epochs"]
+        assert {entry["Node"] for entry in history} == {
             first_node.name,
             second_node.name,
             first_sink.name,
@@ -1099,6 +1079,7 @@ def test_recording_anat_resolution_and_codegen_cache(ct, monkeypatch):
     from mne_bids import get_bids_path_from_fname
 
     from mne_nodes.backend.code_generation import CodeGenerator
+    from tests._test_utils import run_generated
 
     recording = get_bids_path_from_fname(next(ct.bids_root.rglob("*_eeg.vhdr")))
     second = recording.copy().update(task="other", run="99")
@@ -1141,9 +1122,11 @@ def test_recording_anat_resolution_and_codegen_cache(ct, monkeypatch):
         "selected_inputs",
         {"eeg": [recording.basename, second.basename], "anat": ["ignored.nii.gz"]},
     )
-    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
     build_model = Mock(return_value="model")
-    code = CodeGenerator(
+    monkeypatch.setitem(
+        ct.plugins, "anatomy_plugin", SimpleNamespace(build_anat_model=build_model)
+    )
+    generator = CodeGenerator(
         ct,
         {
             "file": [
@@ -1157,16 +1140,9 @@ def test_recording_anat_resolution_and_codegen_cache(ct, monkeypatch):
                 }
             ]
         },
-    ).code
-    assert "# Selection-Type: anat" not in code
-    exec(  # noqa: S102 - Validate generated pipeline execution.
-        compile(code, "<anatomy pipeline>", "exec"),
-        {
-            "ct": ct,
-            "get_bids_path_from_fname": get_bids_path_from_fname,
-            "anatomy_plugin": SimpleNamespace(build_anat_model=build_model),
-        },
     )
+    assert "recordings('anat'" not in generator.code
+    run_generated(ct, generator)
     build_model.assert_called_once_with(mri=recording_anat.fpath)
 
 
@@ -1258,9 +1234,8 @@ def test_discard_segmentation_checks_preserves_subject_groups(ct):
 
 @pytest.mark.parametrize("target", ["file", "group"])
 @pytest.mark.parametrize("mutate_before_solve", [False, True])
-@pytest.mark.parametrize("rich_output", [False, True])
 def test_codegen_reuses_subject_derivatives_within_run(
-    ct, monkeypatch, target, mutate_before_solve, rich_output
+    ct, monkeypatch, target, mutate_before_solve
 ):
     """Share MRI-only chains, but keep recording results and node parameters apart."""
     from types import SimpleNamespace
@@ -1269,6 +1244,7 @@ def test_codegen_reuses_subject_derivatives_within_run(
     from mne_bids import get_bids_path_from_fname
 
     from mne_nodes.backend.code_generation import CodeGenerator
+    from tests._test_utils import run_generated
 
     first = get_bids_path_from_fname(next(ct.bids_root.rglob("*_eeg.vhdr")))
     second = first.copy().update(subject="02", run="98")
@@ -1330,6 +1306,18 @@ def test_codegen_reuses_subject_derivatives_within_run(
         node("make_forward", {"bem": ["bem"], "info": ["info"]}, ["forward"]),
         node("make_model-1", {"subject": ["subject"]}, ["surfaces", "surface_alias"]),
     ]
+    external = None
+    if target == "file" and not mutate_before_solve:
+
+        class Uncopyable:
+            def __deepcopy__(self, memo):
+                raise AssertionError("An ignored return value must not be cached.")
+
+        external = Mock(return_value=Uncopyable())
+        monkeypatch.setattr(ct, "execute_external", external)
+        external_node = node("external_step", {"subject": ["subject"]}, [])
+        external_node["function_meta"]["uses_freesurfer"] = True
+        nodes.append(external_node)
     if mutate_before_solve:
         nodes.insert(
             1, node("modify_surfaces", {"surfaces": ["surfaces"], "info": ["info"]}, [])
@@ -1371,24 +1359,18 @@ def test_codegen_reuses_subject_derivatives_within_run(
         modify_surfaces=lambda surfaces, info: surfaces.append("recording-dependent"),
         observe_alias=lambda surface_alias: aliases.append(surface_alias.copy()),
     )
-    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
-    code = CodeGenerator(ct, {target: nodes}, rich_output=rich_output).code
-    assert ("_log." in code) == rich_output
+    monkeypatch.setitem(ct.plugins, "subject_plugin", plugin)
+    generator = CodeGenerator(ct, {target: nodes})
 
     def run():
-        exec(  # noqa: S102 - Validate generated pipeline execution.
-            compile(code, "<subject pipeline>", "exec"),
-            {
-                "ct": ct,
-                "get_bids_path_from_fname": get_bids_path_from_fname,
-                "subject_plugin": plugin,
-            },
-        )
+        run_generated(ct, generator)
 
     run()
     assert make_model.call_count == 4  # Two subjects, two independent nodes.
     assert solve_model.call_count == 2
     assert forward.call_count == 3
+    if external is not None:
+        assert external.call_count == 2
     extra = ["solved"]
     assert [item[0] for item in seen] == [
         ["shared-mri", 4, *extra],
@@ -1431,6 +1413,7 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
     from mne_bids import get_bids_path_from_fname
 
     from mne_nodes.backend.code_generation import CodeGenerator
+    from tests._test_utils import run_generated
 
     source = next(ct.bids_root.rglob("*_eeg.vhdr"))
     path = get_bids_path_from_fname(source)
@@ -1462,7 +1445,9 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
     consumer = Mock()
     load_raw = Mock(wraps=ct.load_raw)
     monkeypatch.setattr(ct, "load_raw", load_raw)
-    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
+    monkeypatch.setitem(
+        ct.plugins, "metadata_plugin", SimpleNamespace(consume_metadata=consumer)
+    )
     nodes = {
         target: [
             {
@@ -1477,15 +1462,7 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
             }
         ]
     }
-    code = CodeGenerator(ct, nodes).code
-    exec(  # noqa: S102 - Validate generated pipeline execution.
-        compile(code, "<metadata pipeline>", "exec"),
-        {
-            "ct": ct,
-            "get_bids_path_from_fname": get_bids_path_from_fname,
-            "metadata_plugin": SimpleNamespace(consume_metadata=consumer),
-        },
-    )
+    run_generated(ct, CodeGenerator(ct, nodes))
     consumer.assert_called_once()
     values = consumer.call_args.kwargs
     assert set(values) == set(inputs)
@@ -1523,9 +1500,8 @@ def test_codegen_raw_method_uses_connected_receiver(
     """Raw method receivers use live upstream values or direct dataset loaders."""
     from types import SimpleNamespace
 
-    from mne_bids import get_bids_path_from_fname
-
     from mne_nodes.backend.code_generation import CodeGenerator
+    from tests._test_utils import run_generated
 
     recording_path = next(ct.bids_root.rglob("*_eeg.vhdr"))
     ct.set("selected_inputs", {"eeg": [recording_path.name]})
@@ -1569,7 +1545,6 @@ def test_codegen_raw_method_uses_connected_receiver(
             "checked": False,
         }
     )
-    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
     monkeypatch.setattr(ct, "func_parameters", lambda _name: {})
     calls = []
 
@@ -1581,26 +1556,25 @@ def test_codegen_raw_method_uses_connected_receiver(
             self.filter_calls += 1
             calls.append(self)
 
-    code = CodeGenerator(ct, {"file": nodes}).code
+    generator = CodeGenerator(ct, {"file": nodes})
+    code = generator.code
     recording = Recording()
 
     if from_dataset:
-        assert (
-            "ct.load_raw(bp)" in code if port == "eeg" else "ct.load_raw_er(bp)" in code
-        )
+        loader = "load_raw()" if port == "eeg" else "load_raw_er()"
+        assert f"recording.{loader}" in code
         if port == "eeg":
             monkeypatch.setattr(ct, "load_raw", lambda _bp: (recording, {}))
         else:
             monkeypatch.setattr(ct, "load_raw_er", lambda _bp: recording)
     else:
-        assert "ct.load_raw(" not in code
-        assert "ct.load_raw_er(" not in code
-    namespace = {"ct": ct, "get_bids_path_from_fname": get_bids_path_from_fname}
-    if not from_dataset:
-        namespace["receiver_plugin"] = SimpleNamespace(
-            make_recording=lambda **_kwargs: recording
+        assert "load_raw" not in code
+        monkeypatch.setitem(
+            ct.plugins,
+            "receiver_plugin",
+            SimpleNamespace(make_recording=lambda **_kwargs: recording),
         )
-    exec(compile(code, "<generated raw method>", "exec"), namespace)  # noqa: S102
+    run_generated(ct, generator)
     assert len(calls) == 1
     assert (calls[0] is recording) == (not from_dataset)
     assert calls[0].filter_calls == 1
@@ -1729,18 +1703,135 @@ def test_export_project_bundles_path_plugins(
         assert "vcs-plugin @ git+https://github.com/org/vcs@abc123" in requirements
         script = archive.read("pipeline.py").decode()
         ast.parse(script)
-        assert "process_log" not in script
-        assert "_log." not in script
-        assert "MNENODES_SETTINGS_DIR" in script
-        assert "MNENODES_BIDS_ROOT" in script
-        assert script.index("ct = Controller") < script.index(
-            "settings.set(key, folder)"
-        )
-        assert "settings.set('plot_root_is_config_specific', True)" in script
+        # Paths and settings are set up relative to the project when it runs.
+        assert (
+            "pipeline = Pipeline(project_root / 'pipeline.json', "
+            "project_root=project_root)"
+        ) in script
         config = json.loads(archive.read("pipeline.json"))
         plugin = config["plugin_meta"]["test_module"]
         assert plugin["config_path"] == "plugins/test_module/test_module_config.json"
         assert plugin["script_path"] == "plugins/test_module/test_module.py"
+
+    locked_path = tmp_path / "locked_project.zip"
+    export_project(
+        ct,
+        {"file": [], "group": []},
+        locked_path,
+        {},
+        environment_lock=("example==1 --hash=sha256:abc\n", '{"packages": {}}\n'),
+    )
+    with zipfile.ZipFile(locked_path) as archive:
+        assert archive.read("requirements.txt") == b"example==1 --hash=sha256:abc\n"
+        assert json.loads(archive.read("environment.json")) == {"packages": {}}
+        script = archive.read("pipeline.py").decode()
+        assert script.index("verify_environment(") < script.index("pipeline = ")
+        compile(script, "<locked-project>", "exec")
+
+
+def test_reproducible_export_lock(tmp_path, monkeypatch):
+    """Lock the installed dependency closure and reject unreproducible sources."""
+    from types import SimpleNamespace
+
+    import qtpy
+
+    import mne_nodes
+    from mne_nodes.backend import reproducible_export
+    from mne_nodes.backend.verify_environment import verify_environment
+
+    class Distribution:
+        def __init__(self, name, version, requires=(), direct=None):
+            self.metadata = {"Name": name}
+            self.version = version
+            self.requires = requires
+            self.direct = direct
+            self.root = Path(mne_nodes.__file__).parents[1]
+
+        def read_text(self, name):
+            return self.direct if name == "direct_url.json" else None
+
+        def locate_file(self, name):
+            return self.root / name
+
+    packages = {
+        "mne-nodes": Distribution(
+            "mne-nodes", "1.2", ["dep[feature]>=1", "ignored; extra == 'optional'"]
+        ),
+        "pyside6": Distribution("PySide6", "6.0"),
+        "dep": Distribution("dep", "1.5", ["extra-dep; extra == 'feature'"]),
+        "extra-dep": Distribution("extra-dep", "3.0"),
+        "plugin-dep": Distribution("plugin-dep", "2.0"),
+    }
+    monkeypatch.setattr(qtpy, "API_NAME", "PySide6")
+    monkeypatch.setattr(
+        reproducible_export.importlib.metadata,
+        "distribution",
+        lambda name: packages[name.lower()],
+    )
+    monkeypatch.setattr(reproducible_export.shutil, "which", lambda name: "uv")
+    commands = []
+
+    def compile_lock(command, **kwargs):
+        source = Path(command[-1]).read_text(encoding="utf-8")
+        commands.append((command, source))
+        return SimpleNamespace(returncode=0, stdout="locked\n", stderr="")
+
+    monkeypatch.setattr(reproducible_export.subprocess, "run", compile_lock)
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    (plugin / "pyproject.toml").write_text(
+        '[project]\nname = "plugin"\ndependencies = ["plugin-dep>=2"]\n',
+        encoding="utf-8",
+    )
+    locked, manifest = reproducible_export.lock_environment(
+        {
+            "plugin": {
+                "plugin_type": "path",
+                "config_path": plugin / "plugin_config.json",
+            }
+        }
+    )
+    assert locked == "locked\n"
+    assert json.loads(manifest)["packages"] == {
+        "PySide6": "6.0",
+        "dep": "1.5",
+        "extra-dep": "3.0",
+        "mne-nodes": "1.2",
+        "plugin-dep": "2.0",
+    }
+    assert "--generate-hashes" in commands[0][0]
+    assert "dep==1.5" in commands[0][1]
+    assert "extra-dep==3.0" in commands[0][1]
+    assert "ignored" not in commands[0][1]
+    manifest_path = tmp_path / "environment.json"
+    manifest_path.write_text(manifest, encoding="utf-8")
+    monkeypatch.setattr(
+        reproducible_export.importlib.metadata,
+        "version",
+        lambda name: packages[name.lower()].version,
+    )
+    verify_environment(manifest_path)
+    packages["dep"].version = "1.6"
+    with pytest.raises(RuntimeError, match="Expected dep==1.5"):
+        verify_environment(manifest_path)
+    packages["mne-nodes"].direct = '{"dir_info": {"editable": true}}'
+    # Expected problems are reported to the user, not raised as bugs.
+    with pytest.raises(reproducible_export.ExportError, match="from a local"):
+        reproducible_export.lock_environment({})
+    packages["mne-nodes"].direct = None
+    packages["mne-nodes"].root = tmp_path
+    with pytest.raises(reproducible_export.ExportError, match="shadowed"):
+        reproducible_export.lock_environment({})
+    packages["mne-nodes"].root = Path(mne_nodes.__file__).parents[1]
+    monkeypatch.setattr(
+        reproducible_export.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="No matching wheel"
+        ),
+    )
+    with pytest.raises(reproducible_export.ExportError, match="No matching wheel"):
+        reproducible_export.lock_environment({})
 
 
 def test_config_persistence_and_switch(tmp_path, ct, monkeypatch):
@@ -2402,29 +2493,26 @@ def test_codegen_submodule_function_executes(ct, monkeypatch):
     }
     generator = CodeGenerator(ct, node_sequence)
     notebook = json.loads(generator.jupyter_notebook)
-    assert any(
-        cell["cell_type"] == "markdown"
-        and "#### `make_watershed_bem`" in "".join(cell["source"])
-        for cell in notebook["cells"]
-    )
     notebook_code = "\n".join(
         "".join(cell["source"])
         for cell in notebook["cells"]
         if cell["cell_type"] == "code"
     )
+    # One cell per item and node, with a heading each
     function_cells = [
         cell
         for cell in notebook["cells"]
         if cell["cell_type"] == "code"
-        and "# Execute function " in "".join(cell["source"])
+        and "make_watershed_bem(" in "".join(cell["source"])
     ]
     assert len(function_cells) == len(selected_items)
-    assert "_notebook_states" not in notebook_code
-    assert sum(
-        cell["cell_type"] == "markdown"
-        and "".join(cell["source"]).startswith("#### Item ")
-        for cell in notebook["cells"]
-    ) == len(selected_items)
+    headings = [
+        "".join(c["source"]) for c in notebook["cells"] if c["cell_type"] == "markdown"
+    ]
+    assert headings.count("#### `make_watershed_bem`\n") == len(selected_items)
+    assert sum(heading.startswith("### Item ") for heading in headings) == len(
+        selected_items
+    )
     compile(notebook_code, "<generated-notebook>", "exec")
 
     watershed = Mock()
@@ -2432,6 +2520,8 @@ def test_codegen_submodule_function_executes(ct, monkeypatch):
     monkeypatch.setattr(ct, "load_recording_subject", lambda bp: "fsaverage")
     monkeypatch.setattr("mne_nodes.backend.controller.Controller", lambda **kwargs: ct)
     monkeypatch.setattr(mne_nodes, "gui_mode", False)
+    # The notebook loads the pipeline from its file.
+    monkeypatch.setattr(ct, "ensure_config_path", lambda interactive: ct.config_path)
 
     notebook_namespace = {}
     for cell in notebook["cells"]:
@@ -2502,9 +2592,8 @@ def test_config_file_actions_roundtrip(ct, tmp_path, monkeypatch, save_as_method
 
 @pytest.mark.timeout(180)
 @pytest.mark.parametrize("storage", ["memory", "local", "external"])
-@pytest.mark.parametrize("rich_output", [False, True])
-def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_output):
-    from mne_nodes.backend.code_generation import CodeGenerator
+def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
+    from mne_nodes.backend.code_generation import CodeGenerator, export_project
     from mne_nodes.gui.node.node_viewer import NodeViewer
     from tests.conftest import _add_complex_nodes, create_test_controller
 
@@ -2548,21 +2637,16 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
     env["MPLBACKEND"] = "Agg"
 
     def run_pipeline(sequence=node_sequence):
-        generated_code = CodeGenerator(ct, sequence, rich_output=rich_output).code
-        assert ("process_log" in generated_code) == rich_output
-        assert ("_log." in generated_code) == rich_output
-        generated_code = generated_code.replace(
-            "# Load controller\n",
-            "# Load controller\nController.load_recent_plugins = lambda self: self.plugins\n",
-            1,
-        )
-        generated_code = generated_code.replace(
-            "\n\n# Inject plugins into global namespace\n",
-            (
-                f"\nct.load_plugin_path('{validation_config_path.as_posix()}')\n\n"
-                "# Inject plugins into global namespace\n"
-            ),
-            1,
+        generated_code = CodeGenerator(ct, sequence).code
+        # Load the test plugin instead of the plugins of this device.
+        generated_code = (
+            "from mne_nodes.backend.controller import Controller\n"
+            "Controller.load_recent_plugins = lambda self: self.plugins\n"
+            + re.sub(
+                r"(?m)^(pipeline = Pipeline\(.*\))$",
+                rf"\1\npipeline.ct.load_plugin_path({validation_config_path.as_posix()!r})",
+                generated_code,
+            )
         )
         script_path.write_text(generated_code, encoding="utf-8")
         completed = subprocess.run(
@@ -2580,6 +2664,76 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
         )
 
     run_pipeline()
+    if storage == "memory":
+        # The script shows the analysis, not its bookkeeping.
+        script = script_path.read_text(encoding="utf-8")
+        assert "test_epochs(" in script
+        assert "_prov" not in script
+        ct.settings.set("free_memory_early", True)
+        run_pipeline()
+        ct.settings.set("free_memory_early", False)
+        assert "\n    del " in script_path.read_text(encoding="utf-8")
+        import importlib.metadata
+        import platform
+        import shutil
+
+        plugin_dir = tmp_path / "validation_plugin"
+        plugin_dir.mkdir()
+        for path in (
+            validation_config_path,
+            validation_config_path.with_name("validation_functions.py"),
+        ):
+            shutil.copy2(path, plugin_dir / path.name)
+        metadata = ct._config["plugin_meta"]["validation_functions"]
+        metadata["config_path"] = plugin_dir / validation_config_path.name
+        metadata["script_path"] = plugin_dir / "validation_functions.py"
+        for sequence in node_sequence.values():
+            for node in sequence:
+                node["checked"] = True
+        environment = {
+            "python": platform.python_version(),
+            "system": platform.system(),
+            "machine": platform.machine(),
+            "packages": {"mne-nodes": importlib.metadata.version("mne-nodes")},
+        }
+        archive_path = export_project(
+            ct,
+            node_sequence,
+            tmp_path / "project.zip",
+            {},
+            environment_lock=("mne-nodes==1\n", json.dumps(environment)),
+        )
+        project_dir = tmp_path / "project"
+        with zipfile.ZipFile(archive_path) as archive:
+            archive.extractall(project_dir)
+        project_env = {**env, "MNENODES_BIDS_ROOT": str(ct.bids_root)}
+        completed = subprocess.run(
+            [sys.executable, str(project_dir / "pipeline.py")],
+            capture_output=True,
+            text=True,
+            env=project_env,
+            timeout=180,
+            check=False,
+        )
+        assert completed.returncode == 0, (
+            f"Exported project failed.\n{completed.stdout}\n{completed.stderr}"
+        )
+        assert list((project_dir / "derivatives").rglob("*_epo.fif"))
+
+        missing_path = tmp_path / "missing 'pipeline'.json"
+        script = script_path.read_text(encoding="utf-8")
+        script = script.replace(str(ct.config_path), str(missing_path))
+        script_path.write_text(script, encoding="utf-8")
+        completed = subprocess.run(
+            [sys.executable, str(script_path)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=180,
+            check=False,
+        )
+        assert completed.returncode != 0
+        assert f"Pipeline file not found: {missing_path}" in completed.stderr
     if storage != "memory":
         import mne
         from mne_bids import get_bids_path_from_fname
@@ -2603,7 +2757,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
         recording = eeg_files[0].relative_to(ct.bids_root).as_posix()
         assert sidecar["Sources"] == [f"bids:raw:{recording}"]
 
-    if storage == "local" and not rich_output:
+    if storage == "local":
         # Saved results are kept on a rerun, but overwritten if a parameter of
         # their node or a previous node changed.
         saved = epochs_path.stat().st_mtime_ns
@@ -2732,7 +2886,7 @@ def test_relocated_plugin_identity_survives_restart(
     assert prompts == ([] if already_relocated else [True])
 
 
-def test_codegen_multi_type_read_write(ct, caplog):
+def test_codegen_multi_type_read_write(ct, caplog, tmp_path, monkeypatch):
     import json
     import logging
 
@@ -2783,60 +2937,54 @@ def test_codegen_multi_type_read_write(ct, caplog):
         ],
     }
 
+    def resolved(func_inputs=None):
+        node = node_sequence["group"][0]
+        read, fields, _ = CodeGenerator.resolve_read(
+            ct, "grand_average", "all_inst", node
+        )
+        write, out_fields = CodeGenerator.resolve_write(
+            ct, "grand_average", "grand_average", node, func_inputs or {}
+        )
+        return read.function, fields, write.function, out_fields
+
     gen = CodeGenerator(ct, node_sequence)
     code = gen.code
-    assert "import mne\n" in code
-    assert "mne.read_evokeds(dp, **read_kwargs)" in code
-    assert "mne.write_evokeds(data_path, grand_average, **write_kwargs)" in code
-    assert "suffix='ave', extension='.fif'" in code
+    # Loading and saving resolve the I/O functions when the script runs.
     assert (
-        "ct.get_input_meta('grand_average', 'all_inst').get('read_kwargs') or {}"
-        in code
-    )
-    assert (
-        "ct.get_output_meta('grand_average', 'grand_average').get('write_kwargs')"
-        in code
-    )
-    assert "read_kwargs.setdefault('condition', 0)" in code
-    assert "read_kwargs = {'proj': False}" not in code
-    assert "write_kwargs = {'overwrite': True}" not in code
-    assert "grand_average(" in code
+        "    evoked = group.load('grand_average', 'all_inst', 'test_evokeds:evoked')\n"
+        "    grand_average_result = grand_average(all_inst=evoked)\n"
+        "    group.save(grand_average_result)\n"
+    ) in code
+    assert "import mne" not in code and "read_kwargs" not in code
+    read, fields, write, out_fields = resolved()
+    assert (read, write) == ("read_evokeds", "write_evokeds")
+    assert fields["suffix"] == out_fields["suffix"] == "ave"
     notebook = json.loads(gen.jupyter_notebook)
-    notebook_code = "\n".join(
+    code_cells = [
         "".join(cell["source"])
         for cell in notebook["cells"]
         if cell["cell_type"] == "code"
-    )
-    assert (
-        len(
-            [
-                cell
-                for cell in notebook["cells"]
-                if cell["cell_type"] == "code"
-                and "# Execute function " in "".join(cell["source"])
-            ]
-        )
-        == 2
-    )
-    compile(notebook_code, "<generated-group-notebook>", "exec")
+    ]
+    assert len([c for c in code_cells if "grand_average(all_inst=" in c]) == 2
+    compile("\n".join(code_cells), "<generated-group-notebook>", "exec")
 
     # The connected data type decides how a multi-type input is loaded and saved.
     node = node_sequence["group"][0]
     node["input_ports"] = {"all_inst": ["tfr"]}
     node["output_ports"] = {"grand_average": ["tfr"]}
     code = CodeGenerator(ct, node_sequence).code
-    assert "mne.time_frequency.read_tfrs(dp" in code
-    assert "read_kwargs.setdefault('condition', 0)" not in code
-    assert "mne.time_frequency.write_tfrs(data_path, grand_average" in code
-    assert "suffix='tfr', extension='.h5'" in code
+    assert "tfr = group.load('grand_average', 'all_inst', 'test_evokeds:tfr')" in code
+    read, fields, write, out_fields = resolved({"all_inst": "tfr"})
+    assert (read, write) == ("read_tfrs", "write_tfrs")
+    assert (fields["suffix"], out_fields["extension"]) == ("tfr", ".h5")
 
     # A port can set the file format, e.g. for source estimates of any kind.
     # Suffixes are alphanumeric following BIDS.
     output_meta = ct.function_meta["grand_average"]["outputs"]["grand_average"]
     output_meta.update(write="SourceEstimate.save", extension=".h5")
-    code = CodeGenerator(ct, node_sequence).code
-    assert "grand_average.save(data_path, **write_kwargs)" in code
-    assert "suffix='grandaverage', extension='.h5'" in code
+    _, _, write, out_fields = resolved({"all_inst": "tfr"})
+    assert write == "SourceEstimate.save"
+    assert (out_fields["suffix"], out_fields["extension"]) == ("grandaverage", ".h5")
 
     node["inputs"] = {"all_inst": ["unknown_node"]}
     node["input_ports"] = {"all_inst": ["unknown_port"]}
@@ -2852,10 +3000,13 @@ def test_codegen_multi_type_read_write(ct, caplog):
     node["inputs"] = {"all_inst": ["test_evokeds"], "extra": []}
     node["input_ports"] = {"all_inst": ["evoked"], "extra": []}
     code = CodeGenerator(ct, node_sequence).code
-    assert "grand_average(all_inst=_inputs['all_inst'], **" in code
+    assert "grand_average(all_inst=evoked)\n" in code
     node["inputs"]["extra"] = ["test_evokeds"]
     node["input_ports"]["extra"] = ["evoked"]
     code = CodeGenerator(ct, node_sequence).code
-    assert (
-        "grand_average(all_inst=_inputs['all_inst'], extra=_inputs['extra'], **" in code
-    )
+    assert "grand_average(all_inst=evoked, extra=evoked)\n" in code
+    quoted_path = tmp_path / "pipeline's config.json"
+    monkeypatch.setattr(ct, "ensure_config_path", lambda interactive: quoted_path)
+    code = CodeGenerator(ct, node_sequence).code
+    assert f'pipeline = Pipeline(r"{quoted_path}")' in code
+    compile(code, "<quoted-pipeline-path>", "exec")

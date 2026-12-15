@@ -11,6 +11,7 @@ only the window size needs a restart.
 | **Node Editor** | Style of the connections between nodes |
 | **Console** | Word wrap |
 | **Plots** | Keep plot windows open or close them immediately |
+| **Pipeline** | Free memory early: delete results after their last use in long pipelines |
 
 The connection style and word wrap are also in the **View** menu.
 

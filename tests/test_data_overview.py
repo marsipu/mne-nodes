@@ -4,10 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from mne_bids import BIDSPath, get_bids_path_from_fname
+from mne_bids import BIDSPath
 
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.data_overview import DataAvailability, discover_data_overview
+from tests._test_utils import run_generated
 
 
 @pytest.fixture
@@ -156,17 +157,9 @@ def test_codegen_routes_empty_room_to_raw_parameters(
             {},
         ),
     )
-    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
-    code = CodeGenerator(ct, {target: nodes}).code
+    monkeypatch.setitem(ct.plugins, "empty_plugin", SimpleNamespace(**consumers))
     ct.settings.set("keep_plots_open", False)
-    exec(  # noqa: S102 - Exercise generated pipeline code.
-        compile(code, "<empty-room pipeline>", "exec"),
-        {
-            "ct": ct,
-            "get_bids_path_from_fname": get_bids_path_from_fname,
-            "empty_plugin": SimpleNamespace(**consumers),
-        },
-    )
+    run_generated(ct, CodeGenerator(ct, {target: nodes}))
     assert [call.kwargs["raw"] for call in consumers["consume_raw"].call_args_list] == (
         [first.basename, second.basename]
         if target == "file"

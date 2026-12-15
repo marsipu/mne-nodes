@@ -590,6 +590,40 @@ class Provenance(dict):
             name
         )
 
+    def save(
+        self,
+        name,
+        path,
+        data,
+        writer_name,
+        write_kwargs,
+        write,
+        node,
+        parameters,
+        *,
+        force=False,
+        condition=None,
+    ):
+        """Save a result and its provenance only when its output needs updating."""
+        from mne_nodes.backend import process_log
+
+        configuration = (writer_name, write_kwargs)
+        artifacts = self.artifact_paths(data, path, writer_name, write_kwargs)
+        if self.needs_saving(name, path, force, configuration, artifacts):
+            process_log.save(name.rpartition(":")[2], path)
+            write()
+            self.write_sidecar(
+                name,
+                path,
+                node,
+                parameters(),
+                condition=condition,
+                configuration=configuration,
+                artifacts=artifacts,
+            )
+        else:
+            process_log.save_skipped(name.rpartition(":")[2], path)
+
     def _history_fingerprint(self, name: str) -> str:
         return fingerprint(
             "history",

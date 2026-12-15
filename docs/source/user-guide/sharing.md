@@ -12,12 +12,89 @@ Save or export the pipeline from the **File** menu.
 | **Export Python Script...** | `.py` | Run the pipeline without the application |
 | **Export Jupyter Notebook...** | `.ipynb` | Run it step by step in a notebook |
 | **Export Complete Project...** | `.zip` | Pass on code, `pipeline.json`, `pyproject.toml` with the dependencies, and local plugins |
+| **Export Reproducible Project...** | `.zip` | Lock the current Python package versions and the hashes of their published wheels |
 
-Every export asks whether the script prints plain or rich-formatted progress.
-None of these files contain recordings or a Python environment: the recipient
-selects the BIDS dataset and installs the plugins. In the unpacked project,
-`uv run pipeline.py` installs the dependencies listed in `pyproject.toml` and
-runs the pipeline.
+The exported code contains only the analysis steps: one loop over the selected
+recordings that loads data, calls the pipeline's functions and saves their results.
+
+```python
+from mne_nodes.backend.pipeline_script import Pipeline
+
+pipeline = Pipeline(r"C:\pipelines\my_pipeline.json")
+
+filter_raw = pipeline.function("filter_raw")
+make_epochs = pipeline.function("make_epochs")
+
+for recording in pipeline.recordings("meg"):
+    raw = recording.load_raw()
+    raw = filter_raw(raw=raw)
+    recording.save(raw)
+    events = recording.load_events()
+    epochs = make_epochs(raw=raw, events=events)
+    recording.save(epochs)
+
+pipeline.finish()
+```
+
+The functions from `pipeline.function()` take care of parameters, conditions,
+progress output and provenance, so you can edit the loop like any other script.
+Where one result feeds several functions, `copy()` keeps them from changing each
+other's data. Intermediate results stay in memory until the loop moves to the
+next recording. If long pipelines run out of memory, turn on
+**Free memory early** in the [settings](settings.md); exported code then deletes
+each result after its last use, and recordings are loaded again when needed
+instead of being kept.
+
+The Python script and notebook require mne-nodes and the plugins in a compatible
+Python environment. They refer to the current pipeline JSON by its absolute
+path and read its parameters when run, so later changes to that file can change
+the results. The script also reads the current selection for each selection type
+included at export time. The notebook instead fixes the selected items in its
+cells at export time; changing the selection in the JSON does not change those
+items. Group membership is still read when the notebook runs. Both use local
+mne-nodes settings for data and output paths. Keep the pipeline file and settings
+available, or use the ZIP to share a snapshot of the pipeline configuration.
+
+For the ZIP, extract the files and run `uv run pipeline.py`, which installs the
+dependencies listed in `pyproject.toml`. Put the BIDS dataset in the extracted `data` folder, or
+set `MNENODES_BIDS_ROOT` to its location before running. The project writes
+derivatives and plots inside the extracted folder. Recordings, a Python
+environment, external software and dependencies of local plugins are not
+included; install those separately. Review the requirements and plugin versions
+before sharing or rerunning the project.
+
+### Reproducible projects
+
+The reproducible export records the current versions of mne-nodes, the Qt
+binding, plugins and their declared Python dependencies. It resolves hashes for
+the published wheels of these versions from the package index in your uv
+configuration, and requires network access and uv during export. Editable,
+direct-URL and GitHub plugin installations cannot be locked this way. Install
+published wheels instead; local plugins must have a `pyproject.toml` with static
+dependencies. Before asking for a file name, both project exports check for such
+problems, e.g. a missing plugin file or an editable installation, and list all of
+them. Export also stops with a message if a required version or wheel is
+unavailable, or if the running mne-nodes or plugin code is not loaded from its
+installed distribution.
+
+On a machine with the same operating system, CPU architecture and Python patch
+version, create a fresh virtual environment and install the locked packages:
+
+```console
+python -m venv .venv
+python -m pip install --require-hashes -r requirements.txt
+python pipeline.py
+```
+
+Use the virtual environment's Python for the last two commands. The script checks
+the platform and installed versions before running. The ZIP does not contain the
+packages and installation requires network access. Neither the dataset nor
+external software is checked or bundled: provide the same data, FreeSurfer
+installation, and other external resources yourself. Randomness, numerical
+libraries, hardware, and undeclared plugin dependencies can still change results.
+The installed environment might use different builds of the same package versions
+than the downloadable wheels. This is not a guarantee of identical output across
+machines.
 
 !!! warning "Check before you share"
     Exports can contain local paths and participant identifiers. The ZIP copies
