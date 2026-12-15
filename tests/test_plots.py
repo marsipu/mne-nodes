@@ -83,12 +83,20 @@ PLOT_PLUGIN_CONFIG = {
 }
 
 
-def test_wait_for_plots_blocks_until_closed(qtbot):
+def test_wait_for_plots_blocks_until_closed(qtbot, ct):
     """wait_for_plots returns only after all open plot windows were closed."""
+    from mne_nodes.gui.node.node_viewer import NodeViewer
+
     widget = QWidget()
     qtbot.addWidget(widget)
     widget.show()
     assert widget in open_plot_windows()
+    # Node widgets are embedded in the graph and no plot windows to wait for.
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    embedded = viewer.input_node.input_widget
+    assert embedded.isVisible() and embedded.isWindow()
+    assert embedded not in open_plot_windows()
     QTimer.singleShot(500, widget.close)
     start = time.perf_counter()
     wait_for_plots(poll_interval=50)

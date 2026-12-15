@@ -45,7 +45,7 @@ from mne_nodes.gui.gui_utils import (
     fit_to_window,
     recording_mime_paths,
 )
-from mne_nodes.gui.widget_registry import dialog_parent
+from mne_nodes.gui.widget_registry import dialog_parent, get_widget
 from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
 
 # Table columns of the BIDS labels, in the order of BIDSRecording
@@ -427,7 +427,7 @@ class RecordingImportDialog(QDialog):
                 if path.basename not in names:
                     names.append(path.basename)
             self.ct.set("selected_inputs", selected)
-            viewer = self.ct.viewer
+            viewer = get_widget("viewer")
             if viewer is not None and viewer.input_node is not None:
                 viewer.input_node.input_widget.update_widgets()
                 self.ct.refresh_input_outputs()

@@ -1,7 +1,9 @@
 import math
 import re
+import sys
 from collections import OrderedDict
 from copy import deepcopy
+from enum import Enum
 from itertools import pairwise
 from typing import TypeGuard
 
@@ -32,6 +34,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.provenance import ParameterConflict, SavedParameterHistory
 from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
@@ -44,6 +47,7 @@ from mne_nodes.backend.selection_analysis import (
     stale_recordings,
 )
 from mne_nodes.gui.background_task import BackgroundTask
+from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.gui_utils import (
     invert_rgb_color,
@@ -59,7 +63,7 @@ from mne_nodes.gui.node.node_scene import NodeScene
 from mne_nodes.gui.node.pipes import LivePipeItem, Pipe, SlicerPipeItem
 from mne_nodes.gui.node.ports import Port
 from mne_nodes.gui.node.routing import separate_overlaps
-from mne_nodes.gui.widget_registry import widget_registry
+from mne_nodes.gui.widget_registry import dialog_parent, get_widget, widget_registry
 from mne_nodes.logger import logger
 
 # Available pipe layouts with their display names.
@@ -82,6 +86,16 @@ class MissingInputError(ValueError):
     """A function node has an unconnected required input."""
 
 
+class GraphState(Enum):
+    """Whether the viewer shows the active pipeline's saved graph."""
+
+    # Not loaded yet: setup is incomplete or another pipeline was activated.
+    WAITING = "waiting"
+    LOADED = "loaded"
+    # Loading raised, so the saved graph is kept unchanged and not shown.
+    FAILED = "failed"
+
+
 class NodeViewer(QGraphicsView):
     """The NodeGraph displays the nodes and connections and manages them.
 
@@ -102,11 +116,13 @@ class NodeViewer(QGraphicsView):
 
     MovedNodes = Signal(object)
     ConnectionChanged = Signal(list, list)
+    GraphStateChanged = Signal(object)
     InsertNode = Signal(object, str, dict)
     NodeNameChanged = Signal(str, str)
 
     def __init__(self, ct, parent=None):
         super().__init__(parent)
+        self._ct = None
         self.ct = ct
 
         self.default_x_distance = 200
@@ -126,6 +142,8 @@ class NodeViewer(QGraphicsView):
         # connections, kept so saving the pipeline does not delete them.
         self._unavailable_nodes: dict = {}
         self._unavailable_connections: list[tuple] = []
+        # Saving an unloaded or partly loaded graph would overwrite the pipeline.
+        self._graph_state = GraphState.WAITING
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
@@ -821,64 +839,70 @@ class NodeViewer(QGraphicsView):
         """
         self.clear()
         self._unavailable_nodes = {}
-        # Create nodes
+        node_classes = {
+            "InputNode": InputNode,
+            "FunctionNode": FunctionNode,
+            "CommandNode": CommandNode,
+        }
+        # A node that cannot be loaded is kept unchanged in the saved pipeline.
         for node_id, node_info in viewer_dict["nodes"].items():
-            node_classes = {
-                "InputNode": InputNode,
-                "FunctionNode": FunctionNode,
-                "CommandNode": CommandNode,
-            }
-            node_class = node_classes.get(node_info["class"])
-            if node_class is None:
-                logger.warning(
-                    f"Node class '{node_info['class']}' not found. Skipping node."
-                )
-                self._unavailable_nodes[node_id] = deepcopy(node_info)
-                continue
-            try:
-                node = node_class.from_dict(self.ct, node_info)
-            except KeyError:
-                logger.warning(
-                    f"Could not load node '{node_info.get('name')}', e.g. because "
-                    "its plugin is missing. It is kept in the saved pipeline."
-                )
-                self._unavailable_nodes[node_id] = deepcopy(node_info)
-                continue
-            if node_info["class"] == "InputNode":
-                self.add_input_node(node=node, pos=node.pos())
-            elif node_info["class"] in ("FunctionNode", "CommandNode"):
-                self.add_function_node(node=node, pos=node.pos())
-            else:
-                raise RuntimeError(f"Unknown node type '{node_class}'.")
-        self._unavailable_connections = [
-            (node_id, port_id, con_node_id, con_port_id)
-            for node_id, port_dict in viewer_dict["connections"].items()
-            for port_id, connected_dict in port_dict.items()
-            for con_node_id, con_port_id in connected_dict.items()
-            if node_id in self._unavailable_nodes
-            or con_node_id in self._unavailable_nodes
-        ]
-        # Initialize connections
-        for node_id, port_dict in viewer_dict["connections"].items():
-            node = self.node(old_id=node_id)
+            node = None
+            if isinstance(node_info, dict):
+                node_class = node_classes.get(node_info.get("class"))
+                try:
+                    if node_class is not None:
+                        node = node_class.from_dict(self.ct, node_info)
+                except (KeyError, TypeError, ValueError, AttributeError) as error:
+                    logger.warning(f"Could not load node '{node_id}': {error!r}")
             if node is None:
+                self._unavailable_nodes[node_id] = deepcopy(node_info)
+            elif isinstance(node, InputNode):
+                self.add_input_node(node=node, pos=node.pos())
+            else:
+                self.add_function_node(node=node, pos=node.pos())
+        if self._unavailable_nodes:
+            names = ", ".join(
+                str(info.get("name", node_id) if isinstance(info, dict) else node_id)
+                for node_id, info in self._unavailable_nodes.items()
+            )
+            raise_user_attention(
+                f"These nodes could not be loaded, e.g. because their plugin is "
+                f"missing or the pipeline file is damaged: {names}. "
+                "They are kept unchanged in the saved pipeline.",
+                parent=self,
+            )
+        connections = list(self._saved_connections(viewer_dict["connections"]))
+        self._unavailable_connections = [
+            connection
+            for connection in connections
+            if connection[0] in self._unavailable_nodes
+            or connection[2] in self._unavailable_nodes
+        ]
+        for node_id, port_id, con_node_id, con_port_id in connections:
+            node = self.node(old_id=node_id)
+            connected_node = self.node(old_id=con_node_id)
+            if node is None or connected_node is None:
                 continue
-            for port_id, connected_dict in port_dict.items():
-                port = node.port(old_id=port_id)
-                if port is None:
-                    continue
-                for con_node_id, con_port_id in connected_dict.items():
-                    connected_node = self.node(old_id=con_node_id)
-                    if connected_node is None:
-                        continue
-                    connected_port = connected_node.port(old_id=con_port_id)
-                    if not isinstance(connected_port, Port):
-                        continue
-                    port.connect_to(connected_port)
+            port = node.port(old_id=port_id)
+            connected_port = connected_node.port(old_id=con_port_id)
+            if port is not None and isinstance(connected_port, Port):
+                port.connect_to(connected_port)
 
         # Check if an input node exists
         if self.input_node is None:
             self.add_input_node()
+
+    @staticmethod
+    def _saved_connections(connections: dict):
+        """Yield the saved connections as tuples, skipping malformed entries."""
+        for node_id, port_dict in connections.items():
+            if not isinstance(port_dict, dict):
+                continue
+            for port_id, connected_dict in port_dict.items():
+                if not isinstance(connected_dict, dict):
+                    continue
+                for con_node_id, con_port_id in connected_dict.items():
+                    yield node_id, port_id, con_node_id, con_port_id
 
     def get_unique_functions(self):
         func_names = [
@@ -889,22 +913,88 @@ class NodeViewer(QGraphicsView):
 
         return func_names
 
-    def load_nodes(self, config: dict):
-        if not isinstance(config, dict) or not all(
-            k in config for k in ("nodes", "connections")
-        ):
-            logger.warning("Invalid configuration dictionary provided.")
-            return
-        if not isinstance(config["nodes"], dict) or not isinstance(
-            config["connections"], dict
-        ):
-            logger.warning(
-                "Invalid configuration structure: nodes and connections must be dicts."
-            )
-            return
-        self.from_dict(config)
+    @property
+    def ct(self):
+        """The controller whose pipeline this viewer shows."""
+        return self._ct
+
+    @ct.setter
+    def ct(self, ct) -> None:
+        connections = {
+            "pipeline_switched": self._pipeline_switched,
+            "saving": self.store_graph,
+            "dataset_changed": self._dataset_changed,
+            "selection_replaced": self._selection_replaced,
+            "selection_changed": self.enable_start_buttons,
+            "outputs_changed": self._outputs_changed,
+            "functions_changed": self.refresh_function_nodes,
+            "functions_removed": self._remove_function_nodes,
+        }
+        old_signals = getattr(self._ct, "signals", None)
+        new_signals = getattr(ct, "signals", None)
+        for name, slot in connections.items():
+            if old_signals is not None:
+                getattr(old_signals, name).disconnect(slot)
+            if new_signals is not None:
+                getattr(new_signals, name).connect(slot)
+        self._ct = ct
+
+    @property
+    def graph_state(self) -> GraphState:
+        """Whether the active pipeline's graph is loaded, pending or broken."""
+        return self._graph_state
+
+    def _set_graph_state(self, state: GraphState) -> None:
+        if state is not self._graph_state:
+            self._graph_state = state
+            self.GraphStateChanged.emit(state)
+
+    @property
+    def graph_loaded(self) -> bool:
+        """Whether the viewer shows the active pipeline's saved graph."""
+        return self._graph_state is GraphState.LOADED
+
+    def load_nodes(self, config: dict) -> bool:
+        """Replace the graph with a saved one and return whether that worked.
+
+        If loading fails, the error is shown and the graph is not marked as
+        loaded, so the saved graph is not overwritten.
+        """
+        self._set_graph_state(GraphState.WAITING)
+        nodes = config.get("nodes") if isinstance(config, dict) else None
+        connections = config.get("connections") if isinstance(config, dict) else None
+        if not isinstance(nodes, dict) or not isinstance(connections, dict):
+            # A broken graph must not lock the canvas, which setup cannot fix.
+            # Its valid part is kept, since the loaded graph is saved on closing.
+            logger.warning("Invalid node configuration, loading only its valid part.")
+            config = {
+                "nodes": nodes if isinstance(nodes, dict) else {},
+                "connections": connections if isinstance(connections, dict) else {},
+            }
+        try:
+            self.from_dict(config)
+        except Exception:  # noqa: BLE001
+            self.clear()
+            ErrorDialog(
+                get_exception_tuple(),
+                dialog_parent(self),
+                "Could not load the node graph.",
+            ).open()
+            self._set_graph_state(GraphState.FAILED)
+            return False
+        self._set_graph_state(GraphState.LOADED)
         self.ct.check_selection_enable()
         self.zoom_to_nodes()
+        return True
+
+    def load_active_graph(self) -> bool:
+        """Load the graph of the controller's active pipeline."""
+        return self.load_nodes(self.ct.get("node_config"))
+
+    def store_graph(self) -> None:
+        """Write the shown graph into the pipeline's config, if it belongs to it."""
+        if self.graph_loaded:
+            self.ct.set("node_config", self.to_dict())
 
     def clear(self):
         """Clear the node graph.
@@ -914,9 +1004,40 @@ class NodeViewer(QGraphicsView):
         This removes all nodes from the graph. List conversion is necessary
         because self.nodes is mutated during iteration.
         """
+        # An empty canvas must not be saved over the pipeline.
+        self._set_graph_state(GraphState.WAITING)
         # list conversion necessary because self.nodes is mutated
         for node in list(self.nodes.values()):
             self.remove_node(node, force=True)
+
+    def _pipeline_switched(self) -> None:
+        # The shown graph belongs to the previous pipeline until the new one loads.
+        self._set_graph_state(GraphState.WAITING)
+
+    def _dataset_changed(self) -> None:
+        if self._input_node is not None:
+            self._input_node.update_widgets()
+
+    def _selection_replaced(self) -> None:
+        if self._input_node is not None:
+            self._input_node.input_widget.update_widgets()
+
+    def _outputs_changed(self, selection_only: bool) -> None:
+        if self._input_node is not None:
+            self._input_node.update_output_availability(selection_only=selection_only)
+
+    def _remove_function_nodes(self, function_names: list[str]) -> None:
+        for node in list(self.nodes.values()):
+            if getattr(node, "name", None) in function_names:
+                self.remove_node(node, force=True)
+
+    def run_sequence(self, node_sequence):
+        """Generate the pipeline code and run it in the main window's console."""
+        arguments = self.ct.prepare_run(node_sequence)
+        main_window = get_widget("main_window")
+        if main_window is None:
+            raise RuntimeError("Pipelines run in the console of the main window.")
+        return main_window.console_dock.start_process(sys.executable, arguments)
 
     def invalidate_execution_connections(self, *_args, canvas_change=False):
         """Invalidate derived data flow after connection or canvas-order changes."""
@@ -925,15 +1046,38 @@ class NodeViewer(QGraphicsView):
         self._execution_connections_cache = None
         self._canvas_order_changed |= canvas_change
 
-    def execution_connections(self):
-        """Resolve direct same-type fan-out/fan-in as top-to-bottom transforms."""
-        if self._execution_connections_cache is not None:
-            return self._execution_connections_cache
-        inputs = {
+    def _connected_inputs(self) -> dict[Port, list[Port]]:
+        """Return the outputs connected to each input port, as drawn."""
+        return {
             port: list(port.connected_ports)
             for node in self.nodes.values()
             for port in node.inputs
         }
+
+    def execution_connections(self):
+        """Resolve direct same-type fan-out/fan-in as top-to-bottom transforms."""
+        if self._execution_connections_cache is not None:
+            return self._execution_connections_cache
+        inputs = self._connected_inputs()
+        connections = self._resolve_execution_connections(inputs)
+        self._execution_connections_cache = connections
+        previous, self._previous_execution_connections = (
+            self._previous_execution_connections,
+            None,
+        )
+        check_order, self._canvas_order_changed = self._canvas_order_changed, False
+        if check_order and previous is not None:
+            changed = {
+                port.node
+                for port in inputs
+                if port in previous and previous[port] != connections[port]
+            }
+            for node in changed:
+                self.mark_dirty(node, refresh=False)
+        return connections
+
+    def _resolve_execution_connections(self, inputs):
+        """Chain converging transforms; raise ValueError if groups overlap."""
         resolved = {port: list(sources) for port, sources in inputs.items()}
         chains = {}
         for sink, sources in inputs.items():
@@ -985,20 +1129,6 @@ class NodeViewer(QGraphicsView):
             connections[port] = sources
             for source in sources:
                 connections[source].append(port)
-        self._execution_connections_cache = connections
-        previous, self._previous_execution_connections = (
-            self._previous_execution_connections,
-            None,
-        )
-        check_order, self._canvas_order_changed = self._canvas_order_changed, False
-        if check_order and previous is not None:
-            changed = {
-                port.node
-                for port in inputs
-                if port in previous and previous[port] != connections[port]
-            }
-            for node in changed:
-                self.mark_dirty(node, refresh=False)
         return connections
 
     @staticmethod
@@ -1476,7 +1606,7 @@ class NodeViewer(QGraphicsView):
         node_revisions = {
             node: self._dirty_revisions.get(node, 0) for node in executed_nodes
         }
-        process = self.ct.start(node_sequence)
+        process = self.run_sequence(node_sequence)
         if process is not None and hasattr(process, "allFinished"):
             process.allFinished.connect(
                 lambda exit_code, exit_status: (
@@ -2266,8 +2396,7 @@ class NodeViewer(QGraphicsView):
                     self._previous_pos.y() - origin_pos.y(),
                 )
                 if dist <= 2.0:  # cursor pos threshold.
-                    start_port.connect_to(self._detached_port)
-                    self._detached_port = None
+                    self._restore_detached_connection(start_port)
                 else:
                     start_port.disconnect_from(self._detached_port)
 
@@ -2291,12 +2420,11 @@ class NodeViewer(QGraphicsView):
         # constrain check
         compatible = self._ports_can_connect(start_port, end_port, verbose=True)
 
-        # restore connection if ports are not compatible
-        if not compatible:
-            if self._detached_port:
-                to_port = self._detached_port or end_port
-                start_port.connect_to(to_port)
-                self._detached_port = None
+        # restore connection if ports are not compatible or the flow is ambiguous
+        if not compatible or not self._validate_execution_connection(
+            output_port, input_port, start_port
+        ):
+            self._restore_detached_connection(start_port)
             self.end_live_connection()
             return
 
@@ -2320,6 +2448,44 @@ class NodeViewer(QGraphicsView):
 
         self._detached_port = None
         self.end_live_connection()
+
+    def _restore_detached_connection(self, start_port: Port) -> None:
+        """Redraw the connection whose pipe was removed when dragging started."""
+        if self._detached_port is None:
+            return
+        # The ports are still connected, only the pipe was deleted on press.
+        if start_port.connected(self._detached_port):
+            start_port.disconnect_from(self._detached_port)
+        start_port.connect_to(self._detached_port)
+        self._detached_port = None
+
+    def _validate_execution_connection(
+        self, output_port: Port, input_port: Port, start_port: Port
+    ) -> bool:
+        """Warn and return False if the connection makes the data flow ambiguous."""
+        inputs = self._connected_inputs()
+        if (detached := self._detached_port) is not None:
+            old_output, old_input = (
+                (start_port, detached)
+                if start_port.port_type == "out"
+                else (detached, start_port)
+            )
+            if old_output in inputs.get(old_input, []):
+                inputs[old_input].remove(old_output)
+        if not input_port.multi_connection:
+            inputs[input_port] = []
+        if not output_port.multi_connection:
+            for sources in inputs.values():
+                if output_port in sources:
+                    sources.remove(output_port)
+        if output_port not in inputs[input_port]:
+            inputs[input_port].append(output_port)
+        try:
+            self._resolve_execution_connections(inputs)
+        except ValueError as error:
+            raise_user_attention(str(error), message_type="warning", parent=self)
+            return False
+        return True
 
     def start_live_connection(self, selected_port: Port | None):
         """Create new pipe for the connection.

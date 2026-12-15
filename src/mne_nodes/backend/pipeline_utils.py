@@ -179,7 +179,8 @@ def open_plot_windows() -> list:
     """Return the visible top-level Qt windows of the current process.
 
     This includes MNE's Qt raw browser, PyVista/MNE 3D figures and Matplotlib
-    figures using a Qt backend.
+    figures using a Qt backend. Widgets embedded in a graphics scene, such as
+    nodes of a node graph, count as top-level for Qt but are no plot windows.
     """
     if "qtpy" not in sys.modules:
         return []
@@ -193,7 +194,9 @@ def open_plot_windows() -> list:
     return [
         widget
         for widget in app.topLevelWidgets()
-        if widget.isVisible() and widget.windowType() in window_types
+        if widget.isVisible()
+        and widget.windowType() in window_types
+        and widget.graphicsProxyWidget() is None
     ]
 
 

@@ -26,6 +26,7 @@ from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
 from mne_nodes.gui.dialogs.user_interaction import ask_user, warning_message
+from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.gui.widgets.list_widgets import MarkList
 
 
@@ -103,7 +104,7 @@ class CoregDialog(QDialog):
         self.mri_subject.setCurrentText(selected)
         self.mri_subject.blockSignals(False)
         self._group_changed(self.group_list.get_current())
-        viewer = self.ct.viewer
+        viewer = get_widget("viewer")
         if viewer is not None and viewer.input_node is not None:
             viewer.input_node.update_widgets()
 

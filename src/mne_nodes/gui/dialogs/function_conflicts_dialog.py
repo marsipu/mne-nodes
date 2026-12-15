@@ -1,7 +1,5 @@
 """Dialog for resolving function names shared by different plugins."""
 
-import keyword
-
 import pandas as pd
 from qtpy.QtWidgets import (
     QAbstractItemView,
@@ -12,6 +10,8 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from mne_nodes.backend.function_conflicts import new_name_error
+from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
 
 # Resolutions by their text in the table
@@ -104,11 +104,9 @@ class FunctionConflictDialog(QDialog):
                 self.error.setText(f"Choose a resolution for {name}.")
                 return
             if mode in ("alias", "source"):
-                if not new_name.isidentifier() or keyword.iskeyword(new_name):
-                    self.error.setText(f"Enter a valid Python identifier for {name}.")
-                    return
-                if new_name in occupied:
-                    self.error.setText(f"The name {new_name!r} is already in use.")
+                error = new_name_error(name, new_name, occupied)
+                if error is not None:
+                    self.error.setText(error)
                     return
                 occupied.add(new_name)
             else:
@@ -118,16 +116,15 @@ class FunctionConflictDialog(QDialog):
         super().accept()
 
 
-def resolve_function_conflicts(
+def ask_function_conflicts(
     conflicts: dict[str, tuple[str, str]],
     occupied: set[str],
-    parent: QWidget | None = None,
     *,
     source_renamable: set[str] | None = None,
 ) -> dict[str, tuple[str, str]] | None:
     """Return explicit resolutions, or None if loading was cancelled."""
     dialog = FunctionConflictDialog(
-        conflicts, occupied, parent, source_renamable=source_renamable
+        conflicts, occupied, dialog_parent(None), source_renamable=source_renamable
     )
     if dialog.exec() == QDialog.DialogCode.Accepted:
         return dialog.choices

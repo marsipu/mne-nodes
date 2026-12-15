@@ -652,7 +652,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
             .fpath
         )
 
-    monkeypatch.setattr(ct, "start", execute)
+    monkeypatch.setattr(viewer, "run_sequence", execute)
     for recording, scale in zip(recordings, (1, 2, 7)):
         ct.set("selected_inputs", {"eeg": [recording.basename]})
         source.parameter_guis["scale"].value = scale
@@ -1051,6 +1051,14 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged, readable):
         )
         output = third_node.output(port_name="raw")
         target = other_sink.input(port_name="raw")
+        warnings = []
+        monkeypatch.setattr(
+            "mne_nodes.gui.node.node_viewer.raise_user_attention",
+            lambda message, **kwargs: warnings.append(message),
+        )
+        assert not viewer._validate_execution_connection(output, target, output)
+        assert "Overlapping convergence" in warnings[0]
+        assert not output.connected(target)
         with QSignalBlocker(viewer):
             output.connect_to(target)
             viewer.invalidate_execution_connections()
@@ -2193,6 +2201,54 @@ def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     ct.plot_root = None
     assert ct.plot_root is None
 
+    # On another device, the dataset is elsewhere and its derivatives follow it.
+    moved = tmp_path / "moved_bids"
+    ct.bids_root.rename(moved)
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.get_user_input", lambda *args, **kwargs: moved
+    )
+    ct.ensure_ready()
+    assert ct.bids_root == moved
+    assert ct.deriv_root == moved / "derivatives" / "mne-nodes" / "custom"
+    separate = tmp_path / "separate"
+    separate.mkdir()
+    ct.deriv_root = separate
+    separate.rmdir()
+    with pytest.raises(RuntimeError, match="derivatives root"):
+        ct.ensure_ready(interactive=False)
+    ct.ensure_ready()
+    assert ct.deriv_root == moved / "derivatives" / "mne-nodes"
+
+    # Choosing the moved dataset from the menu keeps the selections and folders.
+    ct.set("selected_inputs", {"subject": ["01"]})
+    custom = moved / "derivatives" / "custom"
+    custom.mkdir()
+    ct.deriv_root = custom
+    separate.mkdir()
+    ct.subjects_dir = separate
+    moved_again = tmp_path / "moved_again"
+    moved.rename(moved_again)
+    questions = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.ask_user",
+        lambda *args, **kwargs: questions.append(args) and False,
+    )
+    ct.bids_root = moved_again
+    assert not questions
+    assert ct.get("selected_inputs") == {"subject": ["01"]}
+    assert ct.ensure_deriv_root() == moved_again / "derivatives" / "custom"
+    assert ct.subjects_dir == separate.resolve()
+
+    # Another dataset is no move: the reset is asked and declining keeps the root.
+    gone = tmp_path / "gone"
+    moved_again.rename(gone)
+    other = tmp_path / "other"
+    other.mkdir()
+    ct.bids_root = other
+    assert len(questions) == 1
+    assert ct.get("selected_inputs") == {"subject": ["01"]}
+    assert Path(ct.settings.get("bids_root")) == moved_again
+
 
 @pytest.mark.parametrize("action", ["accept", "reject", "unchanged"])
 @pytest.mark.parametrize("prompt_for_path", [False, True])
@@ -2288,7 +2344,7 @@ def test_explicit_derivatives_root_protects_outputs(ct, tmp_path, monkeypatch):
     ct.ensure_deriv_root(False)
     ct.settings.set("deriv_root", missing)
     assert ct.deriv_root is None
-    with pytest.raises(ValueError, match="deriv_root"):
+    with pytest.raises(RuntimeError, match="derivatives root"):
         ct.ensure_deriv_root(False)
     assert ct.settings.get("deriv_root") == missing
     assert not missing.exists()
@@ -2376,22 +2432,19 @@ def test_freesurfer_directory_is_dataset_local(ct, tmp_path, monkeypatch, nested
     assert ct.subjects_dir == external
     assert os.environ["SUBJECTS_DIR"] == str(external)
     external.rmdir()
-    with pytest.raises(ValueError, match="subjects_dir"):
+    with pytest.raises(RuntimeError, match="FreeSurfer subjects directory"):
         ct.ensure_subjects_dir(False)
     assert not external.exists()
     assert os.environ["SUBJECTS_DIR"] == str(external)
-    ct.subjects_dir = None
-    assert ct.ensure_subjects_dir(False) == expected
+    assert ct.get_datatype_items("subject") == []
+    # Interactively, the dataset-local directory can replace a missing one.
+    assert ct.ensure_subjects_dir() == expected
     assert os.environ["SUBJECTS_DIR"] == str(expected)
     assert ct.get_datatype_items("subject") == ["sub-01"]
     assert mne_config.read_bytes() == original_config
 
 
 def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
-    class DummyViewer:
-        def load_nodes(self, *_args, **_kwargs):
-            return None
-
     broken_dir = tmp_path / "broken_plugin"
     broken_dir.mkdir()
     (broken_dir / "broken_plugin.py").write_text("raise AttributeError('x')\n")
@@ -2420,8 +2473,6 @@ def test_load_missing_plugin_metadata(ct, tmp_path, monkeypatch):
         "mne_nodes.backend.controller.raise_user_attention",
         lambda message, *args, **kwargs: messages.append(message),
     )
-    viewer = DummyViewer()
-    monkeypatch.setattr(type(ct), "viewer", property(lambda self: viewer))
 
     ct.config_path = import_path
 
@@ -2826,7 +2877,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage, rich_
         evokeds.parameter_guis["conditions"].value = [
             next(iter(mne.read_epochs(epochs_path).event_id))
         ]
-        monkeypatch.setattr(ct, "start", run_pipeline)
+        monkeypatch.setattr(viewer, "run_sequence", run_pipeline)
         sequence = viewer.update_changed_nodes()
         assert [node["name"] for node in sequence["file"]] == [
             "test_evokeds",
