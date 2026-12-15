@@ -20,7 +20,8 @@ def _is_public_plugin(plugin_meta: dict) -> bool:
     """Return whether a plugin is a package installed from a package index.
 
     Plugin folders and packages installed from a local folder or a repository
-    may be private, so their names are left out of reports.
+    may be private, so their names are left out of reports. Conda packages
+    come from a channel; their ``direct_url.json`` names the build folder.
     """
     if plugin_meta.get("plugin_type") != "entry_point":
         return False
@@ -28,6 +29,8 @@ def _is_public_plugin(plugin_meta: dict) -> bool:
         dist = distribution(plugin_meta.get("distribution_name", ""))
     except (PackageNotFoundError, ValueError):
         return False
+    if (dist.read_text("INSTALLER") or "").strip() == "conda":
+        return True
     return dist.read_text("direct_url.json") is None
 
 
