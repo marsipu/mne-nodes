@@ -278,10 +278,8 @@ def test_command_nodes_pipeline_and_roundtrip(qtbot, ct, monkeypatch, external_p
         ct.set("selected_inputs", {"eeg": ["placeholder"]})
     description, _ = viewer.function_nodes["recon-all"].get_description()
     description["inputs"] = {"subject": ["Input"]}
-    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
     code = CodeGenerator(ct, {"file": [description]}).code
-    assert "ct.execute_external('recon-all'," in code
-    assert "freesurfer.recon-all" not in code
+    assert "recon_all = pipeline.function('recon-all')" in code
     compile(code, "<command-pipeline>", "exec")
 
 

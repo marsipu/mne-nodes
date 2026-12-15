@@ -14,6 +14,7 @@ from mne_nodes.backend.function_conflicts import (
     rename_plugin_functions,
 )
 from mne_nodes.gui.dialogs.function_conflicts_dialog import FunctionConflictDialog
+from tests._test_utils import run_generated
 
 
 def _plugin(name, result):
@@ -112,11 +113,8 @@ def test_alias_generated_pipeline_calls_original(ct, monkeypatch):
         ],
         "group": [],
     }
-    generator = CodeGenerator(ct, sequence)
-    assert generator._qualified_call("other_shared", set()) == "second.shared"
-    monkeypatch.setattr("mne_nodes.backend.controller.Controller", lambda **kwargs: ct)
     ct.settings.set("keep_plots_open", False)
-    exec(compile(generator.code, "<alias-pipeline>", "exec"), {})  # noqa: S102
+    run_generated(ct, CodeGenerator(ct, sequence))
     plugin.shared.assert_called_once()
 
 

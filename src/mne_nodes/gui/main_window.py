@@ -1,7 +1,6 @@
 import os
 import subprocess
 import sys
-from copy import deepcopy
 from functools import partial
 from pathlib import Path
 
@@ -12,7 +11,7 @@ from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox
 
 import mne_nodes
 from mne_nodes import iswin
-from mne_nodes.backend.code_generation import CodeGenerator, export_project
+from mne_nodes.backend.code_generation import CodeGenerator, ExportError, export_project
 from mne_nodes.backend.data_import import load_sample_bids
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.package_utils import (
@@ -26,7 +25,11 @@ from mne_nodes.backend.plugin_package import (
     find_plugin_project,
     missing_plugin_requirements,
 )
-from mne_nodes.backend.reproducible_export import lock_environment
+from mne_nodes.backend.reproducible_export import (
+    export_problems,
+    lock_environment,
+    plugin_sources,
+)
 from mne_nodes.gui.background_task import BackgroundTask, UIProgress
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
 from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
@@ -665,22 +668,21 @@ class MainWindow(QMainWindow):
         self.controller.flush()
         return node_sequence
 
-    def _export_rich_output(self) -> bool | None:
-        """Choose export formatting, or return None to cancel the export."""
-        box = QMessageBox(self)
-        box.setWindowTitle("Export formatting")
-        box.setText("Include rich-formatted progress output in the exported script?")
-        plain = box.addButton("Plain output", QMessageBox.ButtonRole.AcceptRole)
-        rich = box.addButton("Rich output", QMessageBox.ButtonRole.ActionRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        box.setDefaultButton(plain)
-        box.exec()
-        clicked = box.clickedButton()
-        if clicked == plain:
-            return False
-        if clicked == rich:
-            return True
-        return None
+    def _write_export(self, path: Path, content, description: str) -> None:
+        """Write an export, reporting expected problems as a warning."""
+        try:
+            path.write_text(content(), encoding="utf-8")
+        except (ExportError, OSError) as error:
+            raise_user_attention(
+                f"Could not export the {description}:\n{error}", parent=self
+            )
+            return
+        except (ValueError, KeyError, TypeError, RuntimeError):
+            ErrorDialog(
+                get_exception_tuple(), self, f"Could not export the {description}."
+            ).open()
+            return
+        self.statusBar().showMessage(f"{description.capitalize()} exported to {path}.")
 
     def export_python_script(self, _checked=False):
         node_sequence = self._export_node_sequence()
@@ -695,28 +697,14 @@ class MainWindow(QMainWindow):
         )
         if script_path is None:
             return
-        rich_output = self._export_rich_output()
-        if rich_output is None:
-            return
         script_path = Path(script_path)
         if script_path.suffix.lower() != ".py":
             script_path = script_path.with_suffix(".py")
-        try:
-            script_path.write_text(
-                CodeGenerator(
-                    self.controller,
-                    node_sequence,
-                    rich_output=rich_output,
-                    readable=True,
-                ).code,
-                encoding="utf-8",
-            )
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-            ErrorDialog(
-                get_exception_tuple(), self, "Could not export the Python script."
-            ).open()
-            return
-        self.statusBar().showMessage(f"Code exported to {script_path}.")
+        self._write_export(
+            script_path,
+            lambda: CodeGenerator(self.controller, node_sequence).code,
+            "Python script",
+        )
 
     def export_jupyter_notebook(self, _checked=False):
         node_sequence = self._export_node_sequence()
@@ -731,25 +719,14 @@ class MainWindow(QMainWindow):
         )
         if script_path is None:
             return
-        rich_output = self._export_rich_output()
-        if rich_output is None:
-            return
         script_path = Path(script_path)
         if script_path.suffix.lower() != ".ipynb":
             script_path = script_path.with_suffix(".ipynb")
-        try:
-            script_path.write_text(
-                CodeGenerator(
-                    self.controller, node_sequence, rich_output=rich_output
-                ).jupyter_notebook,
-                encoding="utf-8",
-            )
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-            ErrorDialog(
-                get_exception_tuple(), self, "Could not export the Jupyter notebook."
-            ).open()
-            return
-        self.statusBar().showMessage(f"Jupyter notebook exported to {script_path}.")
+        self._write_export(
+            script_path,
+            lambda: CodeGenerator(self.controller, node_sequence).jupyter_notebook,
+            "Jupyter notebook",
+        )
 
     def export_reproducible_project(self, _checked=False):
         """Export a project with the current environment locked."""
@@ -759,6 +736,22 @@ class MainWindow(QMainWindow):
         node_sequence = self._export_node_sequence()
         if node_sequence is None:
             return
+        # Report all expected problems at once, before choosing a file.
+        problems = BackgroundTask.run(
+            self,
+            export_problems,
+            title="Checking the export",
+            controller=self.controller,
+            reproducible=reproducible,
+        )
+        if problems:
+            kind = "a reproducible" if reproducible else "the complete"
+            raise_user_attention(
+                f"Fix these problems to export {kind} project:\n"
+                + "\n".join(f"- {problem}" for problem in problems),
+                parent=self,
+            )
+            return
         archive_path = get_user_input(
             "Select a ZIP file for the complete project.",
             input_type="file_new",
@@ -767,9 +760,6 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         if archive_path is None:
-            return
-        rich_output = self._export_rich_output()
-        if rich_output is None:
             return
         archive_path = Path(archive_path)
         if archive_path.suffix.lower() != ".zip":
@@ -782,20 +772,19 @@ class MainWindow(QMainWindow):
                     lock_environment,
                     title="Locking project dependencies",
                     dialog=True,
-                    plugin_meta={
-                        name: deepcopy(meta) | self.controller.plugin_paths(name)
-                        for name, meta in self.controller.get("plugin_meta", {}).items()
-                    },
+                    plugin_meta=plugin_sources(self.controller),
                 )
             export_project(
                 self.controller,
                 node_sequence,
                 archive_path,
                 self.viewer.to_dict(),
-                rich_output=rich_output,
                 environment_lock=environment_lock,
             )
-        except (OSError, ValueError, LookupError, TypeError, RuntimeError):
+        except (ExportError, OSError) as error:
+            raise_user_attention(f"Could not export the project:\n{error}", parent=self)
+            return
+        except (ValueError, LookupError, TypeError, RuntimeError):
             ErrorDialog(
                 get_exception_tuple(), self, "Could not export the complete project."
             ).open()

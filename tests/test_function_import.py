@@ -488,9 +488,8 @@ def test_explicit_package_api_import(
     assert node.input(port_name="raw") is not None
     assert node.output(port_name="result") is not None
 
-    from mne_bids import get_bids_path_from_fname
-
     from mne_nodes.backend.code_generation import CodeGenerator
+    from tests._test_utils import run_generated
 
     source = next(ct.bids_root.rglob("*_eeg.vhdr"))
     ct.set("selected_inputs", {"eeg": [source.name]})
@@ -505,7 +504,6 @@ def test_explicit_package_api_import(
             "Data.normalize": {"factor": 2.0},
         }[name],
     )
-    monkeypatch.setattr(CodeGenerator, "_build_header", lambda *args: "")
     sequence = {
         "file": [
             {
@@ -534,15 +532,7 @@ def test_explicit_package_api_import(
             },
         ]
     }
-    generated = CodeGenerator(ct, sequence).code
-    exec(  # noqa: S102 - Exercise the generated pipeline.
-        compile(generated, "<package API pipeline>", "exec"),
-        {
-            "ct": ct,
-            "get_bids_path_from_fname": get_bids_path_from_fname,
-            "custom_functions": plugin,
-        },
-    )
+    run_generated(ct, CodeGenerator(ct, sequence))
     assert (3, 4, True) in sys.modules["selected_api"].calls
     assert ("normalize", 7, 2.0) in sys.modules["selected_api"].calls
     script_path = importer.file_path

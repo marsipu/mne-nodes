@@ -98,6 +98,10 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 - Keep lines within 88 characters and avoid wildcard imports.
 - Do not use `except Exception` without re-raising, except when displaying a
   captured exception to the user.
+- Do not raise exceptions for expected situations, such as invalid user input,
+  the environment or missing optional files. Check beforehand and tell the user
+  with a warning (e.g. `raise_user_attention`). Keep exceptions and error
+  dialogs for application bugs.
 - Add docstrings for public functions and classes.
 - Do not add author, license or repository headers to files. Authorship is
   tracked in git history, the license in `LICENSE`. Module docstrings describe

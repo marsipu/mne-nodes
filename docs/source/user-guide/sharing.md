@@ -14,13 +14,36 @@ Save or export the pipeline from the **File** menu.
 | **Export Complete Project...** | `.zip` | Pass on code, `pipeline.json`, `pyproject.toml` with the dependencies, and local plugins |
 | **Export Reproducible Project...** | `.zip` | Lock the current Python package versions and the hashes of their published wheels |
 
-Every export asks whether the script prints plain or rich-formatted progress.
-Plain output leaves out the progress frames; both modes retain derivative
-saving and provenance. The generated processing calls are accompanied by
-bookkeeping for data flow, conditions, and saved results. Python scripts and
-project exports put execution metadata after the processing code; mne-nodes
-uses it to preserve branches and provenance. Keep it with the script, and
-re-export after changing the pipeline graph rather than editing that metadata.
+The exported code contains only the analysis steps: one loop over the selected
+recordings that loads data, calls the pipeline's functions and saves their results.
+
+```python
+from mne_nodes.backend.pipeline_script import Pipeline
+
+pipeline = Pipeline(r"C:\pipelines\my_pipeline.json")
+
+filter_raw = pipeline.function("filter_raw")
+make_epochs = pipeline.function("make_epochs")
+
+for recording in pipeline.recordings("meg"):
+    raw = recording.load_raw()
+    raw = filter_raw(raw=raw)
+    recording.save(raw)
+    events = recording.load_events()
+    epochs = make_epochs(raw=raw, events=events)
+    recording.save(epochs)
+
+pipeline.finish()
+```
+
+The functions from `pipeline.function()` take care of parameters, conditions,
+progress output and provenance, so you can edit the loop like any other script.
+Where one result feeds several functions, `copy()` keeps them from changing each
+other's data. Intermediate results stay in memory until the loop moves to the
+next recording. If long pipelines run out of memory, turn on
+**Free memory early** in the [settings](settings.md); exported code then deletes
+each result after its last use, and recordings are loaded again when needed
+instead of being kept.
 
 The Python script and notebook require mne-nodes and the plugins in a compatible
 Python environment. They refer to the current pipeline JSON by its absolute
@@ -48,9 +71,11 @@ the published wheels of these versions from the package index in your uv
 configuration, and requires network access and uv during export. Editable,
 direct-URL and GitHub plugin installations cannot be locked this way. Install
 published wheels instead; local plugins must have a `pyproject.toml` with static
-dependencies. Export fails if a required version or wheel is unavailable, or
-if the running mne-nodes or plugin code is not loaded from its installed
-distribution.
+dependencies. Before asking for a file name, both project exports check for such
+problems, e.g. a missing plugin file or an editable installation, and list all of
+them. Export also stops with a message if a required version or wheel is
+unavailable, or if the running mne-nodes or plugin code is not loaded from its
+installed distribution.
 
 On a machine with the same operating system, CPU architecture and Python patch
 version, create a fresh virtual environment and install the locked packages:

@@ -69,3 +69,10 @@ gui_type = "BoolGui"
 default = true
 alias = "Keep Plots open"
 description = "If plots are immediately closed or kept open until closed manually."
+
+[free_memory_early]
+tab = "Pipeline"
+gui_type = "BoolGui"
+default = false
+alias = "Free memory early"
+description = "Delete data in pipeline scripts right after its last use and read recordings again when needed, instead of keeping them in memory. Use it if long pipelines run out of memory; it takes longer and adds 'del' lines to exported scripts."

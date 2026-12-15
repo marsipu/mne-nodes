@@ -32,7 +32,6 @@ default_device_settings = {
     "plot_root_is_config_specific": False,  # Root already includes the config name
     "wsl_distribution": None,  # None uses the default WSL distribution
     "use_qthread": 1,  # Kept for backwards compatibility
-    "save_ram": 1,  # Memory optimization flag
     "enable_cuda": 0,  # GPU usage flag
     "screen_name": None,  # Preferred screen / monitor name
     "app_theme": "auto",  # UI theme (auto/light/dark/high_contrast)

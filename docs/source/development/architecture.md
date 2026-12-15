@@ -56,8 +56,12 @@ flowchart LR
 
 1. The viewer builds an ordered node sequence for the selected start nodes
    and their downstream dependencies.
-2. `backend.code_generation.CodeGenerator` converts that sequence into Python,
-   including data loading, function calls, and configured output writing.
+2. `backend.code_generation.CodeGenerator` converts that sequence into a short
+   script of loads, function calls and saves per recording or group. It
+   decides statically which results to load, copy and save.
+   `backend.pipeline_script` runs that script: it resolves functions and I/O,
+   applies parameters and conditions, and records progress and provenance.
+   The app runs and the exports use the same script.
 3. The controller writes the generated script, and the viewer starts it in a
    separate process. `gui.console` displays streamed output and progress.
 4. `backend.execution` also provides workers for background GUI operations;
