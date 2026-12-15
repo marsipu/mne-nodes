@@ -1,7 +1,6 @@
 """Lock the installed Python environment for a reproducible project export."""
 
 import importlib.metadata
-import importlib.util
 import json
 import platform
 import shutil
@@ -15,39 +14,37 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
+from mne_nodes.backend.package_utils import find_plugin_entry_point
 from mne_nodes.backend.plugin_package import find_plugin_project
 
 
-def _check_source(distribution) -> None:
-    """Raise if an imported top-level module is not from the distribution."""
+def _check_source(distribution, module_name: str) -> None:
+    """Raise if an imported module is not loaded from its distribution."""
     root = Path(distribution.locate_file("")).resolve()
-    names = {
-        Path(str(file)).parts[0].removesuffix(".py")
-        for file in distribution.files or []
-        if str(file).endswith(".py") and not str(file).startswith("..")
-    }
-    for name in sorted(names):
-        spec = importlib.util.find_spec(name)
-        found = list(spec.submodule_search_locations or []) if spec else []
-        locations = [spec.origin, *found] if spec else []
-        if any(
-            loc and loc != "namespace" and not Path(loc).resolve().is_relative_to(root)
-            for loc in locations
-        ):
-            raise ValueError(
-                f"Module '{name}' is not imported from the installed distribution "
-                f"'{distribution.metadata['Name']}'; it may be shadowed by another "
-                "copy. Install and run a published wheel."
-            )
+    module = sys.modules.get(module_name)
+    if module is None:
+        return
+    locations = [getattr(module, "__file__", None)]
+    locations += getattr(module, "__path__", [])
+    if any(loc and not Path(loc).resolve().is_relative_to(root) for loc in locations):
+        raise ValueError(
+            f"Module '{module_name}' is not imported from the installed "
+            f"distribution '{distribution.metadata['Name']}'; it may be shadowed "
+            "by another copy. Install and run a published wheel."
+        )
 
 
 def lock_environment(
     plugin_meta: dict[str, dict], *, worker_signals=None
 ) -> tuple[str, str]:
-    """Lock installed versions and downloadable wheel hashes for this platform.
+    """Lock installed versions and the hashes of their published wheels.
 
-    Editable and direct-URL installations cannot be reproduced from version
-    numbers alone, so they are rejected rather than silently replaced.
+    ``plugin_meta`` must hold the plugin paths of this device, see
+    ``Controller.plugin_paths``. Editable and direct-URL installations cannot be
+    reproduced from version numbers alone, so they are rejected rather than
+    silently replaced. The hashes cover the wheels published for each version on
+    the configured package index; the locally installed build is not compared
+    against them.
     """
     if worker_signals is not None:
         worker_signals.pgbar_text.emit("Checking installed package versions...")
@@ -55,10 +52,14 @@ def lock_environment(
     from qtpy import API_NAME
 
     roots.append(Requirement(API_NAME))
+    # The modules that run must come from these installed distributions.
+    checked = {"mne-nodes": "mne_nodes"}
     for name, metadata in plugin_meta.items():
         kind = metadata.get("plugin_type")
         if kind == "path":
-            config = Path(metadata["config_path"]).resolve()
+            if "config_path" not in metadata:
+                raise FileNotFoundError(f"The location of plugin '{name}' is unknown.")
+            config = Path(metadata["config_path"]).expanduser().resolve()
             project_root = find_plugin_project(config)
             if project_root is None:
                 raise ValueError(
@@ -82,25 +83,18 @@ def lock_environment(
                     f"Cannot identify the distribution for plugin '{name}'."
                 )
             roots.append(Requirement(distributions[0]))
+            checked[canonicalize_name(distributions[0])] = module
         elif kind == "entry_point":
-            roots.append(Requirement(metadata["distribution_name"]))
+            distribution = metadata["distribution_name"]
+            entry = find_plugin_entry_point(distribution, metadata["entry_point_name"])
+            roots.append(Requirement(distribution))
+            checked[canonicalize_name(distribution)] = entry.module.split(".", 1)[0]
         else:
             raise ValueError(
                 f"Plugin '{name}' has unsupported source '{kind}'; "
                 "install it as a distribution or use a local plugin."
             )
 
-    # The code that runs must come from these installed distributions.
-    checked = {canonicalize_name(roots[0].name)}
-    for name, metadata in plugin_meta.items():
-        if metadata.get("plugin_type") == "entry_point":
-            checked.add(canonicalize_name(metadata["distribution_name"]))
-        elif metadata.get("plugin_type") == "module":
-            module = metadata.get("module_name", name).split(".", 1)[0]
-            checked.update(
-                canonicalize_name(dist)
-                for dist in importlib.metadata.packages_distributions().get(module, [])
-            )
     pinned = {}
     seen_extras = {}
     pending = roots
@@ -130,7 +124,7 @@ def lock_environment(
                 "source and cannot be locked by version. Install a published wheel."
             )
         if key in checked and not getattr(sys, "frozen", False):
-            _check_source(distribution)
+            _check_source(distribution, checked[key])
         pinned[key] = (requirement.name, str(Version(distribution.version)))
         extras = set(requirement.extras)
         previous = seen_extras.get(key)
@@ -164,7 +158,6 @@ def lock_environment(
             result = subprocess.run(
                 [
                     uv,
-                    "--no-config",
                     "pip",
                     "compile",
                     "--no-deps",
@@ -177,6 +170,8 @@ def lock_environment(
                     platform.python_version(),
                     str(source),
                 ],
+                # Use the user's index configuration, but no project in the CWD.
+                cwd=directory,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

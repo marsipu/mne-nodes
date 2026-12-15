@@ -12,7 +12,7 @@ Save or export the pipeline from the **File** menu.
 | **Export Python Script...** | `.py` | Run the pipeline without the application |
 | **Export Jupyter Notebook...** | `.ipynb` | Run it step by step in a notebook |
 | **Export Complete Project...** | `.zip` | Pass on code, `pipeline.json`, `pyproject.toml` with the dependencies, and local plugins |
-| **Export Reproducible Project...** | `.zip` | Lock the current Python package versions and wheel hashes |
+| **Export Reproducible Project...** | `.zip` | Lock the current Python package versions and the hashes of their published wheels |
 
 Every export asks whether the script prints plain or rich-formatted progress.
 Plain output leaves out the progress frames; both modes retain derivative
@@ -44,11 +44,13 @@ before sharing or rerunning the project.
 
 The reproducible export records the current versions of mne-nodes, the Qt
 binding, plugins and their declared Python dependencies. It resolves hashes for
-downloadable wheels and requires network access and uv during export. Editable,
+the published wheels of these versions from the package index in your uv
+configuration, and requires network access and uv during export. Editable,
 direct-URL and GitHub plugin installations cannot be locked this way. Install
 published wheels instead; local plugins must have a `pyproject.toml` with static
 dependencies. Export fails if a required version or wheel is unavailable, or
-if the running mne-nodes code is not from its installed distribution.
+if the running mne-nodes or plugin code is not loaded from its installed
+distribution.
 
 On a machine with the same operating system, CPU architecture and Python patch
 version, create a fresh virtual environment and install the locked packages:

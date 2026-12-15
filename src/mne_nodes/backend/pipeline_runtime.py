@@ -86,6 +86,8 @@ class PipelineRuntime:
         """Save node output, including condition files and provenance."""
         info = self.plan[node]["save"][output]
         fields = info["fields"]
+        if not self.source:
+            raise ValueError(f"No recording is known to save '{output}' for {node}.")
         base = self.source if self.target == "file" else self.source[0]
 
         def path_for(condition=None):

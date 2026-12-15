@@ -666,7 +666,10 @@ class MainWindow(QMainWindow):
                     lock_environment,
                     title="Locking project dependencies",
                     dialog=True,
-                    plugin_meta=deepcopy(self.controller.get("plugin_meta", {})),
+                    plugin_meta={
+                        name: deepcopy(meta) | self.controller.plugin_paths(name)
+                        for name, meta in self.controller.get("plugin_meta", {}).items()
+                    },
                 )
             export_project(
                 self.controller,
@@ -676,7 +679,7 @@ class MainWindow(QMainWindow):
                 rich_output=rich_output,
                 environment_lock=environment_lock,
             )
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        except (OSError, ValueError, LookupError, TypeError, RuntimeError):
             ErrorDialog(
                 get_exception_tuple(), self, "Could not export the complete project."
             ).open()

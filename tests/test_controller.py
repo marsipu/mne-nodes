@@ -1820,6 +1820,7 @@ def test_reproducible_export_lock(tmp_path, monkeypatch):
 
     import qtpy
 
+    import mne_nodes
     from mne_nodes.backend import reproducible_export
     from mne_nodes.backend.verify_environment import verify_environment
 
@@ -1829,15 +1830,13 @@ def test_reproducible_export_lock(tmp_path, monkeypatch):
             self.version = version
             self.requires = requires
             self.direct = direct
-            self.files = []
+            self.root = Path(mne_nodes.__file__).parents[1]
 
         def read_text(self, name):
             return self.direct if name == "direct_url.json" else None
 
         def locate_file(self, name):
-            import mne_nodes
-
-            return mne_nodes.__file__
+            return self.root / name
 
     packages = {
         "mne-nodes": Distribution(
@@ -1904,6 +1903,10 @@ def test_reproducible_export_lock(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="local or direct source"):
         reproducible_export.lock_environment({})
     packages["mne-nodes"].direct = None
+    packages["mne-nodes"].root = tmp_path
+    with pytest.raises(ValueError, match="shadowed"):
+        reproducible_export.lock_environment({})
+    packages["mne-nodes"].root = Path(mne_nodes.__file__).parents[1]
     monkeypatch.setattr(
         reproducible_export.subprocess,
         "run",

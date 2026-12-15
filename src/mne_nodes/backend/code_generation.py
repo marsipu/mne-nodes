@@ -693,12 +693,16 @@ class CodeGenerator:
                 if target == "file" and selection_type in data_types:
                     body += self._indent("bp = get_bids_path_from_fname(item)\n", 1)
                     item_sources = "[bp]"
+                    source = "bp"
                 elif target == "group":
                     # For group-data, load member bids-paths as a list
                     body += self._indent("members = group[item]\n", 1)
                     item_sources = "members"
+                    source = "members"
                 else:
+                    # No bids-path is defined, e.g. for a stale selection type.
                     item_sources = "[]"
+                    source = "None"
                 # Fingerprints and source files of the item's data, see provenance.py
                 prov_setup = (
                     f"_prov = ct.provenance(item, {item_sources})\n_node_data = {{}}\n"
@@ -709,8 +713,8 @@ class CodeGenerator:
                     self._readable_plan = readable_plans[plan_index]
                     prov_setup = (
                         f"_prov = ct.provenance(item, {item_sources})\n"
-                        f"_state = PipelineRuntime(ct, _prov, {'members' if target == 'group' else 'bp'}, "
-                        f"item, {target!r}, _pipeline_plans[{plan_index}], _subject_cache)\n"
+                        f"_state = PipelineRuntime(ct, _prov, {source}, item, "
+                        f"{target!r}, _pipeline_plans[{plan_index}], _subject_cache)\n"
                     )
                 body += self._indent(prov_setup, 1)
                 for n in nodes:
@@ -718,7 +722,6 @@ class CodeGenerator:
                     name = n["name"]
                     func_meta = n["function_meta"]
                     base_name = self.base_func_name(name)
-                    source = "bp" if target == "file" else "members"
                     # Only add functions that are not methods of a class
                     external = "command" in func_meta or func_meta.get(
                         "uses_freesurfer"
@@ -1163,7 +1166,8 @@ class CodeGenerator:
                             body += self._indent(
                                 f"{assignment}, = _state.cached(\n"
                                 f"    {name!r}, ({', '.join(keys)}),\n"
-                                f"    lambda: {call_result}, rich_output={self.rich_output},\n"
+                                f"    lambda: {call_result},\n"
+                                f"    rich_output={self.rich_output},\n"
                                 ")\n",
                                 1,
                             )
@@ -1295,8 +1299,9 @@ class CodeGenerator:
         )
 
         setup = header + notebook_prelude
+        plans = pprint.pformat(readable_plans, sort_dicts=False, width=88)
         if self.readable:
-            setup += f"_pipeline_plans = {pprint.pformat(readable_plans, sort_dicts=False, width=88)}\n"
+            setup += f"_pipeline_plans = {plans}\n"
         notebook_cells.insert(
             1,
             {
@@ -1317,7 +1322,6 @@ class CodeGenerator:
 
         code = header + body + footer
         if self.readable:
-            plans = pprint.pformat(readable_plans, sort_dicts=False, width=88)
             code = (
                 "def run_pipeline():\n"
                 + textwrap.indent(code, "    ")
@@ -1419,8 +1423,9 @@ def export_project(
         script = (
             "from pathlib import Path\n"
             "from mne_nodes.backend.verify_environment import verify_environment\n\n"
-            "verify_environment(Path(__file__).resolve().parent / 'environment.json')\n\n"
-            + script
+            "verify_environment(\n"
+            "    Path(__file__).resolve().parent / 'environment.json'\n"
+            ")\n\n" + script
         )
     config_json = json.dumps(project_config, indent=4, cls=TypedJSONEncoder)
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", archive_path.stem).strip("-._")
