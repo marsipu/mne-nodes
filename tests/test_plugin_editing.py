@@ -470,7 +470,7 @@ def test_manager_uninstalls_installed_distribution(
 
 def test_plugin_reload_refreshes_nodes_in_place(main_window, source):
     ct = main_window.controller
-    viewer = ct.viewer
+    viewer = main_window.viewer
     funcs = ("consume", "keep", "drop")
     source.script_path.write_text(
         CODE + "".join(f"\n\ndef {fn}(result):\n    return result\n" for fn in funcs),

@@ -420,7 +420,7 @@ def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
     with pytest.raises(MissingInputError, match="test_optional: raw"):
         viewer.get_selected_node_sequence([node])
     called = []
-    monkeypatch.setattr(ct, "start", lambda sequence: called.append(sequence))
+    monkeypatch.setattr(viewer, "run_sequence", called.append)
     assert viewer.start_nodes([node]) is None
     assert not called
     source = viewer.input_node.output(port_idx=0)
@@ -567,10 +567,10 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
         sequences.append(sequence)
         return process
 
-    monkeypatch.setattr(ct, "start", start)
     ct.set("allow_mixed_parameters", True)
     viewer = NodeViewer(ct)
     qtbot.addWidget(viewer)
+    monkeypatch.setattr(viewer, "run_sequence", start)
     _add_complex_nodes(viewer)
 
     filter_node = viewer.node(node_name="test_filter")

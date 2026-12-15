@@ -54,6 +54,10 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   `Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>`.
 - Do not push or open a pull request unless asked.
 - If you open a pull request, add a short "AI assistance disclosure" to the description, indicating which parts of the changes were generated or assisted by AI.
+- When asked to address review comments on a pull request, list its unresolved
+  review threads first (e.g. with `gh api graphql`). After pushing the fixes,
+  reply to each thread with the fixing commit and resolve it. Leave threads you
+  did not fix unresolved and say why in the reply.
 
 ## GitHub Labels
 
@@ -110,6 +114,10 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   scans and redundant computation; move potentially slow analysis or I/O to a
   worker with visible progress. Workers must not access Qt widgets; apply their
   results on the GUI thread.
+- Keep `backend/` independent of widgets. The controller emits `ct.signals`
+  (`backend/controller_signals.py`) and the GUI subscribes. Do not call widgets
+  or `get_widget` from the backend. See
+  `docs/source/development/architecture.md` for who owns which state.
 - Run GUI background work through `BackgroundTask`. Report brief, frequent
   UI-response work (selection checks, planning) in the right-hand status-bar
   area (the default). Use its dialog options (`dialog`, `console`, `cancelable`,

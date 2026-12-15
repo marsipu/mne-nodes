@@ -19,6 +19,8 @@ jobs:
             python: '3.11'
     name: Run tests on ${{ matrix.os }} - ${{matrix.python}}
     runs-on: ${{ matrix.os }}-latest
+    # A full run takes a few minutes; fail a hanging run early instead of after 6 h.
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
