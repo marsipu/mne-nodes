@@ -130,7 +130,9 @@ do not select it separately.
 | `raw_er` | Empty-room recording | An associated MEG empty-room recording |
 
 A dimmed port is missing or ambiguous for at least one selected recording.
-Hover over it for the reason.
+Hover over it for the reason. Nodes that run once per group get this data as a
+list with one entry per recording, e.g. each recording's own FreeSurfer
+subject.
 
 Recordings of one dataset can have different events and event IDs. If the
 events are not documented in the dataset, find them with a node instead, e.g.

@@ -1588,24 +1588,6 @@ class Controller:
                 except (FileNotFoundError, ValueError) as error:
                     unavailable["anat"] = str(error)
                     break
-        for scope, selected in self.get("selected_inputs").items():
-            if scope not in self.scopes or not selected:
-                continue
-            groups = self.get_group_by(scope)
-            for name in selected:
-                if "subject" in unavailable:
-                    break
-                try:
-                    subjects_in_group = {
-                        resolve_subject(path) for path in groups.get(name, [])
-                    }
-                except FileNotFoundError as error:
-                    unavailable["subject"] = str(error)
-                    break
-                if len(subjects_in_group) != 1:
-                    unavailable["subject"] = (
-                        "A group must resolve to exactly one FreeSurfer subject."
-                    )
         return unavailable
 
     def check_selection_enable(self):
@@ -1834,13 +1816,13 @@ class Controller:
             return False
         return subject
 
-    def load_recording_subject(self, items: BIDSPath | list[BIDSPath]) -> str:
-        """Load the MRI subject for a recording or a single-subject group."""
-        recordings = items if isinstance(items, list) else [items]
-        subjects = {self.resolve_recording_subject(path) for path in recordings}
-        if len(subjects) != 1:
-            raise ValueError("A group must resolve to exactly one FreeSurfer subject.")
-        return subjects.pop()
+    def load_recording_subject(
+        self, items: BIDSPath | list[BIDSPath]
+    ) -> str | list[str]:
+        """Load the MRI subject of a recording, or one per recording of a group."""
+        if isinstance(items, list):
+            return [self.resolve_recording_subject(path) for path in items]
+        return self.resolve_recording_subject(items)
 
     def load_trans(self, items: BIDSPath | list[BIDSPath]):
         """Load head-to-MRI transformations using the coregistration lookup rules."""

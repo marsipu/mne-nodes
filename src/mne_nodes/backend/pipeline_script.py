@@ -341,11 +341,13 @@ class PipelineItem:
         return self._dataset("trans", trans)
 
     def load_subject(self):
-        """Load the FreeSurfer subject of the item."""
+        """Load the FreeSurfer subject(s) of the recording(s)."""
         subject = self._load(
             "subject", "subject", lambda: self.ct.load_recording_subject(self.source)
         )
-        self._subject_key["subject"] = subject
+        self._subject_key["subject"] = (
+            tuple(subject) if isinstance(subject, list) else subject
+        )
         return self._dataset("subject", subject, subject=True)
 
     def load_anat(self):
