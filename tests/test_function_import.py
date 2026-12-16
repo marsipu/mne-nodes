@@ -167,19 +167,53 @@ def test_text_plugin_save_preserves_module(qtbot, importer_input, tmp_path):
     importer.close()
 
 
+def _replace(importer, old, new, count=-1):
+    """Edit the source of the function ``transform``."""
+    editor = importer.editors["transform"]
+    editor.setPlainText(editor.toPlainText().replace(old, new, count))
+
+
 def test_optional_input_reanalysis(qtbot, importer_input):
-    """A default argument moved to inputs remains optional after reanalysis."""
+    """Reanalysis keeps configured argument categories and parameter GUIs."""
     importer = FunctionImporter(code=CODE)
     qtbot.addWidget(importer)
     importer.move_item("scale")
     assert importer.func_config["transform"]["inputs"]["scale"]["optional"]
     importer.reanalyze()
     assert importer.func_config["transform"]["inputs"]["scale"]["optional"]
-    importer.editors["transform"].setPlainText(
-        importer.editors["transform"].toPlainText().replace("scale=2", "scale")
-    )
+    _replace(importer, "scale=2", "scale")
     importer.reanalyze()
     assert not importer.func_config["transform"]["inputs"]["scale"]["optional"]
+
+    # A configured parameter without a default, e.g. a ConditionGui, stays one,
+    # also after reloading the plugin, which forgets moves made in the editor.
+    importer.fixed_categories.clear()
+    config = importer.func_config["transform"]
+    del config["inputs"]["scale"]
+    config["parameters"]["scale"] = {"gui": "ConditionGui", "default": []}
+    importer.reanalyze()
+    config = importer.func_config["transform"]
+    assert "scale" not in config["inputs"]
+    assert config["parameters"]["scale"]["gui"] == "ConditionGui"
+    # A chosen GUI that holds the default is kept, otherwise replaced.
+    _replace(importer, "scale", "scale=None", 1)
+    importer.reanalyze()
+    assert importer.func_config["transform"]["parameters"]["scale"]["gui"] == (
+        "ConditionGui"
+    )
+    combo = {"gui": "ComboGui", "options": ["a", "b"], "editable": False}
+    importer.func_config["transform"]["parameters"]["scale"] = combo.copy()
+    _replace(importer, "scale=None", "scale='a'")
+    importer.reanalyze()
+    assert importer.func_config["transform"]["parameters"]["scale"] == {
+        **combo,
+        "default": "a",
+    }
+    _replace(importer, "scale='a'", "scale=2")
+    importer.reanalyze()
+    scale = importer.func_config["transform"]["parameters"]["scale"]
+    assert scale["gui"] == "IntGui"
+    assert "options" not in scale and "editable" not in scale
     importer.func_config.clear()
     importer.close()
 

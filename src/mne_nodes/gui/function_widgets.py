@@ -773,6 +773,29 @@ class FunctionImporter(QDialog):
         return defaults
 
     @staticmethod
+    def _updated_gui(config: dict, gui_name: str | None) -> dict:
+        """Apply an inferred gui, keeping a configured one that holds the default.
+
+        Type hints and docstrings describe the values a function receives, not
+        necessarily the chosen widget, e.g. one of the conditions of a
+        ConditionGui. A replaced gui's own options, e.g. those of a combo box,
+        are dropped.
+        """
+        current = getattr(parameter, config.get("gui") or "", None)
+        inferred = getattr(parameter, gui_name or "", None)
+        if inferred is None or (
+            current is not None and current.accepts(config.get("default"))
+        ):
+            return config
+        accepted = {
+            *inspect.signature(Param.__init__).parameters,
+            *inspect.signature(inferred.__init__).parameters,
+        }
+        updated = {key: value for key, value in config.items() if key in accepted}
+        updated["gui"] = gui_name
+        return updated
+
+    @staticmethod
     def _merge_api_config(previous: dict, generated: dict) -> dict:
         """Keep user choices for arguments still present in the selected API."""
         merged = {**previous}
@@ -959,18 +982,19 @@ class FunctionImporter(QDialog):
 
             # Extract inputs and parameters from function arguments
             args = func.args.args
-            num_defaults = len(func.args.defaults)
             defaults_by_name = self._argument_defaults(func)
             self._optional_arguments[func.name] = set(defaults_by_name)
 
             # Configure inputs
             input_config = self.func_config[func.name]["inputs"]
+            param_config = self.func_config[func.name]["parameters"]
+            # Configured parameters stay parameters, also without a default
             inputs = [
                 a.arg
                 for a in args
                 if a.arg not in fixed["parameters"]
                 and (
-                    a.arg not in defaults_by_name
+                    (a.arg not in defaults_by_name and a.arg not in param_config)
                     or a.arg in fixed["inputs"]
                     or a.arg in input_config
                 )
@@ -988,9 +1012,10 @@ class FunctionImporter(QDialog):
                 del input_config[old_input]
 
             # Configure parameters
-            param_config = self.func_config[func.name]["parameters"]
             parameters = [
-                a.arg for a in args[len(args) - num_defaults :] if a.arg not in inputs
+                a.arg
+                for a in args
+                if a.arg not in inputs and a.arg not in fixed["parameters"]
             ]
             # Add fixed parameters moved from inputs
             parameters += fixed["parameters"]
@@ -1060,7 +1085,7 @@ class FunctionImporter(QDialog):
                     if default is None:
                         param_config[p]["none_select"] = True
                     param_config[p]["default"] = default
-                param_config[p]["gui"] = gui_name
+                param_config[p] = self._updated_gui(param_config[p], gui_name)
 
             # Extract outputs from return statement
             returns = [node for node in ast.walk(func) if isinstance(node, ast.Return)]
