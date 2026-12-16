@@ -5,6 +5,7 @@ changelog:
       - dependabot[bot]
       - github-actions
       - Copilot
+      - pre-commit-ci[bot]
   categories:
     - title: New Features 💫
       labels:
