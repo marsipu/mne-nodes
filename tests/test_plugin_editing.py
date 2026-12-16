@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -468,7 +469,7 @@ def test_manager_uninstalls_installed_distribution(
     manager.close()
 
 
-def test_plugin_reload_refreshes_nodes_in_place(main_window, source):
+def test_plugin_reload_refreshes_nodes_in_place(qtbot, main_window, source):
     ct = main_window.controller
     viewer = main_window.viewer
     funcs = ("consume", "keep", "drop")
@@ -513,6 +514,33 @@ def test_plugin_reload_refreshes_nodes_in_place(main_window, source):
     assert [p.node.name for p in out.connected_ports] == ["keep"]
     assert viewer.function_nodes["consume"].port(port_name="data").connected_ports == []
 
+    # A function renamed in the editor keeps its configuration and its nodes.
+    ct.set_parameter("scale", 9, "transform")
+    editor = FunctionImporter(
+        source=source,
+        on_saved=lambda _path: ct.reload_plugins("edit_fixture"),
+        on_renamed=partial(ct.follow_renamed_functions, "edit_fixture"),
+    )
+    qtbot.addWidget(editor)
+    editor.function_cmbx.setCurrentText("transform")
+    editor.rename_function("scaled")
+    assert "def scaled(" in editor.get_code()
+    assert editor.func_config["scaled"]["outputs"]["result"]["write"] == "write_evokeds"
+    assert editor.save()
+    assert "def scaled(" in source.script_path.read_text(encoding="utf-8")
+    assert "transform" not in viewer.function_nodes
+    scaled = viewer.function_nodes["scaled"]
+    assert scaled.pos() == pos and scaled.isChecked()
+    out = scaled.port(port_type="out", port_name="result")
+    assert [p.node.name for p in out.connected_ports] == ["keep"]
+    assert ct.parameter("scale", "scaled") == 9
+
+    # Disabling the plugin removes all of its nodes, also numbered ones.
+    viewer.add_function_node("keep")
+    assert "keep-1" in viewer.function_nodes
+    ct.disable_plugin("edit_fixture")
+    assert not {"scaled", "consume", "keep", "keep-1"} & set(viewer.function_nodes)
+
 
 def test_editor_saves_source_configuration_and_package_files(qtbot, source):
     original_config = source.config_path.read_bytes()
@@ -536,8 +564,9 @@ def test_editor_saves_source_configuration_and_package_files(qtbot, source):
     editor.reanalyze()
     assert editor.func_config["transform"]["parameters"]["scale"]["default"] == 7
     assert editor.save()
-    # The configuration is saved without default values.
+    # The configuration is saved with its format version, without default values.
     saved = json.loads(source.config_path.read_text())
+    assert saved.pop("format_version") == 1
     assert "none_select" not in saved["transform"]["parameters"]["scale"]
     assert expand_plugin_config(saved) == editor.func_config
     editor.close()
@@ -576,7 +605,14 @@ def test_editor_uses_signature_defaults_for_moved_inputs(qtbot, source, monkeypa
 
 
 @pytest.mark.parametrize("local_code", ["", CODE.replace("transform", "renamed")])
-def test_editor_keeps_imported_function_configuration(qtbot, source, ct, local_code):
+def test_editor_keeps_imported_function_configuration(
+    qtbot, source, ct, local_code, monkeypatch
+):
+    prompts = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.function_widgets.ask_user",
+        lambda prompt, **kwargs: prompts.append(prompt) or True,
+    )
     source.script_path.write_text(
         "from math import sqrt\nsquare_root = sqrt\n" + local_code, encoding="utf-8"
     )
@@ -598,6 +634,8 @@ def test_editor_keeps_imported_function_configuration(qtbot, source, ct, local_c
     if local_code:
         expected.add("renamed")
     assert set(editor.func_config) == expected
+    # Configurations of missing functions are only dropped when confirmed.
+    assert len(prompts) == 1 and "transform" in prompts[0]
     editor.function_cmbx.setCurrentText("sqrt")
     assert editor.current_func == "sqrt"
     editor.func_config["sqrt"]["target"] = "group"
@@ -611,8 +649,13 @@ def test_editor_keeps_imported_function_configuration(qtbot, source, ct, local_c
 
 @pytest.mark.parametrize("invalid", ["source", "json", "toml", "external"])
 def test_editor_writes_nothing_when_invalid_or_changed_externally(
-    qtbot, source, errors, invalid
+    qtbot, source, errors, invalid, monkeypatch
 ):
+    warnings = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.function_widgets.raise_user_attention",
+        lambda message, *args, **kwargs: warnings.append(message),
+    )
     project = source.project_root / "pyproject.toml"
     editor = FunctionImporter(source=source)
     qtbot.addWidget(editor)
@@ -630,7 +673,8 @@ def test_editor_writes_nothing_when_invalid_or_changed_externally(
         for path in (source.script_path, source.config_path, project)
     }
     assert not editor.save()
-    assert len(errors) == 1
+    # Syntax errors are marked in the code and reported as a warning.
+    assert (len(warnings), len(errors)) == ((1, 0) if invalid == "source" else (0, 1))
     assert all(path.read_bytes() == text for path, text in originals.items())
     editor._original.update(editor._existing_plugin_contents())
     editor.close()

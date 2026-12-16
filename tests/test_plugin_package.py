@@ -111,7 +111,10 @@ def test_project_metadata_and_resources(tmp_path, package_metadata, license_expr
     assert project["project"]["entry-points"]["mne_nodes.plugins"] == {
         "packaging_fixture": "mne_nodes_packaging_fixture"
     }
-    assert json.loads(config.read_text(encoding="utf-8")) == {"transform": {}}
+    assert json.loads(config.read_text(encoding="utf-8")) == {
+        "format_version": 1,
+        "transform": {},
+    }
     assert (
         config.parent.joinpath("packaging_fixture.py").read_text(encoding="utf-8")
         == CODE

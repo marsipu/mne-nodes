@@ -423,7 +423,7 @@ def generate(script_path):
     registry = {
         "mne_version": mne.__version__,
         "ports": ports,
-        "functions": compact_plugin_config(io_functions),
+        "functions": compact_plugin_config(io_functions, versioned=False),
     }
     report = {
         "skipped": dict(sorted(skipped.items())),

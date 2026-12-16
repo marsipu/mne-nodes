@@ -10,6 +10,7 @@ import pytest
 
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.function_conflicts import (
+    rename_function_in_code,
     rename_plugin_function,
     rename_plugin_functions,
 )
@@ -217,6 +218,33 @@ def test_source_rename_preserves_code(local_source, case):
     elif "import" in case:
         assert namespace["initial"] is make_watershed_bem
         assert namespace["renamed"] is make_watershed_bem
+
+
+def test_editor_rename_updates_references():
+    """Renaming in the editor updates calls, but not attributes or docstrings."""
+    code = (
+        "__all__ = ['shared']\n\n"
+        "def shared(n=2):  # café\n"
+        "    return shared(n - 1) + 1 if n else 0\n\n"
+        "def caller(module):\n"
+        "    '''Calls shared.'''\n"
+        "    return shared(), module.shared\n"
+    )
+    updated = rename_function_in_code(code, "shared", "renamed")
+    namespace = {}
+    exec(compile(updated, "<renamed>", "exec"), namespace)  # noqa: S102
+    assert "shared" not in namespace
+    assert namespace["renamed"](3) == 3
+    assert namespace["__all__"] == ["renamed"]
+    assert "'''Calls shared.'''" in updated and "module.shared" in updated
+    assert "café" in updated
+    # Another binding of the name would make the rename ambiguous.
+    for binding in (
+        "def bad(shared):\n    return 1\n",
+        "def bad(a):\n    match a:\n        case shared:\n            return shared\n",
+    ):
+        with pytest.raises(ValueError, match="argument"):
+            rename_function_in_code(f"{code}\n{binding}", "shared", "x")
 
 
 def test_source_rename_of_imported_watershed_survives_plugin_reload(ct, local_source):

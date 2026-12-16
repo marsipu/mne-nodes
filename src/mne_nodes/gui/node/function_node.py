@@ -37,6 +37,15 @@ class FunctionNode(BaseNode):
         else:
             checkbox = None
         force_overwrite = kwargs.pop("force_overwrite", False)
+        # Ports follow the configuration. Saved ports only provide their ids,
+        # which restore connections, so ports removed since then are dropped.
+        saved_ports = kwargs.pop("ports", None) or []
+        if isinstance(saved_ports, dict):
+            saved_ports = saved_ports.values()
+        old_ids = {
+            (port["port_type"], port["name"]): port.get("old_id")
+            for port in saved_ports
+        }
         super().__init__(ct, checkbox=checkbox, startable=False, **kwargs)
         self.overwrite_widget = None
         if self.checkbox_widget is not None:
@@ -49,13 +58,12 @@ class FunctionNode(BaseNode):
             if input_name == "raw":
                 accepted_ports += [*ct.raw_datatypes]
             optional = input_kwargs.get("optional", False)
-            # Don't warn for existing ports since ports might be supplied via **kwargs
             port = self.add_input(
                 input_name,
                 multi_connection=True,
                 accepted_ports=accepted_ports,
                 optional=optional,
-                warn_existing=False,
+                old_id=old_ids.get(("in", input_name)),
             )
             port.optional = optional
         for output_name, output_kwargs in func_meta["outputs"].items():
@@ -68,7 +76,7 @@ class FunctionNode(BaseNode):
                 multi_connection=True,
                 accepted_ports=accepted_ports,
                 optional=optional,
-                warn_existing=False,
+                old_id=old_ids.get(("out", output_name)),
             )
             port.optional = optional
         # Initialize the parameters

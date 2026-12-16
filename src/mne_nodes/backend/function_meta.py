@@ -24,6 +24,17 @@ FUNCTION_DEFAULTS = {
 }
 PORT_DEFAULTS = {"optional": False}
 PARAMETER_DEFAULTS = {"none_select": False}
+# Raise it, with a migration on loading, when older plugin configs need one.
+PLUGIN_FORMAT_VERSION = 1
+
+
+def pop_plugin_format(config: dict[str, Any]) -> bool:
+    """Remove the format version from a loaded plugin config in place.
+
+    Returns whether a newer version of mne-nodes saved the config.
+    """
+    version = config.pop("format_version", 1)
+    return isinstance(version, int) and version > PLUGIN_FORMAT_VERSION
 
 
 def expand_function_meta(func_meta: dict[str, Any]) -> dict[str, Any]:
@@ -75,12 +86,21 @@ def expand_plugin_config(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
-def compact_plugin_config(config: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of a plugin config without default values."""
-    return {
+def compact_plugin_config(
+    config: dict[str, Any], versioned: bool = True
+) -> dict[str, Any]:
+    """Return a copy of a plugin config without default values.
+
+    A *versioned* copy starts with the format version, as plugin files do.
+    """
+    functions = {
         name: compact_function_meta(meta) if isinstance(meta, dict) else meta
         for name, meta in config.items()
+        if name != "format_version"
     }
+    if not versioned:
+        return functions
+    return {"format_version": PLUGIN_FORMAT_VERSION, **functions}
 
 
 def _drop_defaults(meta: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:

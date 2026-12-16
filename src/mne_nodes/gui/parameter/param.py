@@ -58,6 +58,19 @@ class Param(QWidget):
     data_type = object
     paramChanged = Signal(object)
 
+    @classmethod
+    def accepts(cls, value: Any) -> bool:
+        """Whether the widget can hold *value*, also converted from a neighbor."""
+        if value is None or cls.data_type is object:
+            return True
+        types = get_args(cls.data_type) or (cls.data_type,)
+        if isinstance(value, bool):
+            return bool in types
+        return isinstance(value, types) or any(
+            target in types and isinstance(value, source)
+            for target, source in _NEIGHBORING_TYPES.items()
+        )
+
     def __init__(
         self,
         data: MutableMapping[str, Any] | Controller | Settings,

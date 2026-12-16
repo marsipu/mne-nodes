@@ -23,7 +23,13 @@ MNE-Python.
 - Only if necessary (e.g. for significant GUI changes), use computer-use to check on a running mne-nodes application
   instance that changes have the desired effect and do not break existing
   functionality. Keep in mind that dialogs may open from the mne-nodes window.
-- While this app is still in alpha, don't worry about backwards compatibility. As soon as it reaches a more stable state, consider addressing compatibility issues.
+- Keep backwards compatibility for what users and plugins depend on: pipeline
+  files, plugin configurations, the plugin interface (entry points, how plugin
+  functions are called, `Condition`) and the names of saved derivatives. Read
+  older files by filling in defaults or migrating them on load instead of
+  rejecting them, and never write over a file that could not be read. If a
+  break is unavoidable, ask the maintainer first and note it in the release
+  notes. Internal modules, classes and signals may change freely.
 
 ## Safety
 

@@ -1055,11 +1055,20 @@ def test_load_recording_metadata(ct, grouped):
         ct.load_trans(items)
     with pytest.raises(FileNotFoundError, match="No matching FreeSurfer"):
         ct.load_recording_subject(items)
-    subject = "individual-mri"
-    for folder in ("mri", "surf", "label"):
-        (ct.ensure_subjects_dir(False) / subject / folder).mkdir(parents=True)
+    subject, other_subject = "individual-mri", "other-mri"
+    for name in (subject, other_subject):
+        for folder in ("mri", "surf", "label"):
+            (ct.ensure_subjects_dir(False) / name / folder).mkdir(parents=True)
     ct.set("coreg_subjects", {path.basename: subject})
-    assert ct.load_recording_subject(items) == subject
+    assert ct.load_recording_subject(items) == ([subject] if grouped else subject)
+    if grouped:
+        # Recordings of a group keep their individual anatomies.
+        other = get_bids_path_from_fname(next(ct.bids_root.rglob("*audvis_meg.fif")))
+        ct.set("coreg_subjects", {path.basename: subject, other.basename: "other-mri"})
+        assert ct.load_recording_subject([path, other]) == [subject, other_subject]
+        ct.set("selected_inputs", {"custom": ["mixed"]})
+        ct.set("custom_groups", {"mixed": [path.basename, other.basename]})
+        assert "subject" not in ct.input_output_availability()
     destination = trans_path(path.copy().update(task=None, run=None), root)
     destination.parent.mkdir(parents=True)
     mne.write_trans(destination, mne.transforms.Transform("head", "mri"))
@@ -1371,16 +1380,21 @@ def test_codegen_reuses_subject_derivatives_within_run(
     assert forward.call_count == 3
     if external is not None:
         assert external.call_count == 2
-    extra = ["solved"]
+    # Groups get one subject per recording, like their other data.
+    shared, other = (
+        ("shared-mri", "other-mri")
+        if target == "file"
+        else (["shared-mri"], ["other-mri"])
+    )
     assert [item[0] for item in seen] == [
-        ["shared-mri", 4, *extra],
-        ["shared-mri", 4, *extra],
-        ["other-mri", 4, *extra],
+        [shared, 4, "solved"],
+        [shared, 4, "solved"],
+        [other, 4, "solved"],
     ]
     assert [
         item[1].basename if target == "file" else item[1][0].basename for item in seen
     ] == [path.basename for path in paths]
-    assert aliases == [["shared-mri", 4], ["shared-mri", 4], ["other-mri", 4]]
+    assert aliases == [[shared, 4], [shared, 4], [other, 4]]
     assert sorted(call.kwargs["ico"] for call in make_model.call_args_list) == [
         4,
         4,
@@ -1470,7 +1484,8 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
     if "trans" in inputs:
         trans = values["trans"][0] if target == "group" else values["trans"]
         assert isinstance(trans, mne.transforms.Transform)
-        assert values["subject"] == f"sub-{path.subject}"
+        subject = values["subject"][0] if target == "group" else values["subject"]
+        assert subject == f"sub-{path.subject}"
     if "event_id" in inputs:
         event_id = values["event_id"]
         if target == "group":
@@ -1884,6 +1899,29 @@ def test_config_persistence_and_switch(tmp_path, ct, monkeypatch):
     assert ct.parameter("new_param", "test_func1") == 42, (
         "New parameter should persist after config reload"
     )
+
+    # Pipeline files are saved with their format version. An unreadable file is
+    # never saved over, and a file of a newer version keeps its version.
+    assert json.loads(new_config_path.read_text())["format_version"] == 1
+    warnings = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.raise_user_attention",
+        lambda message, *args, **kwargs: warnings.append(message),
+    )
+    broken = tmp_path / "broken.json"
+    broken.write_text('{"name": "broken",', encoding="utf-8")
+    ct.config_path = broken
+    ct.set_parameter("param1", 1, "test_func1")
+    assert ct.save_config() is None
+    assert broken.read_text(encoding="utf-8") == '{"name": "broken",'
+    assert len(warnings) == 2
+    newer = tmp_path / "newer.json"
+    newer.write_text('{"name": "newer", "format_version": 2}', encoding="utf-8")
+    ct.config_path = newer
+    ct.load()
+    assert len(warnings) == 3 and "newer version" in warnings[-1]
+    assert ct.save_config() == newer
+    assert json.loads(newer.read_text())["format_version"] == 2
 
 
 def test_fresh_controller_prompts(settings, tmp_path, monkeypatch):

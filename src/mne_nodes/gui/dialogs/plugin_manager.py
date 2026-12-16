@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 
 from packaging.utils import canonicalize_name
@@ -475,7 +476,11 @@ class PluginManagerDlg(QDialog):
                 self._refresh_rows()
 
             editor = FunctionImporter(
-                parent=self, source=source, on_saved=saved, register_on_save=copied
+                parent=self,
+                source=source,
+                on_saved=saved,
+                register_on_save=copied,
+                on_renamed=partial(self.ct.follow_renamed_functions, plugin_name),
             )
             editor.open()
         except Exception:  # noqa: BLE001

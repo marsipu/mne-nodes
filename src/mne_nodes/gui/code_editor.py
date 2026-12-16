@@ -13,7 +13,7 @@ from qtpy.QtGui import (
     QTextCursor,
     QTextFormat,
 )
-from qtpy.QtWidgets import QPlainTextEdit, QTextEdit, QWidget
+from qtpy.QtWidgets import QPlainTextEdit, QTextEdit, QToolTip, QWidget
 
 from mne_nodes.backend.settings import Settings
 
@@ -30,6 +30,7 @@ HIGHLIGHT_COLORS = {
         "comment": "#008000",
         "current_line": "#e8f2ff",
         "error_line": "#ffd6d6",
+        "warning_line": "#fff4ce",
     },
     "dark": {
         "keyword": "#569cd6",
@@ -42,6 +43,7 @@ HIGHLIGHT_COLORS = {
         "comment": "#6a9955",
         "current_line": "#2a2d3a",
         "error_line": "#5a2a2a",
+        "warning_line": "#4d4420",
     },
 }
 
@@ -225,7 +227,8 @@ class CodeEditor(QPlainTextEdit):
         self.setFont(QFont("Consolas", 12))
         self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
         self.highlighter = PythonHighlighter(self.document(), theme=theme)
-        self._problem_line = None
+        # Messages by line, each with whether it is an error
+        self._problems: dict[int, list[tuple[bool, str]]] = {}
         self._focus_text = None
         self.cursorPositionChanged.connect(self._update_extra_selections)
         self._update_extra_selections()
@@ -313,15 +316,49 @@ class CodeEditor(QPlainTextEdit):
         self.highlighter.set_theme(theme)
         self._update_extra_selections()
 
-    def set_problem(self, lineno, message=""):
-        """Mark *lineno* (1-indexed) as containing a problem, with *message* as tooltip."""
-        self._problem_line = lineno
-        self.setToolTip(message)
+    def set_problems(self, problems):
+        """Mark lines with errors or warnings, shown as tooltips of the lines.
+
+        *problems* holds ``(lineno, message, error)`` tuples, *lineno* 1-indexed.
+        """
+        self._problems = {}
+        for lineno, message, error in problems:
+            self._problems.setdefault(lineno, []).append((error, message))
         self._update_extra_selections()
 
+    def set_problem(self, lineno, message=""):
+        """Mark *lineno* (1-indexed) as containing an error described by *message*."""
+        self.set_problems([] if lineno is None else [(lineno, message, True)])
+
     def clear_problem(self):
-        """Clear any problem marker set via :meth:`set_problem`."""
-        self.set_problem(None)
+        """Clear all problem markers."""
+        self.set_problems([])
+
+    def keyPressEvent(self, event):
+        """Start a new line at the indentation of the current one."""
+        if self.isReadOnly() or event.key() not in (
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+        ):
+            super().keyPressEvent(event)
+            return
+        cursor = self.textCursor()
+        before = cursor.block().text()[: cursor.positionInBlock()]
+        indent = before[: len(before) - len(before.lstrip())]
+        # Indent the body of a block, e.g. of "def" or "if".
+        if before.rstrip().endswith(":"):
+            indent += "\t" if "\t" in indent else "    "
+        cursor.insertText("\n" + indent)
+        self.ensureCursorVisible()
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.Type.ToolTip and self._problems:
+            line = self.cursorForPosition(event.pos()).blockNumber() + 1
+            if line in self._problems:
+                text = "\n".join(message for _, message in self._problems[line])
+                QToolTip.showText(event.globalPos(), text, self.viewport())
+                return True
+        return super().viewportEvent(event)
 
     def _update_extra_selections(self):
         selections = []
@@ -336,15 +373,19 @@ class CodeEditor(QPlainTextEdit):
         current_selection.cursor.clearSelection()
         selections.append(current_selection)
 
-        if self._problem_line is not None:
+        for lineno, problems in self._problems.items():
+            block = self.document().findBlockByNumber(lineno - 1)
+            if not block.isValid():
+                continue
+            error = any(is_error for is_error, _ in problems)
             problem_selection = QTextEdit.ExtraSelection()
-            problem_selection.format.setBackground(QColor(colors["error_line"]))
+            problem_selection.format.setBackground(
+                QColor(colors["error_line" if error else "warning_line"])
+            )
             problem_selection.format.setProperty(
                 QTextFormat.Property.FullWidthSelection, True
             )
-            block = self.document().findBlockByNumber(self._problem_line - 1)
-            cursor = QTextCursor(block)
-            problem_selection.cursor = cursor
+            problem_selection.cursor = QTextCursor(block)
             selections.append(problem_selection)
 
         self.setExtraSelections(selections)

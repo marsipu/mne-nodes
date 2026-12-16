@@ -22,6 +22,12 @@ A mutable object returned by `get()` can be shared with a model: changing it
 in place is not, by itself, a persistence notification. Wire the appropriate
 change signal to the controller's update/flush path.
 
+The pipeline file is replaced as a whole on writing and records its
+`format_version` (`PIPELINE_FORMAT_VERSION`). When a change to the format
+breaks older files, raise the version and migrate older files on loading. A
+file that cannot be read is never saved over: the controller warns and keeps
+the defaults in memory until the file is fixed or saved under a new name.
+
 Use `settings.get()` and `settings.set()` for device values.
 Settings uses typed JSON, file locking, and atomic file replacement.
 `MNENODES_SETTINGS_DIR` selects an isolated directory or a JSON file for

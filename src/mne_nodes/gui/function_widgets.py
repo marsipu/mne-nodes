@@ -16,8 +16,8 @@ from typing import get_type_hints
 
 import docstring_parser
 import qtawesome as qta
-from qtpy.QtCore import Qt
-from qtpy.QtGui import QFont
+from qtpy.QtCore import Qt, QTimer
+from qtpy.QtGui import QFont, QTextCursor
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -40,11 +40,14 @@ from mne_nodes.backend.api_metadata import (
     generate_api_configs,
     parse_api_placeholders,
 )
+from mne_nodes.backend.code_checks import CodeProblem, check_python_code
 from mne_nodes.backend.exception_handling import get_exception_tuple
+from mne_nodes.backend.function_conflicts import new_name_error, rename_function_in_code
 from mne_nodes.backend.function_meta import (
     compact_plugin_config,
     docstring_descriptions,
     expand_plugin_config,
+    pop_plugin_format,
 )
 from mne_nodes.backend.function_parser import (
     DEFAULT_TYPE_GUIS,
@@ -131,7 +134,7 @@ default_type_guis = DEFAULT_TYPE_GUIS
 
 
 class ApiAnalysisCancelled(Exception):
-    """The user declined to import a package during API analysis."""
+    """The user cancelled the analysis, e.g. declined to import a package."""
 
 
 def _open_utf8(path: Path):
@@ -459,7 +462,9 @@ class FunctionImporter(QDialog):
     """Analyze Python functions and save them as a plugin folder.
 
     ``on_saved`` receives the saved configuration path, allowing the application
-    to load the plugin. Standalone importers only write files by default.
+    to load the plugin. Before, ``on_renamed`` receives the functions renamed
+    since the last save, by old name, so that the project can follow them.
+    Standalone importers only write files by default.
     ``plugin_name`` and ``destination_dir`` can preselect the save destination.
     ``source`` opens an existing local plugin in place, exposing its full module,
     structured function configuration and existing package metadata files.
@@ -487,6 +492,7 @@ class FunctionImporter(QDialog):
         source: PluginSource | None = None,
         register_on_save: bool = False,
         function: FunctionSource | None = None,
+        on_renamed: Callable[[dict[str, str]], None] | None = None,
     ):
         super().__init__(parent)
         self.source = source
@@ -520,7 +526,17 @@ class FunctionImporter(QDialog):
         self.editors = {}
         self.allow_exec = allow_exec
         self._on_saved = on_saved
+        self._on_renamed = on_renamed
         self.fixed_categories = {}
+        # New names of functions renamed since the last save, by original name
+        self._renames: dict[str, str] = {}
+        # Names bound in the code and API analysis of the last code analysis
+        self._prepared_api = None
+        # Check the code shortly after typing pauses.
+        self._check_timer = QTimer(self)
+        self._check_timer.setSingleShot(True)
+        self._check_timer.setInterval(500)
+        self._check_timer.timeout.connect(self.check_code)
         # UI
         layout = QHBoxLayout(self)
         self.setWindowTitle("Import Function")
@@ -591,8 +607,24 @@ class FunctionImporter(QDialog):
         self.function_cmbx = QComboBox()
         self.function_cmbx.currentIndexChanged.connect(self.update_config)
         self.function_cmbx.setEnabled(function is None)
-        config_layout.addRow("Function", self.function_cmbx)
-        config_layout.setRowVisible(self.function_cmbx, source is not None)
+        self.rename_button = QPushButton()
+        self.rename_button.setIcon(qta.icon("mdi6.pencil"))
+        self.rename_button.setSizePolicy(
+            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum
+        )
+        self.rename_button.setToolTip(
+            "Rename the function in the code and keep its configuration"
+        )
+        self.rename_button.clicked.connect(lambda: self.rename_function())
+        # A function shown alone may be called from code that is not shown.
+        self.rename_button.setVisible(not self.read_only and function is None)
+        self.function_row = QWidget()
+        function_layout = QHBoxLayout(self.function_row)
+        function_layout.setContentsMargins(0, 0, 0, 0)
+        function_layout.addWidget(self.function_cmbx)
+        function_layout.addWidget(self.rename_button)
+        config_layout.addRow("Function", self.function_row)
+        config_layout.setRowVisible(self.function_row, source is not None)
         # Add target combobox
         self.target_cmbx = QComboBox()
         self.target_cmbx.addItems(["file", "group"])
@@ -686,9 +718,11 @@ class FunctionImporter(QDialog):
         config_path = Path(file_path).with_name(f"{Path(file_path).stem}_config.json")
         config = {}
         if config_path.is_file():
-            with open(config_path) as f:
-                config = expand_plugin_config(json.load(f, object_hook=type_json_hook))
-                logger.info(f"Successfully loaded config from {config_path}")
+            with open(config_path, encoding="utf-8") as f:
+                config = json.load(f, object_hook=type_json_hook)
+            pop_plugin_format(config)
+            expand_plugin_config(config)
+            logger.info(f"Successfully loaded config from {config_path}")
         self.file_path = file_path
         self._created_file = False
         self._pkg_dir = self._destination_dir
@@ -773,6 +807,33 @@ class FunctionImporter(QDialog):
         return defaults
 
     @staticmethod
+    def _updated_gui(config: dict, gui_name: str | None) -> dict:
+        """Apply an inferred gui, keeping a configured one that holds the default.
+
+        Type hints and docstrings describe the values a function receives, not
+        necessarily the chosen widget, e.g. one of the conditions of a
+        ConditionGui. Options the used gui does not take, e.g. those of a
+        replaced combo box or those inferred for another gui, are dropped.
+        """
+        current = getattr(parameter, config.get("gui") or "", None)
+        inferred = getattr(parameter, gui_name or "", None)
+        if inferred is None or (
+            current is not None and current.accepts(config.get("default"))
+        ):
+            gui = current
+        else:
+            gui, config = inferred, {**config, "gui": gui_name}
+        if gui is None:
+            return config
+        accepted = {"gui"} | {
+            name
+            for cls in gui.__mro__
+            if issubclass(cls, Param)
+            for name in inspect.signature(cls.__init__).parameters
+        }
+        return {key: value for key, value in config.items() if key in accepted}
+
+    @staticmethod
     def _merge_api_config(previous: dict, generated: dict) -> dict:
         """Keep user choices for arguments still present in the selected API."""
         merged = {**previous}
@@ -804,8 +865,9 @@ class FunctionImporter(QDialog):
             merged["api_placeholder"] = generated["api_placeholder"]
         return merged
 
-    def _prepare_api(self, code, function_defs, category):
-        placeholders = parse_api_placeholders(code)
+    @staticmethod
+    def _bound_names(code: str, function_defs: list[ast.FunctionDef]) -> set[str]:
+        """Return the functions, imports and variables defined by the module."""
         function_names = {func.name for func in function_defs}
         for node in ast.parse(code).body:
             if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -822,6 +884,11 @@ class FunctionImporter(QDialog):
                     for name in ast.walk(target)
                     if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)
                 )
+        return function_names
+
+    def _prepare_api(self, code, function_defs, category):
+        placeholders = parse_api_placeholders(code)
+        function_names = self._bound_names(code, function_defs)
         bindings = function_names | {
             node.name
             for node in ast.parse(code).body
@@ -854,7 +921,13 @@ class FunctionImporter(QDialog):
             )
         return function_names, placeholders, generated, skipped
 
-    def analyze_code(self, code, *, prepared_api=None):
+    def analyze_code(self, code, *, prepared_api=None, confirm_removal=False):
+        """Update the configuration from the functions of *code*.
+
+        With *confirm_removal*, the user confirms that the configuration of
+        functions missing from the code is dropped, otherwise
+        :class:`ApiAnalysisCancelled` is raised.
+        """
         # Analyze the code to extract inputs and parameters
         function_defs = self._parse_functions(code, allow_empty=self.source is not None)
         if prepared_api is None:
@@ -873,12 +946,27 @@ class FunctionImporter(QDialog):
         )
         # API metadata of names no longer selected is dropped, e.g. when a
         # local wrapper of the same name replaces a placeholder.
-        self.func_config = {
+        kept = {
             name: config
             for name, config in self.func_config.items()
             if name in function_names
             and (not config.get("api_reference") or name in generated)
         }
+        removed = [name for name in self.func_config if name not in kept]
+        if (
+            confirm_removal
+            and removed
+            and not ask_user(
+                f"These functions are no longer in the code: {', '.join(removed)}."
+                "\n\nTheir configuration will be lost. To rename a function and "
+                "keep its configuration, cancel, restore its name in the code and "
+                "rename it with the pencil button.\n\nContinue?",
+                parent=self,
+            )
+        ):
+            raise ApiAnalysisCancelled()
+        self._prepared_api = (set(function_names), placeholders, generated, {})
+        self.func_config = kept
         self._source_code = code
         self._function_lines = {}
         self._tab_functions = {}
@@ -910,7 +998,7 @@ class FunctionImporter(QDialog):
             if self.source is None:
                 # One tab per placeholder line, which may select several functions
                 tab = placeholder.name
-                editor = Editor()
+                editor = self._checked_editor()
                 editor.setPlainText(code_lines[placeholder.line - 1])
                 self.editors[tab] = editor
                 self.tab_widget.addTab(editor, tab)
@@ -951,7 +1039,7 @@ class FunctionImporter(QDialog):
 
             # Create a new tab with an editor for the function code
             if self.source is None:
-                editor = Editor()
+                editor = self._checked_editor()
                 self.editors[func.name] = editor
                 editor.setPlainText(func_code)
                 self.tab_widget.addTab(editor, func.name)
@@ -959,18 +1047,19 @@ class FunctionImporter(QDialog):
 
             # Extract inputs and parameters from function arguments
             args = func.args.args
-            num_defaults = len(func.args.defaults)
             defaults_by_name = self._argument_defaults(func)
             self._optional_arguments[func.name] = set(defaults_by_name)
 
             # Configure inputs
             input_config = self.func_config[func.name]["inputs"]
+            param_config = self.func_config[func.name]["parameters"]
+            # Configured parameters stay parameters, also without a default
             inputs = [
                 a.arg
                 for a in args
                 if a.arg not in fixed["parameters"]
                 and (
-                    a.arg not in defaults_by_name
+                    (a.arg not in defaults_by_name and a.arg not in param_config)
                     or a.arg in fixed["inputs"]
                     or a.arg in input_config
                 )
@@ -988,9 +1077,10 @@ class FunctionImporter(QDialog):
                 del input_config[old_input]
 
             # Configure parameters
-            param_config = self.func_config[func.name]["parameters"]
             parameters = [
-                a.arg for a in args[len(args) - num_defaults :] if a.arg not in inputs
+                a.arg
+                for a in args
+                if a.arg not in inputs and a.arg not in fixed["parameters"]
             ]
             # Add fixed parameters moved from inputs
             parameters += fixed["parameters"]
@@ -1060,7 +1150,7 @@ class FunctionImporter(QDialog):
                     if default is None:
                         param_config[p]["none_select"] = True
                     param_config[p]["default"] = default
-                param_config[p]["gui"] = gui_name
+                param_config[p] = self._updated_gui(param_config[p], gui_name)
 
             # Extract outputs from return statement
             returns = [node for node in ast.walk(func) if isinstance(node, ast.Return)]
@@ -1115,6 +1205,7 @@ class FunctionImporter(QDialog):
             self._refresh_functions()
         else:
             self._tab_selected(self.tab_widget.currentIndex())
+        self.check_code()
         if skipped:
             self._report_skipped_api(skipped)
 
@@ -1137,15 +1228,183 @@ class FunctionImporter(QDialog):
         self.tab_widget.clear()
         self.editors.clear()
 
-    def change_description(self):
-        if self.current_func is None:
+    def _selected_function(self) -> str | None:
+        """Return the function whose configuration is shown, if any."""
+        if self.current_func not in self.func_config:
             current_index = self.tab_widget.currentIndex()
             if current_index < 0:
-                return
+                return None
             self._tab_selected(current_index)
-            if self.current_func is None:
+        return self.current_func if self.current_func in self.func_config else None
+
+    def change_description(self):
+        function_name = self._selected_function()
+        if function_name is not None:
+            DescriptionEditor(self.func_config[function_name], self).open()
+
+    def rename_function(self, new_name: str | None = None) -> None:
+        """Rename the selected function in the code and keep its configuration."""
+        old_name = self._selected_function()
+        if old_name is None:
+            return
+        if not self._renamable(old_name):
+            raise_user_attention(
+                "Only functions defined in the code of this plugin can be renamed.",
+                "info",
+                self,
+            )
+            return
+        if new_name is None:
+            new_name = get_user_input(
+                f"New name for {old_name}:", parent=self, text=old_name
+            )
+            if new_name is None:
                 return
-        DescriptionEditor(self.func_config[self.current_func], self).open()
+            new_name = new_name.strip()
+        error = new_name_error(old_name, new_name, set(self.func_config))
+        if error is None:
+            try:
+                code = rename_function_in_code(self.get_code(), old_name, new_name)
+            except SyntaxError as syntax_error:
+                error = f"Fix the syntax error first: {syntax_error.msg}."
+            except ValueError as value_error:
+                error = str(value_error)
+        if error is not None:
+            raise_user_attention(
+                f"Could not rename {old_name}: {error}", "warning", self
+            )
+            return
+        self.func_config = {
+            new_name if name == old_name else name: value
+            for name, value in self.func_config.items()
+        }
+        for mapping in (self.fixed_categories, self._optional_arguments):
+            if old_name in mapping:
+                mapping[new_name] = mapping.pop(old_name)
+        original = next(
+            (key for key, value in self._renames.items() if value == old_name), old_name
+        )
+        self._renames[original] = new_name
+        if original == new_name:
+            del self._renames[original]
+        self.current_func = new_name
+        if self.source is not None:
+            # Replace the text as one edit, which can be undone.
+            editor = self.source_editor
+            position = editor.textCursor().position()
+            cursor = editor.textCursor()
+            cursor.select(QTextCursor.SelectionType.Document)
+            cursor.insertText(code)
+            cursor.setPosition(min(position, len(code)))
+            editor.setTextCursor(cursor)
+            self._refresh_functions()
+            return
+        names, placeholders, generated, skipped = self._prepared_api
+        names = (names - {old_name}) | {new_name}
+        self.analyze_code(code, prepared_api=(names, placeholders, generated, skipped))
+        for index in range(self.tab_widget.count()):
+            if new_name in self._tab_functions.get(self.tab_widget.tabText(index), []):
+                self.tab_widget.setCurrentIndex(index)
+                self._tab_selected(index)
+                self.function_cmbx.setCurrentText(new_name)
+                break
+
+    def _renamable(self, function_name: str) -> bool:
+        """Whether the function is defined in the code of this plugin."""
+        config = self.func_config[function_name]
+        return not (
+            any(
+                config.get(key)
+                for key in ("api_reference", "module_name", "class_name")
+            )
+            or "command" in config
+        )
+
+    def _checked_editor(self) -> "Editor":
+        """Create a code editor whose code is checked while typing."""
+        editor = Editor()
+        editor.textChanged.connect(self._check_timer.start)
+        return editor
+
+    def _code_problems(self) -> list[tuple[CodeEditor, int, CodeProblem]]:
+        """Return the problems by editor and line in it, as shown in the editor."""
+        found = []
+        if self.source is None:
+            code, firsts = self._assembled_code()
+            problems = check_python_code(code)
+            for editor, first in firsts:
+                found.extend(
+                    (editor, problem.lineno - first + 1, problem)
+                    for problem in problems
+                    if 0 <= problem.lineno - first < editor.blockCount()
+                )
+            return found
+        for path, editor in self.package_editors.items():
+            if not isinstance(editor, CodeEditor) or path in self._read_only_paths:
+                continue
+            start = self._sections.get(path, (0, 0))[0]
+            found.extend(
+                (editor, problem.lineno - start, problem)
+                for problem in check_python_code(self._file_text(path), str(path))
+                if 0 < problem.lineno - start <= editor.blockCount()
+            )
+        return found
+
+    def check_code(self) -> list[tuple[CodeEditor, int, CodeProblem]]:
+        """Mark the problems of the code in its editors and return them."""
+        self._check_timer.stop()
+        found = self._code_problems()
+        editors = list(self.editors.values()) + list(self.package_editors.values())
+        for editor in editors:
+            if isinstance(editor, CodeEditor):
+                editor.set_problems(
+                    [
+                        (line, problem.message, problem.error)
+                        for problem_editor, line, problem in found
+                        if problem_editor is editor
+                    ]
+                )
+        return found
+
+    def _confirm_code_errors(self) -> bool:
+        """Report errors of the code and return whether to save it anyway."""
+        errors = [
+            (editor, line, problem)
+            for editor, line, problem in self.check_code()
+            if problem.error
+        ]
+        if not errors:
+            return True
+        lines = [
+            f"{self.tab_widget.tabText(self.tab_widget.indexOf(editor))}, "
+            f"line {problem.lineno if self.source is not None else line}: "
+            f"{problem.message}"
+            for editor, line, problem in errors
+        ]
+        if len(lines) > 10:
+            lines = [*lines[:10], f"... and {len(lines) - 10} more."]
+        self.tab_widget.setCurrentWidget(errors[0][0])
+        errors[0][0].go_to_line(errors[0][1])
+        message = "The code has errors, marked in red:\n\n" + "\n".join(lines)
+        if any(problem.syntax for _, _, problem in errors):
+            raise_user_attention(
+                f"{message}\n\nFix them before saving.", "warning", self
+            )
+            return False
+        return bool(
+            ask_user(
+                f"{message}\n\nThey fail when the code runs. Save anyway?", parent=self
+            )
+        )
+
+    def _sync_functions(self) -> None:
+        """Re-analyze the code if functions with a configuration are missing."""
+        code = self._analysis_code() if self.source is not None else self.get_code()
+        names = self._bound_names(code, self._parse_functions(code, allow_empty=True))
+        # Functions not defined in the code are configured otherwise.
+        names.update(name for name in self.func_config if not self._renamable(name))
+        if set(self.func_config) - names:
+            self.analyze_code(code, confirm_removal=True)
 
     def reanalyze(self):
         # Get code from editors
@@ -1158,7 +1417,7 @@ class FunctionImporter(QDialog):
             if self.source is not None:
                 code = self._analysis_code()
             self._parse_functions(code, allow_empty=self.source is not None)
-            self.analyze_code(code)
+            self.analyze_code(code, confirm_removal=True)
         except ApiAnalysisCancelled:
             return
         except Exception:  # noqa: BLE001
@@ -1204,7 +1463,7 @@ class FunctionImporter(QDialog):
                 self.function_cmbx.clear()
                 self.function_cmbx.addItems(names)
                 self.function_cmbx.blockSignals(False)
-            self.config_layout.setRowVisible(self.function_cmbx, len(names) > 1)
+            self.config_layout.setRowVisible(self.function_row, bool(names))
         self.update_config()
 
     def update_config(self, *_):
@@ -1213,6 +1472,7 @@ class FunctionImporter(QDialog):
         if function_name not in self.func_config:
             return
         self.current_func = function_name
+        self.rename_button.setEnabled(self._renamable(function_name))
         # Update target
         target = self.func_config[self.current_func].get("target", "file")
         self.target_cmbx.setCurrentText(target)
@@ -1243,12 +1503,21 @@ class FunctionImporter(QDialog):
     def get_code(self):
         if self.source is not None:
             return self._file_text(self.source.script_path)
+        return self._assembled_code()[0]
+
+    def _assembled_code(self) -> tuple[str, list[tuple[CodeEditor, int]]]:
+        """Return the code with the edited tabs and the first line of each tab."""
         lines = self._source_code.splitlines(keepends=True)
+        parts, firsts, previous = [], [], 0
         for name, (start, end) in sorted(
-            self._function_lines.items(), key=lambda item: item[1][0], reverse=True
+            self._function_lines.items(), key=lambda item: item[1][0]
         ):
-            lines[start:end] = [self.editors[name].toPlainText() + "\n"]
-        return "".join(lines)
+            parts.extend(lines[previous:start])
+            firsts.append((self.editors[name], sum(p.count("\n") for p in parts) + 1))
+            parts.append(self.editors[name].toPlainText() + "\n")
+            previous = end
+        parts.extend(lines[previous:])
+        return "".join(parts), firsts
 
     def move_item(self, item):
         """Move item between inputs and parameters."""
@@ -1373,6 +1642,15 @@ class FunctionImporter(QDialog):
                     self._raw[path] = (encoding, stream.read())
             if path == source.config_path:
                 self.func_config = json.loads(text, object_hook=type_json_hook)
+                if isinstance(self.func_config, dict) and pop_plugin_format(
+                    self.func_config
+                ):
+                    raise_user_attention(
+                        "A newer version of mne-nodes saved this plugin. Saving it "
+                        "here may drop settings this version does not know.",
+                        "warning",
+                        self,
+                    )
                 if not isinstance(self.func_config, dict) or not all(
                     isinstance(value, dict) for value in self.func_config.values()
                 ):
@@ -1384,7 +1662,9 @@ class FunctionImporter(QDialog):
             # Only the function's file is shown when limited to a function.
             if function is not None and path != function.path:
                 continue
-            editor = Editor() if path.suffix == ".py" else QPlainTextEdit()
+            editor = (
+                self._checked_editor() if path.suffix == ".py" else QPlainTextEdit()
+            )
             title = path.name
             if path in self._sections:
                 start, end = self._sections[path]
@@ -1416,6 +1696,7 @@ class FunctionImporter(QDialog):
         if function is not None and function.name in self.func_config:
             self.current_func = function.name
         self._refresh_functions()
+        self.check_code()
 
     def _file_text(self, path: Path) -> str:
         """Return the text of *path* with the changes made in its editor."""
@@ -1621,6 +1902,9 @@ class FunctionImporter(QDialog):
     def save(self) -> bool:
         """Save the plugin, displaying errors and reporting whether it succeeded."""
         try:
+            if not self._confirm_code_errors():
+                return False
+            self._sync_functions()
             if self.source is not None:
                 config_path = self._save_existing_plugin()
             elif not self.func_config:
@@ -1643,6 +1927,8 @@ class FunctionImporter(QDialog):
                     raise ValueError("The saved plugin source path is missing.")
                 file_path.write_text(code, encoding="utf-8")
                 config_path = self.save_config()
+        except ApiAnalysisCancelled:
+            return False
         except Exception:  # noqa: BLE001
             ErrorDialog(
                 get_exception_tuple(),
@@ -1653,7 +1939,10 @@ class FunctionImporter(QDialog):
             ).open()
             return False
         if self._on_saved is not None and (self.source is None or self._reload_pending):
+            renames, self._renames = self._renames, {}
             try:
+                if renames and self._on_renamed is not None:
+                    self._on_renamed(renames)
                 self._on_saved(config_path)
             except Exception:  # noqa: BLE001
                 ErrorDialog(

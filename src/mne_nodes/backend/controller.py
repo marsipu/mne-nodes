@@ -19,6 +19,7 @@ from typing import Any
 
 import mne
 from filelock import FileLock, Timeout
+from ijson import JSONError
 from mne_bids import (
     BIDSPath,
     get_bids_path_from_fname,
@@ -63,7 +64,11 @@ from mne_nodes.backend.function_conflicts import (
     rename_plugin_functions,
     resolve_function_conflicts,
 )
-from mne_nodes.backend.function_meta import docstring_descriptions, expand_function_meta
+from mne_nodes.backend.function_meta import (
+    docstring_descriptions,
+    expand_function_meta,
+    pop_plugin_format,
+)
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
 from mne_nodes.backend.io_registry import (
     IO_KINDS,
@@ -98,6 +103,8 @@ from mne_nodes.gui.dialogs.user_interaction import (
 )
 from mne_nodes.logger import logger
 
+# Raise it, with a migration on loading, when older pipeline files need one.
+PIPELINE_FORMAT_VERSION = 1
 default_config = {
     # BIDS
     "selected_inputs": {},  # BIDS entity values as keys for lists
@@ -166,6 +173,10 @@ class Controller:
         # These hidden attributes should not be set directly
         self._config = deepcopy(default_config)
         self._config_path: Path | None = None
+        # A pipeline file that could not be read is never written over.
+        self._unreadable_config: Path | None = None
+        # The last pipeline file found to be saved by a newer version
+        self._newer_config: Path | None = None
         self._paths_config_path = self._as_path(self.settings.get("config_path"))
         self._bids_root_confirmation_pending = False
         self._config_lock = None
@@ -1047,24 +1058,40 @@ class Controller:
         config["bids_dataset_name"] = actual_name
 
     def _load_config(self):
-        """Load the config from disk, falling back to defaults if it is broken."""
+        """Load the config from disk.
+
+        A new pipeline file starts with the defaults. So does a file that cannot
+        be read, which is then protected from being saved over.
+        """
         config_path = self.ensure_config_path(interactive=False)
+        error = None
         try:
             config = load_json(config_path, no_gui=True)
-        except (
-            OSError,
-            json.JSONDecodeError,
-            UnicodeDecodeError,
-            FileNotFoundError,
-        ) as err:
-            logger.warning(
-                f"Loading config from {config_path} failed with:\n{err}\nUsing defaults."
+        except FileNotFoundError:
+            config = deepcopy(default_config)
+        except (OSError, JSONError, json.JSONDecodeError, UnicodeDecodeError) as err:
+            error = err
+        else:
+            if not isinstance(config, dict):
+                error = "The file does not contain a pipeline configuration."
+        if error is not None:
+            if self._unreadable_config != config_path:
+                self._unreadable_config = config_path
+                raise_user_attention(
+                    f"The pipeline file {config_path} could not be read:\n{error}"
+                    "\n\nmne-nodes will not save over it. Fix the file and open it "
+                    "again, or save the pipeline under a new name with Save As."
+                )
+            return deepcopy(default_config)
+        self._unreadable_config = None
+        version = config.get("format_version", 1)
+        newer = isinstance(version, int) and version > PIPELINE_FORMAT_VERSION
+        if newer and self._newer_config != config_path:
+            raise_user_attention(
+                f"The pipeline file {config_path} was saved by a newer version of "
+                "mne-nodes. Update mne-nodes to use all of its settings."
             )
-            config = deepcopy(default_config)
-
-        if not isinstance(config, dict):
-            logger.warning("Loaded configuration has invalid type. Using defaults.")
-            config = deepcopy(default_config)
+        self._newer_config = config_path if newer else None
 
         if not self._bids_root_confirmation_pending:
             self._check_bids_root_mismatch(config)
@@ -1098,21 +1125,33 @@ class Controller:
                 f"Could not acquire lock for settings after {self.lock_timeout} seconds."
             )
 
-    def flush(self):
-        """Force writing the current config to disk."""
+    def flush(self) -> bool:
+        """Force writing the current config to disk and return whether it was."""
         if self._config_path is None:
             logger.debug("Config path is not set. Skipping config flush.")
-            return
+            return False
+        if self._config_path == self._unreadable_config:
+            logger.warning(f"{self._config_path} could not be read and is not saved.")
+            return False
         try:
             with self.config_lock:
                 config_path = self.ensure_config_path(interactive=False)
-                config_to_save = deepcopy(self._config)
-                with open(config_path, "w") as file:
+                # A file of a newer version keeps its format version.
+                config_to_save = {
+                    "format_version": PIPELINE_FORMAT_VERSION,
+                    **deepcopy(self._config),
+                }
+                # Replace the file at once, so that it is never left half written.
+                tmp_path = config_path.with_name(f"{config_path.name}.tmp")
+                with open(tmp_path, "w", encoding="utf-8") as file:
                     json.dump(config_to_save, file, indent=4, cls=TypedJSONEncoder)
+                os.replace(tmp_path, config_path)
         except Timeout:
             logger.error(
                 f"Could not acquire lock for settings file after {self.lock_timeout} seconds. Changes not saved."
             )
+            return False
+        return True
 
     def get(self, key, default=None) -> Any:
         """Load a specific key from the config-file."""
@@ -1588,24 +1627,6 @@ class Controller:
                 except (FileNotFoundError, ValueError) as error:
                     unavailable["anat"] = str(error)
                     break
-        for scope, selected in self.get("selected_inputs").items():
-            if scope not in self.scopes or not selected:
-                continue
-            groups = self.get_group_by(scope)
-            for name in selected:
-                if "subject" in unavailable:
-                    break
-                try:
-                    subjects_in_group = {
-                        resolve_subject(path) for path in groups.get(name, [])
-                    }
-                except FileNotFoundError as error:
-                    unavailable["subject"] = str(error)
-                    break
-                if len(subjects_in_group) != 1:
-                    unavailable["subject"] = (
-                        "A group must resolve to exactly one FreeSurfer subject."
-                    )
         return unavailable
 
     def check_selection_enable(self):
@@ -1834,13 +1855,13 @@ class Controller:
             return False
         return subject
 
-    def load_recording_subject(self, items: BIDSPath | list[BIDSPath]) -> str:
-        """Load the MRI subject for a recording or a single-subject group."""
-        recordings = items if isinstance(items, list) else [items]
-        subjects = {self.resolve_recording_subject(path) for path in recordings}
-        if len(subjects) != 1:
-            raise ValueError("A group must resolve to exactly one FreeSurfer subject.")
-        return subjects.pop()
+    def load_recording_subject(
+        self, items: BIDSPath | list[BIDSPath]
+    ) -> str | list[str]:
+        """Load the MRI subject of a recording, or one per recording of a group."""
+        if isinstance(items, list):
+            return [self.resolve_recording_subject(path) for path in items]
+        return self.resolve_recording_subject(items)
 
     def load_trans(self, items: BIDSPath | list[BIDSPath]):
         """Load head-to-MRI transformations using the coregistration lookup rules."""
@@ -2142,6 +2163,11 @@ class Controller:
                 f"Invalid config_path for plugin '{plugin_name}': {config_path}. Must be a dict or a valid path to a JSON config file."
             )
         functions = deepcopy(functions)
+        if pop_plugin_format(functions):
+            raise_user_attention(
+                f"The plugin '{plugin_name}' was saved by a newer version of "
+                "mne-nodes. Update mne-nodes to use all of its settings."
+            )
         # add plugin-name to function metadata for later retrival
         for func, func_meta in functions.items():
             if not isinstance(func_meta, dict):
@@ -3017,6 +3043,39 @@ class Controller:
                 sys.modules.update(previous_modules)
                 raise
 
+    def follow_renamed_functions(self, plugin_name: str, renames: dict[str, str]):
+        """Let the project follow functions renamed in a plugin's code.
+
+        Call this before reloading the plugin. *renames* maps old to new Python
+        names. Nodes and their parameters get the new names, unless a node alias
+        keeps the name of a function, which then follows the new Python name.
+        """
+        aliases = deepcopy(self.get("function_aliases", {}))
+        plugin_aliases = aliases.get(plugin_name, {})
+        nodes = {}
+        for old, new in renames.items():
+            if old in plugin_aliases:
+                plugin_aliases[new] = plugin_aliases.pop(old)
+            else:
+                nodes[old] = new
+        self.set("function_aliases", aliases)
+
+        def renamed(name: str) -> str:
+            # Further nodes of a function have numbered names, e.g. "filter-1".
+            match = re.fullmatch(r"(.+?)(-\d+)?", name)
+            base, index = match.group(1), match.group(2) or ""
+            return nodes[base] + index if base in nodes else name
+
+        parameters = self.get("parameters")
+        self.set("parameters", {renamed(name): v for name, v in parameters.items()})
+        node_config = deepcopy(self.get("node_config"))
+        for node in node_config.get("nodes", {}).values():
+            if node.get("class") in ("FunctionNode", "CommandNode"):
+                node["name"] = renamed(node["name"])
+        self.set("node_config", node_config)
+        if nodes:
+            self.signals.functions_renamed.emit(nodes)
+
     def get_function_meta(self, function_name: str) -> dict[str, Any]:
         """Get the metadata for a specific function."""
         match = re.fullmatch(r"(.+)-\d+", function_name)
@@ -3224,7 +3283,12 @@ class Controller:
         if self._config_path is None:
             return self.save_config_as()
         self.signals.saving.emit()
-        self.flush()
+        if not self.flush():
+            raise_user_attention(
+                f"The pipeline was not saved to {self._config_path}. Save it under "
+                "a new name with Save As."
+            )
+            return None
         return self._config_path
 
     def save_config_as(self, export_path=None) -> Path | None:

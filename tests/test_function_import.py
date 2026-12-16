@@ -167,19 +167,95 @@ def test_text_plugin_save_preserves_module(qtbot, importer_input, tmp_path):
     importer.close()
 
 
+def _replace(importer, old, new, count=-1):
+    """Edit the source of the function ``transform``."""
+    editor = importer.editors["transform"]
+    editor.setPlainText(editor.toPlainText().replace(old, new, count))
+
+
 def test_optional_input_reanalysis(qtbot, importer_input):
-    """A default argument moved to inputs remains optional after reanalysis."""
+    """Reanalysis keeps configured argument categories and parameter GUIs."""
     importer = FunctionImporter(code=CODE)
     qtbot.addWidget(importer)
     importer.move_item("scale")
     assert importer.func_config["transform"]["inputs"]["scale"]["optional"]
     importer.reanalyze()
     assert importer.func_config["transform"]["inputs"]["scale"]["optional"]
-    importer.editors["transform"].setPlainText(
-        importer.editors["transform"].toPlainText().replace("scale=2", "scale")
-    )
+    _replace(importer, "scale=2", "scale")
     importer.reanalyze()
     assert not importer.func_config["transform"]["inputs"]["scale"]["optional"]
+
+    # A configured parameter without a default, e.g. a ConditionGui, stays one,
+    # also after reloading the plugin, which forgets moves made in the editor.
+    importer.fixed_categories.clear()
+    config = importer.func_config["transform"]
+    del config["inputs"]["scale"]
+    config["parameters"]["scale"] = {"gui": "ConditionGui", "default": []}
+    importer.reanalyze()
+    config = importer.func_config["transform"]
+    assert "scale" not in config["inputs"]
+    assert config["parameters"]["scale"]["gui"] == "ConditionGui"
+    # A chosen GUI that holds the default is kept, otherwise replaced.
+    _replace(importer, "scale", "scale=None", 1)
+    importer.reanalyze()
+    assert importer.func_config["transform"]["parameters"]["scale"]["gui"] == (
+        "ConditionGui"
+    )
+    combo = {"gui": "ComboGui", "options": ["a", "b"], "editable": False}
+    importer.func_config["transform"]["parameters"]["scale"] = combo.copy()
+    _replace(importer, "scale=None", "scale='a'")
+    importer.reanalyze()
+    assert importer.func_config["transform"]["parameters"]["scale"] == {
+        **combo,
+        "default": "a",
+    }
+    _replace(importer, "scale='a'", "scale=2")
+    importer.reanalyze()
+    scale = importer.func_config["transform"]["parameters"]["scale"]
+    assert scale["gui"] == "IntGui"
+    assert "options" not in scale and "editable" not in scale
+    # Options inferred for another GUI are dropped when the chosen one is kept.
+    doc = '    """Scale.\n\n    Parameters\n    ----------\n    scale : int or str\n    """\n'
+    _replace(importer, "    result", doc + "    result")
+    importer.reanalyze()
+    scale = importer.func_config["transform"]["parameters"]["scale"]
+    assert scale["gui"] == "IntGui" and "types" not in scale
+    importer.func_config.clear()
+    importer.close()
+
+
+def test_rename_and_code_checks(qtbot, importer_input, monkeypatch, tmp_path):
+    """Renames keep the configuration, and code errors need a confirmation."""
+    prompts = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.function_widgets.ask_user",
+        lambda prompt, **kwargs: prompts.append(prompt) or False,
+    )
+    code = (
+        CODE + "\n\ndef caller(raw):\n    output = transform(raw)\n    return output\n"
+    )
+    importer = FunctionImporter(code=code)
+    qtbot.addWidget(importer)
+    importer.func_config["transform"]["description"] = "Kept"
+    importer._tab_selected(0)
+    importer.rename_function("scaled")
+    assert set(importer.func_config) == {"scaled", "caller"}
+    assert importer.func_config["scaled"]["description"] == "Kept"
+    assert "output = scaled(raw)" in importer.get_code()
+
+    # Undefined names are saved only when confirmed.
+    caller = importer.editors["caller"]
+    caller.setPlainText(caller.toPlainText().replace("scaled(raw)", "unknown(raw)"))
+    assert not importer.save()
+    assert "undefined name 'unknown'" in prompts[-1]
+    assert not _package_dir(tmp_path).exists()
+
+    # Renaming in the code drops the configuration only when confirmed.
+    scaled = importer.editors["scaled"]
+    scaled.setPlainText(scaled.toPlainText().replace("def scaled", "def other"))
+    importer.reanalyze()
+    assert "scaled" in prompts[-1]
+    assert importer.func_config["scaled"]["description"] == "Kept"
     importer.func_config.clear()
     importer.close()
 
