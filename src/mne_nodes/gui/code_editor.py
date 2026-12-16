@@ -334,6 +334,23 @@ class CodeEditor(QPlainTextEdit):
         """Clear all problem markers."""
         self.set_problems([])
 
+    def keyPressEvent(self, event):
+        """Start a new line at the indentation of the current one."""
+        if self.isReadOnly() or event.key() not in (
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+        ):
+            super().keyPressEvent(event)
+            return
+        cursor = self.textCursor()
+        before = cursor.block().text()[: cursor.positionInBlock()]
+        indent = before[: len(before) - len(before.lstrip())]
+        # Indent the body of a block, e.g. of "def" or "if".
+        if before.rstrip().endswith(":"):
+            indent += "\t" if "\t" in indent else "    "
+        cursor.insertText("\n" + indent)
+        self.ensureCursorVisible()
+
     def viewportEvent(self, event):
         if event.type() == QEvent.Type.ToolTip and self._problems:
             line = self.cursorForPosition(event.pos()).blockNumber() + 1
