@@ -1248,7 +1248,9 @@ class FunctionImporter(QDialog):
             )
             return
         if new_name is None:
-            new_name = get_user_input(f"New name for {old_name}:", parent=self)
+            new_name = get_user_input(
+                f"New name for {old_name}:", parent=self, text=old_name
+            )
             if new_name is None:
                 return
             new_name = new_name.strip()

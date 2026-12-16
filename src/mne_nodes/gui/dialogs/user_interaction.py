@@ -239,11 +239,12 @@ def ask_user_custom(
     return ans
 
 
-def _get_text_input(prompt, parent=None, title="Input String!"):
+def _get_text_input(prompt, parent=None, title="Input String!", text=""):
     dialog = QInputDialog(dialog_parent(parent))
     dialog.setInputMode(QInputDialog.InputMode.TextInput)
     dialog.setWindowTitle(title)
     dialog.setLabelText(prompt)
+    dialog.setTextValue(text)
 
     ok = dialog.exec() == QDialog.DialogCode.Accepted
     text = dialog.textValue() if ok else ""
@@ -302,6 +303,7 @@ def get_user_input(
     exit_on_cancel=False,
     parent=None,
     default_suffix=None,
+    text="",
 ) -> str | os.PathLike | None:
     """Get user input either via GUI or terminal, supporting string and path
     input.
@@ -323,6 +325,8 @@ def get_user_input(
         Set the parent of the modal widget.
     default_suffix : str | None, optional
         Extension to append when a new filename has no suffix, e.g. "json".
+    text : str, optional
+        Text to start a string input with, e.g. the current value.
 
     Returns
     -------
@@ -339,7 +343,7 @@ def get_user_input(
     type_error_message = f"input_type must be 'string', 'url', 'folder', 'file', 'file_new', not '{input_type}'"
     if mne_nodes.gui_mode:
         if input_type in ("string", "url"):
-            user_input, ok = _get_text_input(prompt, parent=parent)
+            user_input, ok = _get_text_input(prompt, parent=parent, text=text)
         elif input_type == "folder":
             user_input, ok = _get_existing_directory(prompt, parent=parent)
         elif input_type == "file":
@@ -412,6 +416,7 @@ def get_user_input(
             exit_on_cancel=exit_on_cancel,
             parent=parent,
             default_suffix=default_suffix,
+            text=text,
         )
 
     # Convert path-strings to Path-objects
