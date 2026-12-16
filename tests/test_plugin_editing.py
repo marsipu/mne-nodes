@@ -535,6 +535,12 @@ def test_plugin_reload_refreshes_nodes_in_place(qtbot, main_window, source):
     assert [p.node.name for p in out.connected_ports] == ["keep"]
     assert ct.parameter("scale", "scaled") == 9
 
+    # Disabling the plugin removes all of its nodes, also numbered ones.
+    viewer.add_function_node("keep")
+    assert "keep-1" in viewer.function_nodes
+    ct.disable_plugin("edit_fixture")
+    assert not {"scaled", "consume", "keep", "keep-1"} & set(viewer.function_nodes)
+
 
 def test_editor_saves_source_configuration_and_package_files(qtbot, source):
     original_config = source.config_path.read_bytes()

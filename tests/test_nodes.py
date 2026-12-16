@@ -368,6 +368,15 @@ def test_node_serialization(nodeviewer):
     assert not trans.isEnabled()
     assert len(trans.connected_ports) == 1
 
+    # Saved ports no longer in the configuration are not restored.
+    del ct.function_meta["test_filter"]["inputs"]["trans"]
+    nodeviewer.from_dict(second_viewer_dict)
+    function_node = nodeviewer.node(node_name="test_filter")
+    assert function_node.input(port_name="trans") is None
+    assert nodeviewer.input_node.output(port_name="eeg").connected(
+        function_node.input(port_name="raw")
+    )
+
     # Nodes of a missing plugin are removed with their connections.
     meta = ct.function_meta.pop("test_filter")
     nodeviewer.from_dict(second_viewer_dict)

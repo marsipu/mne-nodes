@@ -583,13 +583,18 @@ class NodeViewer(QGraphicsView):
 
         return node
 
-    def remove_node(self, node=None, force=False, **kwargs):
+    def remove_node(self, node=None, force=False, refresh=True, **kwargs):
         """Remove a node from the node graph.
 
         Parameters
         ----------
         node : BaseNode, optional
             Node instance to remove.
+        force : bool
+            Also remove nodes that are not deletable, e.g. the input node.
+        refresh : bool
+            Update the run controls. Removing several nodes, refresh once after
+            all of them are removed, as the others may no longer be valid.
         **kwargs : dict
             Keyword arguments to find node with self.node by index, name, or id.
         """
@@ -620,7 +625,8 @@ class NodeViewer(QGraphicsView):
             self._input_node = None
         # Ensure all node internals are explicitly torn down.
         node.delete()
-        self._update_run_controls()
+        if refresh:
+            self._update_run_controls()
 
     def node(self, node_idx=None, node_name=None, node_id=None, old_id=None):
         """Get a node from the node graph based on either its index, name, or
@@ -701,7 +707,7 @@ class NodeViewer(QGraphicsView):
         old_functions : dict
             Function metadata before the reload, keyed by function name.
         """
-
+        updated = False
         for name, node in list(self.function_nodes.items()):
             base_name = name
             if base_name not in old_functions:
@@ -712,10 +718,11 @@ class NodeViewer(QGraphicsView):
             new_base = self._renamed_functions.get(base_name, base_name)
             new_name = new_base + name.removeprefix(base_name)
             new_meta = self.ct.function_meta.get(new_base)
-            if new_meta is None:
-                self.remove_node(node, force=True)
-                continue
             if new_name == name and new_meta == old_functions[base_name]:
+                continue
+            updated = True
+            if new_meta is None:
+                self.remove_node(node, force=True, refresh=False)
                 continue
             node_class = CommandNode if "command" in new_meta else FunctionNode
             new_node = node_class(
@@ -729,7 +736,7 @@ class NodeViewer(QGraphicsView):
                 for connected_port in port.connected_ports
             ]
             pos, checked = node.pos(), node.isChecked()
-            self.remove_node(node, force=True)
+            self.remove_node(node, force=True, refresh=False)
             self.add_function_node(node=new_node, pos=pos)
             new_node.setPos(pos)
             new_node.setChecked(checked)
@@ -746,6 +753,8 @@ class NodeViewer(QGraphicsView):
                     )
         for name in old_functions:
             self._renamed_functions.pop(name, None)
+        if updated:
+            self._update_run_controls()
 
     def _functions_renamed(self, renames: dict[str, str]) -> None:
         """Remember new function names until their plugin is reloaded."""
@@ -993,8 +1002,11 @@ class NodeViewer(QGraphicsView):
         # An empty canvas must not be saved over the pipeline.
         self._set_graph_state(GraphState.WAITING)
         # list conversion necessary because self.nodes is mutated
-        for node in list(self.nodes.values()):
-            self.remove_node(node, force=True)
+        nodes = list(self.nodes.values())
+        for node in nodes:
+            self.remove_node(node, force=True, refresh=False)
+        if nodes:
+            self._update_run_controls()
 
     def _pipeline_switched(self) -> None:
         # The shown graph belongs to the previous pipeline until the new one loads.
@@ -1013,9 +1025,15 @@ class NodeViewer(QGraphicsView):
             self._input_node.update_output_availability(selection_only=selection_only)
 
     def _remove_function_nodes(self, function_names: list[str]) -> None:
-        for node in list(self.nodes.values()):
-            if getattr(node, "name", None) in function_names:
-                self.remove_node(node, force=True)
+        removed = False
+        for name, node in list(self.function_nodes.items()):
+            # Further nodes of a function have numbered names, e.g. "filter-1".
+            match = re.fullmatch(r"(.+)-\d+", name)
+            if name in function_names or (match and match.group(1) in function_names):
+                self.remove_node(node, force=True, refresh=False)
+                removed = True
+        if removed:
+            self._update_run_controls()
 
     def run_sequence(self, node_sequence):
         """Generate the pipeline code and run it in the main window's console."""
@@ -2184,7 +2202,8 @@ class NodeViewer(QGraphicsView):
         if event.key() in [Qt.Key.Key_Delete, Qt.Key.Key_Backspace]:
             # delete selected nodes and pipes
             for node in self.selected_nodes():
-                self.remove_node(node)
+                self.remove_node(node, refresh=False)
+            self._update_run_controls()
             for pipe in self.selected_pipes():
                 if pipe.input_port is not None and pipe.output_port is not None:
                     pipe.input_port.disconnect_from(pipe.output_port)
