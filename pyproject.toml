@@ -100,8 +100,11 @@ exclude = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mne_nodes"]
+# Metadata 2.5 (hatchling>=1.33) is not yet accepted by twine's check
+core-metadata-version = "2.4"
 
 [tool.hatch.build.targets.sdist]
+core-metadata-version = "2.4"
 include = [
     "/src",
     "/tests",
