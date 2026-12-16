@@ -214,6 +214,12 @@ def test_optional_input_reanalysis(qtbot, importer_input):
     scale = importer.func_config["transform"]["parameters"]["scale"]
     assert scale["gui"] == "IntGui"
     assert "options" not in scale and "editable" not in scale
+    # Options inferred for another GUI are dropped when the chosen one is kept.
+    doc = '    """Scale.\n\n    Parameters\n    ----------\n    scale : int or str\n    """\n'
+    _replace(importer, "    result", doc + "    result")
+    importer.reanalyze()
+    scale = importer.func_config["transform"]["parameters"]["scale"]
+    assert scale["gui"] == "IntGui" and "types" not in scale
     importer.func_config.clear()
     importer.close()
 

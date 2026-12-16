@@ -812,22 +812,26 @@ class FunctionImporter(QDialog):
 
         Type hints and docstrings describe the values a function receives, not
         necessarily the chosen widget, e.g. one of the conditions of a
-        ConditionGui. A replaced gui's own options, e.g. those of a combo box,
-        are dropped.
+        ConditionGui. Options the used gui does not take, e.g. those of a
+        replaced combo box or those inferred for another gui, are dropped.
         """
         current = getattr(parameter, config.get("gui") or "", None)
         inferred = getattr(parameter, gui_name or "", None)
         if inferred is None or (
             current is not None and current.accepts(config.get("default"))
         ):
+            gui = current
+        else:
+            gui, config = inferred, {**config, "gui": gui_name}
+        if gui is None:
             return config
-        accepted = {
-            *inspect.signature(Param.__init__).parameters,
-            *inspect.signature(inferred.__init__).parameters,
+        accepted = {"gui"} | {
+            name
+            for cls in gui.__mro__
+            if issubclass(cls, Param)
+            for name in inspect.signature(cls.__init__).parameters
         }
-        updated = {key: value for key, value in config.items() if key in accepted}
-        updated["gui"] = gui_name
-        return updated
+        return {key: value for key, value in config.items() if key in accepted}
 
     @staticmethod
     def _merge_api_config(previous: dict, generated: dict) -> dict:
