@@ -24,5 +24,7 @@ class ControllerSignals(QObject):
     outputs_changed = Signal(bool)
     # Functions were reloaded; carries their previous metadata by name.
     functions_changed = Signal(object)
+    # Functions will be reloaded under new names; carries new names by old name.
+    functions_renamed = Signal(object)
     # Functions were removed with their plugin; carries their names.
     functions_removed = Signal(object)

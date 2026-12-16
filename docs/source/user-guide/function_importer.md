@@ -97,7 +97,18 @@ drop a `.py` file onto the main window or paste code with `Ctrl+V`.
 | **target** | `file` runs once per recording, `group` once per group |
 | **Run in FreeSurfer environment** | Only for functions that need [FreeSurfer](freesurfer.md) |
 | **Change Function Description** | Edit the text shown to users |
+| Pencil button | Rename the function in the code and keep its definition |
 | **Re-analyze Code** | Update the definition after editing the code |
+
+The code is checked while you type. Lines with errors, e.g. a syntax error or
+an undefined name, are marked red, lines with likely mistakes, e.g. an unused
+import, yellow. Hover over a line for the problem. Code with syntax errors
+cannot be saved, and other errors need a confirmation.
+
+Rename functions with the pencil button next to the function name. It also
+renames calls of the function in the code, and after saving, its nodes and
+their parameters in the open pipeline. If you rename a function directly in the code instead, its
+definition is lost; you are asked to confirm this when re-analyzing or saving.
 
 The gear button of a parameter selects its widget and default value.
 

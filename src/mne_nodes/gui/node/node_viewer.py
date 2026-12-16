@@ -133,6 +133,8 @@ class NodeViewer(QGraphicsView):
         self._nodes: OrderedDict[object, BaseNode] = OrderedDict()
         self._input_node: InputNode | None = None
         self._function_nodes: dict[str, FunctionNode] = {}
+        # New names of functions whose plugin is about to be reloaded
+        self._renamed_functions: dict[str, str] = {}
         self._dirty_revisions: dict[FunctionNode, int] = {}
         self._execution_connections_cache = None
         self._previous_execution_connections = None
@@ -691,8 +693,8 @@ class NodeViewer(QGraphicsView):
         """Refresh function nodes after their plugin metadata was reloaded.
 
         Nodes of functions that no longer exist are removed. Nodes whose
-        metadata changed are rebuilt in place, keeping position, checked state
-        and every connection that is still compatible with the new ports.
+        metadata or name changed are rebuilt in place, keeping position, checked
+        state and every connection that is still compatible with the new ports.
 
         Parameters
         ----------
@@ -707,16 +709,18 @@ class NodeViewer(QGraphicsView):
                 if match is None or match.group(1) not in old_functions:
                     continue
                 base_name = match.group(1)
-            new_meta = self.ct.function_meta.get(base_name)
+            new_base = self._renamed_functions.get(base_name, base_name)
+            new_name = new_base + name.removeprefix(base_name)
+            new_meta = self.ct.function_meta.get(new_base)
             if new_meta is None:
                 self.remove_node(node, force=True)
                 continue
-            if new_meta == old_functions[base_name]:
+            if new_name == name and new_meta == old_functions[base_name]:
                 continue
             node_class = CommandNode if "command" in new_meta else FunctionNode
             new_node = node_class(
                 self.ct,
-                name=name,
+                name=new_name,
                 force_overwrite=getattr(node, "force_overwrite", False),
             )
             connections = [
@@ -740,6 +744,12 @@ class NodeViewer(QGraphicsView):
                         f"Removed invalid connection {name}/{port_name} -> "
                         f"{connected_port.node.name}/{connected_port.name}."
                     )
+        for name in old_functions:
+            self._renamed_functions.pop(name, None)
+
+    def _functions_renamed(self, renames: dict[str, str]) -> None:
+        """Remember new function names until their plugin is reloaded."""
+        self._renamed_functions.update(renames)
 
     def enable_start_buttons(self, enable=True):
         """Enable or disable the start buttons of all nodes in the node graph.
@@ -900,6 +910,7 @@ class NodeViewer(QGraphicsView):
             "selection_changed": self.enable_start_buttons,
             "outputs_changed": self._outputs_changed,
             "functions_changed": self.refresh_function_nodes,
+            "functions_renamed": self._functions_renamed,
             "functions_removed": self._remove_function_nodes,
         }
         old_signals = getattr(self._ct, "signals", None)

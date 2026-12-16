@@ -218,6 +218,42 @@ def test_optional_input_reanalysis(qtbot, importer_input):
     importer.close()
 
 
+def test_rename_and_code_checks(qtbot, importer_input, monkeypatch, tmp_path):
+    """Renames keep the configuration, and code errors need a confirmation."""
+    prompts = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.function_widgets.ask_user",
+        lambda prompt, **kwargs: prompts.append(prompt) or False,
+    )
+    code = (
+        CODE + "\n\ndef caller(raw):\n    output = transform(raw)\n    return output\n"
+    )
+    importer = FunctionImporter(code=code)
+    qtbot.addWidget(importer)
+    importer.func_config["transform"]["description"] = "Kept"
+    importer._tab_selected(0)
+    importer.rename_function("scaled")
+    assert set(importer.func_config) == {"scaled", "caller"}
+    assert importer.func_config["scaled"]["description"] == "Kept"
+    assert "output = scaled(raw)" in importer.get_code()
+
+    # Undefined names are saved only when confirmed.
+    caller = importer.editors["caller"]
+    caller.setPlainText(caller.toPlainText().replace("scaled(raw)", "unknown(raw)"))
+    assert not importer.save()
+    assert "undefined name 'unknown'" in prompts[-1]
+    assert not _package_dir(tmp_path).exists()
+
+    # Renaming in the code drops the configuration only when confirmed.
+    scaled = importer.editors["scaled"]
+    scaled.setPlainText(scaled.toPlainText().replace("def scaled", "def other"))
+    importer.reanalyze()
+    assert "scaled" in prompts[-1]
+    assert importer.func_config["scaled"]["description"] == "Kept"
+    importer.func_config.clear()
+    importer.close()
+
+
 def test_invalid_reanalysis_preserves_editor(qtbot, importer_input, errors):
     importer = FunctionImporter(code=CODE)
     qtbot.addWidget(importer)

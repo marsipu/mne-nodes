@@ -178,6 +178,86 @@ def _rename_plugin_functions(plugin_meta: dict, renames: dict[str, str]) -> None
             raise
 
 
+def _binds(node: ast.AST, name: str) -> bool:
+    """Return whether *node* binds *name*, other than by a definition."""
+    if isinstance(node, ast.Name):
+        return node.id == name and not isinstance(node.ctx, ast.Load)
+    if isinstance(node, ast.arg):
+        return node.arg == name
+    if isinstance(node, ast.alias):
+        return (node.asname or node.name.split(".")[0]) == name
+    if isinstance(node, (ast.Global, ast.Nonlocal)):
+        return name in node.names
+    return isinstance(node, ast.ExceptHandler) and node.name == name
+
+
+def rename_function_in_code(code: str, old_name: str, new_name: str) -> str:
+    """Rename a top-level function and the names referring to it in *code*.
+
+    Attributes and imported names, e.g. a library function of the same name,
+    are kept, as are comments and strings except entries of ``__all__``.
+    """
+    tree = ast.parse(code)
+    definitions = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        and node.name == old_name
+    ]
+    if len(definitions) != 1 or definitions[0] not in tree.body:
+        raise ValueError(f"{old_name!r} is not a unique top-level function.")
+    if any(_binds(node, old_name) for node in ast.walk(tree)):
+        raise ValueError(
+            f"{old_name!r} is also the name of an argument, variable or import "
+            "in the code. Rename it there first."
+        )
+    tokens = list(tokenize.generate_tokens(io.StringIO(code).readline))
+    if any(t.type == tokenize.NAME and t.string == new_name for t in tokens):
+        raise ValueError(f"{new_name!r} is already used in the code.")
+    # Work in UTF-8 bytes to match AST columns.
+    lines = code.encode("utf-8").splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    definition = definitions[0]
+    token = next(
+        t
+        for t in tokens
+        if t.type == tokenize.NAME
+        and t.string == old_name
+        and t.start[0] == definition.lineno
+    )
+    start = offsets[token.start[0] - 1] + len(token.line[: token.start[1]].encode())
+    spans = [(start, start + len(old_name.encode()))]
+    spans.extend(
+        (
+            offsets[node.lineno - 1] + node.col_offset,
+            offsets[node.end_lineno - 1] + node.end_col_offset,
+        )
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and node.id == old_name
+    )
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "__all__"
+            for target in node.targets
+        ):
+            spans.extend(
+                (
+                    offsets[item.lineno - 1] + item.col_offset,
+                    offsets[item.end_lineno - 1] + item.end_col_offset,
+                )
+                for item in ast.walk(node.value)
+                if isinstance(item, ast.Constant) and item.value == old_name
+            )
+    source = code.encode("utf-8")
+    old, new = old_name.encode(), new_name.encode()
+    # Apply edits backwards, so the offsets of earlier ones stay valid.
+    for start, end in sorted(spans, reverse=True):
+        source = source[:start] + source[start:end].replace(old, new) + source[end:]
+    return source.decode("utf-8")
+
+
 def _rename_definition(code: str, old_name: str, new_name: str, script: Path) -> str:
     tree = ast.parse(code)
     bindings = []

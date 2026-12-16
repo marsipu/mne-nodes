@@ -2999,6 +2999,39 @@ class Controller:
                 sys.modules.update(previous_modules)
                 raise
 
+    def follow_renamed_functions(self, plugin_name: str, renames: dict[str, str]):
+        """Let the project follow functions renamed in a plugin's code.
+
+        Call this before reloading the plugin. *renames* maps old to new Python
+        names. Nodes and their parameters get the new names, unless a node alias
+        keeps the name of a function, which then follows the new Python name.
+        """
+        aliases = deepcopy(self.get("function_aliases", {}))
+        plugin_aliases = aliases.get(plugin_name, {})
+        nodes = {}
+        for old, new in renames.items():
+            if old in plugin_aliases:
+                plugin_aliases[new] = plugin_aliases.pop(old)
+            else:
+                nodes[old] = new
+        self.set("function_aliases", aliases)
+
+        def renamed(name: str) -> str:
+            # Further nodes of a function have numbered names, e.g. "filter-1".
+            match = re.fullmatch(r"(.+?)(-\d+)?", name)
+            base, index = match.group(1), match.group(2) or ""
+            return nodes[base] + index if base in nodes else name
+
+        parameters = self.get("parameters")
+        self.set("parameters", {renamed(name): v for name, v in parameters.items()})
+        node_config = deepcopy(self.get("node_config"))
+        for node in node_config.get("nodes", {}).values():
+            if node.get("class") in ("FunctionNode", "CommandNode"):
+                node["name"] = renamed(node["name"])
+        self.set("node_config", node_config)
+        if nodes:
+            self.signals.functions_renamed.emit(nodes)
+
     def get_function_meta(self, function_name: str) -> dict[str, Any]:
         """Get the metadata for a specific function."""
         match = re.fullmatch(r"(.+)-\d+", function_name)
