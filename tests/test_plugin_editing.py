@@ -564,8 +564,9 @@ def test_editor_saves_source_configuration_and_package_files(qtbot, source):
     editor.reanalyze()
     assert editor.func_config["transform"]["parameters"]["scale"]["default"] == 7
     assert editor.save()
-    # The configuration is saved without default values.
+    # The configuration is saved with its format version, without default values.
     saved = json.loads(source.config_path.read_text())
+    assert saved.pop("format_version") == 1
     assert "none_select" not in saved["transform"]["parameters"]["scale"]
     assert expand_plugin_config(saved) == editor.func_config
     editor.close()

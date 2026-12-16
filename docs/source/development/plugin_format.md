@@ -8,6 +8,7 @@ names to node metadata. [function importer](../user-guide/function_importer.md) 
 
 ```json
 {
+    "format_version": 1,
     "example_filter": {
         "inputs": {"raw": {}},
         "parameters": {
@@ -20,7 +21,9 @@ names to node metadata. [function importer](../user-guide/function_importer.md) 
 }
 ```
 
-Keys with default values can be omitted and are filled in on loading:
+`format_version` is the version of this format (`PLUGIN_FORMAT_VERSION`),
+which mne-nodes writes when it saves a configuration. Without it, version 1 is
+assumed. Keys with default values can be omitted and are filled in on loading:
 `inputs`, `parameters` and `outputs` default to `{}`, `target` to `"file"`,
 `class_name` and `sub_category` to `null`, a port's `optional` to `false` and
 its `accepted_ports` to its own name, and a parameter's `none_select` to

@@ -47,6 +47,7 @@ from mne_nodes.backend.function_meta import (
     compact_plugin_config,
     docstring_descriptions,
     expand_plugin_config,
+    pop_plugin_format,
 )
 from mne_nodes.backend.function_parser import (
     DEFAULT_TYPE_GUIS,
@@ -717,9 +718,11 @@ class FunctionImporter(QDialog):
         config_path = Path(file_path).with_name(f"{Path(file_path).stem}_config.json")
         config = {}
         if config_path.is_file():
-            with open(config_path) as f:
-                config = expand_plugin_config(json.load(f, object_hook=type_json_hook))
-                logger.info(f"Successfully loaded config from {config_path}")
+            with open(config_path, encoding="utf-8") as f:
+                config = json.load(f, object_hook=type_json_hook)
+            pop_plugin_format(config)
+            expand_plugin_config(config)
+            logger.info(f"Successfully loaded config from {config_path}")
         self.file_path = file_path
         self._created_file = False
         self._pkg_dir = self._destination_dir
@@ -1635,6 +1638,15 @@ class FunctionImporter(QDialog):
                     self._raw[path] = (encoding, stream.read())
             if path == source.config_path:
                 self.func_config = json.loads(text, object_hook=type_json_hook)
+                if isinstance(self.func_config, dict) and pop_plugin_format(
+                    self.func_config
+                ):
+                    raise_user_attention(
+                        "A newer version of mne-nodes saved this plugin. Saving it "
+                        "here may drop settings this version does not know.",
+                        "warning",
+                        self,
+                    )
                 if not isinstance(self.func_config, dict) or not all(
                     isinstance(value, dict) for value in self.func_config.values()
                 ):

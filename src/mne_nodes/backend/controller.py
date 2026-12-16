@@ -19,6 +19,7 @@ from typing import Any
 
 import mne
 from filelock import FileLock, Timeout
+from ijson import JSONError
 from mne_bids import (
     BIDSPath,
     get_bids_path_from_fname,
@@ -63,7 +64,11 @@ from mne_nodes.backend.function_conflicts import (
     rename_plugin_functions,
     resolve_function_conflicts,
 )
-from mne_nodes.backend.function_meta import docstring_descriptions, expand_function_meta
+from mne_nodes.backend.function_meta import (
+    docstring_descriptions,
+    expand_function_meta,
+    pop_plugin_format,
+)
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
 from mne_nodes.backend.io_registry import (
     IO_KINDS,
@@ -98,6 +103,8 @@ from mne_nodes.gui.dialogs.user_interaction import (
 )
 from mne_nodes.logger import logger
 
+# Raise it, with a migration on loading, when older pipeline files need one.
+PIPELINE_FORMAT_VERSION = 1
 default_config = {
     # BIDS
     "selected_inputs": {},  # BIDS entity values as keys for lists
@@ -166,6 +173,10 @@ class Controller:
         # These hidden attributes should not be set directly
         self._config = deepcopy(default_config)
         self._config_path: Path | None = None
+        # A pipeline file that could not be read is never written over.
+        self._unreadable_config: Path | None = None
+        # The last pipeline file found to be saved by a newer version
+        self._newer_config: Path | None = None
         self._paths_config_path = self._as_path(self.settings.get("config_path"))
         self._bids_root_confirmation_pending = False
         self._config_lock = None
@@ -1047,24 +1058,40 @@ class Controller:
         config["bids_dataset_name"] = actual_name
 
     def _load_config(self):
-        """Load the config from disk, falling back to defaults if it is broken."""
+        """Load the config from disk.
+
+        A new pipeline file starts with the defaults. So does a file that cannot
+        be read, which is then protected from being saved over.
+        """
         config_path = self.ensure_config_path(interactive=False)
+        error = None
         try:
             config = load_json(config_path, no_gui=True)
-        except (
-            OSError,
-            json.JSONDecodeError,
-            UnicodeDecodeError,
-            FileNotFoundError,
-        ) as err:
-            logger.warning(
-                f"Loading config from {config_path} failed with:\n{err}\nUsing defaults."
+        except FileNotFoundError:
+            config = deepcopy(default_config)
+        except (OSError, JSONError, json.JSONDecodeError, UnicodeDecodeError) as err:
+            error = err
+        else:
+            if not isinstance(config, dict):
+                error = "The file does not contain a pipeline configuration."
+        if error is not None:
+            if self._unreadable_config != config_path:
+                self._unreadable_config = config_path
+                raise_user_attention(
+                    f"The pipeline file {config_path} could not be read:\n{error}"
+                    "\n\nmne-nodes will not save over it. Fix the file and open it "
+                    "again, or save the pipeline under a new name with Save As."
+                )
+            return deepcopy(default_config)
+        self._unreadable_config = None
+        version = config.get("format_version", 1)
+        newer = isinstance(version, int) and version > PIPELINE_FORMAT_VERSION
+        if newer and self._newer_config != config_path:
+            raise_user_attention(
+                f"The pipeline file {config_path} was saved by a newer version of "
+                "mne-nodes. Update mne-nodes to use all of its settings."
             )
-            config = deepcopy(default_config)
-
-        if not isinstance(config, dict):
-            logger.warning("Loaded configuration has invalid type. Using defaults.")
-            config = deepcopy(default_config)
+        self._newer_config = config_path if newer else None
 
         if not self._bids_root_confirmation_pending:
             self._check_bids_root_mismatch(config)
@@ -1098,21 +1125,33 @@ class Controller:
                 f"Could not acquire lock for settings after {self.lock_timeout} seconds."
             )
 
-    def flush(self):
-        """Force writing the current config to disk."""
+    def flush(self) -> bool:
+        """Force writing the current config to disk and return whether it was."""
         if self._config_path is None:
             logger.debug("Config path is not set. Skipping config flush.")
-            return
+            return False
+        if self._config_path == self._unreadable_config:
+            logger.warning(f"{self._config_path} could not be read and is not saved.")
+            return False
         try:
             with self.config_lock:
                 config_path = self.ensure_config_path(interactive=False)
-                config_to_save = deepcopy(self._config)
-                with open(config_path, "w") as file:
+                # A file of a newer version keeps its format version.
+                config_to_save = {
+                    "format_version": PIPELINE_FORMAT_VERSION,
+                    **deepcopy(self._config),
+                }
+                # Replace the file at once, so that it is never left half written.
+                tmp_path = config_path.with_name(f"{config_path.name}.tmp")
+                with open(tmp_path, "w", encoding="utf-8") as file:
                     json.dump(config_to_save, file, indent=4, cls=TypedJSONEncoder)
+                os.replace(tmp_path, config_path)
         except Timeout:
             logger.error(
                 f"Could not acquire lock for settings file after {self.lock_timeout} seconds. Changes not saved."
             )
+            return False
+        return True
 
     def get(self, key, default=None) -> Any:
         """Load a specific key from the config-file."""
@@ -2124,6 +2163,11 @@ class Controller:
                 f"Invalid config_path for plugin '{plugin_name}': {config_path}. Must be a dict or a valid path to a JSON config file."
             )
         functions = deepcopy(functions)
+        if pop_plugin_format(functions):
+            raise_user_attention(
+                f"The plugin '{plugin_name}' was saved by a newer version of "
+                "mne-nodes. Update mne-nodes to use all of its settings."
+            )
         # add plugin-name to function metadata for later retrival
         for func, func_meta in functions.items():
             if not isinstance(func_meta, dict):
@@ -3239,7 +3283,12 @@ class Controller:
         if self._config_path is None:
             return self.save_config_as()
         self.signals.saving.emit()
-        self.flush()
+        if not self.flush():
+            raise_user_attention(
+                f"The pipeline was not saved to {self._config_path}. Save it under "
+                "a new name with Save As."
+            )
+            return None
         return self._config_path
 
     def save_config_as(self, export_path=None) -> Path | None:

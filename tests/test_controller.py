@@ -1900,6 +1900,29 @@ def test_config_persistence_and_switch(tmp_path, ct, monkeypatch):
         "New parameter should persist after config reload"
     )
 
+    # Pipeline files are saved with their format version. An unreadable file is
+    # never saved over, and a file of a newer version keeps its version.
+    assert json.loads(new_config_path.read_text())["format_version"] == 1
+    warnings = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.raise_user_attention",
+        lambda message, *args, **kwargs: warnings.append(message),
+    )
+    broken = tmp_path / "broken.json"
+    broken.write_text('{"name": "broken",', encoding="utf-8")
+    ct.config_path = broken
+    ct.set_parameter("param1", 1, "test_func1")
+    assert ct.save_config() is None
+    assert broken.read_text(encoding="utf-8") == '{"name": "broken",'
+    assert len(warnings) == 2
+    newer = tmp_path / "newer.json"
+    newer.write_text('{"name": "newer", "format_version": 2}', encoding="utf-8")
+    ct.config_path = newer
+    ct.load()
+    assert len(warnings) == 3 and "newer version" in warnings[-1]
+    assert ct.save_config() == newer
+    assert json.loads(newer.read_text())["format_version"] == 2
+
 
 def test_fresh_controller_prompts(settings, tmp_path, monkeypatch):
     """Without a config nothing is resolved silently; prompts create folders."""
