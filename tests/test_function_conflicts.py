@@ -239,10 +239,12 @@ def test_editor_rename_updates_references():
     assert "'''Calls shared.'''" in updated and "module.shared" in updated
     assert "café" in updated
     # Another binding of the name would make the rename ambiguous.
-    with pytest.raises(ValueError, match="argument"):
-        rename_function_in_code(
-            code + "\ndef bad(shared):\n    return 1\n", "shared", "x"
-        )
+    for binding in (
+        "def bad(shared):\n    return 1\n",
+        "def bad(a):\n    match a:\n        case shared:\n            return shared\n",
+    ):
+        with pytest.raises(ValueError, match="argument"):
+            rename_function_in_code(f"{code}\n{binding}", "shared", "x")
 
 
 def test_source_rename_of_imported_watershed_survives_plugin_reload(ct, local_source):

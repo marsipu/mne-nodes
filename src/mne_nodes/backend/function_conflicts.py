@@ -188,7 +188,12 @@ def _binds(node: ast.AST, name: str) -> bool:
         return (node.asname or node.name.split(".")[0]) == name
     if isinstance(node, (ast.Global, ast.Nonlocal)):
         return name in node.names
-    return isinstance(node, ast.ExceptHandler) and node.name == name
+    if isinstance(node, ast.MatchMapping):
+        return node.rest == name
+    return (
+        isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar))
+        and node.name == name
+    )
 
 
 def rename_function_in_code(code: str, old_name: str, new_name: str) -> str:
