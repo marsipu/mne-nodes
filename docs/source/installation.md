@@ -2,17 +2,31 @@
 
 ## Standalone application
 
-Release builds are available as operating-system-specific archives on the
-[GitHub Releases page](https://github.com/marsipu/mne-nodes/releases). Download
-and extract the archive for your platform, then launch `mne-nodes` (or
-`mne-nodes.exe` on Windows, or open `mne-nodes.app` on macOS). No separate
-Python or MNE installation is needed. On macOS, the archive is only provided for
-Apple silicon, because some scientific packages no longer support Intel Macs.
-On an Intel Mac, install MNE-Nodes into a
+The standalone application runs without a separate Python or MNE installation.
+Download the archive of the latest release for your platform:
+
+| Platform | Download | Start |
+| --- | --- | --- |
+| Windows | [mne-nodes-windows.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-windows.zip) | `mne-nodes\mne-nodes.exe` |
+| Linux | [mne-nodes-linux.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-linux.zip) | `mne-nodes/mne-nodes` |
+| macOS (Apple silicon) | [mne-nodes-macos-arm64.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-macos-arm64.zip) | `mne-nodes.app` |
+
+Extract the archive and start the application from the extracted folder. Keep
+the files of the folder together; the executable needs them. To update,
+download the archive again and replace the folder. Your settings are kept.
+
+Archives of older releases and pre-releases are on the
+[GitHub Releases page](https://github.com/marsipu/mne-nodes/releases).
+Builds of the development version can be downloaded as artifacts of the
+[build workflow runs](https://github.com/marsipu/mne-nodes/actions/workflows/build_executable.yml)
+when you are signed in to GitHub.
+
+The applications are not signed. Windows may show a SmartScreen warning; choose
+**More info > Run anyway**. macOS may require you to approve the app in
+**System Settings > Privacy & Security** before opening it. On macOS, the
+archive is only provided for Apple silicon, because some scientific packages no
+longer support Intel Macs. On an Intel Mac, install MNE-Nodes into a
 [Python environment](#python-environment) instead.
-Manual CI builds can be downloaded from the workflow's artifacts.
-The macOS builds are not signed or notarized, so macOS may require you to
-approve the app in Privacy & Security before opening it.
 
 The standalone application cannot install Python packages. Add plugins that
 only need the bundled packages from their folder with

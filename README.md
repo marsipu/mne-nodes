@@ -27,12 +27,29 @@ It is designed to be easily extendable and subsequently all processing functiona
 This package is supposed to be the successor of [mne_pipeline_hd](https://github.com/marsipu/mne_pipeline_hd) and takes some core ideas from it.
 
 ## Installation
-See the [installation instructions](docs/source/installation.md) for the
-standalone application or installing with uv (recommended) or pip in an existing
-Python environment.
+### Standalone application
+Download the latest release for your platform, extract it and start the
+application from the extracted folder. No Python installation is needed.
+
+| Platform | Download | Start |
+| --- | --- | --- |
+| Windows | [mne-nodes-windows.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-windows.zip) | `mne-nodes\mne-nodes.exe` |
+| Linux | [mne-nodes-linux.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-linux.zip) | `mne-nodes/mne-nodes` |
+| macOS (Apple silicon) | [mne-nodes-macos-arm64.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-macos-arm64.zip) | `mne-nodes.app` |
+
+The standalone application cannot install plugins that need additional Python
+packages. See the [installation instructions](https://marsipu.github.io/mne-nodes/installation.html#standalone-application)
+for details, older releases and development builds.
+
+### Python environment
+Install with [uv](https://docs.astral.sh/uv/) (recommended) or pip in an
+existing Python environment, as described in the
+[installation instructions](https://marsipu.github.io/mne-nodes/installation.html#python-environment).
 
 ## Start
-Run `mne_nodes` in the terminal of the Python environment where you installed mne-nodes
+Start the standalone application as shown above, **or**
+
+run `mne_nodes` in the terminal of the Python environment where you installed mne-nodes
 
 **or**
 
