@@ -1,11 +1,11 @@
 from typing import Any
 
-from qtpy.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy
+from qtpy.QtWidgets import QHBoxLayout
 
 from mne_nodes.gui.widgets.dict_widgets import EditDict
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
-from .param import Param
+from .param import Param, icon_button, value_preview
 from .utils import convert_dict_to_string
 
 
@@ -18,13 +18,11 @@ class DictGui(Param):
         self.cached_value = None
 
         dict_layout = QHBoxLayout()
-        self.value_label = QLabel()
+        self.value_label = value_preview()
         dict_layout.addWidget(self.value_label)
-        self.param_widget = QPushButton("Edit")
-        self.param_widget.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+        self.param_widget = icon_button(
+            "mdi6.pencil-outline", "Edit the entries", self.open_dialog
         )
-        self.param_widget.clicked.connect(self.open_dialog)
         dict_layout.addWidget(self.param_widget)
         self.init_ui(dict_layout)
 

@@ -5,8 +5,17 @@ from pathlib import Path
 from types import NoneType
 from typing import Any, get_args
 
+import qtawesome as qta
 from qtpy.QtCore import Qt, Signal
-from qtpy.QtWidgets import QCheckBox, QGroupBox, QHBoxLayout, QLabel, QWidget
+from qtpy.QtWidgets import (
+    QCheckBox,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QSizePolicy,
+    QToolButton,
+    QWidget,
+)
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.settings import Settings
@@ -20,6 +29,34 @@ _NEIGHBORING_TYPES: dict[type, type] = {
     Path: str,
     str: Path,
 }
+
+
+def value_preview() -> QLabel:
+    """Return a read-only field showing a value that is edited elsewhere."""
+    label = QLabel()
+    label.setObjectName("valuePreview")
+    label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    label.setMinimumWidth(60)
+    return label
+
+
+def icon_button(icon: str, tooltip: str, slot=None) -> QToolButton:
+    """Return a compact button with a qtawesome *icon* next to a value."""
+    button = QToolButton()
+    button.setIcon(qta.icon(icon))
+    button.setToolTip(tooltip)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    if slot is not None:
+        button.clicked.connect(slot)
+    return button
+
+
+def align_titles(guis) -> None:
+    """Align the values of parameter widgets behind their widest title."""
+    titles = [gui.title_widget for gui in guis if gui.title_widget is not None]
+    width = max((title.sizeHint().width() for title in titles), default=0)
+    for title in titles:
+        title.setMinimumWidth(width)
 
 
 class Param(QWidget):
@@ -110,6 +147,8 @@ class Param(QWidget):
         self.group_box = None
         self.none_chkbx = None
         self.param_layout = None
+        # The label or None-checkbox showing the alias, aligned by containers.
+        self.title_widget = None
 
         self._value = self._load_from_data(self.name)
         if self._value is not None:
@@ -270,8 +309,12 @@ class Param(QWidget):
     def init_ui(self, layout):
         """Build the surrounding groupbox/checkbox/label layout around *layout*."""
         self.param_layout = layout
+        layout.setSpacing(4)
         main_layout = QHBoxLayout()
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(8)
         if self.groupbox_layout:
+            layout.setContentsMargins(6, 4, 6, 4)
             self.group_box = QGroupBox(self.alias)
             self.group_box.setLayout(layout)
 
@@ -282,14 +325,18 @@ class Param(QWidget):
                 self.group_box.setCheckable(False)
             main_layout.addWidget(self.group_box)
         else:
+            layout.setContentsMargins(0, 0, 0, 0)
             if self.none_select:
                 self.none_chkbx = QCheckBox(self.alias if self.show_title else "")
+                self.none_chkbx.setToolTip("Uncheck to pass None")
                 self.none_chkbx.checkStateChanged.connect(self._on_none_changed)
-                main_layout.addWidget(self.none_chkbx)
+                self.title_widget = self.none_chkbx
             elif self.show_title:
-                name_label = QLabel(self.alias)
-                main_layout.addWidget(name_label)
-            main_layout.addLayout(layout)
+                self.title_widget = QLabel(self.alias)
+                self.title_widget.setObjectName("paramLabel")
+            if self.title_widget is not None:
+                main_layout.addWidget(self.title_widget)
+            main_layout.addLayout(layout, stretch=1)
 
         self.setLayout(main_layout)
         self._update_gui()

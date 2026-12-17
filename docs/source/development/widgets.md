@@ -36,6 +36,31 @@ data source, and emit `paramChanged`. Subclasses provide the widget-specific
 get/set hooks and `data_type`. Reuse the base None-selection behavior rather
 than adding a competing checkbox implementation.
 
+## Styling
+
+mne-nodes always uses Qt's Fusion style and draws everything else itself, so
+it looks the same on every system. `gui.gui_theme` holds one set of color
+tokens per theme (`window`, `surface`, `border`, `accent`, `node`, `port`, ...).
+`set_app_theme()` builds the palette and the application stylesheet from them.
+Users can override single tokens with the `theme_colors` setting.
+
+- Do not set stylesheets on single widgets. Give the widget an object name the
+  stylesheet already styles, e.g. `sectionTitle`, `mutedLabel`, `errorLabel`,
+  `warningBanner` or `countBadge`, or add a rule to `_STYLESHEET`.
+- Show states with dynamic properties, which the stylesheet styles:
+  `set_style_property(widget, "invalid", True)` for invalid input, `changed`
+  for modified parameter rows, `primary` and `attention` for buttons.
+- Painted items, such as nodes, ports and pipes, read colors with
+  `theme_color(token, alpha)` and repaint in `apply_theme()`.
+- Colors of data types come from `gui.colors.datatype_color()`. Users can change
+  them per group of data types under **Settings > Appearance**.
+
+Model-backed widgets put their buttons into an `ItemToolBar` below or above the
+view and pass it to `build_layout(toolbar=...)`. Parameter widgets that edit
+their value in a dialog show it with `value_preview()` and open the dialog with
+`icon_button()`. `align_titles(guis)` gives parameter widgets in one column the
+same title width.
+
 ## Registry and Qt ownership
 
 Find shared widgets through the application-scoped registry:

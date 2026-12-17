@@ -9,7 +9,6 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -19,7 +18,7 @@ from mne_nodes.gui.gui_utils import center
 from mne_nodes.gui.widgets.list_widgets import CheckList, SimpleList
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
-from .param import Param
+from .param import Param, icon_button, value_preview
 from .utils import convert_list_to_string
 
 
@@ -377,13 +376,9 @@ class LabelGui(Param):
         self._dialog = None
         self.cached_value = None
         check_list_layout = QHBoxLayout()
-        self.value_label = QLabel()
+        self.value_label = value_preview()
         check_list_layout.addWidget(self.value_label)
-        self.param_widget = QPushButton("Edit")
-        self.param_widget.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-        )
-        self.param_widget.clicked.connect(self.show_dialog)
+        self.param_widget = icon_button("mdi6.brain", "Choose labels", self.show_dialog)
         check_list_layout.addWidget(self.param_widget)
         self.init_ui(check_list_layout)
 

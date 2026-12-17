@@ -1,5 +1,4 @@
 from qtpy.QtCore import QModelIndex, Qt, Signal
-from qtpy.QtGui import QFont
 from qtpy.QtWidgets import (
     QComboBox,
     QDialog,
@@ -7,16 +6,14 @@ from qtpy.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
-    QSizePolicy,
     QTreeView,
     QVBoxLayout,
 )
 
-from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
 from mne_nodes.gui.widget_models.tree_models import ShallowTreeModel, TreeModel
 from mne_nodes.gui.widget_registry import dialog_parent
-from mne_nodes.gui.widgets.base import Base
+from mne_nodes.gui.widgets.base import Base, ItemToolBar
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.logger import logger
 
@@ -161,70 +158,38 @@ class ShallowTreeWidget(BaseTree):
         self.model.dataChanged.connect(self._checked_changed)
 
     def init_ui(self):
-        if self.ui_button_pos in ["top", "bottom"]:
-            layout = QVBoxLayout()
-            bt_layout = QHBoxLayout()
-        else:
-            layout = QHBoxLayout()
-            bt_layout = QVBoxLayout()
-
+        toolbar = None
         if self.ui_buttons:
-            add_group_bt = QPushButton("Add Group")
-            add_group_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar = ItemToolBar(self.ui_button_pos)
+            toolbar.add_button(
+                "mdi6.folder-plus-outline", "Add a group", self.add_group
             )
-            add_group_bt.clicked.connect(self.add_group)
-            bt_layout.addWidget(add_group_bt)
-
-            rm_group_bt = QPushButton("Remove Group")
-            rm_group_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar.add_button(
+                "mdi6.folder-remove-outline",
+                "Remove the selected groups",
+                self.remove_groups,
             )
-            rm_group_bt.clicked.connect(self.remove_groups)
-            bt_layout.addWidget(rm_group_bt)
-
-            add_item_bt = QPushButton("Add Item")
-            add_item_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar.add_separator()
+            toolbar.add_button(
+                "mdi6.plus", "Add items to the current group", self.add_item
             )
-            add_item_bt.clicked.connect(self.add_item)
-            bt_layout.addWidget(add_item_bt)
-
-            rm_item_bt = QPushButton("Remove Item")
-            rm_item_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar.add_button(
+                "mdi6.minus", "Remove the selected items", self.remove_items
             )
-            rm_item_bt.clicked.connect(self.remove_items)
-            bt_layout.addWidget(rm_item_bt)
-
-            all_bt = QPushButton("All")
-            all_bt.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum)
-            all_bt.clicked.connect(self.select_all)
-            bt_layout.addWidget(all_bt)
-
-            clear_bt = QPushButton("Clear")
-            clear_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar.add_stretch()
+            toolbar.add_button(
+                "mdi6.checkbox-multiple-marked-outline",
+                "Check all groups",
+                self.select_all,
+                text="All",
             )
-            clear_bt.clicked.connect(self.clear_all)
-            bt_layout.addWidget(clear_bt)
-
-            layout.addLayout(bt_layout)
-
-        if self.ui_button_pos in ["top", "left"]:
-            layout.addWidget(self.view)
-        else:
-            layout.insertWidget(0, self.view)
-
-        if self.title:
-            super_layout = QVBoxLayout()
-            title_label = QLabel(self.title)
-            title_label.setFont(QFont(Settings().get("app_font"), 14))
-            super_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-            super_layout.addLayout(layout)
-            self.setLayout(super_layout)
-        else:
-            self.setLayout(layout)
+            toolbar.add_button(
+                "mdi6.checkbox-multiple-blank-outline",
+                "Uncheck all groups",
+                self.clear_all,
+                text="Clear",
+            )
+        self.build_layout(toolbar)
 
     def _checked_changed(self):
         self.checkedChanged.emit(self.model._checked)

@@ -31,6 +31,7 @@ from mne_nodes.backend.reproducible_export import (
     plugin_sources,
 )
 from mne_nodes.gui.background_task import BackgroundTask, UIProgress
+from mne_nodes.gui.colors import refresh_datatype_colors
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
 from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
 from mne_nodes.gui.dialogs.add_plugin_dialog import AddPluginDialog
@@ -300,6 +301,18 @@ class MainWindow(QMainWindow):
             self.pipe_style_group.addAction(action)
             pipe_style_menu.addAction(action)
         self.pipe_style_group.triggered.connect(self.set_pipe_layout)
+        compact_nodes_action = QAction(
+            "&Compact Nodes",
+            parent=self,
+            checkable=True,
+            statusTip="Hide parameters in nodes; edit them with the node's "
+            "parameter button instead.",
+            shortcut=QKeySequence("Ctrl+Shift+P"),
+        )
+        compact_nodes_action.setChecked(bool(self.settings.get("compact_nodes")))
+        compact_nodes_action.toggled.connect(self.set_compact_nodes)
+        view_menu.addAction(compact_nodes_action)
+        self.compact_nodes_action = compact_nodes_action
         console_wrap_action = QAction(
             "Console &Word Wrap",
             parent=self,
@@ -590,6 +603,11 @@ class MainWindow(QMainWindow):
         self.settings.set("pipe_layout", layout)
         self._apply_setting("pipe_layout", layout)
 
+    def set_compact_nodes(self, compact: bool) -> None:
+        """Apply and persist whether nodes hide their parameters."""
+        self.settings.set("compact_nodes", compact)
+        self._apply_setting("compact_nodes", compact)
+
     def set_console_word_wrap(self, enabled: bool) -> None:
         """Apply and persist console word wrapping for all open consoles."""
         self.settings.set("console_word_wrap", enabled)
@@ -604,17 +622,24 @@ class MainWindow(QMainWindow):
         self.settings_dialog.open()
 
     def _apply_setting(self, name: str, value: object) -> None:
-        if name in ("app_theme", "app_style"):
+        if name == "app_theme":
             set_app_theme()
-            if name == "app_theme":
-                from mne_nodes.gui.code_editor import resolve_theme
+            self.viewer.apply_theme()
+            from mne_nodes.gui.code_editor import resolve_theme
 
-                theme = resolve_theme()
-                for widget in QApplication.allWidgets():
-                    highlighter = getattr(widget, "highlighter", None)
-                    set_theme = getattr(highlighter, "set_theme", None)
-                    if callable(set_theme):
-                        set_theme(theme)
+            theme = resolve_theme()
+            for widget in QApplication.allWidgets():
+                highlighter = getattr(widget, "highlighter", None)
+                set_theme = getattr(highlighter, "set_theme", None)
+                if callable(set_theme):
+                    set_theme(theme)
+        elif name == "datatype_colors":
+            refresh_datatype_colors()
+            self.viewer.apply_theme()
+        elif name == "compact_nodes":
+            self.viewer.set_compact_nodes(bool(value))
+            with QSignalBlocker(self.compact_nodes_action):
+                self.compact_nodes_action.setChecked(bool(value))
         elif name in ("app_font", "app_font_size"):
             set_app_font_size()
         elif name == "pipe_layout":

@@ -96,7 +96,7 @@ def test_settings_dialog(main_window, qtbot):
     from mne_nodes.backend.settings import Settings, settings_config
     from mne_nodes.gui.code_editor import HIGHLIGHT_COLORS, CodeEditor
     from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
-    from mne_nodes.gui.gui_theme import get_palette
+    from mne_nodes.gui.gui_theme import build_stylesheet, current_theme, get_palette
 
     editor = CodeEditor()
     qtbot.addWidget(editor)
@@ -114,7 +114,6 @@ def test_settings_dialog(main_window, qtbot):
 
     values = {
         "app_theme": "dark",
-        "app_style": "fusion",
         "app_font": "DejaVu Sans",
         "app_font_size": 16,
         "screen_ratio": 0.65,
@@ -124,7 +123,7 @@ def test_settings_dialog(main_window, qtbot):
     for name, value in values.items():
         dialog.widgets[name].value = value
     app = QApplication.instance()
-    assert app.style().objectName() == "fusion"
+    assert app.styleSheet() == build_stylesheet(current_theme())
     assert app.font().families()[0] == "DejaVu Sans"
     assert app.font().pointSize() == 16
     assert app.palette().color(QPalette.ColorRole.Window) == get_palette("dark").color(

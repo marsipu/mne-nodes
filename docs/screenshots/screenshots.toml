@@ -207,6 +207,21 @@ text = "Changed since the last run"
 position = "bottom"
 
 [[screenshots]]
+name = "compact-nodes"
+capture = "viewer"
+window_size = [1000, 560]
+steps = [
+    { call = "window.console_dock.hide" },
+    { call = "viewer.set_compact_nodes", args = [true] },
+    { call = "viewer.zoom_to_nodes", args = [["@node:prepare_eeg", "@node:create_epochs"]] },
+]
+
+[[screenshots.highlights]]
+target = "node:example_filter.parameter_button"
+text = "Open the parameters"
+position = "top"
+
+[[screenshots]]
 name = "run-pipeline"
 window_size = [1350, 750]
 steps = [

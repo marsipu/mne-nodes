@@ -1,8 +1,8 @@
 from copy import deepcopy
 
 import qtawesome as qta
-from qtpy.QtCore import QRectF, Signal
-from qtpy.QtGui import QColor, QPainter, QPen
+from qtpy.QtCore import Qt, Signal
+from qtpy.QtGui import QColor, QIcon, QPainter, QPixmap
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -10,9 +10,6 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QStyle,
-    QStyleOptionTabWidgetFrame,
-    QTabBar,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -21,12 +18,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.backend.selection_analysis import RunPlan, inspect_input_availability
 from mne_nodes.gui.background_task import BackgroundTask
-from mne_nodes.gui.colors import (
-    ACCENT_OPACITY,
-    ACTIVE_ACCENT_OPACITY,
-    CATEGORY_DATATYPES,
-    datatype_color,
-)
+from mne_nodes.gui.colors import datatype_color, datatype_order
 from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
 from mne_nodes.gui.dialogs.parameter_history_dialog import (
     ApplyParametersDialog,
@@ -35,6 +27,7 @@ from mne_nodes.gui.dialogs.parameter_history_dialog import (
 from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
 from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
+from mne_nodes.gui.gui_theme import set_style_property, theme_color
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widget_registry import dialog_parent, get_widget
 from mne_nodes.gui.widgets.list_widgets import CheckListProgress
@@ -42,57 +35,17 @@ from mne_nodes.gui.widgets.tree_widgets import CustomGroupTreeWidget, ShallowTre
 from mne_nodes.logger import logger
 
 
-class DatatypeTabBar(QTabBar):
-    """Native-looking tabs with restrained datatype-color underline accents."""
-
-    def paintEvent(self, event) -> None:
-        """Keep native tab styling and overlay only a thin semantic accent."""
-        super().paintEvent(event)
-        painter = QPainter(self)
-        for index in range(self.count()):
-            datatype = self.tabData(index)
-            color = datatype_color(datatype) if isinstance(datatype, str) else None
-            if color is None:
-                continue
-            accent = QColor(color)
-            opacity = (
-                ACTIVE_ACCENT_OPACITY
-                if index == self.currentIndex() and self.isTabEnabled(index)
-                else ACCENT_OPACITY
-            )
-            accent.setAlphaF(opacity)
-            rect = self.tabRect(index).adjusted(8, 0, -8, -3)
-            rect.setTop(rect.bottom() - 1)
-            painter.fillRect(rect, accent)
-        painter.end()
-
-
-class DatatypeTabWidget(QTabWidget):
-    """Datatype tabs with a subtle matching border around the active page."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setTabBar(DatatypeTabBar(self))
-        self.currentChanged.connect(self.update)
-
-    def paintEvent(self, event) -> None:
-        """Tint only the native page frame, leaving page contents unchanged."""
-        super().paintEvent(event)
-        datatype = self.tabBar().tabData(self.currentIndex())
-        color = datatype_color(datatype) if isinstance(datatype, str) else None
-        if color is None:
-            return
-        option = QStyleOptionTabWidgetFrame()
-        self.initStyleOption(option)
-        frame = self.style().subElementRect(
-            QStyle.SubElement.SE_TabWidgetTabPane, option, self
-        )
-        accent = QColor(color)
-        accent.setAlphaF(ACCENT_OPACITY)
-        painter = QPainter(self)
-        painter.setPen(QPen(accent, 1))
-        painter.drawRect(QRectF(frame).adjusted(0.5, 0.5, -0.5, -0.5))
-        painter.end()
+def color_dot(color: str | QColor, size: int = 10) -> QIcon:
+    """Return an icon of a filled circle, e.g. for the color of a datatype."""
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    painter.drawEllipse(1, 1, size - 2, size - 2)
+    painter.end()
+    return QIcon(pixmap)
 
 
 class InputWidget(QWidget):
@@ -125,7 +78,7 @@ class InputWidget(QWidget):
         hbox.addWidget(self.overview_bt)
 
         # Datatype Tab Widget
-        self.tab_widget = DatatypeTabWidget()
+        self.tab_widget = QTabWidget()
         layout.addWidget(self.tab_widget)
         # Group Widget
         self.group_widget = QWidget()
@@ -177,7 +130,8 @@ class InputWidget(QWidget):
         )
         run_layout.addWidget(self.run_summary)
         self.run_button = QPushButton("Run")
-        self.run_button.setIcon(qta.icon("fa6s.play"))
+        self.run_button.setProperty("primary", True)
+        self.run_button.setIcon(qta.icon("fa6s.play", color=theme_color("accent_text")))
         self.run_button.setToolTip(
             "Create missing derivatives and update changed results for selected "
             "inputs. Reuse unchanged saved results."
@@ -206,10 +160,7 @@ class InputWidget(QWidget):
             summary += f" | {plan.unsaved} unsaved"
         self.run_summary.setText(summary)
         pending = plan.updated + plan.created
-        self.run_button.setObjectName("pendingRun" if pending else "")
-        self.run_button.setStyleSheet(
-            "QPushButton#pendingRun { border: 2px solid #ff7828; }" if pending else ""
-        )
+        set_style_property(self.run_button, "attention", bool(pending))
 
     def _parameter_policy_changed(self, allow_mixed: bool) -> None:
         with gui_error():
@@ -272,7 +223,9 @@ class InputWidget(QWidget):
                 lambda slct, dt=dt: self.ct.input_selection_changed(slct, data_type=dt)
             )
             index = self.tab_widget.addTab(dt_list, dt)
-            self.tab_widget.tabBar().setTabData(index, dt)
+            color = datatype_color(dt)
+            if color is not None:
+                self.tab_widget.setTabIcon(index, color_dot(color))
         # Initialize group widget via combobox
         self.tab_widget.addTab(self.group_widget, "Groups")
         gb = self.ct.get("group_by")
@@ -413,24 +366,19 @@ class InputNode(BaseNode):
                 old_id=port_kwargs.get("old_id"),
                 warn_existing=False,
             )
-        # Use the palette's category and datatype order; keep unknown types last.
-        order = {
-            datatype: index
-            for index, datatype in enumerate(
-                datatype
-                for datatypes in CATEGORY_DATATYPES.values()
-                for datatype in datatypes
-            )
-        }
+        # Order outputs like the datatype groups; keep unknown types last.
         ordered = sorted(
-            self.outputs,
-            key=lambda port: (order.get(port.name.lower(), len(order)), port.name),
+            self.outputs, key=lambda port: (datatype_order(port.name), port.name)
         )
         for port in ordered:
             self._outputs.move_to_end(port.id)
         self.update_output_availability()
         if self.scene() is not None:
             self.draw_node()
+
+    def accent_color(self) -> QColor:
+        """The dataset is the start of every pipeline, marked in the accent."""
+        return theme_color("accent")
 
     def enable_start(self, enable: bool = True) -> None:
         """Enable the dedicated run controls when inputs are selected."""

@@ -1,3 +1,4 @@
+import math
 from copy import deepcopy
 
 import pytest
@@ -289,10 +290,19 @@ def test_port_connections(nodeviewer, qtbot, capfd):
         nodeviewer.end_live_connection()
         assert live_pipe.input_port is None
         assert live_pipe.output_port is None
-        for layout in ("curved", "straight", "angle", "routed"):
-            nodeviewer.pipe_layout = layout
-            node2.setPos(node2.pos() + QPointF(10, 10))
+    # The arrow on the pipe points along the data flow, also between nodes that
+    # are close and almost level.
+    for layout in ("curved", "straight", "angle", "routed"):
+        nodeviewer.pipe_layout = layout
+        for offset in (QPointF(300, 200), QPointF(150, 20)):
+            node2.setPos(node2.pos() + port1.scenePos() - port2.scenePos() + offset)
             nodeviewer.redraw_pipes()
+            pointer = port1.connected_pipes[port2.id]._dir_pointer
+            assert pointer.isVisible()
+            tip = pointer.mapToScene(QPointF(0, -1)) - pointer.scenePos()
+            cos = QPointF.dotProduct(tip, offset) / math.hypot(offset.x(), offset.y())
+            # Orthogonal layouts may point down a vertical segment.
+            assert cos > (0 if layout in ("angle", "routed") else 0.7), (layout, offset)
     moved_nodes = {node2: node2.xy_pos}
     with qtbot.waitSignal(nodeviewer.MovedNodes) as signal:
         nodeviewer.MovedNodes.emit(moved_nodes)
@@ -592,9 +602,9 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     assert all(
         node.dirty for node in (filter_node, epochs_node, evokeds_node, plot_node)
     )
-    assert filter_node.parameter_frames["l_freq"].styleSheet()
+    assert filter_node.parameter_frames["l_freq"].property("changed")
     assert not any(
-        frame.styleSheet() for frame in epochs_node.parameter_frames.values()
+        frame.property("changed") for frame in epochs_node.parameter_frames.values()
     )
     executed_revisions = {
         node: viewer._dirty_revisions[node]
@@ -602,7 +612,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     }
     viewer._mark_sequence_clean(executed_revisions)
     assert not viewer.changed_nodes()
-    assert not filter_node.parameter_frames["l_freq"].styleSheet()
+    assert not filter_node.parameter_frames["l_freq"].property("changed")
 
     filter_node.parameter_guis["l_freq"].value = 1.0
     executed_revisions = {
@@ -668,6 +678,18 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     evokeds_node.parameter_guis["conditions"].value = ["newer"]
     process.allFinished.emit(0, QProcess.ExitStatus.NormalExit)
     assert evokeds_node.dirty
+
+    # Compact nodes edit their parameters in a window, which updates the node.
+    viewer.set_compact_nodes(True)
+    assert not filter_node.param_proxy.isVisible()
+    filter_node.open_parameter_dialog()
+    dialog = filter_node._parameter_dialog
+    qtbot.addWidget(dialog)
+    dialog.guis["l_freq"].value = 3.0
+    assert ct.parameter("l_freq", filter_node.name) == 3.0
+    assert filter_node.parameter_guis["l_freq"].value == 3.0
+    assert filter_node.dirty
+    assert dialog.frames["l_freq"].property("changed")
 
 
 def test_multiple_func_nodes(nodeviewer):

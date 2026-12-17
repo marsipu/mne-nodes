@@ -1,17 +1,8 @@
 from qtpy.QtCore import QItemSelectionModel, Qt
-from qtpy.QtGui import QFont
-from qtpy.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QSizePolicy,
-    QTableView,
-    QVBoxLayout,
-)
+from qtpy.QtWidgets import QTableView
 
-from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.widget_models.dict_models import BaseDictModel, EditDictModel
-from mne_nodes.gui.widgets.base import Base
+from mne_nodes.gui.widgets.base import Base, ItemToolBar
 from mne_nodes.logger import logger
 
 
@@ -184,44 +175,14 @@ class EditDict(BaseDict):
         )
 
     def init_ui(self):
-        if self.ui_button_pos in ["top", "bottom"]:
-            layout = QVBoxLayout()
-            bt_layout = QHBoxLayout()
-        else:
-            layout = QHBoxLayout()
-            bt_layout = QVBoxLayout()
-
+        toolbar = None
         if self.ui_buttons:
-            addrow_bt = QPushButton("Add")
-            addrow_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar = ItemToolBar(self.ui_button_pos)
+            toolbar.add_button("mdi6.plus", "Add an entry", self.add_row)
+            toolbar.add_button(
+                "mdi6.minus", "Remove the selected entries", self.remove_row
             )
-            addrow_bt.clicked.connect(self.add_row)
-            bt_layout.addWidget(addrow_bt)
-
-            rmrow_bt = QPushButton("Remove")
-            rmrow_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            rmrow_bt.clicked.connect(self.remove_row)
-            bt_layout.addWidget(rmrow_bt)
-
-            layout.addLayout(bt_layout)
-
-        if self.ui_button_pos in ["top", "left"]:
-            layout.addWidget(self.view)
-        else:
-            layout.insertWidget(0, self.view)
-
-        if self.title:
-            super_layout = QVBoxLayout()
-            title_label = QLabel(self.title)
-            title_label.setFont(QFont(Settings().get("app_font"), 14))
-            super_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-            super_layout.addLayout(layout)
-            self.setLayout(super_layout)
-        else:
-            self.setLayout(layout)
+        self.build_layout(toolbar)
 
     def add_row(self):
         """Add an item after the selected ones or at the end, and edit its key."""

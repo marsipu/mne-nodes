@@ -7,13 +7,21 @@ only the window size needs a restart.
 
 | Tab | Options |
 | --- | --- |
-| **Appearance** | Theme, style, font, font size, and window size at startup |
-| **Node Editor** | Style of the connections between nodes |
+| **Appearance** | Theme, font, font size, colors of the kinds of data, and window size at startup |
+| **Node Editor** | Style of the connections between nodes and compact nodes |
 | **Console** | Word wrap |
 | **Plots** | Keep plot windows open or close them immediately |
 | **Pipeline** | Free memory early: delete results after their last use in long pipelines |
 
-The connection style and word wrap are also in the **View** menu.
+The connection style, compact nodes and word wrap are also in the **View** menu.
+
+mne-nodes looks the same on Windows, macOS and Linux. To change single colors of
+the theme, for example the accent color, add them to `theme_colors` in
+`settings.json`, e.g. `"theme_colors": {"accent": "#8a63d2"}`. This file is in
+`%APPDATA%\mne-nodes` on Windows, `~/Library/Application Support/mne-nodes` on
+macOS and `~/.config/mne-nodes` on Linux. The names of all colors are in
+`mne_nodes/gui/gui_theme.py`. They apply after a restart or after choosing a
+theme.
 
 ## Folders
 

@@ -48,10 +48,20 @@ are rejected with a warning. Connect the intended sequence explicitly instead.
 
 ## 4. Set parameters
 
-Edit parameters directly in the node. A changed parameter gets an orange frame,
+Edit parameters directly in the node. A changed parameter gets an orange bar,
 and the node and everything after it are outlined until they have run again.
 
-![A changed parameter with an orange frame](../_static/screenshots/linux/parameters.png)
+![A changed parameter with an orange bar](../_static/screenshots/linux/parameters.png)
+
+For a clearer overview of large pipelines, choose **View > Compact Nodes**
+(`Ctrl+Shift+P`). Nodes then hide their parameters and show a parameter button
+next to their name, which opens them in a window.
+
+![Compact nodes with their parameter buttons](../_static/screenshots/linux/compact-nodes.png)
+
+Ports and connections are colored by the kind of data, e.g. raw data, epochs or
+source estimates, and the arrow on a connection points in the direction the data
+flows. You can change these colors in the [settings](settings.md).
 
 ## 5. Run
 

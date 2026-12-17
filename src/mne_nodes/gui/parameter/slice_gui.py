@@ -2,6 +2,8 @@ from typing import Any
 
 from qtpy.QtWidgets import QHBoxLayout, QLabel, QLineEdit
 
+from mne_nodes.gui.gui_theme import set_style_property
+
 from .param import Param
 
 
@@ -51,13 +53,13 @@ class SliceGui(Param):
         try:
             _parse_slice(self.param_widget.text())
         except (ValueError, TypeError):
-            self.param_widget.setStyleSheet("QLineEdit { border: 1px solid red; }")
+            set_style_property(self.param_widget, "invalid", True)
         else:
-            self.param_widget.setStyleSheet("")
+            set_style_property(self.param_widget, "invalid", False)
             self._on_widget_changed()
 
     def _set_widget_value(self, value):
-        self.param_widget.setStyleSheet("")
+        set_style_property(self.param_widget, "invalid", False)
         if not isinstance(value, slice):
             raise TypeError(f"Expected a slice, got {type(value).__name__}")
         self.param_widget.setText(_slice_to_text(value))

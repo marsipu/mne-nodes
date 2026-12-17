@@ -1,12 +1,11 @@
 from typing import Any
 
-from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout
+from qtpy.QtWidgets import QHBoxLayout, QVBoxLayout
 
 from mne_nodes.gui.widgets.list_widgets import EditList
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
-from .param import Param
+from .param import Param, icon_button, value_preview
 from .utils import convert_list_to_string
 
 
@@ -25,16 +24,12 @@ class ListGui(Param):
         self.cached_value = None
         if show_edit_bt:
             list_layout = QHBoxLayout()
-            self.value_label = QLabel()
+            self.value_label = value_preview()
             list_layout.addWidget(self.value_label)
-            self.param_widget = QPushButton("Edit")
-            self.param_widget.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            self.param_widget = icon_button(
+                "mdi6.pencil-outline", "Edit the list", self.open_dialog
             )
-            self.param_widget.clicked.connect(self.open_dialog)
-            list_layout.addWidget(
-                self.param_widget, alignment=Qt.AlignmentFlag.AlignCenter
-            )
+            list_layout.addWidget(self.param_widget)
         else:
             list_layout = QVBoxLayout()
             self.param_widget = EditList(data=self.value)

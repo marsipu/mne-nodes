@@ -561,7 +561,6 @@ class FunctionImporter(QDialog):
             warning = QLabel(self.EDIT_WARNING)
             warning.setObjectName("edit_warning")
             warning.setWordWrap(True)
-            warning.setStyleSheet("QLabel#edit_warning { color: #d97706; }")
             tab_layout.addWidget(warning)
         # Load button
         load_bt = QPushButton(qta.icon("fa6s.file-import"), "Load File")

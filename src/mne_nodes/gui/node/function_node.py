@@ -4,9 +4,11 @@ import qtawesome as qta
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QFrame,
-    QGroupBox,
     QScrollArea,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -18,16 +20,134 @@ from mne_nodes.backend.plugin_package import get_plugin_source
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
+from mne_nodes.gui.gui_theme import set_style_property
+from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widget_registry import dialog_parent
+
+# Nodes with more parameters scroll them, at most this high.
+_SCROLL_PARAMETERS = 8
+_MAX_PANEL_HEIGHT = 320
+
+
+def _set_changed(frame: QFrame, changed: bool) -> None:
+    """Mark a parameter row as changed since its node last ran."""
+    set_style_property(frame, "changed", changed)
+
+
+def create_parameter_panel(ct, node_name, on_changed, scroll=True):
+    """Create the parameter widgets of a function node.
+
+    Parameters
+    ----------
+    ct : Controller
+        The controller holding the parameter values.
+    node_name : str
+        Name of the node, including its suffix for duplicate nodes.
+    on_changed : callable
+        Called with the parameter name when a parameter changes.
+    scroll : bool
+        Scroll many parameters inside a panel of limited height.
+
+    Returns
+    -------
+    panel : QWidget
+        The panel with one row per parameter.
+    guis : dict
+        The parameter widgets by name.
+    frames : dict
+        The rows of the parameters by name, marked when changed.
+    """
+    from mne_nodes.gui import parameter
+
+    func_meta = ct.get_function_meta(node_name)
+    content = QWidget()
+    content.setObjectName("parameterPanel")
+    layout = QVBoxLayout(content)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(2)
+    guis, frames = {}, {}
+    for param_name, param_kwargs in func_meta["parameters"].items():
+        param_kwargs = deepcopy(param_kwargs)
+        param_kwargs["groupbox_layout"] = False
+        param_kwargs["description"] = ct.get_description(node_name, param_name)
+        gui = getattr(parameter, param_kwargs.pop("gui"))
+        # Importantly use the node name here to include the index suffix
+        parameter_gui = gui(
+            data=ct, name=param_name, function_name=node_name, **param_kwargs
+        )
+        frame = QFrame()
+        frame.setObjectName("parameterRow")
+        frame_layout = QVBoxLayout(frame)
+        frame_layout.setContentsMargins(6, 2, 2, 2)
+        frame_layout.setSpacing(0)
+        frame_layout.addWidget(parameter_gui)
+        layout.addWidget(frame)
+        guis[param_name] = parameter_gui
+        frames[param_name] = frame
+        parameter_gui.paramChanged.connect(
+            lambda _value, name=param_name: on_changed(name)
+        )
+    parameter.align_titles(guis.values())
+    if not scroll or len(guis) <= _SCROLL_PARAMETERS:
+        return content, guis, frames
+    panel = QScrollArea()
+    panel.setObjectName("parameterPanel")
+    panel.setWidgetResizable(True)
+    panel.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    panel.setWidget(content)
+    hint = content.sizeHint()
+    scrollbar = panel.verticalScrollBar().sizeHint().width()
+    panel.setFixedSize(hint.width() + scrollbar, min(hint.height(), _MAX_PANEL_HEIGHT))
+    return panel, guis, frames
+
+
+class ParameterDialog(QDialog):
+    """Edit the parameters of a node in a window, e.g. for compact nodes."""
+
+    def __init__(self, node):
+        super().__init__(dialog_parent())
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle(f"Parameters of {node.name}")
+        self.node = node
+        content, self.guis, self.frames = create_parameter_panel(
+            node.ct, node.name, self._parameter_changed, scroll=False
+        )
+        for name, frame in self.frames.items():
+            _set_changed(frame, bool(node.parameter_frames[name].property("changed")))
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setWidget(content)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.close)
+        layout = QVBoxLayout(self)
+        layout.addWidget(scroll_area)
+        layout.addWidget(buttons)
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        content = self.findChild(QScrollArea).widget().sizeHint()
+        hint.setWidth(max(hint.width(), content.width() + 48))
+        hint.setHeight(max(hint.height(), content.height() + 80))
+        return hint
+
+    def showEvent(self, event):
+        """Open at the size of the parameters, at most as large as allowed."""
+        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        super().showEvent(event)
+
+    def _parameter_changed(self, name):
+        # Show the new value also in the node, which marks it to rerun.
+        node_gui = self.node.parameter_guis[name]
+        node_gui.read_param()
+        node_gui._update_gui()
+        self.node._parameter_changed(name)
 
 
 class FunctionNode(BaseNode):
     """Node for functions with inputs, outputs and parameters."""
 
     def __init__(self, ct, **kwargs):
-        from mne_nodes.gui import parameter
-
         func_meta = ct.get_function_meta(kwargs["name"])
         if any(
             ct.find_io("write", [name, *meta["accepted_ports"]], meta.get("write"))
@@ -80,41 +200,19 @@ class FunctionNode(BaseNode):
             )
             port.optional = optional
         # Initialize the parameters
-        self.parameter_guis = {}
-        self.parameter_frames = {}
-        self.param_box = QGroupBox("Parameters")
-        if len(func_meta["parameters"]) > 5:
-            box_layout = QVBoxLayout(self.param_box)
-            scroll_area = QScrollArea()
-            scroll_area.setWidgetResizable(True)
-            box_layout.addWidget(scroll_area)
-            scroll_widget = QWidget()
-            scroll_area.setWidget(scroll_widget)
-            layout = QVBoxLayout(scroll_widget)
-        else:
-            layout = QVBoxLayout(self.param_box)
-        for param_name, param_kwargs in func_meta["parameters"].items():
-            param_kwargs = deepcopy(param_kwargs)
-            param_kwargs["groupbox_layout"] = False
-            param_kwargs["description"] = ct.get_description(kwargs["name"], param_name)
-            gui_name = param_kwargs.pop("gui")
-            gui = getattr(parameter, gui_name)
-            # Importantly use self.name here to include the index suffix
-            parameter_gui = gui(
-                data=self.ct, name=param_name, function_name=self.name, **param_kwargs
-            )
-            parameter_frame = QFrame()
-            parameter_layout = QVBoxLayout(parameter_frame)
-            parameter_layout.setContentsMargins(2, 2, 2, 2)
-            parameter_layout.setSpacing(0)
-            parameter_layout.addWidget(parameter_gui)
-            layout.addWidget(parameter_frame)
-            self.parameter_guis[param_name] = parameter_gui
-            self.parameter_frames[param_name] = parameter_frame
-            parameter_gui.paramChanged.connect(
-                lambda _value, name=param_name: self._parameter_changed(name)
-            )
-        self.add_widget(self.param_box)
+        self.param_box, self.parameter_guis, self.parameter_frames = (
+            create_parameter_panel(ct, self.name, self._parameter_changed)
+        )
+        self._parameter_dialog = None
+        self.param_proxy = self.add_widget(self.param_box)
+        # In compact nodes, this button opens the parameters in a window.
+        self.parameter_button = QToolButton()
+        self.parameter_button.setIcon(qta.icon("mdi6.tune-variant"))
+        self.parameter_button.setToolTip("Edit parameters")
+        self.parameter_button.clicked.connect(self.open_parameter_dialog)
+        self.header_bar.layout().addWidget(self.parameter_button)
+        settings = getattr(ct, "settings", None)
+        self.set_compact(bool(settings and settings.get("compact_nodes")))
 
     def _add_overwrite_checkbox(self, checked):
         """Add a checkbox next to Save to always overwrite saved results."""
@@ -128,7 +226,33 @@ class FunctionNode(BaseNode):
         self.overwrite_widget.setChecked(checked)
         self.overwrite_widget.setEnabled(self.checkbox_widget.isChecked())
         self.checkbox_widget.toggled.connect(self.overwrite_widget.setEnabled)
-        self.checkbox_bar.layout().insertWidget(0, self.overwrite_widget)
+        self.header_bar.layout().insertWidget(0, self.overwrite_widget)
+
+    def set_compact(self, compact: bool) -> None:
+        """Hide the parameters in the node and edit them in a window instead."""
+        has_parameters = bool(self.parameter_guis)
+        self.param_proxy.setVisible(has_parameters and not compact)
+        self.parameter_button.setVisible(has_parameters and compact)
+        if self.scene() is not None:
+            self.draw_node()
+
+    def open_parameter_dialog(self) -> None:
+        """Show the parameters of this node in a separate window."""
+        if self._parameter_dialog is None:
+            self._parameter_dialog = ParameterDialog(self)
+            self._parameter_dialog.destroyed.connect(self._parameter_dialog_closed)
+            self._parameter_dialog.show()
+        else:
+            self._parameter_dialog.raise_()
+            self._parameter_dialog.activateWindow()
+
+    def _parameter_dialog_closed(self) -> None:
+        self._parameter_dialog = None
+
+    def delete(self):
+        if self._parameter_dialog is not None:
+            self._parameter_dialog.close()
+        super().delete()
 
     @property
     def force_overwrite(self):
@@ -191,10 +315,9 @@ class FunctionNode(BaseNode):
         frame = self.parameter_frames.get(parameter_name)
         if frame is None:
             return
-        frame.setObjectName("changedParameter" if dirty else "")
-        frame.setStyleSheet(
-            "QFrame#changedParameter { border: 2px solid #ff7828; }" if dirty else ""
-        )
+        _set_changed(frame, dirty)
+        if self._parameter_dialog is not None:
+            _set_changed(self._parameter_dialog.frames[parameter_name], dirty)
 
     def mouseDoubleClickEvent(self, event):
         """Open the function in its plugin, editable for local plugin sources."""

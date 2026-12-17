@@ -2,18 +2,9 @@ from collections.abc import Hashable
 from typing import ClassVar
 
 from qtpy.QtCore import Qt, Signal
-from qtpy.QtGui import QColor, QFont, QIcon
-from qtpy.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QListView,
-    QPushButton,
-    QSizePolicy,
-    QStyledItemDelegate,
-    QVBoxLayout,
-)
+from qtpy.QtGui import QColor, QIcon
+from qtpy.QtWidgets import QListView, QStyledItemDelegate
 
-from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.widget_models.list_models import (
     BaseListModel,
     CheckDictEditModel,
@@ -22,7 +13,7 @@ from mne_nodes.gui.widget_models.list_models import (
     EditListModel,
     MarkListModel,
 )
-from mne_nodes.gui.widgets.base import BaseList
+from mne_nodes.gui.widgets.base import BaseList, ItemToolBar
 from mne_nodes.logger import logger
 
 
@@ -120,44 +111,14 @@ class EditList(BaseList):
         )
 
     def init_ui(self):
-        if self.ui_button_pos in ["top", "bottom"]:
-            layout = QVBoxLayout()
-            bt_layout = QHBoxLayout()
-        else:
-            layout = QHBoxLayout()
-            bt_layout = QVBoxLayout()
-
+        toolbar = None
         if self.ui_buttons:
-            addrow_bt = QPushButton("Add")
-            addrow_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar = ItemToolBar(self.ui_button_pos)
+            toolbar.add_button("mdi6.plus", "Add an item", self.add_row)
+            toolbar.add_button(
+                "mdi6.minus", "Remove the selected items", self.remove_row
             )
-            addrow_bt.clicked.connect(self.add_row)
-            bt_layout.addWidget(addrow_bt)
-
-            rmrow_bt = QPushButton("Remove")
-            rmrow_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            rmrow_bt.clicked.connect(self.remove_row)
-            bt_layout.addWidget(rmrow_bt)
-
-            layout.addLayout(bt_layout)
-
-        if self.ui_button_pos in ["top", "left"]:
-            layout.addWidget(self.view)
-        else:
-            layout.insertWidget(0, self.view)
-
-        if self.title:
-            super_layout = QVBoxLayout()
-            title_label = QLabel(self.title)
-            title_label.setFont(QFont(Settings().get("app_font"), 14))
-            super_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-            super_layout.addLayout(layout)
-            self.setLayout(super_layout)
-        else:
-            self.setLayout(layout)
+        self.build_layout(toolbar)
 
     def add_row(self):
         """Add an item after the selected ones, or at the end, and edit it."""
@@ -231,46 +192,24 @@ class CheckList(BaseList):
         self.model.dataChanged.connect(self._checked_changed)
 
     def init_ui(self):
-        if self.ui_button_pos in ["top", "bottom"]:
-            layout = QVBoxLayout()
-            bt_layout = QHBoxLayout()
-        else:
-            layout = QHBoxLayout()
-            bt_layout = QVBoxLayout()
-
+        toolbar = None
         if self.ui_buttons:
+            toolbar = ItemToolBar(self.ui_button_pos)
             # Checking all items would contradict a single check.
             if not self.model.one_check:
-                all_bt = QPushButton("All")
-                all_bt.setSizePolicy(
-                    QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+                toolbar.add_button(
+                    "mdi6.checkbox-multiple-marked-outline",
+                    "Check all items",
+                    self.select_all,
+                    text="All",
                 )
-                all_bt.clicked.connect(self.select_all)
-                bt_layout.addWidget(all_bt)
-
-            clear_bt = QPushButton("Clear")
-            clear_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar.add_button(
+                "mdi6.checkbox-multiple-blank-outline",
+                "Uncheck all items",
+                self.clear_all,
+                text="Clear",
             )
-            clear_bt.clicked.connect(self.clear_all)
-            bt_layout.addWidget(clear_bt)
-
-            layout.addLayout(bt_layout)
-
-        if self.ui_button_pos in ["top", "left"]:
-            layout.addWidget(self.view)
-        else:
-            layout.insertWidget(0, self.view)
-
-        if self.title:
-            super_layout = QVBoxLayout()
-            title_label = QLabel(self.title)
-            title_label.setFont(QFont(Settings().get("app_font"), 14))
-            super_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-            super_layout.addLayout(layout)
-            self.setLayout(super_layout)
-        else:
-            self.setLayout(layout)
+        self.build_layout(toolbar)
 
     def _checked_changed(self):
         self.checkedChanged.emit(self.model._checked)

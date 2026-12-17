@@ -2,7 +2,7 @@ from typing import Any
 
 import pandas as pd
 from qtpy import compat
-from qtpy.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy
+from qtpy.QtWidgets import QHBoxLayout
 
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.gui.dialogs import ErrorDialog
@@ -14,7 +14,7 @@ from mne_nodes.gui.widgets.pandas_widgets import (
     read_dataframe_file,
 )
 
-from .param import Param
+from .param import Param, icon_button, value_preview
 
 
 class DataFrameGui(Param):
@@ -28,21 +28,17 @@ class DataFrameGui(Param):
         self._edit_table = None
 
         df_layout = QHBoxLayout()
-        self.value_label = QLabel()
+        self.value_label = value_preview()
         df_layout.addWidget(self.value_label)
 
-        self.edit_bt = QPushButton("Edit")
-        self.edit_bt.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+        self.edit_bt = icon_button(
+            "mdi6.table-edit", "Edit the table", self.open_dialog
         )
-        self.edit_bt.clicked.connect(self.open_dialog)
         df_layout.addWidget(self.edit_bt)
 
-        self.param_widget = QPushButton("Load")
-        self.param_widget.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+        self.param_widget = icon_button(
+            "mdi6.folder-open-outline", "Load a table from a file", self.load_file
         )
-        self.param_widget.clicked.connect(self.load_file)
         df_layout.addWidget(self.param_widget)
 
         self.init_ui(df_layout)

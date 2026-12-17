@@ -1,9 +1,61 @@
+import qtawesome as qta
 from qtpy.QtCore import QItemSelectionModel, QPersistentModelIndex, Qt, QTimer, Signal
-from qtpy.QtGui import QFont
-from qtpy.QtWidgets import QAbstractItemView, QLabel, QVBoxLayout, QWidget
+from qtpy.QtWidgets import (
+    QAbstractItemView,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
-from mne_nodes.backend.settings import Settings
 from mne_nodes.logger import logger
+
+
+class ItemToolBar(QFrame):
+    """A compact row of icon buttons attached to a list, tree or table.
+
+    Parameters
+    ----------
+    position : str
+        "top" attaches the bar above the view, any other value below it.
+    parent : QWidget | None
+        Parent widget.
+    """
+
+    def __init__(self, position: str = "bottom", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("itemToolBar")
+        self.setProperty("position", "top" if position == "top" else "bottom")
+        self._layout = QHBoxLayout(self)
+        self._layout.setContentsMargins(4, 2, 4, 2)
+        self._layout.setSpacing(2)
+        self._layout.addStretch()
+
+    def add_button(self, icon: str, tooltip: str, slot, text: str | None = None):
+        """Add a button with a qtawesome *icon*, and *text* beside it if given."""
+        button = QToolButton()
+        button.setIcon(qta.icon(icon))
+        button.setToolTip(tooltip)
+        if text:
+            button.setText(text)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        button.clicked.connect(slot)
+        self.add_widget(button)
+        return button
+
+    def add_widget(self, widget: QWidget) -> None:
+        """Add a widget, e.g. a spin box, after the previous ones."""
+        self._layout.insertWidget(self._layout.count() - 1, widget)
+
+    def add_separator(self) -> None:
+        """Add a gap between groups of buttons."""
+        self._layout.insertSpacing(self._layout.count() - 1, 8)
+
+    def add_stretch(self) -> None:
+        """Move the following buttons to the right end."""
+        self._layout.insertStretch(self._layout.count() - 1)
 
 
 class Base(QWidget):
@@ -40,17 +92,31 @@ class Base(QWidget):
         self.view.itemDelegate().closeEditor.connect(self._editor_closed)
 
     def init_ui(self):
-        layout = QVBoxLayout()
+        self.build_layout()
 
+    def build_layout(self, toolbar: ItemToolBar | None = None) -> None:
+        """Lay out the title, the view and a toolbar attached to the view."""
+        layout = QVBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
         if self.title:
             title_label = QLabel(self.title)
-            if len(self.title) <= 12:
-                title_label.setFont(QFont(Settings().get("app_font"), 14))
-            else:
-                title_label.setFont(QFont(Settings().get("app_font"), 12))
+            title_label.setObjectName("sectionTitle")
             layout.addWidget(title_label)
-
-        layout.addWidget(self.view)
+        if toolbar is None:
+            layout.addWidget(self.view)
+        else:
+            panel = QFrame()
+            panel.setObjectName("itemPanel")
+            panel_layout = QVBoxLayout(panel)
+            panel_layout.setContentsMargins(0, 0, 0, 0)
+            panel_layout.setSpacing(0)
+            panel_layout.addWidget(self.view)
+            if toolbar.property("position") == "top":
+                panel_layout.insertWidget(0, toolbar)
+            else:
+                panel_layout.addWidget(toolbar)
+            layout.addWidget(panel)
         self.setLayout(layout)
 
     def get_current(self):

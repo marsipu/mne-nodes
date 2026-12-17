@@ -105,18 +105,6 @@ def fit_to_window(
     return widget.sizeHint().expandedTo(minimum).boundedTo(limit)
 
 
-def invert_rgb_color(color_tuple):
-    return tuple(map(lambda i, j: i - j, (255, 255, 255), color_tuple))
-
-
-def format_color(clr):
-    """This converts a hex-color-string to a tuple of RGB-values."""
-    if isinstance(clr, str):
-        clr = clr.strip("#")
-        return tuple(int(clr[i : i + 2], 16) for i in (0, 2, 4))
-    return clr
-
-
 def mouse_interaction(func):
     def wrapper(**kwargs):
         QTest.qWaitForWindowExposed(kwargs["widget"])

@@ -1,11 +1,11 @@
 from collections import OrderedDict
 
 from qtpy.QtCore import QRectF
-from qtpy.QtGui import QColor, QPen
-from qtpy.QtWidgets import QGraphicsItem, QGraphicsTextItem
+from qtpy.QtGui import QColor, QPainter, QPen
+from qtpy.QtWidgets import QApplication, QGraphicsItem, QGraphicsTextItem
 
 from mne_nodes.gui.colors import datatype_color
-from mne_nodes.gui.gui_utils import format_color
+from mne_nodes.gui.gui_theme import theme_color
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.pipes import Pipe
 from mne_nodes.logger import logger
@@ -14,8 +14,9 @@ from mne_nodes.logger import logger
 class PortText(QGraphicsTextItem):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
-        self.font().setPointSize(8)
-        self.setFont(self.font())
+        font = QApplication.font()
+        font.setPointSizeF(max(font.pointSizeF() - 1, 6))
+        self.setFont(font)
         self.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
 
 
@@ -81,36 +82,17 @@ class Port(QGraphicsItem):
 
         self._width = defaults["ports"]["size"]
         self._height = defaults["ports"]["size"]
-        self._color = defaults["ports"]["color"]
-        self._border_color = defaults["ports"]["border_color"]
-        self._active_color = defaults["ports"]["active_color"]
-        self._active_border_color = defaults["ports"]["active_border_color"]
-        self._hover_color = defaults["ports"]["hover_color"]
-        self._hover_border_color = defaults["ports"]["hover_border_color"]
-        self._text_color = defaults["nodes"]["text_color"]
         self._hovered = False
         self._connection_highlight: bool | None = None
-        self.update_datatype_color()
+
+    def type_color(self) -> QColor:
+        """Color of the port's datatype, or the neutral port color of the theme."""
+        color = datatype_color(self.name, self.accepted_ports)
+        return QColor(color) if color is not None else theme_color("port")
 
     def update_datatype_color(self) -> None:
-        """Apply the shared semantic palette to typed output ports."""
-        if self.port_type != "out":
-            return
-        semantic_color = datatype_color(self.name, self.accepted_ports)
-        for attribute in (
-            "color",
-            "border_color",
-            "active_color",
-            "active_border_color",
-            "hover_color",
-            "hover_border_color",
-        ):
-            color = defaults["ports"][attribute]
-            if semantic_color is not None:
-                color = format_color(semantic_color)
-                if "border" in attribute:
-                    color = QColor(semantic_color).darker(140).getRgb()
-            setattr(self, attribute, color)
+        """Repaint the port, e.g. after its name or accepted ports changed."""
+        self.update()
 
     # --------------------------------------------------------------------------------------
     # Properties
@@ -154,69 +136,6 @@ class Port(QGraphicsItem):
         self._height = height
 
     @property
-    def color(self):
-        return self._color
-
-    @color.setter
-    def color(self, color):
-        self._color = format_color(color)
-        self.update()
-
-    @property
-    def border_color(self):
-        return self._border_color
-
-    @border_color.setter
-    def border_color(self, color):
-        self._border_color = format_color(color)
-        self.update()
-
-    @property
-    def active_color(self):
-        return self._active_color
-
-    @active_color.setter
-    def active_color(self, color):
-        self._active_color = format_color(color)
-        self.update()
-
-    @property
-    def active_border_color(self):
-        return self._active_border_color
-
-    @active_border_color.setter
-    def active_border_color(self, color):
-        self._active_border_color = format_color(color)
-        self.update()
-
-    @property
-    def hover_color(self):
-        return self._hover_color
-
-    @hover_color.setter
-    def hover_color(self, color):
-        self._hover_color = format_color(color)
-        self.update()
-
-    @property
-    def hover_border_color(self):
-        return self._hover_border_color
-
-    @hover_border_color.setter
-    def hover_border_color(self, color):
-        self._hover_border_color = format_color(color)
-        self.update()
-
-    @property
-    def text_color(self):
-        return self._text_color
-
-    @text_color.setter
-    def text_color(self, color):
-        self._text_color = format_color(color)
-        self.text.setDefaultTextColor(QColor(*self._text_color))
-
-    @property
     def hovered(self):
         return self._hovered
 
@@ -246,15 +165,18 @@ class Port(QGraphicsItem):
 
     def setPos(self, x, y):
         super().setPos(x, y)
-        falloff = defaults["ports"]["click_falloff"] - 2
+        # Labels are inside the node, next to the port on its border.
+        rect = self.boundingRect()
+        text_rect = self.text.boundingRect()
+        inset = defaults["nodes"]["label_inset"]
         if self.port_type == "in":
-            offset = self.boundingRect().width() - falloff
+            text_x = rect.width() / 2 + inset - 4
         else:
-            offset = -self.text.boundingRect().width() + falloff
-        self.text.setPos(offset, -1.5)
+            text_x = rect.width() / 2 - inset + 4 - text_rect.width()
+        self.text.setPos(text_x, (rect.height() - text_rect.height()) / 2)
 
     def paint(self, painter, option, widget=None):
-        """Draw the circular port.
+        """Draw the port as a ring, filled when connected.
 
         Parameters
         ----------
@@ -266,67 +188,26 @@ class Port(QGraphicsItem):
             Unused.
         """
         painter.save()
-
-        scale = 1.0
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        center = self.boundingRect().center()
+        radius = defaults["ports"]["radius"]
+        color = self.type_color()
+        fill = color if self.connected_pipes else theme_color("node")
         if self._connection_highlight is not None:
-            scale = defaults["ports"]["highlight_scale"]
-        rect_w = (self._width / 1.8) * scale
-        rect_h = (self._height / 1.8) * scale
-        rect_x = self.boundingRect().center().x() - (rect_w / 2)
-        rect_y = self.boundingRect().center().y() - (rect_h / 2)
-        port_rect = QRectF(rect_x, rect_y, rect_w, rect_h)
-
-        if self._connection_highlight is True:
-            color = QColor(*defaults["ports"]["accept_color"])
-            border_color = QColor(*defaults["ports"]["accept_border_color"])
-        elif self._connection_highlight is False:
-            color = QColor(*defaults["ports"]["reject_color"])
-            border_color = QColor(*defaults["ports"]["reject_border_color"])
-        elif self._hovered:
-            color = QColor(*self.hover_color)
-            border_color = QColor(*self.hover_border_color)
-        elif len(self.connected_pipes) > 0:
-            color = QColor(*self.active_color)
-            border_color = QColor(*self.active_border_color)
+            radius *= defaults["ports"]["highlight_scale"]
+            color = theme_color("success" if self._connection_highlight else "danger")
+            fill = color
         elif self.missing_connection:
-            color = QColor(*defaults["ports"]["reject_color"])
-            border_color = QColor(*defaults["ports"]["reject_border_color"])
-        else:
-            color = QColor(*self.color)
-            border_color = QColor(*self.border_color)
-
-        pen = QPen(border_color, 1.8)
-        painter.setPen(pen)
-        painter.setBrush(color)
-        painter.drawEllipse(port_rect)
-
-        if self.connected_pipes and not self._hovered:
-            painter.setBrush(border_color)
-            w = port_rect.width() / 2.5
-            h = port_rect.height() / 2.5
-            rect = QRectF(
-                port_rect.center().x() - w / 2, port_rect.center().y() - h / 2, w, h
-            )
-            border_color = QColor(*self.border_color)
-            pen = QPen(border_color, 1.6)
-            painter.setPen(pen)
-            painter.setBrush(border_color)
-            painter.drawEllipse(rect)
-        elif self._hovered:
-            if self.multi_connection:
-                pen = QPen(border_color, 1.4)
-                painter.setPen(pen)
-                painter.setBrush(color)
-                w = port_rect.width() / 1.8
-                h = port_rect.height() / 1.8
-            else:
-                painter.setBrush(border_color)
-                w = port_rect.width() / 3.5
-                h = port_rect.height() / 3.5
-            rect = QRectF(
-                port_rect.center().x() - w / 2, port_rect.center().y() - h / 2, w, h
-            )
-            painter.drawEllipse(rect)
+            color = theme_color("danger")
+        if self._hovered or self._connection_highlight:
+            halo = QColor(color)
+            halo.setAlphaF(0.3)
+            painter.setPen(QPen(halo, 4.0))
+            painter.setBrush(fill)
+            painter.drawEllipse(center, radius + 2, radius + 2)
+        painter.setPen(QPen(color, 2.0))
+        painter.setBrush(fill)
+        painter.drawEllipse(center, radius, radius)
         painter.restore()
 
     def redraw_connected_pipes(self):

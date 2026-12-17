@@ -1186,7 +1186,12 @@ def build_welcome_steps(
 
     def parameter_box():
         node = function_node()
-        return node.param_box if node is not None else None
+        if node is None:
+            return None
+        if not node.param_proxy.isVisible():
+            # The tour edits a parameter in the node, also with compact nodes.
+            node.set_compact(False)
+        return node.param_box
 
     def parameter_is_changed() -> bool:
         node = function_node()

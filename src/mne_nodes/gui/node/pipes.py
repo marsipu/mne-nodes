@@ -17,7 +17,7 @@ from qtpy.QtWidgets import (
     QGraphicsTextItem,
 )
 
-from mne_nodes.gui.gui_utils import format_color
+from mne_nodes.gui.gui_theme import theme_color
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.routing import route_orthogonal
 
@@ -51,22 +51,25 @@ class Pipe(QGraphicsPathItem):
         self._output_port = output_port
         # Last orthogonal route (output to input port) for the routed layout.
         self._route = None
-        self._color = defaults["pipes"]["color"]
         self._style = defaults["pipes"]["style"]
         self._active = False
         self._highlight = False
+        # Whether the path starts at an input, e.g. a live pipe from an input.
+        self._reversed = False
 
-        size = 6.0
+        # Arrow head pointing up (along -y), rotated along the data flow.
+        size = 5.0
         self._poly = QPolygonF()
         self._poly.append(QPointF(-size, size))
-        self._poly.append(QPointF(0.0, -size * 1.5))
+        self._poly.append(QPointF(0.0, -size))
         self._poly.append(QPointF(size, size))
+        self._poly.append(QPointF(0.0, size * 0.4))
 
         self._dir_pointer = QGraphicsPolygonItem(self)
         self._dir_pointer.setPolygon(self._poly)
         self._dir_pointer.setFlag(self.GraphicsItemFlag.ItemIsSelectable, False)
 
-        self.set_pipe_styling(color=self.color, width=2, style=self.style)
+        self.set_pipe_styling(color=self.color, style=self.style)
 
     # --------------------------------------------------------------------------------------
     # Properties
@@ -88,12 +91,11 @@ class Pipe(QGraphicsPathItem):
         self._output_port = port if hasattr(port, "connect_to") else None
 
     @property
-    def color(self):
-        return self._color
-
-    @color.setter
-    def color(self, color):
-        self._color = format_color(color)
+    def color(self) -> QColor:
+        """Color of the datatype flowing through the pipe."""
+        if self._output_port is not None:
+            return self._output_port.type_color()
+        return theme_color("pipe")
 
     @property
     def style(self):
@@ -146,9 +148,9 @@ class Pipe(QGraphicsPathItem):
 
         pen = self.pen()
         if not self.isEnabled() and not self._active:
-            pen.setColor(QColor(*defaults["pipes"]["disabled_color"]))
+            pen.setColor(theme_color("danger"))
             pen.setStyle(Qt.PenStyle.DotLine)
-            pen.setWidth(3)
+            pen.setWidthF(defaults["pipes"]["highlight_width"])
 
         painter.setPen(pen)
         painter.setBrush(self.brush())
@@ -171,30 +173,25 @@ class Pipe(QGraphicsPathItem):
             return
 
         if not self.isEnabled() and not (self._active or self._highlight):
-            color = QColor(*defaults["pipes"]["disabled_color"])
-            pen = self._dir_pointer.pen()
-            pen.setColor(color)
-            self._dir_pointer.setPen(pen)
-            self._dir_pointer.setBrush(color.darker(200))
+            color = theme_color("danger")
+            self._dir_pointer.setPen(QPen(color, 1.0))
+            self._dir_pointer.setBrush(color)
 
-        self._dir_pointer.setVisible(True)
-        loc_pt = self.path().pointAtPercent(0.49)
-        tgt_pt = self.path().pointAtPercent(0.51)
-        radians = math.atan2(tgt_pt.y() - loc_pt.y(), tgt_pt.x() - loc_pt.x())
-        degrees = math.degrees(radians) - 90
-        self._dir_pointer.setRotation(degrees)
-        self._dir_pointer.setPos(self.path().pointAtPercent(0.5))
-
-        cen_x = self.path().pointAtPercent(0.5).x()
-        cen_y = self.path().pointAtPercent(0.5).y()
-        dist = math.hypot(tgt_pt.x() - cen_x, tgt_pt.y() - cen_y)
-
-        self._dir_pointer.setVisible(True)
-        if dist < 0.3:
+        path = self.path()
+        length = path.length()
+        # Hide the arrow on pipes too short to show it next to the ports.
+        if length < 40:
             self._dir_pointer.setVisible(False)
             return
-        if dist < 1.0:
-            self._dir_pointer.setScale(dist)
+        middle = length / 2
+        loc_pt = path.pointAtPercent(path.percentAtLength(middle - 2))
+        tgt_pt = path.pointAtPercent(path.percentAtLength(middle + 2))
+        radians = math.atan2(tgt_pt.y() - loc_pt.y(), tgt_pt.x() - loc_pt.x())
+        # The arrow points along the data flow, from the output to the input.
+        degrees = math.degrees(radians) + (-90 if self._reversed else 90)
+        self._dir_pointer.setRotation(degrees)
+        self._dir_pointer.setPos(path.pointAtPercent(path.percentAtLength(middle)))
+        self._dir_pointer.setVisible(True)
 
     def draw_path(self, start_port, end_port=None, cursor_pos=None):
         """Draw the path between ports.
@@ -211,6 +208,10 @@ class Pipe(QGraphicsPathItem):
         """
         if not start_port:
             return
+        if end_port is not None and cursor_pos is None and start_port.port_type == "in":
+            # Draw connected pipes from the output, along the data flow.
+            start_port, end_port = end_port, start_port
+        self._reversed = start_port.port_type == "in"
 
         # get start / end positions.
         pos1 = start_port.scenePos()
@@ -274,8 +275,9 @@ class Pipe(QGraphicsPathItem):
             path.lineTo(pos2)
         elif layout == "curved":
             ctr_offset_x1, ctr_offset_x2 = pos1.x(), pos2.x()
-            tangent = abs(ctr_offset_x1 - ctr_offset_x2)
-
+            # Handles of half the distance keep the middle of the curve, where
+            # the arrow sits, along the data flow instead of a vertical step.
+            tangent = abs(ctr_offset_x1 - ctr_offset_x2) / 2
             max_width = start_port.node.boundingRect().width()
             tangent = min(tangent, max_width)
             if start_port.port_type == "in":
@@ -347,6 +349,7 @@ class Pipe(QGraphicsPathItem):
     def set_route(self, points):
         """Draw the pipe along the given route (from output to input port)."""
         self._route = [tuple(point) for point in points]
+        self._reversed = False
         path = QPainterPath()
         self._add_rounded_polyline(path, [QPointF(*p) for p in self._route])
         self.setPath(path)
@@ -416,40 +419,33 @@ class Pipe(QGraphicsPathItem):
             port = self.input_port if reverse else self.output_port
         return port
 
-    def set_pipe_styling(self, color, width=2, style=Qt.PenStyle.SolidLine):
+    def set_pipe_styling(self, color, width=None, style=Qt.PenStyle.SolidLine):
         """Set the pipe styling.
 
         Parameters
         ----------
-        color : list | tuple
-            ``(r, g, b, a)`` values in the range 0-255.
-        width : int
-            Pipe width.
+        color : QColor
+            Color of the pipe.
+        width : float | None
+            Pipe width, by default from the node defaults.
         style : Qt.PenStyle
             Pipe style.
         """
-        pen = self.pen()
-        pen.setWidth(width)
-        pen.setColor(QColor(*color))
-        pen.setStyle(style)
-        pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+        width = width or defaults["pipes"]["width"]
+        pen = QPen(QColor(color), width, style)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         self.setPen(pen)
         self.setBrush(QBrush(Qt.BrushStyle.NoBrush))
 
-        pen = self._dir_pointer.pen()
-        pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setWidth(width)
-        pen.setColor(QColor(*color))
-        self._dir_pointer.setPen(pen)
-        self._dir_pointer.setBrush(QColor(*color).darker(200))
+        self._dir_pointer.setPen(QPen(QColor(color), 1.0))
+        self._dir_pointer.setBrush(QColor(color))
 
     def activate(self):
         self._active = True
         self.set_pipe_styling(
-            color=defaults["pipes"]["active_color"],
-            width=3,
+            color=theme_color("accent"),
+            width=defaults["pipes"]["highlight_width"],
             style=defaults["pipes"]["style"],
         )
 
@@ -458,9 +454,11 @@ class Pipe(QGraphicsPathItem):
 
     def highlight(self):
         self._highlight = True
+        color = QColor(self.color)
+        color = color.lighter(125) if color.lightness() < 160 else color.darker(125)
         self.set_pipe_styling(
-            color=defaults["pipes"]["highlight_color"],
-            width=2,
+            color=color,
+            width=defaults["pipes"]["highlight_width"],
             style=defaults["pipes"]["style"],
         )
 
@@ -471,7 +469,7 @@ class Pipe(QGraphicsPathItem):
         """Reset the pipe state and styling."""
         self._active = False
         self._highlight = False
-        self.set_pipe_styling(color=self.color, width=2, style=self.style)
+        self.set_pipe_styling(color=self.color, style=self.style)
         self._draw_direction_pointer()
 
     def delete(self):
@@ -491,28 +489,23 @@ class LivePipeItem(Pipe):
         super().__init__()
         self.setZValue(4)
 
-        self.color = defaults["pipes"]["active_color"]
         self.style = Qt.PenStyle.DashLine
-        self.set_pipe_styling(color=self.color, width=3, style=self.style)
+        self.set_pipe_styling(color=self.color, style=self.style)
 
         self.shift_selected = False
 
         self._idx_pointer = LivePipePolygonItem(self)
         self._idx_pointer.setPolygon(self._poly)
-        self._idx_pointer.setBrush(QColor(*self.color).darker(300))
-        pen = self._idx_pointer.pen()
-        pen.setWidth(self.pen().width())
-        pen.setColor(self.pen().color())
-        pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
-        self._idx_pointer.setPen(pen)
 
-        color = self.pen().color()
-        color.setAlpha(80)
         self._idx_text = QGraphicsTextItem(self)
-        self._idx_text.setDefaultTextColor(color)
         font = self._idx_text.font()
-        font.setPointSize(7)
+        font.setPointSizeF(max(font.pointSizeF() - 2, 6))
         self._idx_text.setFont(font)
+
+    @property
+    def color(self) -> QColor:
+        """Live pipes use the accent color of the theme."""
+        return theme_color("accent")
 
     def hoverEnterEvent(self, event):
         """Re-implemented back to the base default behaviour or the pipe will
@@ -534,6 +527,7 @@ class LivePipeItem(Pipe):
         color : list[int] | tuple[int, int, int] | None
             Override arrow index pointer color in ``(r, g, b)`` form.
         """
+        self.set_pipe_styling(color=self.color, style=self.style)
         super().draw_path(start_port, end_port, cursor_pos)
         self.draw_index_pointer(start_port, cursor_pos, color)
 
@@ -546,8 +540,8 @@ class LivePipeItem(Pipe):
             Start port item.
         cursor_pos : QtCore.QPoint
             Cursor scene position.
-        color : list[int] | tuple[int, int, int] | None
-            Override arrow index pointer color in ``(r, g, b)`` form.
+        color : QColor | None
+            Override arrow index pointer color.
         """
         text_rect = self._idx_text.boundingRect()
 
@@ -557,23 +551,20 @@ class LivePipeItem(Pipe):
             cursor_pos.x() - (text_rect.width() / 2),
             cursor_pos.y() - (text_rect.height() * 1.25),
         )
-        if start_port.port_type == "in":
-            transform.rotate(-90)
-        else:
-            transform.rotate(90)
+        # Point along the data flow like the arrow in the middle of the pipe.
+        path = self.path()
+        p1, p2 = path.pointAtPercent(0.95), path.pointAtPercent(1.0)
+        angle = math.degrees(math.atan2(p2.y() - p1.y(), p2.x() - p1.x()))
+        transform.rotate(angle + (-90 if start_port.port_type == "in" else 90))
         self._idx_text.setPos(*text_pos)
         self._idx_text.setPlainText(f"{start_port.name}")
+        self._idx_text.setDefaultTextColor(theme_color("text_muted"))
 
         self._idx_pointer.setPolygon(transform.map(self._poly))
 
-        pen_color = QColor(*defaults["pipes"]["highlight_color"])
-        if isinstance(color, (list, tuple)):
-            pen_color = QColor(*color)
-
-        pen = self._idx_pointer.pen()
-        pen.setColor(pen_color)
-        self._idx_pointer.setBrush(pen_color.darker(300))
-        self._idx_pointer.setPen(pen)
+        pen_color = QColor(color) if color is not None else theme_color("accent")
+        self._idx_pointer.setPen(QPen(pen_color, 1.0))
+        self._idx_pointer.setBrush(pen_color)
 
 
 class LivePipePolygonItem(QGraphicsPolygonItem):
@@ -621,7 +612,7 @@ class SlicerPipeItem(QGraphicsPathItem):
         widget : QtWidgets.QWidget
             Unused.
         """
-        color = QColor(*defaults["slicer"]["color"])
+        color = theme_color("danger")
         p1 = self.path().pointAtPercent(0)
         p2 = self.path().pointAtPercent(1)
         size = 6.0

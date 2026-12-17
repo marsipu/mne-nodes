@@ -9,14 +9,6 @@ description = "Use the system theme automatically, or choose a fixed theme. Appl
 [app_theme.gui_kwargs]
 options = ["auto", "light", "dark", "high_contrast"]
 
-[app_style]
-tab = "Appearance"
-gui_type = "ComboGui"
-default = "fusion"
-alias = "Application style"
-options_source = "styles"
-description = "Choose a Qt widget style available on this device. Applied immediately."
-
 [app_font]
 tab = "Appearance"
 gui_type = "ComboGui"
@@ -34,6 +26,14 @@ description = "Set the default application font size in points. Applied immediat
 [app_font_size.gui_kwargs]
 min_val = 5
 max_val = 36
+
+[datatype_colors]
+tab = "Appearance"
+gui_type = "ColorDictGui"
+default = {}
+alias = "Datatype colors"
+options_source = "datatype_groups"
+description = "Color of ports and connections for each kind of data. Applied immediately."
 
 [screen_ratio]
 tab = "Appearance"
@@ -55,6 +55,13 @@ alias = "Pipe style"
 description = "Choose how connections between nodes are drawn. Applied immediately."
 [pipe_layout.gui_kwargs]
 options = ["curved", "straight", "angle", "routed"]
+
+[compact_nodes]
+tab = "Node Editor"
+gui_type = "BoolGui"
+default = false
+alias = "Compact nodes"
+description = "Hide parameters in the nodes and edit them in a window opened with the gear button. Applied immediately."
 
 [console_word_wrap]
 tab = "Console"

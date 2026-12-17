@@ -48,11 +48,8 @@ from mne_nodes.backend.selection_analysis import (
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
-from mne_nodes.gui.gui_utils import (
-    invert_rgb_color,
-    is_function_import_mime,
-    recording_mime_paths,
-)
+from mne_nodes.gui.gui_theme import theme_color
+from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.node.function_node import CommandNode, FunctionNode
 from mne_nodes.gui.node.input_node import InputNode
@@ -220,8 +217,7 @@ class NodeViewer(QGraphicsView):
         # initialize rubberband
         self._rubber_band = QRubberBand(QRubberBand.Shape.Rectangle, self)
         # initialize cursor text
-        text_color = QColor(*invert_rgb_color(defaults["viewer"]["background_color"]))
-        text_color.setAlpha(50)
+        text_color = theme_color("text_muted", 0.5)
         self._cursor_text = QGraphicsTextItem()
         self._cursor_text.setFlag(
             self._cursor_text.GraphicsItemFlag.ItemIsSelectable, False
@@ -351,6 +347,29 @@ class NodeViewer(QGraphicsView):
     def nodes_moving(self):
         """Return True while nodes are dragged with the mouse."""
         return self._nodes_moving
+
+    def apply_theme(self):
+        """Repaint the canvas, nodes and pipes in the current theme colors."""
+        self.scene().apply_theme()
+        self.resetCachedContent()
+        for node in self.nodes.values():
+            node.draw_node()
+            for port in node.ports:
+                port.update()
+        for pipe in self.all_pipes():
+            if pipe.isSelected() or pipe.highlighted():
+                pipe.highlight()
+            else:
+                pipe.reset()
+        self.viewport().update()
+
+    def set_compact_nodes(self, compact: bool):
+        """Show parameters in the function nodes, or only a button to open them."""
+        nodes = [n for n in self.nodes.values() if isinstance(n, FunctionNode)]
+        for node in nodes:
+            node.set_compact(compact)
+        if nodes:
+            self.auto_layout_nodes()
 
     def redraw_pipes(self):
         """Redraw completed connections, excluding the cursor-driven live pipe.
@@ -2270,9 +2289,9 @@ class NodeViewer(QGraphicsView):
             if item == self._start_port:
                 break
             if self._ports_can_connect(self._start_port, item):
-                pointer_color = defaults["pipes"]["highlight_color"]
+                pointer_color = theme_color("success")
             else:
-                pointer_color = defaults["pipes"]["disabled_color"]
+                pointer_color = theme_color("danger")
             break
 
         self._LIVE_PIPE.draw_path(self._start_port, cursor_pos=pos, color=pointer_color)

@@ -19,6 +19,7 @@ from mne_nodes.backend.recording_selection import (
     RecordingSelection,
     entity_values,
 )
+from mne_nodes.gui.gui_theme import set_style_property
 from mne_nodes.gui.widgets.list_widgets import CheckList, SimpleList
 
 
@@ -176,10 +177,10 @@ class RecordingSelectionWidget(QWidget):
                 self.recordings
             )
         except re.error as error:
-            self.regex_edit.setStyleSheet("QLineEdit { border: 1px solid red; }")
+            set_style_property(self.regex_edit, "invalid", True)
             self.count_label.setText(f"Invalid regular expression: {error}")
             return
-        self.regex_edit.setStyleSheet("")
+        set_style_property(self.regex_edit, "invalid", False)
         self.matches[:] = [recording.basename for recording in matching]
         self.match_list.content_changed()
         self.count_label.setText(
