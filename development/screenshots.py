@@ -813,8 +813,8 @@ def synthetic_coregistration(scenario: Scenario, dialog) -> None:
     mne.write_trans(trans, mne.transforms.Transform("head", "mri"))
     recordings[0].existing_trans = trans
     dialog.mri_subject.addItems(["", "sub-01"])
+    recordings[1].existing_trans = trans
     dialog._discovered([CoregGroup(recordings)])
-    dialog.recording_list.view.setCurrentIndex(dialog.recording_list.model.index(0, 0))
 
 
 def load_config(path: Path) -> dict:

@@ -46,20 +46,15 @@ class CoregDialog(QDialog):
 
         layout = QVBoxLayout(self)
         description = QLabel(
-            "Recordings are grouped only within a subject/session and with identical "
-            "digitization.\nA check mark means a transformation exists, not that its "
-            "alignment is correct."
+            "Recordings of one subject and session with identical digitization "
+            "share a group and its transformation.\nA check mark means a "
+            "transformation exists, not that its alignment is correct."
         )
         description.setWordWrap(True)
         layout.addWidget(description)
-        lists = QHBoxLayout()
         self.group_list = MarkList(title="Digitization groups")
         self.group_list.currentChanged.connect(self._group_changed)
-        lists.addWidget(self.group_list, 1)
-        self.recording_list = MarkList(title="Recordings / transformation availability")
-        self.recording_list.currentChanged.connect(self._recording_changed)
-        lists.addWidget(self.recording_list, 1)
-        layout.addLayout(lists, 1)
+        layout.addWidget(self.group_list, 1)
         subject_layout = QHBoxLayout()
         subject_layout.addWidget(QLabel("FreeSurfer subject:"))
         self.mri_subject = QComboBox()
@@ -81,16 +76,7 @@ class CoregDialog(QDialog):
             icon("coregistration"), "Manual coregistration / inspect"
         )
         self.manual_button.clicked.connect(self._open_manual)
-        self.reuse_button = QPushButton(
-            icon("copy"), "Reuse selected transformation for group"
-        )
-        self.reuse_button.clicked.connect(self._reuse)
-        for button in (
-            self.refresh_button,
-            self.auto_button,
-            self.manual_button,
-            self.reuse_button,
-        ):
+        for button in (self.refresh_button, self.auto_button, self.manual_button):
             buttons.addWidget(button)
         layout.addLayout(buttons)
         self._update_buttons()
@@ -162,7 +148,6 @@ class CoregDialog(QDialog):
             self.group_list.view.setCurrentIndex(self.group_list.model.index(0, 0))
             self._group_changed(self.group_list.get_current())
         else:
-            self.recording_list.replace_data({})
             self.status.setText("No raw recordings found.")
 
     def _current_group(self) -> CoregGroup | None:
@@ -172,23 +157,23 @@ class CoregDialog(QDialog):
     def _refresh_marks(self) -> None:
         self.group_list.replace_data(
             {
-                label: all(
+                label: group.warning is None
+                and all(
                     r.existing_trans is not None and r.existing_trans.is_file()
                     for r in group.recordings
                 )
                 for label, group in self.groups.items()
             }
         )
-        group = self._current_group()
-        if group:
-            self.recording_list.replace_data(
-                {
-                    r.bids_path.basename: (
-                        r.existing_trans is not None and r.existing_trans.is_file()
-                    )
-                    for r in group.recordings
-                }
-            )
+
+    def _group_status(self, group: CoregGroup) -> str:
+        recording = group.recordings[0]
+        if recording.error or group.warning:
+            return recording.error or group.warning or ""
+        names = ", ".join(r.bids_path.basename for r in group.recordings)
+        trans = group.trans
+        state = f"Transformation: {trans}" if trans else "No transformation yet."
+        return f"Recordings: {names}\n{state}"
 
     def _group_changed(self, current, previous=None) -> None:
         group = self.groups.get(current)
@@ -204,30 +189,7 @@ class CoregDialog(QDialog):
         )
         self.mri_subject.setCurrentText(selected)
         self._subject_changed(selected)
-        self.status.setText(
-            recording.error
-            or recording.warning
-            or "Choose a FreeSurfer subject, then fit or inspect alignment."
-        )
-        self.recording_list.view.setCurrentIndex(self.recording_list.model.index(0, 0))
-        self._update_buttons()
-
-    def _recording_changed(self, current, previous=None) -> None:
-        group = self._current_group()
-        if group:
-            recording = next(
-                (r for r in group.recordings if r.bids_path.basename == current), None
-            )
-            if recording:
-                self.status.setText(
-                    recording.error
-                    or recording.warning
-                    or (
-                        str(recording.existing_trans)
-                        if recording.existing_trans
-                        else "No transformation found."
-                    )
-                )
+        self.status.setText(self._group_status(group))
         self._update_buttons()
 
     def _subject_changed(self, subject: str) -> None:
@@ -246,25 +208,9 @@ class CoregDialog(QDialog):
         self.refresh_button.setEnabled(available)
         self.import_button.setEnabled(available)
         self.group_list.setEnabled(available)
-        self.recording_list.setEnabled(available)
         self.mri_subject.setEnabled(available)
         self.auto_button.setEnabled(bool(usable and self.mri_subject.currentText()))
         self.manual_button.setEnabled(bool(usable and self.mri_subject.currentText()))
-        self.reuse_button.setEnabled(bool(usable and self._selected_trans()))
-
-    def _selected_trans(self) -> Path | None:
-        group = self._current_group()
-        if group:
-            name = self.recording_list.get_current()
-            return next(
-                (
-                    r.existing_trans
-                    for r in group.recordings
-                    if r.bids_path.basename == name
-                ),
-                None,
-            )
-        return None
 
     def _confirm_overwrite(self, group: CoregGroup) -> bool:
         root = self.ct.ensure_deriv_root(interactive=False)
@@ -296,22 +242,6 @@ class CoregDialog(QDialog):
         self.status.setText(message)
         self.ct.refresh_input_outputs()
 
-    def _reuse(self) -> None:
-        group, source = self._current_group(), self._selected_trans()
-        if group is None or source is None or not self._confirm_overwrite(group):
-            return
-        with gui_error():
-            trans = mne.read_trans(source, return_all=False)
-            if not isinstance(trans, mne.transforms.Transform):
-                raise TypeError(f"Invalid transformation in {source}.")
-            paths = save_group_trans(
-                group,
-                trans,
-                self.ct.ensure_deriv_root(interactive=False),
-                overwrite=True,
-            )
-            self._fit_finished(f"Saved {len(paths)} transformations from {source}.")
-
     def _open_manual(self) -> None:
         group = self._current_group()
         if group is None:
@@ -328,7 +258,7 @@ class CoregDialog(QDialog):
                     inst=str(info_path),
                     subject=self.mri_subject.currentText(),
                     subjects_dir=self.ct.ensure_subjects_dir(interactive=False),
-                    trans=self._selected_trans(),
+                    trans=group.trans,
                     show=False,
                     block=False,
                 )

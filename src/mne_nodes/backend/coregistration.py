@@ -56,6 +56,16 @@ class CoregGroup:
     """Recordings with identical digitization within one subject/session."""
 
     recordings: list[CoregRecording]
+    warning: str | None = None
+
+    @property
+    def trans(self) -> Path | None:
+        """Return the transformation shared by the group, unless they conflict."""
+        if self.warning is not None:
+            return None
+        return next(
+            (r.existing_trans for r in self.recordings if r.existing_trans), None
+        )
 
     @property
     def info(self) -> mne.Info:
@@ -205,7 +215,63 @@ def discover_coreg_groups(
         else:
             groups.append(CoregGroup([recording]))
         worker_signals.pgbar_n.emit(number)
+    if deriv_root is not None and not worker_signals.was_canceled:
+        for group in groups:
+            share_group_trans(group, deriv_root)
     return groups
+
+
+def _read_head_mri_trans(path: Path) -> mne.transforms.Transform:
+    trans = mne.read_trans(path, return_all=False)
+    if not isinstance(trans, mne.transforms.Transform):
+        raise TypeError(f"Invalid transformation in {path}.")
+    if trans["from"] == mne.io.constants.FIFF.FIFFV_COORD_MRI:
+        trans = mne.transforms.invert_transform(trans)
+    return trans
+
+
+def share_group_trans(group: CoregGroup, deriv_root: Path) -> list[Path]:
+    """Save the group's transformation for recordings that have none yet.
+
+    Nothing is written if the recordings already have different
+    transformations or a lookup failed; ``group.warning`` explains why.
+    """
+    if any(r.error for r in group.recordings):
+        return []
+    lookup_warning = next((r.warning for r in group.recordings if r.warning), None)
+    if lookup_warning:
+        group.warning = lookup_warning
+        return []
+    sources = list(
+        dict.fromkeys(r.existing_trans for r in group.recordings if r.existing_trans)
+    )
+    missing = any(r.existing_trans is None for r in group.recordings)
+    if not sources or (len(sources) == 1 and not missing):
+        return []
+    try:
+        transforms = [_read_head_mri_trans(path) for path in sources]
+    except (OSError, TypeError, ValueError, RuntimeError) as exc:
+        group.warning = f"Cannot read transformation: {exc}"
+        return []
+    first = transforms[0]
+    if any(
+        (t["from"], t["to"]) != (first["from"], first["to"])
+        or not np.array_equal(t["trans"], first["trans"])
+        for t in transforms[1:]
+    ):
+        group.warning = (
+            "The recordings of this group have different transformations. "
+            "Inspect them and save one for the whole group."
+        )
+        return []
+    try:
+        paths = save_group_trans(group, first, deriv_root, missing_only=True)
+    except (OSError, ValueError) as exc:
+        group.warning = f"Cannot share the transformation: {exc}"
+        return []
+    if paths:
+        logger.info(f"Coregistration: shared {sources[0]} with {len(paths)} files.")
+    return paths
 
 
 def save_group_trans(
@@ -214,8 +280,12 @@ def save_group_trans(
     deriv_root: Path,
     *,
     overwrite: bool = False,
+    missing_only: bool = False,
 ) -> list[Path]:
-    """Save a head-to-MRI transform for every recording in a verified group."""
+    """Save a head-to-MRI transform for every recording in a verified group.
+
+    With ``missing_only``, only recordings without a transformation get one.
+    """
     info = group.info
     if any(
         recording.info is None or not identical_digitization(info, recording.info)
@@ -229,9 +299,10 @@ def save_group_trans(
         mne.io.constants.FIFF.FIFFV_COORD_MRI,
     ):
         raise ValueError("Expected a head-to-MRI transformation.")
-    paths = list(
-        dict.fromkeys(trans_path(r.bids_path, deriv_root) for r in group.recordings)
-    )
+    targets = [
+        r for r in group.recordings if not missing_only or r.existing_trans is None
+    ]
+    paths = list(dict.fromkeys(trans_path(r.bids_path, deriv_root) for r in targets))
     if not overwrite and any(path.exists() for path in paths):
         raise FileExistsError(
             "Transformations already exist; confirm replacement first."
@@ -240,10 +311,13 @@ def save_group_trans(
         path.parent.mkdir(parents=True, exist_ok=True)
         mne.write_trans(path, trans, overwrite=overwrite)
     bids_root = group.recordings[0].bids_path.root
-    if bids_root is not None:
+    if paths and bids_root is not None:
         write_dataset_description(deriv_root, bids_root)
-    for recording in group.recordings:
+    for recording in targets:
         recording.existing_trans = trans_path(recording.bids_path, deriv_root)
+        recording.warning = None
+    if not missing_only:
+        group.warning = None
     return paths
 
 
