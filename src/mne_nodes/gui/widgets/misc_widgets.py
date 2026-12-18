@@ -17,6 +17,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.dict_widgets import EditDict
 from mne_nodes.gui.widgets.list_widgets import EditList, MarkList, SimpleList
@@ -132,13 +133,13 @@ class AssignWidget(QWidget):
         layout.addLayout(list_layout)
 
         bt_layout = QHBoxLayout()
-        assign_bt = QPushButton("Assign")
+        assign_bt = QPushButton(icon("assign"), "Assign")
         assign_bt.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         assign_bt.setFont(QFont(Settings().get("app_font"), 13))
         assign_bt.clicked.connect(self.assign)
         bt_layout.addWidget(assign_bt)
 
-        show_assign_bt = QPushButton("Show Assignments")
+        show_assign_bt = QPushButton(icon("list"), "Show Assignments")
         show_assign_bt.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         show_assign_bt.setFont(QFont(Settings().get("app_font"), 13))
         show_assign_bt.clicked.connect(self.show_assignments)

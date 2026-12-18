@@ -26,6 +26,7 @@ from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
 from mne_nodes.gui.dialogs.user_interaction import ask_user, warning_message
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.gui.widgets.list_widgets import MarkList
 
@@ -64,7 +65,7 @@ class CoregDialog(QDialog):
         self.mri_subject = QComboBox()
         self.mri_subject.currentTextChanged.connect(self._subject_changed)
         subject_layout.addWidget(self.mri_subject)
-        self.import_button = QPushButton("Import FreeSurfer subjects...")
+        self.import_button = QPushButton(icon("brain"), "Import FreeSurfer subjects...")
         self.import_button.clicked.connect(self._import_subjects)
         subject_layout.addWidget(self.import_button)
         layout.addLayout(subject_layout)
@@ -72,13 +73,17 @@ class CoregDialog(QDialog):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         buttons = QHBoxLayout()
-        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button = QPushButton(icon("refresh"), "Refresh")
         self.refresh_button.clicked.connect(self.update_widgets)
-        self.auto_button = QPushButton("Automatic coregistration")
+        self.auto_button = QPushButton(icon("auto"), "Automatic coregistration")
         self.auto_button.clicked.connect(self._automatic)
-        self.manual_button = QPushButton("Manual coregistration / inspect")
+        self.manual_button = QPushButton(
+            icon("coregistration"), "Manual coregistration / inspect"
+        )
         self.manual_button.clicked.connect(self._open_manual)
-        self.reuse_button = QPushButton("Reuse selected transformation for group")
+        self.reuse_button = QPushButton(
+            icon("copy"), "Reuse selected transformation for group"
+        )
         self.reuse_button.clicked.connect(self._reuse)
         for button in (
             self.refresh_button,

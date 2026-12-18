@@ -170,25 +170,11 @@ class ShallowTreeWidget(BaseTree):
                 self.remove_groups,
             )
             toolbar.add_separator()
-            toolbar.add_button(
-                "mdi6.plus", "Add items to the current group", self.add_item
-            )
-            toolbar.add_button(
-                "mdi6.minus", "Remove the selected items", self.remove_items
-            )
+            toolbar.add_button("add", "Add items to the current group", self.add_item)
+            toolbar.add_button("remove", "Remove the selected items", self.remove_items)
             toolbar.add_stretch()
-            toolbar.add_button(
-                "mdi6.checkbox-multiple-marked-outline",
-                "Check all groups",
-                self.select_all,
-                text="All",
-            )
-            toolbar.add_button(
-                "mdi6.checkbox-multiple-blank-outline",
-                "Uncheck all groups",
-                self.clear_all,
-                text="Clear",
-            )
+            toolbar.add_button("check_all", "Check all groups", self.select_all)
+            toolbar.add_button("check_none", "Uncheck all groups", self.clear_all)
         self.build_layout(toolbar)
 
     def _checked_changed(self):

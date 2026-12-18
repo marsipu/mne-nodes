@@ -28,9 +28,7 @@ class CheckListGui(Param):
         check_list_layout = QHBoxLayout()
         self.value_label = value_preview()
         check_list_layout.addWidget(self.value_label)
-        self.param_widget = icon_button(
-            "mdi6.format-list-checks", "Choose items", self.open_dialog
-        )
+        self.param_widget = icon_button("checklist", "Choose items", self.open_dialog)
         check_list_layout.addWidget(self.param_widget)
         self.init_ui(check_list_layout)
 

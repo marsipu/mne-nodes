@@ -1,9 +1,7 @@
 from copy import deepcopy
 
-import qtawesome as qta
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
-    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -22,7 +20,8 @@ from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_style_property
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
-from mne_nodes.gui.node.base_node import BaseNode
+from mne_nodes.gui.icons import icon, icon_size
+from mne_nodes.gui.node.base_node import BaseNode, header_toggle
 from mne_nodes.gui.widget_registry import dialog_parent
 
 # Nodes with more parameters scroll them, at most this high.
@@ -153,7 +152,10 @@ class FunctionNode(BaseNode):
             ct.find_io("write", [name, *meta["accepted_ports"]], meta.get("write"))
             for name, meta in func_meta["outputs"].items()
         ):
-            checkbox = "Save"
+            checkbox = (
+                "Save: Store the results of this node as derivatives. Otherwise, "
+                "they are only passed on to the next nodes."
+            )
         else:
             checkbox = None
         force_overwrite = kwargs.pop("force_overwrite", False)
@@ -205,23 +207,23 @@ class FunctionNode(BaseNode):
         )
         self._parameter_dialog = None
         self.param_proxy = self.add_widget(self.param_box)
-        # In compact nodes, this button opens the parameters in a window.
+        # In compact nodes, this button replaces the parameters in the node and
+        # opens them in a window.
         self.parameter_button = QToolButton()
-        self.parameter_button.setIcon(qta.icon("mdi6.tune-variant"))
+        self.parameter_button.setIcon(icon("parameters"))
+        self.parameter_button.setIconSize(icon_size(1.5))
         self.parameter_button.setToolTip("Edit parameters")
         self.parameter_button.clicked.connect(self.open_parameter_dialog)
-        self.header_bar.layout().addWidget(self.parameter_button)
+        self.parameter_button_proxy = self.add_widget(self.parameter_button)
         settings = getattr(ct, "settings", None)
         self.set_compact(bool(settings and settings.get("compact_nodes")))
 
     def _add_overwrite_checkbox(self, checked):
-        """Add a checkbox next to Save to always overwrite saved results."""
-        # An icon instead of a label keeps the node title visible.
-        self.overwrite_widget = QCheckBox()
-        self.overwrite_widget.setIcon(qta.icon("mdi6.file-replace-outline"))
-        self.overwrite_widget.setToolTip(
+        """Add a button next to Save to always overwrite saved results."""
+        self.overwrite_widget = header_toggle(
+            "overwrite",
             "Overwrite: Save results on every run. Otherwise, saved results are "
-            "only overwritten if parameters of this or a previous node changed."
+            "only overwritten if parameters of this or a previous node changed.",
         )
         self.overwrite_widget.setChecked(checked)
         self.overwrite_widget.setEnabled(self.checkbox_widget.isChecked())
@@ -232,7 +234,7 @@ class FunctionNode(BaseNode):
         """Hide the parameters in the node and edit them in a window instead."""
         has_parameters = bool(self.parameter_guis)
         self.param_proxy.setVisible(has_parameters and not compact)
-        self.parameter_button.setVisible(has_parameters and compact)
+        self.parameter_button_proxy.setVisible(has_parameters and compact)
         if self.scene() is not None:
             self.draw_node()
 

@@ -72,7 +72,7 @@ Derivative reader functions and arguments contribute to loaded-data
 fingerprints; writer functions and arguments contribute to saved-artifact
 fingerprints. Raw dataset contents are treated as immutable and are not
 fingerprinted. Saved files get a BIDS sidecar and are only overwritten if the
-fingerprint changes, unless **Overwrite** is checked on the node:
+fingerprint changes, unless **Overwrite** is turned on for the node:
 
 ```json
 {

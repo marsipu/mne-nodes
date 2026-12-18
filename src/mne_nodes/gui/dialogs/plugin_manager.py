@@ -27,6 +27,7 @@ from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.plugin_package_dialog import request_package_metadata
 from mne_nodes.gui.dialogs.user_interaction import ask_user, get_user_input
 from mne_nodes.gui.function_widgets import FunctionImporter
+from mne_nodes.gui.icons import icon
 from mne_nodes.logger import logger
 
 _STATUS_COLORS = {
@@ -84,7 +85,7 @@ class PluginManagerDlg(QDialog):
         )
         description.setWordWrap(True)
         header.addWidget(description, stretch=1)
-        refresh_bt = QPushButton("Refresh")
+        refresh_bt = QPushButton(icon("refresh"), "Refresh")
         refresh_bt.setToolTip("Search the Python environment for new plugins.")
         refresh_bt.clicked.connect(self._discover_plugins)
         header.addWidget(refresh_bt)
@@ -258,7 +259,7 @@ class PluginManagerDlg(QDialog):
         if paths.get("config_path"):
             card.setToolTip(str(paths["config_path"]))
 
-        edit_bt = QPushButton("Edit...", card)
+        edit_bt = QPushButton(icon("edit"), "Edit...", card)
         try:
             source = get_plugin_source(paths)
         except (OSError, ValueError, TypeError) as error:
@@ -266,7 +267,7 @@ class PluginManagerDlg(QDialog):
             edit_bt.setToolTip(str(error))
         else:
             if source.project_root is None and not source.installed:
-                package_bt = QPushButton("Make Package...", card)
+                package_bt = QPushButton(icon("package"), "Make Package...", card)
                 package_bt.setToolTip(
                     "Create an installable Python project from this plugin folder, "
                     "e.g. to publish it on PyPI."
@@ -280,7 +281,7 @@ class PluginManagerDlg(QDialog):
                 edit_bt.setToolTip(
                     "Only local or editable plugin sources can be edited directly."
                 )
-                copy_bt = QPushButton("Copy to edit...", card)
+                copy_bt = QPushButton(icon("copy"), "Copy to edit...", card)
                 copy_bt.clicked.connect(
                     lambda _checked, pn=plugin_name: self._edit_plugin(pn)
                 )
@@ -288,8 +289,12 @@ class PluginManagerDlg(QDialog):
         edit_bt.clicked.connect(lambda _checked, pn=plugin_name: self._edit_plugin(pn))
         actions.addWidget(edit_bt)
 
-        toggle_label = "Enable" if is_disabled or not loaded else "Disable"
-        toggle_bt = QPushButton(toggle_label, card)
+        enable = is_disabled or not loaded
+        toggle_bt = QPushButton(
+            icon("enable" if enable else "disable"),
+            "Enable" if enable else "Disable",
+            card,
+        )
         toggle_bt.clicked.connect(
             lambda _checked, pn=plugin_name, dis=is_disabled or not loaded: (
                 self._toggle_plugin(pn, dis)
@@ -297,7 +302,7 @@ class PluginManagerDlg(QDialog):
         )
         actions.addWidget(toggle_bt)
 
-        remove_bt = QPushButton("Remove", card)
+        remove_bt = QPushButton(icon("delete"), "Remove", card)
         remove_bt.setEnabled(not installed)
         if installed:
             remove_bt.setToolTip(
@@ -317,7 +322,7 @@ class PluginManagerDlg(QDialog):
     def _add_uninstall_button(
         self, card: QFrame, actions: QHBoxLayout, distribution_name: str
     ) -> None:
-        button = QPushButton("Uninstall...", card)
+        button = QPushButton(icon("uninstall"), "Uninstall...", card)
         button.setToolTip(
             f"Uninstall {distribution_name} from this Python environment."
         )

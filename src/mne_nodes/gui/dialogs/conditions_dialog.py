@@ -28,6 +28,7 @@ from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.dict_widgets import EditDict
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
@@ -55,9 +56,9 @@ class _ChoiceBar(QWidget):
         layout.addWidget(QLabel(label))
         self.combo = QComboBox()
         layout.addWidget(self.combo, stretch=1)
-        self.add_bt = QPushButton("Add")
-        self.rename_bt = QPushButton("Rename...")
-        self.remove_bt = QPushButton("Remove")
+        self.add_bt = QPushButton(icon("add"), "Add")
+        self.rename_bt = QPushButton(icon("rename"), "Rename...")
+        self.remove_bt = QPushButton(icon("delete"), "Remove")
         for button in (self.add_bt, self.rename_bt, self.remove_bt):
             layout.addWidget(button)
 
@@ -136,7 +137,7 @@ class EventsDialog(QDialog):
         layout.addWidget(table)
 
         buttons = QHBoxLayout()
-        name_bt = QPushButton("Add unnamed values to the event IDs")
+        name_bt = QPushButton(icon("add"), "Add unnamed values to the event IDs")
         name_bt.setToolTip(
             'Add values without a name as "event/<value>" to the event IDs of '
             "the condition set, which you can rename there."
@@ -302,7 +303,7 @@ class ConditionsDialog(QDialog):
         self.events_label = QLabel()
         self.events_label.setWordWrap(True)
         summary_layout.addWidget(self.events_label, stretch=1)
-        show_events_bt = QPushButton("Show events...")
+        show_events_bt = QPushButton(icon("events"), "Show events...")
         show_events_bt.setToolTip(
             "Show the events of the selected recordings with their values, names "
             "and numbers."

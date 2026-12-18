@@ -1,7 +1,6 @@
 from ast import literal_eval
 from collections.abc import Hashable
 
-import qtawesome as qta
 from qtpy.QtCore import (
     QAbstractItemModel,
     QAbstractListModel,
@@ -12,6 +11,7 @@ from qtpy.QtCore import (
 from qtpy.QtGui import QIcon
 from qtpy.QtWidgets import QApplication, QStyle
 
+from mne_nodes.gui import icons
 from mne_nodes.logger import logger
 
 
@@ -329,8 +329,8 @@ class CheckDictModel(BaseListModel):
         else:
             self._check_dict = check_dict
 
-        self.yes_bt = yes_bt or "fa5s.check"
-        self.no_bt = no_bt or "fa5s.times"
+        self.yes_bt = yes_bt or "yes"
+        self.no_bt = no_bt or "no"
 
     def data(self, index, role=None):
         val = self.getData(index)
@@ -346,9 +346,9 @@ class CheckDictModel(BaseListModel):
             if val is None:
                 return None
             if val in self._check_dict:
-                return qta.icon(self.yes_bt)
+                return icons.icon(self.yes_bt)
             else:
-                return qta.icon(self.no_bt)
+                return icons.icon(self.no_bt)
 
 
 class CheckDictEditModel(CheckDictModel, EditListModel):

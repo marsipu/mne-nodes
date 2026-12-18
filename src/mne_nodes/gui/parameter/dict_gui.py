@@ -20,9 +20,7 @@ class DictGui(Param):
         dict_layout = QHBoxLayout()
         self.value_label = value_preview()
         dict_layout.addWidget(self.value_label)
-        self.param_widget = icon_button(
-            "mdi6.pencil-outline", "Edit the entries", self.open_dialog
-        )
+        self.param_widget = icon_button("edit", "Edit the entries", self.open_dialog)
         dict_layout.addWidget(self.param_widget)
         self.init_ui(dict_layout)
 

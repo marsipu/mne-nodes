@@ -130,7 +130,9 @@ def test_error_dialog_layout(qtbot):
     fixed_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
     assert dialog.display.font().family() == fixed_font.family()
     assert dialog.close_bt.isDefault()
-    assert dialog.copy_bt.y() == dialog.issue_bt.y() == dialog.close_bt.y()
+    # The buttons share one row; icons may make some 1 px taller.
+    rows = {bt.geometry().center().y() for bt in (dialog.copy_bt, dialog.issue_bt)}
+    assert rows == {dialog.close_bt.geometry().center().y()}
     assert dialog.copy_bt.width() < dialog.width() / 2
 
 

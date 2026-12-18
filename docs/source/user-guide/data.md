@@ -6,7 +6,8 @@ new or existing dataset.
 
 ## Import recordings
 
-Choose **Import recordings...** on the input node or under **BIDS**. Select an
+Choose **Import recordings...**, a button at the top of the input node or
+under **BIDS**. Select an
 empty folder for a new source dataset, or an existing raw BIDS dataset to add
 to it. Add one or more original MEG, EEG or intracranial EEG recordings with
 **Add recordings...**, or drop files and folders onto the dialog. **Add
@@ -77,7 +78,7 @@ FreeSurfer reconstruction, and a head-to-MRI transformation.
 
 ## Use your own dataset
 
-Click **Set BIDS Root** on the input node and select the folder that contains
+Click **Set BIDS root**, the folder button on the input node, and select the folder that contains
 `dataset_description.json`.
 
 ```text

@@ -1,6 +1,5 @@
 from copy import deepcopy
 
-import qtawesome as qta
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtGui import QColor, QIcon, QPainter, QPixmap
 from qtpy.QtWidgets import (
@@ -11,6 +10,7 @@ from qtpy.QtWidgets import (
     QLabel,
     QPushButton,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -28,6 +28,7 @@ from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
 from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.gui_theme import set_style_property, theme_color
+from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widget_registry import dialog_parent, get_widget
 from mne_nodes.gui.widgets.list_widgets import CheckListProgress
@@ -61,21 +62,23 @@ class InputWidget(QWidget):
         self.setLayout(layout)
         self.setMinimumSize(400, 300)
 
-        # Add bids-root button
+        # Buttons for the dataset, also in the BIDS menu
         hbox = QHBoxLayout()
+        hbox.setSpacing(2)
         layout.addLayout(hbox)
-        self.root_bt = QPushButton("Set BIDS Root")
-        self.root_bt.clicked.connect(self.set_root)
-        hbox.addWidget(self.root_bt)
-        self.import_bt = QPushButton("Import recordings...")
-        self.import_bt.clicked.connect(self.import_recordings)
-        hbox.addWidget(self.import_bt)
-        self.manage_bt = QPushButton("Manage recordings...")
-        self.manage_bt.clicked.connect(self.manage_recordings)
-        hbox.addWidget(self.manage_bt)
-        self.overview_bt = QPushButton("Data overview")
-        self.overview_bt.clicked.connect(self.show_data_overview)
-        hbox.addWidget(self.overview_bt)
+        self.root_bt = self._tool_button("bids_root", "Set BIDS root", self.set_root)
+        self.import_bt = self._tool_button(
+            "import", "Import recordings...", self.import_recordings
+        )
+        self.manage_bt = self._tool_button(
+            "manage", "Manage recordings...", self.manage_recordings
+        )
+        self.overview_bt = self._tool_button(
+            "overview", "Data overview", self.show_data_overview
+        )
+        for button in (self.root_bt, self.import_bt, self.manage_bt, self.overview_bt):
+            hbox.addWidget(button)
+        hbox.addStretch()
 
         # Datatype Tab Widget
         self.tab_widget = QTabWidget()
@@ -107,14 +110,14 @@ class InputWidget(QWidget):
         actions = QHBoxLayout()
         run_layout.addLayout(actions)
         self.history_button = QPushButton("Conflicts")
-        self.history_button.setIcon(qta.icon("fa6s.list-check"))
+        self.history_button.setIcon(icon("conflicts"))
         self.history_button.setToolTip(
             "Show conflicting saved parameters and affected nodes for selected inputs."
         )
         self.history_button.clicked.connect(self.show_parameter_history)
         actions.addWidget(self.history_button)
         self.apply_button = QPushButton("Apply...")
-        self.apply_button.setIcon(qta.icon("fa6s.check"))
+        self.apply_button.setIcon(icon("apply"))
         self.apply_button.setToolTip(
             "Choose recordings and apply current parameters by rerunning affected steps."
         )
@@ -126,12 +129,12 @@ class InputWidget(QWidget):
             "Planned saved outputs based on parameter and upstream history, "
             "per recording or group. "
             "Each condition or hemisphere collection counts as one output. "
-            "Unsaved counts planned runs of steps whose Save box is unchecked."
+            "Unsaved counts planned runs of steps whose Save button is off."
         )
         run_layout.addWidget(self.run_summary)
         self.run_button = QPushButton("Run")
         self.run_button.setProperty("primary", True)
-        self.run_button.setIcon(qta.icon("fa6s.play", color=theme_color("accent_text")))
+        self.run_button.setIcon(icon("run", color=theme_color("accent_text")))
         self.run_button.setToolTip(
             "Create missing derivatives and update changed results for selected "
             "inputs. Reuse unchanged saved results."
@@ -141,6 +144,15 @@ class InputWidget(QWidget):
         layout.addWidget(run_box)
 
         self.update_widgets()
+
+    @staticmethod
+    def _tool_button(icon_name: str, tooltip: str, slot) -> QToolButton:
+        button = QToolButton()
+        button.setIcon(icon(icon_name))
+        button.setIconSize(icon_size(1.3))
+        button.setToolTip(tooltip)
+        button.clicked.connect(slot)
+        return button
 
     def update_run_controls(self, enabled: bool, plan: RunPlan) -> None:
         """Preview derivative changes and respect input selection."""

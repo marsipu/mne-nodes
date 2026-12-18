@@ -5,6 +5,7 @@ from typing import Any
 from qtpy.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from mne_nodes.backend.controller import Controller
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
@@ -39,7 +40,7 @@ class ConditionGui(CheckListGui):
         check_list = CheckList(data=options, checked=self.value)
         layout.addWidget(check_list)
         if isinstance(self.data, Controller):
-            define_bt = QPushButton("Define conditions…")
+            define_bt = QPushButton(icon("conditions"), "Define conditions…")
             define_bt.clicked.connect(lambda: self._define_conditions(check_list))
             layout.addWidget(define_bt)
         # Without a parent in the node, the dialog is a separate window

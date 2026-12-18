@@ -62,6 +62,7 @@ from mne_nodes.gui.gui_utils import (
     recording_mime_paths,
     set_ratio_geometry,
 )
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.node_viewer import (
     PIPE_LAYOUTS,
     GraphState,
@@ -134,6 +135,7 @@ class MainWindow(QMainWindow):
         new_config_action = QAction(
             "&New Pipeline",
             parent=self,
+            icon=icon("new"),
             statusTip="Create a new pipeline file.",
             shortcut=QKeySequence("Ctrl+N"),
         )
@@ -141,6 +143,7 @@ class MainWindow(QMainWindow):
         load_config_action = QAction(
             "&Load Pipeline",
             parent=self,
+            icon=icon("open"),
             statusTip="Load another pipeline file.",
             shortcut=QKeySequence("Ctrl+O"),
         )
@@ -148,6 +151,7 @@ class MainWindow(QMainWindow):
         save_config_action = QAction(
             "&Save Pipeline",
             parent=self,
+            icon=icon("save"),
             statusTip="Save the current pipeline file to disk.",
             shortcut=QKeySequence("Ctrl+S"),
         )
@@ -155,6 +159,7 @@ class MainWindow(QMainWindow):
         save_config_as_action = QAction(
             "Save Pipeline &As...",
             parent=self,
+            icon=icon("save_as"),
             statusTip="Save the current pipeline to a different pipeline file.",
             shortcut=QKeySequence("Ctrl+Shift+S"),
         )
@@ -169,24 +174,28 @@ class MainWindow(QMainWindow):
         export_python_action = QAction(
             "Export Python Script...",
             parent=self,
+            icon=icon("export_python"),
             statusTip="Export the generated execution code as a Python script.",
         )
         export_python_action.triggered.connect(self.export_python_script)
         export_jupyter_action = QAction(
             "Export Jupyter Notebook...",
             parent=self,
+            icon=icon("export_notebook"),
             statusTip="Export the generated execution code as a Jupyter notebook.",
         )
         export_jupyter_action.triggered.connect(self.export_jupyter_notebook)
         export_project_action = QAction(
             "Export Complete Project...",
             parent=self,
+            icon=icon("export_project"),
             statusTip="Export the code, pipeline, plugins, and dependencies as a ZIP.",
         )
         export_project_action.triggered.connect(self.export_complete_project)
         export_reproducible_action = QAction(
             "Export Reproducible Project...",
             parent=self,
+            icon=icon("export_reproducible"),
             statusTip="Export a project with locked Python dependencies.",
         )
         export_reproducible_action.triggered.connect(self.export_reproducible_project)
@@ -196,41 +205,56 @@ class MainWindow(QMainWindow):
         file_menu.addAction(export_reproducible_action)
         # BIDS Menu
         sample_action = QAction(
-            "&Add Sample BIDS Data", parent=self, statusTip="Add Sample BIDS Data"
+            "&Add Sample BIDS Data",
+            parent=self,
+            icon=icon("sample"),
+            statusTip="Add Sample BIDS Data",
         )
         sample_action.triggered.connect(self.add_sample_bids)
         bids_menu = self.menuBar().addMenu("&BIDS")
         root_action = QAction(
             "&Set BIDS root...",
             parent=self,
+            icon=icon("bids_root"),
             statusTip="Select the BIDS dataset used by the input node.",
         )
         root_action.triggered.connect(self.change_bids_root)
         bids_menu.addAction(root_action)
-        import_recordings_action = QAction("&Import recordings...", parent=self)
+        import_recordings_action = QAction(
+            "&Import recordings...", parent=self, icon=icon("import")
+        )
         import_recordings_action.triggered.connect(self.import_recordings)
         bids_menu.addAction(import_recordings_action)
-        manage_recordings_action = QAction("&Manage recordings...", parent=self)
+        manage_recordings_action = QAction(
+            "&Manage recordings...", parent=self, icon=icon("manage")
+        )
         manage_recordings_action.triggered.connect(self.manage_recordings)
         bids_menu.addAction(manage_recordings_action)
         bids_menu.addAction(sample_action)
-        overview_action = QAction("&Data overview...", parent=self)
+        overview_action = QAction(
+            "&Data overview...", parent=self, icon=icon("overview")
+        )
         overview_action.triggered.connect(self.show_data_overview)
         bids_menu.addAction(overview_action)
         subjects_directory_action = QAction(
-            "FreeSurfer subjects &directory...", parent=self
+            "FreeSurfer subjects &directory...", parent=self, icon=icon("subjects")
         )
         subjects_directory_action.triggered.connect(self.change_subjects_dir)
         bids_menu.addAction(subjects_directory_action)
-        import_subjects_action = QAction("&Import FreeSurfer subjects...", parent=self)
+        import_subjects_action = QAction(
+            "&Import FreeSurfer subjects...", parent=self, icon=icon("brain")
+        )
         import_subjects_action.triggered.connect(self.import_freesurfer_subjects)
         bids_menu.addAction(import_subjects_action)
-        setup_action = QAction("FreeSurfer &setup...", parent=self)
+        setup_action = QAction(
+            "FreeSurfer &setup...", parent=self, icon=icon("freesurfer")
+        )
         setup_action.triggered.connect(self.show_freesurfer_setup)
         bids_menu.addAction(setup_action)
         coreg_action = QAction(
             "&Coregistration...",
             parent=self,
+            icon=icon("coregistration"),
             statusTip="Manage head-to-MRI transformations for raw recordings.",
         )
         coreg_action.triggered.connect(self.show_coregistration)
@@ -238,6 +262,7 @@ class MainWindow(QMainWindow):
         conditions_action = QAction(
             "&Events and conditions...",
             parent=self,
+            icon=icon("conditions"),
             statusTip="Define event IDs and conditions in condition sets.",
         )
         conditions_action.triggered.connect(self.show_conditions)
@@ -245,6 +270,7 @@ class MainWindow(QMainWindow):
         derivatives_action = QAction(
             "&Derivative storage...",
             parent=self,
+            icon=icon("derivatives"),
             statusTip="Choose dataset-local or separate derivative storage.",
         )
         derivatives_action.triggered.connect(self.change_deriv_root)
@@ -255,12 +281,14 @@ class MainWindow(QMainWindow):
         add_plugin_action = QAction(
             "&Add Plugin...",
             parent=self,
+            icon=icon("plugin_add"),
             statusTip="Add a plugin from a folder or a GitHub repository.",
         )
         add_plugin_action.triggered.connect(self.add_plugin)
         manage_plugins_action = QAction(
             "&Manage Plugins",
             parent=self,
+            icon=icon("plugins"),
             statusTip="View, disable or remove loaded plugins.",
         )
         manage_plugins_action.triggered.connect(self.manage_plugins)
@@ -268,6 +296,7 @@ class MainWindow(QMainWindow):
         import_functions_action = QAction(
             "&Import Functions...",
             parent=self,
+            icon=icon("plugin_import"),
             statusTip="Create a plugin from Python functions.",
         )
         import_functions_action.triggered.connect(
@@ -284,6 +313,7 @@ class MainWindow(QMainWindow):
         autolayout_action = QAction(
             "&Auto-Layout Nodes",
             parent=self,
+            icon=icon("auto_layout"),
             statusTip="Automatically arrange all nodes in the viewer.",
             shortcut=QKeySequence("Ctrl+L"),
         )
@@ -333,6 +363,7 @@ class MainWindow(QMainWindow):
         welcome_tour_action = QAction(
             "&Restart Welcome Tour",
             parent=self,
+            icon=icon("tour"),
             statusTip="Start the welcome tour again with the sample dataset.",
         )
         welcome_tour_action.triggered.connect(self.restart_welcome_tour)
@@ -341,6 +372,7 @@ class MainWindow(QMainWindow):
         documentation_action = QAction(
             "&Documentation",
             parent=self,
+            icon=icon("documentation"),
             statusTip="Open the mne-nodes online documentation.",
         )
         documentation_action.triggered.connect(self.open_documentation)

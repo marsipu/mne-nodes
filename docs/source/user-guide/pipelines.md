@@ -6,7 +6,9 @@ through the function nodes you connect to it.
 ## 1. Select recordings
 
 Create a pipeline file with **File > New Pipeline**. On the input node, click
-**Set BIDS Root**, choose your BIDS dataset, and check the recordings to process.
+the folder button (**Set BIDS root**), choose your BIDS dataset, and check the
+recordings to process. The buttons at the top of the input node show their
+names when you hover over them.
 
 ![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings.png)
 
@@ -54,10 +56,10 @@ and the node and everything after it are outlined until they have run again.
 ![A changed parameter with an orange bar](../_static/screenshots/linux/parameters.png)
 
 For a clearer overview of large pipelines, choose **View > Compact Nodes**
-(`Ctrl+Shift+P`). Nodes then hide their parameters and show a parameter button
-next to their name, which opens them in a window.
+(`Ctrl+Shift+P`). Nodes then show a gear button instead of their parameters,
+which opens the parameters in a window.
 
-![Compact nodes with their parameter buttons](../_static/screenshots/linux/compact-nodes.png)
+![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes.png)
 
 Ports and connections are colored by the kind of data, e.g. raw data, epochs or
 source estimates, and the arrow on a connection points in the direction the data
@@ -75,8 +77,8 @@ own plan: a stale result for one recording does not rerun other current recordin
 The label previews saved outputs **to update**, **new** and **skipped**. Counts
 are per recording and distinct saved checkpoint, not per node. Group
 outputs are counted per selected group; a condition or hemisphere collection
-counts as one output. Processing and plotting steps without a checked **Save**
-box save nothing; their planned runs per recording or group appear as
+counts as one output. Processing and plotting steps whose **Save** button is off
+save nothing; their planned runs per recording or group appear as
 **unsaved** when there are any. The button is outlined in orange when derivatives need
 creating or updating. Use a node's [overwrite box](derivatives.md#when-results-are-overwritten)
 to force its results and affected downstream outputs to update.
@@ -148,7 +150,7 @@ In mixed mode, skipped upstream results must have been [saved](derivatives.md).
 ## 6. Save
 
 **File > Save Pipeline** (`Ctrl+S`) stores the graph and its parameters. It
-does not store data: results are written only for nodes with **Save** checked,
+does not store data: results are written only for nodes with **Save** turned on,
 see [Save results](derivatives.md).
 
 !!! tip

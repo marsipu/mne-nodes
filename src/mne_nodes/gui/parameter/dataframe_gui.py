@@ -31,13 +31,11 @@ class DataFrameGui(Param):
         self.value_label = value_preview()
         df_layout.addWidget(self.value_label)
 
-        self.edit_bt = icon_button(
-            "mdi6.table-edit", "Edit the table", self.open_dialog
-        )
+        self.edit_bt = icon_button("table", "Edit the table", self.open_dialog)
         df_layout.addWidget(self.edit_bt)
 
         self.param_widget = icon_button(
-            "mdi6.folder-open-outline", "Load a table from a file", self.load_file
+            "open", "Load a table from a file", self.load_file
         )
         df_layout.addWidget(self.param_widget)
 

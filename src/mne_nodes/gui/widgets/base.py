@@ -1,4 +1,3 @@
-import qtawesome as qta
 from qtpy.QtCore import QItemSelectionModel, QPersistentModelIndex, Qt, QTimer, Signal
 from qtpy.QtWidgets import (
     QAbstractItemView,
@@ -10,6 +9,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from mne_nodes.gui import icons
 from mne_nodes.logger import logger
 
 
@@ -34,9 +34,9 @@ class ItemToolBar(QFrame):
         self._layout.addStretch()
 
     def add_button(self, icon: str, tooltip: str, slot, text: str | None = None):
-        """Add a button with a qtawesome *icon*, and *text* beside it if given."""
+        """Add a button with an *icon* from ``icons.ICONS`` or qtawesome, and *text* beside it if given."""
         button = QToolButton()
-        button.setIcon(qta.icon(icon))
+        button.setIcon(icons.icon(icon))
         button.setToolTip(tooltip)
         if text:
             button.setText(text)

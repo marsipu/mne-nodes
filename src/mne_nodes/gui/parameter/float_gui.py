@@ -1,9 +1,9 @@
 import math
 from typing import Any
 
-from qtpy.QtWidgets import QDoubleSpinBox, QHBoxLayout
+from qtpy.QtWidgets import QDoubleSpinBox
 
-from .param import Param
+from .param import Param, number_row
 
 
 class FloatGui(Param):
@@ -34,9 +34,7 @@ class FloatGui(Param):
             self.param_widget.setSuffix(f" {self.unit}")
         self.param_widget.valueChanged.connect(self._on_widget_changed)
 
-        layout = QHBoxLayout()
-        layout.addWidget(self.param_widget)
-        self.init_ui(layout)
+        self.init_ui(number_row(self.param_widget))
 
     def _set_widget_value(self, value):
         value = float(value)

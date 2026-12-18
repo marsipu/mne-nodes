@@ -26,9 +26,7 @@ class ListGui(Param):
             list_layout = QHBoxLayout()
             self.value_label = value_preview()
             list_layout.addWidget(self.value_label)
-            self.param_widget = icon_button(
-                "mdi6.pencil-outline", "Edit the list", self.open_dialog
-            )
+            self.param_widget = icon_button("edit", "Edit the list", self.open_dialog)
             list_layout.addWidget(self.param_widget)
         else:
             list_layout = QVBoxLayout()

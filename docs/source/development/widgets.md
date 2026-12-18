@@ -54,6 +54,16 @@ Users can override single tokens with the `theme_colors` setting.
   `theme_color(token, alpha)` and repaint in `apply_theme()`.
 - Colors of data types come from `gui.colors.datatype_color()`. Users can change
   them per group of data types under **Settings > Appearance**.
+- Take icons from `gui.icons.icon(name)`, by meaning such as `"save"` or
+  `"delete"`. Add new meanings to `ICONS` there, from the Material Design Icons
+  (`mdi6.*`) of qtawesome, so all icons come from one set. Prefer icon buttons
+  with a tooltip to text buttons in toolbars and node headers; keep text for
+  dialog buttons such as **Close**, and do not add icons to checkable menu
+  entries, where they would replace the check mark. Icons are as high as a line
+  of text, also with larger fonts; use `icon_size(scale, font)` for larger ones,
+  e.g. in node headers.
+- Number fields keep the width of their value range: build their row with
+  `number_row()` instead of stretching them to the width of the node.
 
 Model-backed widgets put their buttons into an `ItemToolBar` below or above the
 view and pass it to `build_layout(toolbar=...)`. Parameter widgets that edit

@@ -5,9 +5,9 @@ from pathlib import Path
 from types import NoneType
 from typing import Any, get_args
 
-import qtawesome as qta
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (
+    QAbstractSpinBox,
     QCheckBox,
     QGroupBox,
     QHBoxLayout,
@@ -19,6 +19,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.settings import Settings
+from mne_nodes.gui import icons
 from mne_nodes.logger import logger
 
 _NEIGHBORING_TYPES: dict[type, type] = {
@@ -41,14 +42,25 @@ def value_preview() -> QLabel:
 
 
 def icon_button(icon: str, tooltip: str, slot=None) -> QToolButton:
-    """Return a compact button with a qtawesome *icon* next to a value."""
+    """Return a compact button with an *icon* from ``icons.ICONS`` or qtawesome next to a value."""
     button = QToolButton()
-    button.setIcon(qta.icon(icon))
+    button.setIcon(icons.icon(icon))
     button.setToolTip(tooltip)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     if slot is not None:
         button.clicked.connect(slot)
     return button
+
+
+def number_row(*widgets: QWidget) -> QHBoxLayout:
+    """Return a row with number fields as wide as their range, not wider."""
+    layout = QHBoxLayout()
+    for widget in widgets:
+        if isinstance(widget, QAbstractSpinBox):
+            widget.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        layout.addWidget(widget)
+    layout.addStretch()
+    return layout
 
 
 def align_titles(guis) -> None:

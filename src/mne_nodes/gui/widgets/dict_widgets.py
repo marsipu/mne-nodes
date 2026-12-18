@@ -178,10 +178,8 @@ class EditDict(BaseDict):
         toolbar = None
         if self.ui_buttons:
             toolbar = ItemToolBar(self.ui_button_pos)
-            toolbar.add_button("mdi6.plus", "Add an entry", self.add_row)
-            toolbar.add_button(
-                "mdi6.minus", "Remove the selected entries", self.remove_row
-            )
+            toolbar.add_button("add", "Add an entry", self.add_row)
+            toolbar.add_button("remove", "Remove the selected entries", self.remove_row)
         self.build_layout(toolbar)
 
     def add_row(self):

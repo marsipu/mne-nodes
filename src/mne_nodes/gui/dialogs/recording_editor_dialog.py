@@ -25,6 +25,7 @@ from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.user_interaction import ask_user, ask_user_custom
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
 
@@ -80,10 +81,10 @@ class RecordingEditorDialog(QDialog):
         self.filter.textChanged.connect(self.table.filter_rows)
         layout.addWidget(self.table)
         buttons = QHBoxLayout()
-        remove = QPushButton("Remove selected...")
+        remove = QPushButton(icon("delete"), "Remove selected...")
         remove.clicked.connect(self._remove_selected)
         buttons.addWidget(remove)
-        reset = QPushButton("Reset labels")
+        reset = QPushButton(icon("reset"), "Reset labels")
         reset.clicked.connect(lambda: self.load())
         buttons.addWidget(reset)
         buttons.addStretch()

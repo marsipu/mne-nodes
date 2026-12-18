@@ -382,12 +382,8 @@ class EditPandasTable(BasePandasTable):
                 self.remove_column,
             )
             toolbar.add_separator()
-            toolbar.add_button(
-                "mdi6.pencil-outline", "Edit the current cell", self.edit_item
-            )
-            toolbar.add_button(
-                "mdi6.folder-open-outline", "Load a table from a file", self.load_file
-            )
+            toolbar.add_button("edit", "Edit the current cell", self.edit_item)
+            toolbar.add_button("open", "Load a table from a file", self.load_file)
             toolbar.add_stretch()
             toolbar.add_button(
                 "mdi6.table-row", "Rename rows", self.edit_row_header, text="Rows"

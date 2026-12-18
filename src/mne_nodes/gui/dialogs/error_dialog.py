@@ -20,6 +20,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.issue_reporting import anonymize_report, collect_diagnostics
 from mne_nodes.gui.dialogs.issue_report_dialog import IssueReportDialog
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.logger import logger
 
@@ -51,12 +52,12 @@ class ErrorDialog(QDialog):
 
         header = QHBoxLayout()
         header.setSpacing(12)
-        icon = QLabel()
+        icon_label = QLabel()
         error_icon = self.style().standardIcon(
             QStyle.StandardPixmap.SP_MessageBoxCritical
         )
-        icon.setPixmap(error_icon.pixmap(32, 32))
-        header.addWidget(icon, alignment=Qt.AlignmentFlag.AlignTop)
+        icon_label.setPixmap(error_icon.pixmap(32, 32))
+        header.addWidget(icon_label, alignment=Qt.AlignmentFlag.AlignTop)
         summary = QVBoxLayout()
         heading = QLabel(self.error_name)
         heading.setTextFormat(Qt.TextFormat.PlainText)
@@ -102,11 +103,11 @@ class ErrorDialog(QDialog):
         layout.addWidget(report_group)
 
         actions = QHBoxLayout()
-        self.copy_bt = QPushButton("Copy traceback")
+        self.copy_bt = QPushButton(icon("copy"), "Copy traceback")
         self.copy_bt.clicked.connect(self.copy_traceback)
         actions.addWidget(self.copy_bt)
         actions.addStretch()
-        self.issue_bt = QPushButton("Open GitHub issue…")
+        self.issue_bt = QPushButton(icon("github"), "Open GitHub issue…")
         self.issue_bt.clicked.connect(self.open_issue)
         actions.addWidget(self.issue_bt)
         self.close_bt = QPushButton("Close")

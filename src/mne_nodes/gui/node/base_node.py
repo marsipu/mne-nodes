@@ -1,11 +1,9 @@
 from collections import OrderedDict
 
-import qtawesome as qta
 from qtpy.QtCore import QRectF, Qt
 from qtpy.QtGui import QColor, QFont, QPainterPath, QPen
 from qtpy.QtWidgets import (
     QApplication,
-    QCheckBox,
     QGraphicsItem,
     QGraphicsProxyWidget,
     QGraphicsTextItem,
@@ -16,6 +14,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.gui_theme import theme_color
+from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.ports import Port
 from mne_nodes.logger import logger
@@ -27,6 +26,17 @@ def title_font() -> QFont:
     font.setPointSizeF(font.pointSizeF() + 2)
     font.setWeight(QFont.Weight.DemiBold)
     return font
+
+
+def header_toggle(icon_name: str, tooltip: str) -> QToolButton:
+    """Return an on/off button with an icon for the header of a node."""
+    button = QToolButton()
+    button.setCheckable(True)
+    button.setIcon(icon(icon_name, color_on=theme_color("accent")))
+    # As high as the title, so the buttons read as part of the header.
+    button.setIconSize(icon_size(font=title_font()))
+    button.setToolTip(tooltip)
+    return button
 
 
 class NodeTextItem(QGraphicsTextItem):
@@ -147,7 +157,9 @@ class BaseNode(QGraphicsItem):
         self.header_proxy = NodeProxyWidget(self, self)
         self.header_proxy.setWidget(self.header_bar)
         if self.checkbox:
-            self.checkbox_widget = QCheckBox(self.checkbox)
+            # The checkbox is an on/off button with an icon, described by its
+            # tooltip, so the header stays short.
+            self.checkbox_widget = header_toggle("save_results", self.checkbox)
             bar_layout.addWidget(self.checkbox_widget)
         else:
             self.checkbox_widget = None
@@ -155,7 +167,8 @@ class BaseNode(QGraphicsItem):
         # Initialize play-button
         if self.startable:
             self.start_button = QToolButton()
-            self.start_button.setIcon(qta.icon("fa6s.play"))
+            self.start_button.setIcon(icon("start"))
+            self.start_button.setIconSize(icon_size(font=title_font()))
             self.start_button.setToolTip("Start from Node")
             self.start_button.clicked.connect(self.start_clicked)
             bar_layout.addWidget(self.start_button)
@@ -837,7 +850,13 @@ class BaseNode(QGraphicsItem):
         children = self.header_bar.findChildren(
             QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly
         )
-        visible = any(not child.isHidden() for child in children)
+        # Widgets added to the bar count as hidden until Qt shows them later;
+        # only widgets hidden on purpose do not need the bar.
+        explicit = Qt.WidgetAttribute.WA_WState_ExplicitShowHide
+        visible = any(
+            not (child.isHidden() and child.testAttribute(explicit))
+            for child in children
+        )
         self.header_proxy.setVisible(visible)
         hint = self.header_bar.sizeHint()
         if visible and self.header_bar.size() != hint:

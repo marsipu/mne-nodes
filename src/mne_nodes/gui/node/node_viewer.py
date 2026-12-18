@@ -50,6 +50,7 @@ from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.gui_theme import theme_color
 from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.node.function_node import CommandNode, FunctionNode
 from mne_nodes.gui.node.input_node import InputNode
@@ -1827,7 +1828,7 @@ class NodeViewer(QGraphicsView):
         menu = QMenu(self)
         if self.selected_nodes():
             menu.addSeparator()
-            start_action = QAction("Start selected nodes", menu)
+            start_action = QAction(icon("start"), "Start selected nodes", menu)
             start_action.setEnabled(
                 any(
                     values
@@ -1860,6 +1861,7 @@ class NodeViewer(QGraphicsView):
         autolayout_action = QAction(
             "&Auto-Layout Nodes",
             parent=menu,
+            icon=icon("auto_layout"),
             statusTip="Automatically arrange all nodes in the viewer.",
         )
         autolayout_action.triggered.connect(self.auto_layout_nodes)

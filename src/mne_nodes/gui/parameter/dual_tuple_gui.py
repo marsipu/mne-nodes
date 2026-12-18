@@ -1,9 +1,9 @@
 from math import log10
 from typing import Any
 
-from qtpy.QtWidgets import QCheckBox, QDoubleSpinBox, QHBoxLayout
+from qtpy.QtWidgets import QCheckBox, QDoubleSpinBox
 
-from .param import Param
+from .param import Param, number_row
 
 
 class DualTupleGui(Param):
@@ -65,12 +65,14 @@ class DualTupleGui(Param):
             lambda checked: self._on_element_none_toggled(self.param_widget2, checked)
         )
 
-        tuple_layout = QHBoxLayout()
-        tuple_layout.addWidget(self.none_chkbx1)
-        tuple_layout.addWidget(self.param_widget1)
-        tuple_layout.addWidget(self.none_chkbx2)
-        tuple_layout.addWidget(self.param_widget2)
-        self.init_ui(tuple_layout)
+        self.init_ui(
+            number_row(
+                self.none_chkbx1,
+                self.param_widget1,
+                self.none_chkbx2,
+                self.param_widget2,
+            )
+        )
 
     def _on_element_none_toggled(self, widget, checked):
         widget.setEnabled(checked)

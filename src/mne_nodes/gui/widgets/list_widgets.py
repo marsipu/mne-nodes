@@ -114,10 +114,8 @@ class EditList(BaseList):
         toolbar = None
         if self.ui_buttons:
             toolbar = ItemToolBar(self.ui_button_pos)
-            toolbar.add_button("mdi6.plus", "Add an item", self.add_row)
-            toolbar.add_button(
-                "mdi6.minus", "Remove the selected items", self.remove_row
-            )
+            toolbar.add_button("add", "Add an item", self.add_row)
+            toolbar.add_button("remove", "Remove the selected items", self.remove_row)
         self.build_layout(toolbar)
 
     def add_row(self):
@@ -197,18 +195,8 @@ class CheckList(BaseList):
             toolbar = ItemToolBar(self.ui_button_pos)
             # Checking all items would contradict a single check.
             if not self.model.one_check:
-                toolbar.add_button(
-                    "mdi6.checkbox-multiple-marked-outline",
-                    "Check all items",
-                    self.select_all,
-                    text="All",
-                )
-            toolbar.add_button(
-                "mdi6.checkbox-multiple-blank-outline",
-                "Uncheck all items",
-                self.clear_all,
-                text="Clear",
-            )
+                toolbar.add_button("check_all", "Check all items", self.select_all)
+            toolbar.add_button("check_none", "Uncheck all items", self.clear_all)
         self.build_layout(toolbar)
 
     def _checked_changed(self):

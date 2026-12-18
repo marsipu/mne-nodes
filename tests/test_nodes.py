@@ -679,9 +679,13 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     process.allFinished.emit(0, QProcess.ExitStatus.NormalExit)
     assert evokeds_node.dirty
 
+    # The header shows the Save button of a new node also without parameters.
+    new_node = viewer.add_function_node("test_epochs")
+    assert new_node.header_proxy.isVisible()
     # Compact nodes edit their parameters in a window, which updates the node.
     viewer.set_compact_nodes(True)
     assert not filter_node.param_proxy.isVisible()
+    assert filter_node.parameter_button_proxy.isVisible()
     filter_node.open_parameter_dialog()
     dialog = filter_node._parameter_dialog
     qtbot.addWidget(dialog)

@@ -20,7 +20,7 @@ class PathGui(Param):
         layout = QHBoxLayout()
         self.display_widget = value_preview()
         layout.addWidget(self.display_widget)
-        icon = "mdi6.file-outline" if pick_mode == "file" else "mdi6.folder-outline"
+        icon = "file" if pick_mode == "file" else "folder"
         self.param_widget = icon_button(icon, f"Choose a {pick_mode}", self._pick_path)
         layout.addWidget(self.param_widget)
         self.init_ui(layout)

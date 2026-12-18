@@ -15,6 +15,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.gui.gui_utils import center
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList, SimpleList
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
@@ -247,11 +248,11 @@ class LabelDialog(SimpleDialog):
         )
         layout.addWidget(self.extra_label_list)
 
-        self.choose_parc_bt = QPushButton("Choose Parcellation Labels")
+        self.choose_parc_bt = QPushButton(icon("brain"), "Choose Parcellation Labels")
         self.choose_parc_bt.clicked.connect(self._open_parc_picker)
         layout.addWidget(self.choose_parc_bt)
 
-        self.choose_extra_bt = QPushButton("Choose Extra Labels")
+        self.choose_extra_bt = QPushButton(icon("checklist"), "Choose Extra Labels")
         self.choose_extra_bt.clicked.connect(self._open_extra_picker)
         layout.addWidget(self.choose_extra_bt)
 
@@ -378,7 +379,7 @@ class LabelGui(Param):
         check_list_layout = QHBoxLayout()
         self.value_label = value_preview()
         check_list_layout.addWidget(self.value_label)
-        self.param_widget = icon_button("mdi6.brain", "Choose labels", self.show_dialog)
+        self.param_widget = icon_button("brain", "Choose labels", self.show_dialog)
         check_list_layout.addWidget(self.param_widget)
         self.init_ui(check_list_layout)
 

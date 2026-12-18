@@ -19,8 +19,18 @@ from string import Template
 import darkdetect
 import qtawesome as qta
 from qtpy.QtCore import QPointF, Qt
-from qtpy.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPalette, QPen, QPolygonF
-from qtpy.QtWidgets import QApplication, QWidget
+from qtpy.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QImage,
+    QPainter,
+    QPalette,
+    QPen,
+    QPolygonF,
+)
+from qtpy.QtWidgets import QApplication, QProxyStyle, QStyle, QWidget
 
 from mne_nodes import resources
 from mne_nodes.backend.settings import Settings
@@ -295,12 +305,11 @@ QMenu {
     padding: 4px;
 }
 QMenu::item { padding: 5px 24px 5px 26px; border-radius: 4px; }
-QMenu::item:selected { background: $accent; color: $accent_text; }
+QMenu::item:selected { background: $accent_soft; color: $text; }
 QMenu::item:disabled { color: $text_disabled; }
 QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
 QMenu::indicator { width: 14px; height: 14px; left: 6px; }
 QMenu::indicator:checked { image: url($icon_check_text); }
-QMenu::indicator:checked:selected { image: url($icon_check_accent_text); }
 QMenu::right-arrow { image: url($icon_chevron_right); width: 12px; height: 12px; }
 QStatusBar { background: $window; border-top: 1px solid $border; color: $text_muted; }
 QStatusBar::item { border: none; }
@@ -566,12 +575,41 @@ def build_stylesheet(tokens: dict[str, str]) -> str:
     return _STYLESHEET.substitute(values)
 
 
+class AppStyle(QProxyStyle):
+    """Fusion with icons as high as a line of text, also with larger fonts."""
+
+    _ICON_METRICS = frozenset(
+        {
+            QStyle.PixelMetric.PM_SmallIconSize,
+            QStyle.PixelMetric.PM_ButtonIconSize,
+            QStyle.PixelMetric.PM_ToolBarIconSize,
+            QStyle.PixelMetric.PM_TabBarIconSize,
+        }
+    )
+
+    def __init__(self):
+        super().__init__("Fusion")
+
+    def pixelMetric(self, metric, option=None, widget=None):
+        """Grow the icon sizes with the font of the widget."""
+        size = super().pixelMetric(metric, option, widget)
+        if metric in self._ICON_METRICS:
+            font = widget.font() if widget is not None else QApplication.font()
+            size = max(size, QFontMetrics(font).height())
+        return size
+
+
+# Qt owns the application style; this reference keeps its Python wrapper.
+_app_style = None
+
+
 def set_app_theme() -> None:
     """Apply the theme from the settings to the application."""
-    global _current_name
+    global _current_name, _app_style
     app = QApplication.instance()
     # Fusion draws the same on every platform; the stylesheet builds on it.
-    app.setStyle("Fusion")
+    _app_style = AppStyle()
+    app.setStyle(_app_style)
     _current_name = resolve_theme_name()
     _current.clear()
     _current.update(theme_tokens(_current_name))
