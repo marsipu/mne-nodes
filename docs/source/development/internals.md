@@ -201,8 +201,10 @@ is called through `Controller.call_per_condition` (`backend/conditions.py`),
 which returns a `ConditionResults` dict by condition name. Lists of group
 members' results are regrouped per condition. Inputs marked `all_conditions`
 get all conditions through `Controller.all_conditions`. Other nodes keep their
-plain calls. Results per condition append a collision-resistant condition
-label to the node's `desc-` label, with the condition name in the sidecar. A manifest
+plain calls. Results per condition append `conditions.condition_label` to the
+node's `desc-` label: the capitalized name if it has only lowercase letters and
+digits, else its camel case and a short hash of the name, so labels never
+collide, also on file systems that ignore case. The sidecar records the name. A manifest
 tracks the conditions from the latest save, so stale condition files are not
 loaded by `Controller.read_conditions`. The definitions of the selected
 conditions are part of the fingerprint, so changing a condition rewrites its

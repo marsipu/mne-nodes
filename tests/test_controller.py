@@ -30,8 +30,11 @@ def test_condition_group_with_missing_members():
         "a": [1, None],
         "b": [None, 2],
     }
-    assert condition_label("left-right") != condition_label("left_right")
-    assert condition_label("") != ""
+    # Plain names stay readable; others never share a file, even ignoring case.
+    assert condition_label("auditory") == "Auditory"
+    names = ["left", "Left", "left-right", "left_right", "leftRight", "", "Ö"]
+    labels = [condition_label(name).casefold() for name in names]
+    assert len(set(labels)) == len(names) and all(labels)
 
 
 def test_recording_selection_rejects_invalid_regex():
@@ -251,12 +254,12 @@ def test_codegen_conditions(ct, monkeypatch):
 
     expected = {"a": "a: ['show_stimulus']!", "b": "b: ['start_experiment']!"}
     assert run(nodes) == expected
-    saved = sorted(deriv_root.rglob("*_desc-makeEvokeds[ab]*"))
+    saved = sorted(deriv_root.rglob("*_desc-makeEvokeds[AB]_*"))
     assert [path.name.split("_desc-makeEvokeds")[1][0] for path in saved] == [
-        "a",
-        "a",
-        "b",
-        "b",
+        "A",
+        "A",
+        "B",
+        "B",
     ]
     sidecars = [path for path in saved if path.suffix == ".json"]
     assert {

@@ -30,6 +30,7 @@ from typing import Any
 
 from mne_bids import BIDSPath
 
+from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.recording_selection import RecordingSelection
 
 # The condition of all trials, if a node selects no conditions
@@ -125,10 +126,19 @@ def condition_parameter(func_meta: dict[str, Any]) -> str | None:
 
 
 def condition_label(name: str) -> str:
-    """Return a condition name as BIDS label, e.g. for ``desc-<label>``."""
-    label = re.sub(r"[^a-zA-Z0-9]", "", name)[:48] or "condition"
-    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
-    return f"{label}{digest}"
+    """Return a condition name for the ``desc-`` label of its saved files.
+
+    A name of lowercase letters and digits keeps them, capitalized after the
+    node label, e.g. ``Auditory`` for ``auditory``. Other names would lose
+    characters or, on file systems ignoring case, collide with such a name, so
+    they get a short hash of the full name, e.g. ``LeftVisual3fa2c1`` for
+    ``left/visual``.
+    """
+    label = bids_label(name, "condition")[:48]
+    label = label[:1].upper() + label[1:]
+    if re.fullmatch(r"[a-z0-9]{1,48}", name):
+        return label
+    return label + hashlib.sha256(name.encode("utf-8")).hexdigest()[:6]
 
 
 class ConditionResults(dict):

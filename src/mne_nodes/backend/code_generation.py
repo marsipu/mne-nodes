@@ -9,17 +9,12 @@ from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
+from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.function_parser import suffix_for_ports
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import match_port
 from mne_nodes.backend.pipeline_script import DATASET, node_identifier
 from mne_nodes.logger import logger
-
-
-def bids_label(name: str) -> str:
-    """Return a name as BIDS label in camel case, e.g. ``testFilter1``."""
-    parts = [part for part in re.split(r"[^a-zA-Z0-9]+", name) if part] or ["node"]
-    return parts[0] + "".join(part[:1].upper() + part[1:] for part in parts[1:])
 
 
 @dataclass
@@ -196,7 +191,7 @@ class CodeGenerator:
         Of a node with several outputs, it adds the output name, unless the
         suffix is the output name, which tells the outputs apart already.
         """
-        label = bids_label(func_name)
+        label = bids_label(func_name, "node")
         outputs = controller.get_function_meta(func_name).get("outputs", {})
         output = bids_label(output_name)
         if len(outputs) > 1 and output.lower() != suffix.lower():

@@ -54,9 +54,11 @@ the data of all members of one condition, e.g. for a grand average.
 Some nodes combine all conditions instead, e.g. a plot comparing them. They run
 once and get the data of every condition.
 
-Saved results get a collision-resistant condition label in their file name,
-after the node's label, e.g.
-`sub-01_task-audvis_desc-makeEvokedsauditory<id>_ave.fif`. When you start from a
+Saved results get the condition in their file name, after the node's label,
+e.g. `sub-01_task-audvis_desc-makeEvokedsAuditory_ave.fif`. A condition name
+with other characters than lowercase letters and digits also gets a short ID,
+so that no two conditions share a file, e.g. `desc-makeEvokedsLeftVisual3fa2c1`
+for `left/visual`. When you start from a
 later node, only conditions saved by the latest run are read again.
 
 To write functions using conditions, see
