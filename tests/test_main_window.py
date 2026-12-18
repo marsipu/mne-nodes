@@ -436,8 +436,8 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
     qtbot.addWidget(main_window)
     main_window.finalize_controller_setup()
     ct.settings.set("first_start", True)
-    checklist = main_window.viewer.input_node.input_widget.tab_widget.widget(0)
-    selected = checklist.model.index(0, 0).data()
+    recordings = main_window.viewer.input_node.input_widget.tab_widget.widget(0)
+    selected = recordings.recordings[0].basename
     ct.input_selection_changed([selected], "eeg")
     previous_selection = ct.get("selected_inputs")
     previous_root, previous_config = ct.bids_root, ct.config_path
@@ -536,7 +536,7 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
 def test_input_widget_refresh_uses_current_selection(ct, main_window):
     """Refreshing an existing widget must not reuse a previous pipeline's selection."""
     widget = main_window.viewer.input_node.input_widget
-    filename = widget.tab_widget.widget(0).model.index(0, 0).data()
+    filename = widget.tab_widget.widget(0).recordings[0].basename
     ct.input_selection_changed([filename], "eeg")
     previous_selection = widget.selected_inputs
     ct.set("selected_inputs", {"eeg": [], "subject": []})
@@ -561,7 +561,7 @@ def test_bids_root_switch_replaces_input_dataset_information(
     """An existing input node must display only the newly selected root's data."""
     node = main_window.viewer.input_node
     widget = node.input_widget
-    old_filename = widget.tab_widget.widget(0).model.index(0, 0).data()
+    old_filename = widget.tab_widget.widget(0).recordings[0].basename
     ct.input_selection_changed([old_filename], "eeg")
     ct.set("custom_groups", {"previous-group": [old_filename]})
     ct.set("group_by", "custom")
@@ -596,7 +596,9 @@ def test_bids_root_switch_replaces_input_dataset_information(
     ] == ["meg", "Groups"]
     model = widget.tab_widget.widget(0).model
     assert model.rowCount() == 1
-    assert model.index(0, 0).data() == filename
+    # A lone recording is labeled by its subject; the tooltip names its file.
+    assert model.index(0, 0).data() == "sub-01"
+    assert model.index(0, 0).data(Qt.ItemDataRole.ToolTipRole) == filename
     assert (
         model.index(0, 0).data(Qt.ItemDataRole.CheckStateRole)
         == Qt.CheckState.Unchecked
@@ -621,8 +623,8 @@ def test_welcome_tour_finish_selects_user_pipeline(
     packaged_config = WELCOME_CONFIG_PATH
     packaged_bytes = packaged_config.read_bytes()
     previous_root = ct.bids_root
-    checklist = main_window.viewer.input_node.input_widget.tab_widget.widget(0)
-    selected = checklist.model.index(0, 0).data()
+    recordings = main_window.viewer.input_node.input_widget.tab_widget.widget(0)
+    selected = recordings.recordings[0].basename
     if choice == "restore":
         ct.input_selection_changed([selected], "eeg")
         previous_config = ct.config_path

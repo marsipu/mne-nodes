@@ -1,10 +1,13 @@
 """Show which saved outputs a run creates, updates or skips, per recording."""
 
+from mne_bids import get_bids_path_from_fname
 from qtpy.QtCore import QSize, Qt
 from qtpy.QtGui import QIcon
 from qtpy.QtWidgets import QDialog, QHeaderView, QLabel, QPushButton, QVBoxLayout
 
-from mne_nodes.backend.selection_analysis import RunPlan
+from mne_nodes.backend.recording_selection import recording_tree
+from mne_nodes.backend.selection_analysis import PlannedOutput, RunPlan
+from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.gui_theme import theme_color
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
@@ -24,6 +27,41 @@ def output_status_icon(status: str) -> QIcon:
     return icon(f"output_{status}", color=theme_color(OUTPUT_STATUS[status][2]))
 
 
+def _summary(outputs: list[PlannedOutput]) -> str:
+    """Count outputs by status, e.g. ``1 to update, 2 new``."""
+    return ", ".join(
+        f"{count} {words}"
+        for status, (_, words, _) in OUTPUT_STATUS.items()
+        if (count := sum(output.status == status for output in outputs))
+    )
+
+
+def _with_outputs(tree: dict, outputs: dict) -> tuple[dict, list[PlannedOutput]]:
+    """Replace the items of a tree by rows of their outputs, counted per branch.
+
+    ``outputs`` maps the items, e.g. recording file names, to their outputs.
+    """
+    data, found = {}, []
+    for key, value in tree.items():
+        if isinstance(value, dict):
+            branch, below = _with_outputs(value, outputs)
+        else:
+            below = outputs[value]
+            branch = [
+                [
+                    OUTPUT_STATUS[output.status][0],
+                    output.node,
+                    output.output,
+                    output.path.name,
+                    f"Renamed from {output.legacy.name}" if output.legacy else "",
+                ]
+                for output in below
+            ]
+        data[f"{key} ({_summary(below)})"] = branch
+        found += below
+    return data, found
+
+
 class RunPlanDialog(QDialog):
     """List the saved outputs of a run plan with their status, per recording."""
 
@@ -39,27 +77,21 @@ class RunPlanDialog(QDialog):
         )
         description.setWordWrap(True)
         layout.addWidget(description)
-        items = {}
+        recordings, groups = {}, {}
         for output in plan.outputs:
-            name = f"{output.scope}: {output.item}" if output.scope else output.item
-            items.setdefault(name, []).append(output)
-        data = {}
-        for name, outputs in items.items():
-            summary = ", ".join(
-                f"{count} {words}"
-                for status, (_, words, _) in OUTPUT_STATUS.items()
-                if (count := sum(output.status == status for output in outputs))
-            )
-            data[f"{name} ({summary})"] = [
-                [
-                    OUTPUT_STATUS[output.status][0],
-                    output.node,
-                    output.output,
-                    output.path.name,
-                    f"Renamed from {output.legacy.name}" if output.legacy else "",
-                ]
-                for output in outputs
-            ]
+            if output.scope:
+                key = f"{output.scope}: {output.item}"
+                groups.setdefault(key, []).append(output)
+            else:
+                recordings.setdefault(output.item, []).append(output)
+        # Recordings are grouped like in recording trees, e.g. by subject.
+        tree = recording_tree(
+            [get_bids_path_from_fname(name) for name in recordings],
+            Settings().get("recording_levels"),
+            file_names=Settings().get("recording_file_names"),
+        )
+        data, _ = _with_outputs(tree, recordings)
+        data.update(_with_outputs({key: key for key in groups}, groups)[0])
         self.tree = TreeWidget(
             data,
             headers=["Recording / status", "Node", "Output", "File", "Note"],
@@ -73,6 +105,8 @@ class RunPlanDialog(QDialog):
         self.tree.view.header().setSectionResizeMode(
             QHeaderView.ResizeMode.ResizeToContents
         )
+        if len(plan.outputs) <= 100:
+            self.tree.view.expandAll()
         layout.addWidget(self.tree, stretch=1)
         if not plan.outputs:
             layout.addWidget(

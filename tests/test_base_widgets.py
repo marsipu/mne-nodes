@@ -268,3 +268,39 @@ def test_edit_models_keep_data():
     model = ShallowTreeModel(groups, checked, editable=True)
     assert model.setData(model.index(0, 0), "G1", edit)
     assert list(groups) == ["G1", "g2"] and checked == ["G1"]
+
+
+def test_recording_tree_checks_by_branch():
+    """Recordings nest in the chosen order, and a branch checks its recordings."""
+    from mne_bids import BIDSPath
+
+    from mne_nodes.backend.recording_selection import recording_tree
+    from mne_nodes.gui.widget_models.tree_models import TreeModel
+
+    recordings = [
+        BIDSPath(subject=subject, task="rest", run=run, datatype="eeg")
+        for subject in ["01", "02"]
+        for run in ["1", "2"]
+    ]
+    names = [recording.basename for recording in recordings]
+    tree = recording_tree(recordings, ["run", "subject"])
+    assert tree == {
+        "run-1": {"sub-01": names[0], "sub-02": names[2]},
+        "run-2": {"sub-01": names[1], "sub-02": names[3]},
+    }
+    # A lone recording gets a short label, not its long file name.
+    assert recording_tree(recordings[3:], ["run", "subject"]) == {"run-2": names[3]}
+    assert recording_tree(recordings[:2], ["subject"], file_names=True) == {
+        names[0]: names[0],
+        names[1]: names[1],
+    }
+
+    checked = [names[0]]
+    model = TreeModel(tree, checked=checked)
+    role = Qt.ItemDataRole.CheckStateRole
+    run_1, run_2 = model.index(0, 0), model.index(1, 0)
+    assert model.data(run_1, role) == Qt.CheckState.PartiallyChecked
+    assert model.setData(run_2, Qt.CheckState.Checked.value, role)
+    assert sorted(checked) == sorted([names[0], names[1], names[3]])
+    assert model.setData(run_1, Qt.CheckState.Unchecked.value, role)
+    assert sorted(checked) == sorted([names[1], names[3]])

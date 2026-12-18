@@ -20,7 +20,8 @@ from mne_nodes.backend.recording_selection import (
     entity_values,
 )
 from mne_nodes.gui.gui_theme import set_style_property
-from mne_nodes.gui.widgets.list_widgets import CheckList, SimpleList
+from mne_nodes.gui.widgets.list_widgets import CheckList
+from mne_nodes.gui.widgets.tree_widgets import RecordingTreeWidget
 
 
 class RecordingSelectionWidget(QWidget):
@@ -67,10 +68,10 @@ class RecordingSelectionWidget(QWidget):
 
         self.count_label = QLabel()
         layout.addWidget(self.count_label)
-        self.matches = []
-        self.match_list = SimpleList(self.matches)
+        # The recordings matching a rule, grouped like the checked ones
+        self.match_list = RecordingTreeWidget(self.recordings)
         if not self.expand:
-            self.match_list.setMaximumHeight(140)
+            self.match_list.setMaximumHeight(180)
         layout.addWidget(self.match_list)
 
         self.mode_cmbx.setCurrentIndex([*SELECTION_MODES].index(selection["mode"]))
@@ -78,9 +79,8 @@ class RecordingSelectionWidget(QWidget):
         self._mode_changed()
 
     def _recordings_page(self):
-        names = [recording.basename for recording in self.recordings]
         checked = self.selection.setdefault("recordings", [])
-        self.recording_list = CheckList(names, checked, ui_button_pos="bottom")
+        self.recording_list = RecordingTreeWidget(self.recordings, checked)
         if not self.expand:
             self.recording_list.setMaximumHeight(220)
         self.recording_list.checkedChanged.connect(self._update)
@@ -181,8 +181,9 @@ class RecordingSelectionWidget(QWidget):
             self.count_label.setText(f"Invalid regular expression: {error}")
             return
         set_style_property(self.regex_edit, "invalid", False)
-        self.matches[:] = [recording.basename for recording in matching]
-        self.match_list.content_changed()
+        # Recordings checked by hand are not listed again.
+        if self.selection["mode"] != "recordings":
+            self.match_list.replace_data(matching)
         self.count_label.setText(
             f"{len(matching)} of {len(self.recordings)} recordings selected"
         )

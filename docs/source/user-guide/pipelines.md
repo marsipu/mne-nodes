@@ -101,7 +101,8 @@ own plan: a stale result for one recording does not rerun other current recordin
 The line above **Run** counts the saved outputs **to update** (orange arrows),
 **new** (green plus) and **skipped** (gray check). Counts
 are per recording and saved output. **Details** lists them per recording, with
-the node, output and file of each. Group
+the node, output and file of each, nested like the
+[recordings of the input node](data.md#select-recordings). Group
 outputs are counted per selected group; a condition or hemisphere collection
 counts as one output. The button is outlined in orange when derivatives need
 creating or updating. Use a node's [overwrite box](derivatives.md#when-results-are-overwritten)

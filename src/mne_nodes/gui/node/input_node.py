@@ -1,5 +1,6 @@
 from copy import deepcopy
 
+from mne_bids import get_bids_path_from_fname
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtGui import QColor, QIcon, QPainter, QPixmap
 from qtpy.QtWidgets import (
@@ -36,8 +37,11 @@ from mne_nodes.gui.gui_theme import set_style_property, theme_color
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widget_registry import dialog_parent, get_widget
-from mne_nodes.gui.widgets.list_widgets import CheckListProgress
-from mne_nodes.gui.widgets.tree_widgets import CustomGroupTreeWidget, ShallowTreeWidget
+from mne_nodes.gui.widgets.tree_widgets import (
+    CustomGroupTreeWidget,
+    RecordingTreeWidget,
+    ShallowTreeWidget,
+)
 from mne_nodes.logger import logger
 
 
@@ -264,12 +268,17 @@ class InputWidget(QWidget):
                 )
                 checked[:] = [name for name in checked if name in available]
         self.ct.set("selected_inputs", self.selected_inputs)
-        # Clear tab widget
-        self.tab_widget.clear()
+        # Remove the old tabs, deleting their lists but keeping the group page
+        while self.tab_widget.count():
+            page = self.tab_widget.widget(0)
+            self.tab_widget.removeTab(0)
+            if page is not self.group_widget:
+                page.deleteLater()
         # Populate lists
         for dt, data in inventory.items():
             checked = self.selected_inputs.setdefault(dt, [])
-            dt_list = CheckListProgress(data, checked=checked, ui_button_pos="bottom")
+            recordings = [get_bids_path_from_fname(name) for name in data]
+            dt_list = RecordingTreeWidget(recordings, checked)
             dt_list.checkedChanged.connect(
                 lambda slct, dt=dt: self.ct.input_selection_changed(slct, data_type=dt)
             )

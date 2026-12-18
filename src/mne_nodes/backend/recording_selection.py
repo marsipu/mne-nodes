@@ -90,6 +90,92 @@ class RecordingSelection:
         return [recording for recording in recordings if self.matches(recording)]
 
 
+# Short names of the entities in labels, as in BIDS file names
+ENTITY_KEYS = {
+    "subject": "sub",
+    "session": "ses",
+    "task": "task",
+    "acquisition": "acq",
+    "run": "run",
+    "processing": "proc",
+    "recording": "recording",
+    "datatype": "",
+}
+
+# Entities of the levels of recording trees, unless chosen otherwise
+DEFAULT_LEVELS = ["subject", "session", "task", "run"]
+
+
+def entity_label(entity: str, value: str | None) -> str:
+    """Return an entity value as in file names, e.g. ``sub-01`` or ``meg``."""
+    if value is None:
+        return f"no {entity}"
+    key = ENTITY_KEYS.get(entity)
+    return f"{key}-{value}" if key else value
+
+
+def recording_tree(
+    recordings: Iterable[BIDSPath],
+    levels: Iterable[str],
+    leaf=None,
+    file_names: bool = False,
+) -> dict:
+    """Nest recordings by the entities telling them apart, e.g. subject › session.
+
+    ``levels`` are the entities of the branches, in their order. Entities with
+    one value for all recordings get no level. A recording is labeled by the
+    other entities telling it apart, so its label is short, e.g. ``run-1``.
+
+    Parameters
+    ----------
+    recordings : iterable of BIDSPath
+        The recordings to nest.
+    levels : iterable of str
+        The entities of the branches, e.g. ``["subject", "session"]``.
+    leaf : callable | None
+        Returns the value of a recording in the tree, by default its file name.
+    file_names : bool
+        Label the recordings by their full file names instead.
+
+    Returns
+    -------
+    tree : dict
+        Branches by entity label, e.g. ``{"sub-01": {"run-1": "sub-01_...fif"}}``.
+    """
+    recordings = sorted(recordings, key=lambda recording: recording.basename)
+    distinct = [
+        entity
+        for entity in SELECTION_ENTITIES
+        if len({getattr(recording, entity) for recording in recordings}) > 1
+    ]
+    branches = [entity for entity in levels if entity in distinct]
+    rest = [entity for entity in distinct if entity not in branches]
+    # Without other entities, the last level labels the recordings.
+    if not rest and branches:
+        rest = [branches.pop()]
+    # A lone recording is labeled by its first level, e.g. sub-01.
+    if len(recordings) == 1:
+        rest = [
+            entity
+            for entity in [*levels, *SELECTION_ENTITIES]
+            if getattr(recordings[0], entity) is not None
+        ][:1]
+    tree = {}
+    for recording in recordings:
+        node = tree
+        for entity in branches:
+            label = entity_label(entity, getattr(recording, entity))
+            node = node.setdefault(label, {})
+        label = " ".join(
+            entity_label(entity, getattr(recording, entity)) for entity in rest
+        )
+        # Recordings differing in other ways, e.g. their format, keep their names.
+        if file_names or not label or label in node:
+            label = recording.basename
+        node[label] = recording.basename if leaf is None else leaf(recording)
+    return tree
+
+
 def entity_values(recordings: Iterable[BIDSPath]) -> dict[str, list[str]]:
     """Return the values of the selectable entities found in the recordings."""
     values = {entity: set() for entity in SELECTION_ENTITIES}

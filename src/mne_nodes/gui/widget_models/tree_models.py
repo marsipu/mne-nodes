@@ -1,6 +1,6 @@
 from ast import literal_eval
 
-from qtpy.QtCore import QAbstractItemModel, QModelIndex, Qt
+from qtpy.QtCore import QAbstractItemModel, QModelIndex, Qt, Signal
 
 from mne_nodes.logger import logger
 
@@ -24,6 +24,8 @@ class TreeItem:
         self._parent = parent
         self._children = []
         self.path = path
+        # The values of the leaves at or below this item, if they are checkable
+        self.leaves = []
 
     def set_path(self, path):
         """Set the key path of the item and its children, e.g. after a rename."""
@@ -96,7 +98,16 @@ class TreeModel(QAbstractItemModel):
         Edit keys and the values of leaves in place, e.g. by double-clicking.
     icons : dict[str, QIcon] | None
         Icons shown next to cells by their text, e.g. a symbol for a status.
+    checked : list | None
+        Make leaves checkable: the list holds the values of the checked leaves
+        and is edited in place. Checking a branch checks all leaves below it.
+    value_tooltips : bool
+        Show the value of a leaf as tooltip of its key, e.g. if only keys are
+        shown.
     """
+
+    # The checked leaf values, after the user checked or unchecked items
+    checkedChanged = Signal(list)
 
     def __init__(
         self,
@@ -106,11 +117,17 @@ class TreeModel(QAbstractItemModel):
         item_counts=True,
         editable=False,
         icons=None,
+        checked=None,
+        value_tooltips=False,
     ):
         super().__init__(parent)
+        self.value_tooltips = value_tooltips
         self.item_counts = item_counts
         self.editable = editable
         self.icons = icons or {}
+        self.checkable = checked is not None
+        if self.checkable:
+            self._checked = checked
         if data is None:
             self._data = {}
         elif not isinstance(data, dict):
@@ -169,10 +186,18 @@ class TreeModel(QAbstractItemModel):
                 else:
                     # If value is not a dictionary, create a leaf
                     child = TreeItem([key, str(value)], parent_item, item_path)
+                    child.leaves = [value]
                     parent_item._children.append(child)
+
+        def collect_leaves(item):
+            for child in item._children:
+                item.leaves += collect_leaves(child)
+            return item.leaves
 
         # Start building the tree
         add_items(root, data)
+        if self.checkable:
+            collect_leaves(root)
         return root
 
     def _value(self, path):
@@ -194,6 +219,19 @@ class TreeModel(QAbstractItemModel):
 
     def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
         """Rename a key or change the value of a leaf in the dictionary."""
+        if role == Qt.ItemDataRole.CheckStateRole and self._is_checkable(index):
+            leaves = index.internalPointer().leaves
+            # In PyQt5 value is an integer, in PySide6 it is a Qt.CheckState
+            if value in (Qt.CheckState.Checked, 2):
+                self._checked += [leaf for leaf in leaves if leaf not in self._checked]
+            else:
+                unchecked = set(leaves)
+                self._checked[:] = [
+                    leaf for leaf in self._checked if leaf not in unchecked
+                ]
+            self.checked_changed()
+            self.checkedChanged.emit(self._checked)
+            return True
         if not (
             role == Qt.ItemDataRole.EditRole
             and self.editable
@@ -241,8 +279,40 @@ class TreeModel(QAbstractItemModel):
             return "" if value is None else str(value)
         if role == Qt.ItemDataRole.DecorationRole and self.icons:
             return self.icons.get(index.internalPointer().data(index.column()))
+        if role == Qt.ItemDataRole.ToolTipRole and self.value_tooltips:
+            item = index.internalPointer()
+            if not item._children and item.path is not None:
+                return item.data(1)
+        if role == Qt.ItemDataRole.CheckStateRole and self._is_checkable(index):
+            leaves = index.internalPointer().leaves
+            checked = set(self._checked)
+            count = sum(leaf in checked for leaf in leaves)
+            if count == 0:
+                return Qt.CheckState.Unchecked
+            if count == len(leaves):
+                return Qt.CheckState.Checked
+            return Qt.CheckState.PartiallyChecked
 
         return None
+
+    def _is_checkable(self, index):
+        """Whether an item has a check box, in its first column."""
+        return self.checkable and index.isValid() and index.column() == 0
+
+    def checked_changed(self):
+        """Update the check boxes, e.g. after ``_checked`` changed."""
+
+        def emit(parent):
+            if rows := self.rowCount(parent):
+                self.dataChanged.emit(
+                    self.index(0, 0, parent),
+                    self.index(rows - 1, 0, parent),
+                    [Qt.ItemDataRole.CheckStateRole],
+                )
+                for row in range(rows):
+                    emit(self.index(row, 0, parent))
+
+        emit(QModelIndex())
 
     def headerData(self, section, orientation, role=None):
         if (
@@ -304,6 +374,8 @@ class TreeModel(QAbstractItemModel):
         flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
         if self.editable and self._is_editable(index):
             flags |= Qt.ItemFlag.ItemIsEditable
+        if self._is_checkable(index):
+            flags |= Qt.ItemFlag.ItemIsUserCheckable
         return flags
 
 

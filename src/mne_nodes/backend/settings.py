@@ -41,6 +41,9 @@ default_device_settings = {
     "app_font_size": 12,  # Default application font size
     "keep_plots_open": True,  # Keep plot windows open after a pipeline finished
     "pipe_layout": "curved",  # Node-viewer pipe style (curved/straight/angle/routed)
+    # Entities of the levels of recording trees, e.g. subject › session
+    "recording_levels": ["subject", "session", "task", "run"],
+    "recording_file_names": False,  # Label recordings by their full file names
     "first_start": True,  # Flag indicating if this is the first start of the application
 }
 default_device_settings.update(

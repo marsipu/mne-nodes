@@ -108,11 +108,17 @@ dataset/
 ## Select recordings
 
 Check the recordings to process in the tab of their datatype.
+The recordings are nested by the entities that tell them apart, e.g. subject
+and then run, so each row shows only a short label such as `run-1`. Check a
+subject or session to check all of its recordings. **Group by** sets the order
+of the levels, and the label button next to it shows the full file names; both
+apply to all lists of recordings.
 
 ![The input node with a checked recording](../_static/screenshots/linux/select-recordings.png)
 
 To process recordings together, switch to **Groups** and group them by subject,
-session, run, task, or your own custom groups.
+session, run, task, or your own custom groups. To fill a custom group, select its
+recordings the same way, by checking them or by BIDS entities.
 
 ![The Groups tab of the input node](../_static/screenshots/linux/groups.png)
 

@@ -153,6 +153,9 @@ class CheckList(BaseList):
         An optional title
     model : QAbstractItemModel
         Provide an alternative to CheckListModel.
+    movable : bool
+        Add buttons moving the current item up or down, which reorder data in
+        place, e.g. to choose an order.
 
     Notes
     -----
@@ -174,9 +177,11 @@ class CheckList(BaseList):
         parent=None,
         title=None,
         model=None,
+        movable=False,
     ):
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
+        self.movable = movable
 
         model = model or CheckListModel(data, checked, one_check, show_index)
         super().__init__(
@@ -197,7 +202,28 @@ class CheckList(BaseList):
             if not self.model.one_check:
                 toolbar.add_button("check_all", "Check all items", self.select_all)
             toolbar.add_button("check_none", "Uncheck all items", self.clear_all)
+            if self.movable:
+                toolbar.add_separator()
+                toolbar.add_button(
+                    "move_up", "Move the current item up", lambda: self.move_current(-1)
+                )
+                toolbar.add_button(
+                    "move_down",
+                    "Move the current item down",
+                    lambda: self.move_current(1),
+                )
         self.build_layout(toolbar)
+
+    def move_current(self, step: int) -> None:
+        """Move the current item by *step* rows, reordering data in place."""
+        row = self.view.currentIndex().row()
+        target = row + step
+        data = self.model._data
+        if row < 0 or not 0 <= target < len(data):
+            return
+        data[row], data[target] = data[target], data[row]
+        self.content_changed()
+        self.view.setCurrentIndex(self.model.index(target, 0))
 
     def _checked_changed(self):
         self.checkedChanged.emit(self.model._checked)
