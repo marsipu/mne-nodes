@@ -54,7 +54,12 @@ from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.node.function_node import CommandNode, FunctionNode
 from mne_nodes.gui.node.input_node import InputNode
-from mne_nodes.gui.node.layout import LayoutEdge, LayoutNode, layered_layout
+from mne_nodes.gui.node.layout import (
+    LayoutEdge,
+    LayoutNode,
+    layered_layout,
+    snap_offset,
+)
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.node_scene import NodeScene
 from mne_nodes.gui.node.pipes import LivePipeItem, Pipe, SlicerPipeItem
@@ -91,6 +96,11 @@ class GraphState(Enum):
     LOADED = "loaded"
     # Loading raised, so the saved graph is kept unchanged and not shown.
     FAILED = "failed"
+
+
+def _port_height(port) -> float:
+    """Height of the center of *port*, where its pipes start, in the scene."""
+    return port.scenePos().y() + port.boundingRect().height() / 2
 
 
 class NodeViewer(QGraphicsView):
@@ -144,11 +154,14 @@ class NodeViewer(QGraphicsView):
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
+        # Dropped nodes snap to the grid and to straight pipes.
+        self.snap_nodes = True
         settings = getattr(ct, "settings", None)
         if settings is not None:
             layout = settings.get("pipe_layout", self._pipe_layout)
             if layout in PIPE_LAYOUTS:
                 self._pipe_layout = layout
+            self.snap_nodes = bool(settings.get("snap_nodes", True))
         self._last_size = self.size()
         self._detached_port: Port | None = None
         self._start_port: Port | None = None
@@ -596,10 +609,8 @@ class NodeViewer(QGraphicsView):
             raise ValueError("Function node name cannot be None.")
         self.function_nodes[function_name] = node
         self.add_node(node, pos=pos, connected=connected)
-        if node.checkbox_widget is not None:
-            node.checkbox_widget.toggled.connect(self._update_run_controls)
-        if node.overwrite_widget is not None:
-            node.overwrite_widget.toggled.connect(self._update_run_controls)
+        for button in (*node.save_buttons.values(), *node.overwrite_buttons.values()):
+            button.toggled.connect(self._update_run_controls)
 
         return node
 
@@ -748,18 +759,18 @@ class NodeViewer(QGraphicsView):
             new_node = node_class(
                 self.ct,
                 name=new_name,
-                force_overwrite=getattr(node, "force_overwrite", False),
+                save_outputs=node.saved_outputs(),
+                overwrite_outputs=node.overwritten_outputs(),
             )
             connections = [
                 (port.port_type, port.name, connected_port)
                 for port in node.ports
                 for connected_port in port.connected_ports
             ]
-            pos, checked = node.pos(), node.isChecked()
+            pos = node.pos()
             self.remove_node(node, force=True, refresh=False)
             self.add_function_node(node=new_node, pos=pos)
             new_node.setPos(pos)
-            new_node.setChecked(checked)
             for port_type, port_name, connected_port in connections:
                 port = new_node.port(
                     port_type=port_type, port_name=port_name, ignore_warnings=True
@@ -1418,7 +1429,7 @@ class NodeViewer(QGraphicsView):
                         for ancestor in self.upstream_nodes([node], include_start=True)
                         if isinstance(ancestor, FunctionNode)
                     ],
-                    [port.name for port in node.outputs],
+                    node.saved_outputs(),
                     node.produces_conditions(),
                     node in connected and node.isChecked(),
                     node in connected,
@@ -1525,7 +1536,10 @@ class NodeViewer(QGraphicsView):
             or len(port.execution_connected_ports) != 1
             or upstream.dirty
             or self.ct.deriv_root is None
-            or not upstream.isChecked()
+            or not any(
+                cp.node is upstream and cp.name in upstream.saved_outputs()
+                for cp in port.execution_connected_ports
+            )
             or upstream.get_description()[1] != "file"
             or any(
                 ancestor.get_description()[1] == "group"
@@ -2000,8 +2014,31 @@ class NodeViewer(QGraphicsView):
             return
         self._nodes_moving = False
         positions, self._press_node_positions = self._press_node_positions, {}
-        if any(node.pos() != pos for node, pos in positions.items()):
+        moved = [node for node, pos in positions.items() if node.pos() != pos]
+        if moved:
+            if self.snap_nodes:
+                self._snap(moved)
             self.schedule_pipe_redraw()
+
+    def _snap(self, nodes) -> None:
+        """Move dropped *nodes* together onto the grid or to straight pipes."""
+        moved = set(nodes)
+        heights = []
+        for node in moved:
+            for port in node.inputs + node.outputs:
+                if not port.isVisible():
+                    continue
+                for other in port.connected_ports:
+                    if other.node not in moved and other.isVisible():
+                        heights.append((_port_height(port), _port_height(other)))
+        anchor = min(nodes, key=lambda node: (node.pos().x(), node.pos().y()))
+        grid = self.scene().grid_size
+        dx, dy = snap_offset(
+            (anchor.pos().x(), anchor.pos().y()), heights, grid, grid / 2
+        )
+        if dx or dy:
+            for node in moved:
+                node.moveBy(dx, dy)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

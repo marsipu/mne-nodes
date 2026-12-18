@@ -795,13 +795,15 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     # Forced writes also invalidate dependent group results. Notebook execution
     # observes the same per-item plan as generated scripts.
     ct.set("selected_inputs", {"custom": ["cohort"]})
-    source.overwrite_widget.setChecked(True)
+    for button in source.overwrite_buttons.values():
+        button.setChecked(True)
     plan = viewer.run_plan()
     assert (plan.updated, plan.created, plan.skipped) == (5, 0, 0)
     notebook_mode = True
     viewer.run_pipeline()
     finish()
-    source.overwrite_widget.setChecked(False)
+    for button in source.overwrite_buttons.values():
+        button.setChecked(False)
     assert summary.read_text() == "8"
     plan = viewer.run_plan()
     assert (plan.updated, plan.created, plan.skipped) == (0, 0, 5)
@@ -2667,6 +2669,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
     for sequence in node_sequence.values():
         for node in sequence:
             node["checked"] = storage != "memory"
+            node["save_outputs"] = list(node["outputs"]) * node["checked"]
 
     validation_config_path = Path(__file__).parent / "validation_functions_config.json"
     script_path = tmp_path / "generated_pipeline.py"
@@ -2728,6 +2731,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
         for sequence in node_sequence.values():
             for node in sequence:
                 node["checked"] = True
+                node["save_outputs"] = list(node["outputs"])
         environment = {
             "python": platform.python_version(),
             "system": platform.system(),
@@ -2806,7 +2810,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
         run_pipeline()
         assert epochs_path.stat().st_mtime_ns != saved
         saved = epochs_path.stat().st_mtime_ns
-        viewer.node(node_name="test_epochs").checkbox_widget.setChecked(True)
+        viewer.node(node_name="test_epochs").setChecked(True)
         evokeds = viewer.node(node_name="test_evokeds")
         evokeds.parameter_guis["conditions"].value = [
             next(iter(mne.read_epochs(epochs_path).event_id))

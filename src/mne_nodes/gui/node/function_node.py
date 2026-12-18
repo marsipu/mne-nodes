@@ -1,10 +1,12 @@
 from copy import deepcopy
 
-from qtpy.QtCore import Qt
+from qtpy.QtCore import QPointF, Qt
+from qtpy.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from qtpy.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFrame,
+    QHBoxLayout,
     QScrollArea,
     QToolButton,
     QVBoxLayout,
@@ -15,13 +17,15 @@ from mne_nodes.backend.conditions import condition_parameter
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plugin_package import get_plugin_source
+from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
-from mne_nodes.gui.gui_theme import set_style_property
+from mne_nodes.gui.gui_theme import set_style_property, theme_color
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon, icon_size
-from mne_nodes.gui.node.base_node import BaseNode, header_toggle
+from mne_nodes.gui.node.base_node import BaseNode, NodeProxyWidget, icon_toggle
+from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.widget_registry import dialog_parent
 
 # Nodes with more parameters scroll them, at most this high.
@@ -148,17 +152,10 @@ class FunctionNode(BaseNode):
 
     def __init__(self, ct, **kwargs):
         func_meta = ct.get_function_meta(kwargs["name"])
-        if any(
-            ct.find_io("write", [name, *meta["accepted_ports"]], meta.get("write"))
-            for name, meta in func_meta["outputs"].items()
-        ):
-            checkbox = (
-                "Save: Store the results of this node as derivatives. Otherwise, "
-                "they are only passed on to the next nodes."
-            )
-        else:
-            checkbox = None
+        # Pipelines before per-output saving overwrite all outputs or none.
         force_overwrite = kwargs.pop("force_overwrite", False)
+        save_outputs = kwargs.pop("save_outputs", None)
+        overwrite_outputs = kwargs.pop("overwrite_outputs", None)
         # Ports follow the configuration. Saved ports only provide their ids,
         # which restore connections, so ports removed since then are dropped.
         saved_ports = kwargs.pop("ports", None) or []
@@ -168,10 +165,10 @@ class FunctionNode(BaseNode):
             (port["port_type"], port["name"]): port.get("old_id")
             for port in saved_ports
         }
-        super().__init__(ct, checkbox=checkbox, startable=False, **kwargs)
-        self.overwrite_widget = None
-        if self.checkbox_widget is not None:
-            self._add_overwrite_checkbox(force_overwrite)
+        super().__init__(ct, startable=False, **kwargs)
+        # Buttons to save and overwrite outputs which can be saved, by name
+        self.save_buttons = {}
+        self.overwrite_buttons = {}
         # Set Tooltip
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
@@ -201,6 +198,18 @@ class FunctionNode(BaseNode):
                 old_id=old_ids.get(("out", output_name)),
             )
             port.optional = optional
+            if ct.find_io(
+                "write",
+                [output_name, *output_kwargs["accepted_ports"]],
+                output_kwargs.get("write"),
+            ):
+                self._add_output_bar(output_name)
+        if overwrite_outputs is None:
+            overwrite_outputs = list(self.overwrite_buttons) * bool(force_overwrite)
+        for name, button in self.overwrite_buttons.items():
+            button.setChecked(name in overwrite_outputs)
+        if save_outputs is not None:
+            self.set_saved_outputs(save_outputs)
         # Initialize the parameters
         self.param_box, self.parameter_guis, self.parameter_frames = (
             create_parameter_panel(ct, self.name, self._parameter_changed)
@@ -218,17 +227,139 @@ class FunctionNode(BaseNode):
         settings = getattr(ct, "settings", None)
         self.set_compact(bool(settings and settings.get("compact_nodes")))
 
-    def _add_overwrite_checkbox(self, checked):
-        """Add a button next to Save to always overwrite saved results."""
-        self.overwrite_widget = header_toggle(
+    def _add_output_bar(self, name: str) -> None:
+        """Add buttons to save and overwrite an output next to its label."""
+        overwrite = icon_toggle(
             "overwrite",
-            "Overwrite: Save results on every run. Otherwise, saved results are "
+            f"Overwrite {name}: Save it on every run. Otherwise, a saved {name} is "
             "only overwritten if parameters of this or a previous node changed.",
         )
-        self.overwrite_widget.setChecked(checked)
-        self.overwrite_widget.setEnabled(self.checkbox_widget.isChecked())
-        self.checkbox_widget.toggled.connect(self.overwrite_widget.setEnabled)
-        self.header_bar.layout().insertWidget(0, self.overwrite_widget)
+        save = icon_toggle(
+            "save_results",
+            f"Save {name}: Store it as a derivative. Otherwise, it is only passed "
+            "on to the next nodes.",
+        )
+        overwrite.setEnabled(False)
+        save.toggled.connect(overwrite.setEnabled)
+        bar = QWidget()
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        for button in (overwrite, save):
+            layout.addWidget(button)
+            # Shown buttons count for the size of the bar before it is shown.
+            button.show()
+        bar.adjustSize()
+        proxy = NodeProxyWidget(self, self)
+        proxy.setWidget(bar)
+        self.output_bars[name] = proxy
+        self.save_buttons[name] = save
+        self.overwrite_buttons[name] = overwrite
+
+    def saved_outputs(self) -> list[str]:
+        """Names of the outputs which are saved."""
+        return [name for name, bt in self.save_buttons.items() if bt.isChecked()]
+
+    def overwritten_outputs(self) -> list[str]:
+        """Names of the saved outputs which are saved on every run."""
+        saved = self.saved_outputs()
+        return [
+            name
+            for name, button in self.overwrite_buttons.items()
+            if button.isChecked() and name in saved
+        ]
+
+    def set_saved_outputs(self, names) -> None:
+        """Save exactly the outputs in *names*."""
+        for name, button in self.save_buttons.items():
+            button.setChecked(name in names)
+
+    def isChecked(self):
+        """Whether any output of this node is saved."""
+        return bool(self.saved_outputs())
+
+    def setChecked(self, checked):
+        """Save all outputs which can be saved, or none."""
+        for button in self.save_buttons.values():
+            button.setChecked(checked)
+
+    def _lane_width(self, inputs, outputs):
+        """Room for the lines from inputs to the outputs they lead to."""
+        if not outputs:
+            return 0.0
+        return 3.0 * defaults["ports"]["spacing"] if inputs else 24.0
+
+    def paint_lane(self, painter):
+        """Show which input an output transforms, or that it is new.
+
+        A line leads from an input to the output of the same type, like raw to
+        raw. Outputs of a new type get a spark, with dotted lines from all
+        inputs.
+        """
+        inputs = [p for p in self.inputs if p.isVisible()]
+        outputs = [p for p in self.outputs if p.isVisible()]
+        if not outputs:
+            return
+        inset = defaults["nodes"]["label_inset"]
+        left = inset + 2 + self._label_width(inputs) if inputs else inset
+        right = self._width - self._label_width(outputs) - inset - 8
+        right -= self._bar_width(outputs)
+
+        def center(port):
+            return port.pos().y() + port.boundingRect().height() / 2
+
+        def type_color(port, alpha=1.0):
+            color = datatype_color(port.name, port.accepted_ports)
+            color = QColor(color) if color else theme_color("text_muted")
+            color.setAlphaF(alpha)
+            return color
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        by_name = {port.name: port for port in inputs}
+        size = 5.0
+        for output in outputs:
+            y = center(output)
+            source = by_name.get(output.name)
+            end = QPointF(right - size, y)
+            if source is not None:
+                path = QPainterPath(QPointF(left, center(source)))
+                middle = (left + end.x()) / 2
+                path.cubicTo(QPointF(middle, center(source)), QPointF(middle, y), end)
+                pen = QPen(type_color(output, 0.8), 1.6)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+                arrow = QPolygonF(
+                    [
+                        QPointF(right, y),
+                        QPointF(right - size - 1, y - size * 0.7),
+                        QPointF(right - size - 1, y + size * 0.7),
+                    ]
+                )
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(type_color(output, 0.8))
+                painter.drawPolygon(arrow)
+                continue
+            spark = QPointF(right - size, y)
+            for port in inputs:
+                pen = QPen(type_color(port, 0.45), 1.2, Qt.PenStyle.DotLine)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                path = QPainterPath(QPointF(left, center(port)))
+                middle = (left + spark.x()) / 2
+                path.cubicTo(
+                    QPointF(middle, center(port)),
+                    QPointF(middle, y),
+                    spark - QPointF(size + 2, 0),
+                )
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+            side = int(3.2 * size)
+            pixmap = icon("created", color=type_color(output)).pixmap(side, side)
+            painter.drawPixmap(QPointF(spark.x() - side / 2, y - side / 2), pixmap)
+        painter.restore()
 
     def set_compact(self, compact: bool) -> None:
         """Hide the parameters in the node and edit them in a window instead."""
@@ -258,12 +389,14 @@ class FunctionNode(BaseNode):
 
     @property
     def force_overwrite(self):
-        """Whether saved results are overwritten even if nothing changed."""
-        return self.overwrite_widget is not None and self.overwrite_widget.isChecked()
+        """Whether any output is overwritten even if nothing changed."""
+        return any(button.isChecked() for button in self.overwrite_buttons.values())
 
     def get_description(self):
         description, target = super().get_description()
         description["force_overwrite"] = self.force_overwrite
+        description["save_outputs"] = self.saved_outputs()
+        description["overwrite_outputs"] = self.overwritten_outputs()
         description["condition_inputs"] = self.condition_inputs()
         return description, target
 
@@ -300,9 +433,27 @@ class FunctionNode(BaseNode):
         return memo[self.id]
 
     def to_dict(self):
+        # "checked" and "force_overwrite" keep pipelines readable for versions
+        # before per-output saving, which save all outputs or none.
         node_dict = super().to_dict()
         node_dict["force_overwrite"] = self.force_overwrite
+        node_dict["save_outputs"] = self.saved_outputs()
+        node_dict["overwrite_outputs"] = self.overwritten_outputs()
         return node_dict
+
+    @classmethod
+    def from_dict(cls, ct, node_dict):
+        """Restore a node, with the saved outputs of newer pipelines."""
+        if "save_outputs" not in node_dict:
+            return super().from_dict(ct, node_dict)
+        kwargs = {
+            key: value
+            for key, value in node_dict.items()
+            if key not in ("class", "pos", "checked")
+        }
+        node = cls(ct=ct, **kwargs)
+        node.xy_pos = node_dict["pos"]
+        return node
 
     def _parameter_changed(self, parameter_name):
         """Mark this parameter and its dependent nodes for rerun."""

@@ -169,6 +169,17 @@ class RunPlan:
         )
 
 
+def _overwrites(description: dict, output: str | None = None) -> bool:
+    """Whether a node saves *output*, or any output, on every run."""
+    if not (description["checked"] and description.get("force_overwrite")):
+        return False
+    # Pipelines before per-output saving overwrite all outputs.
+    overwrite = description.get("overwrite_outputs")
+    if overwrite is None:
+        return True
+    return output in overwrite if output is not None else bool(overwrite)
+
+
 def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPlan:
     """Plan only needed work, preserving unchanged saved outputs per recording."""
     reports = inspect_selection_history(
@@ -204,8 +215,10 @@ def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPl
             "skipped"
             if reusable
             and not any(
-                by_name[name].description.get("force_overwrite")
-                and by_name[name].description["checked"]
+                _overwrites(
+                    by_name[name].description,
+                    report.output if name == node.name else None,
+                )
                 for name in node.ancestors
             )
             else "updated"

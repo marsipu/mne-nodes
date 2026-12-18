@@ -43,6 +43,7 @@ ICONS = {
     "parameters": "mdi6.cog-outline",
     "save_results": "mdi6.content-save-outline",
     "overwrite": "mdi6.file-replace-outline",
+    "created": "mdi6.creation",
     "conflicts": "mdi6.file-compare",
     "apply": "mdi6.check-all",
     "auto_layout": "mdi6.sitemap-outline",

@@ -63,6 +63,13 @@ default = false
 alias = "Compact nodes"
 description = "Hide parameters in the nodes and edit them in a window opened with the gear button. Applied immediately."
 
+[snap_nodes]
+tab = "Node Editor"
+gui_type = "BoolGui"
+default = true
+alias = "Snap nodes"
+description = "Align dropped nodes with the grid, or with a connected node so that the pipe between them is straight. Applied immediately."
+
 [console_word_wrap]
 tab = "Console"
 gui_type = "BoolGui"

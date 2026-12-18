@@ -356,6 +356,8 @@ def test_node_serialization(nodeviewer):
     for index, node in enumerate(nodeviewer.nodes.values()):
         node.setPos(800 * (index + 1), 200 * (index + 1))
     positions = {node.name: node.pos() for node in nodeviewer.nodes.values()}
+    function.set_saved_outputs(["raw"])
+    function.overwrite_buttons["raw"].setChecked(True)
     viewer_dict = nodeviewer.to_dict()
     nodeviewer.clear()
     nodeviewer.from_dict(viewer_dict)
@@ -374,9 +376,20 @@ def test_node_serialization(nodeviewer):
         [item for item in input_node.childItems() if isinstance(item, Port)]
     ) == len(input_node.ports)
     assert {node.name: node.pos() for node in nodeviewer.nodes.values()} == positions
+    assert function_node.saved_outputs() == ["raw"]
+    assert function_node.overwritten_outputs() == ["raw"]
     trans = input_node.output(port_name="trans")
     assert not trans.isEnabled()
     assert len(trans.connected_ports) == 1
+
+    # Pipelines before per-output saving save and overwrite all outputs.
+    old_dict = deepcopy(second_viewer_dict)
+    for node_dict in old_dict["nodes"].values():
+        if node_dict["name"] == "test_filter":
+            del node_dict["save_outputs"], node_dict["overwrite_outputs"]
+    nodeviewer.from_dict(old_dict)
+    old_node = nodeviewer.node(node_name="test_filter")
+    assert old_node.saved_outputs() == old_node.overwritten_outputs() == ["raw"]
 
     # Saved ports no longer in the configuration are not restored.
     del ct.function_meta["test_filter"]["inputs"]["trans"]
@@ -626,7 +639,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     )
 
     # A saved checkpoint lets an update omit the unchanged preprocessing chain.
-    epochs_node.checkbox_widget.setChecked(True)
+    epochs_node.setChecked(True)
     recording = ct.get_datatype_items("eeg")[0]
     ct.input_selection_changed([recording], "eeg")
     path = (
@@ -658,7 +671,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
 
     # Missing checkpoints and unchecked Save both require upstream recomputation.
     for saved in (False, True):
-        epochs_node.checkbox_widget.setChecked(saved)
+        epochs_node.setChecked(saved)
         if saved:
             path.unlink()
         evokeds_node.parameter_guis["conditions"].value = [str(saved)]
@@ -679,9 +692,9 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     process.allFinished.emit(0, QProcess.ExitStatus.NormalExit)
     assert evokeds_node.dirty
 
-    # The header shows the Save button of a new node also without parameters.
+    # A new node shows the Save button of its output also before Qt shows it.
     new_node = viewer.add_function_node("test_epochs")
-    assert new_node.header_proxy.isVisible()
+    assert new_node.output_bars["epochs"].isVisible()
     # Compact nodes edit their parameters in a window, which updates the node.
     viewer.set_compact_nodes(True)
     assert not filter_node.param_proxy.isVisible()

@@ -313,3 +313,32 @@ def layered_layout(nodes, edges, x_gap, y_gap, down_stream=True, iterations=300)
             positions[node.key] = (left, node.y)
         x += width + x_gap
     return positions
+
+
+def snap_offset(anchor, port_heights, grid, tolerance):
+    """Return the shift ``(dx, dy)`` which snaps dropped nodes into place.
+
+    The nodes move together, so that their arrangement stays. ``x`` snaps the
+    left edge of the *anchor* node to the grid. ``y`` makes the most level of
+    the pipes to other nodes straight, if one is off by at most *tolerance*;
+    otherwise it snaps the top edge of the *anchor* to the grid.
+
+    Parameters
+    ----------
+    anchor : tuple of float
+        The top left corner of the node the others align with.
+    port_heights : list of tuple
+        Heights of a port of a moved node and of the port of another node it is
+        connected to, in scene coordinates.
+    grid : float
+        The distance between grid lines.
+    tolerance : float
+        The largest height difference of a pipe which is straightened.
+    """
+    dx = round(anchor[0] / grid) * grid - anchor[0]
+    level = [
+        other - own for own, other in port_heights if abs(other - own) <= tolerance
+    ]
+    if level:
+        return dx, min(level, key=abs)
+    return dx, round(anchor[1] / grid) * grid - anchor[1]

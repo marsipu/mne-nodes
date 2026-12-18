@@ -421,17 +421,20 @@ class InputNode(BaseNode):
         )
         self._empty_rooms = empty_rooms
         associated = {"subject": bool(subjects), "raw_er": bool(empty_rooms)}
-        visibility_changed = False
+        folded = []
         for port in self.outputs:
             reason = unavailable.get(port.name, "")
-            if port.name in associated:
-                visible = associated[port.name]
-                visibility_changed |= port.isVisible() != visible
-                port.setVisible(visible)
-                if not visible:
-                    reason = f"No {port.name} data in this dataset."
+            present = associated.get(port.name, True)
+            if not present:
+                reason = f"No {port.name} data in this dataset."
             port.setEnabled(not reason)
             port.setOpacity(0.35 if reason else 1.0)
             port.setToolTip(reason)
-        if visibility_changed and self.scene() is not None:
-            self.draw_node()
+            # Unavailable outputs go behind the "+N" marker unless connected.
+            if not present:
+                port.setVisible(False)
+            elif reason and not port.connected_ports:
+                folded.append(port)
+            else:
+                port.setVisible(True)
+        self.fold_ports(folded)

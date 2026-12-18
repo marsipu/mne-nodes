@@ -33,6 +33,10 @@ be left unconnected, in which case the function's default is used.
 
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports.png)
 
+When you drop a node, it snaps to the grid of the canvas. Near the height of a
+connected node, it snaps so that the connection between them is straight. Turn
+this off with **View > Snap Nodes**.
+
 Faster: right-click a port to add a compatible function that is connected
 right away.
 
@@ -79,7 +83,11 @@ which opens the parameters in a window.
 
 Ports and connections are colored by the kind of data, e.g. raw data, epochs or
 source estimates, and the arrow on a connection points in the direction the data
-flows. You can change these colors in the [settings](settings.md).
+flows. You can change these colors in the [settings](settings.md). Inside a
+node, the inputs are on the left and the outputs on the right, with the
+parameters below. A line leads from an input to the output it changes, like raw
+data to filtered raw data. A spark marks an output of a new kind, like epochs
+made from raw data, with dotted lines from the inputs it is made from.
 
 ## 5. Run
 
@@ -93,7 +101,7 @@ own plan: a stale result for one recording does not rerun other current recordin
 The label previews saved outputs **to update**, **new** and **skipped**. Counts
 are per recording and distinct saved checkpoint, not per node. Group
 outputs are counted per selected group; a condition or hemisphere collection
-counts as one output. Processing and plotting steps whose **Save** button is off
+counts as one output. Processing and plotting steps without a **Save** button turned on
 save nothing; their planned runs per recording or group appear as
 **unsaved** when there are any. The button is outlined in orange when derivatives need
 creating or updating. Use a node's [overwrite box](derivatives.md#when-results-are-overwritten)

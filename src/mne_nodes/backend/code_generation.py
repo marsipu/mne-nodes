@@ -215,6 +215,7 @@ class CodeGenerator:
                         {
                             **nodes[index],
                             "save_outputs": list(outputs),
+                            "overwrite_outputs": list(outputs),
                             "force_overwrite": bool(outputs),
                         }
                         for index, outputs in signature
@@ -595,7 +596,9 @@ class CodeGenerator:
         ):
             ports = node.get("output_ports", {}).get(output) or []
             arguments.append(f"ports={ports!r}")
-        if node.get("force_overwrite"):
+        # Pipelines before per-output saving overwrite all outputs or none.
+        overwrite = node.get("overwrite_outputs", node["outputs"])
+        if node.get("force_overwrite") and output in overwrite:
             arguments.append("force=True")
         return f"{item}.save({', '.join(arguments)})\n"
 

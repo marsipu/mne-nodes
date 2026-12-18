@@ -343,6 +343,16 @@ class MainWindow(QMainWindow):
         compact_nodes_action.toggled.connect(self.set_compact_nodes)
         view_menu.addAction(compact_nodes_action)
         self.compact_nodes_action = compact_nodes_action
+        snap_nodes_action = QAction(
+            "&Snap Nodes",
+            parent=self,
+            checkable=True,
+            statusTip="Align dropped nodes with the grid or with straight pipes.",
+        )
+        snap_nodes_action.setChecked(bool(self.settings.get("snap_nodes")))
+        snap_nodes_action.toggled.connect(self.set_snap_nodes)
+        view_menu.addAction(snap_nodes_action)
+        self.snap_nodes_action = snap_nodes_action
         console_wrap_action = QAction(
             "Console &Word Wrap",
             parent=self,
@@ -640,6 +650,11 @@ class MainWindow(QMainWindow):
         self.settings.set("compact_nodes", compact)
         self._apply_setting("compact_nodes", compact)
 
+    def set_snap_nodes(self, snap: bool) -> None:
+        """Apply and persist whether dropped nodes snap into place."""
+        self.settings.set("snap_nodes", snap)
+        self._apply_setting("snap_nodes", snap)
+
     def set_console_word_wrap(self, enabled: bool) -> None:
         """Apply and persist console word wrapping for all open consoles."""
         self.settings.set("console_word_wrap", enabled)
@@ -672,6 +687,10 @@ class MainWindow(QMainWindow):
             self.viewer.set_compact_nodes(bool(value))
             with QSignalBlocker(self.compact_nodes_action):
                 self.compact_nodes_action.setChecked(bool(value))
+        elif name == "snap_nodes":
+            self.viewer.snap_nodes = bool(value)
+            with QSignalBlocker(self.snap_nodes_action):
+                self.snap_nodes_action.setChecked(bool(value))
         elif name in ("app_font", "app_font_size"):
             set_app_font_size()
         elif name == "pipe_layout":
