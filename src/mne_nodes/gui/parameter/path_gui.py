@@ -6,11 +6,12 @@ from qtpy.QtWidgets import QHBoxLayout
 
 from mne_nodes.gui.widget_registry import dialog_parent
 
-from .param import Param, icon_button, value_preview
+from .param import Param, icon_button, show_preview, value_preview
 
 
 class PathGui(Param):
     data_type = Path
+    inline_none = True
 
     def __init__(self, pick_mode: Literal["file", "directory"] = "file", **kwargs: Any):
         super().__init__(**kwargs)
@@ -23,6 +24,7 @@ class PathGui(Param):
         icon = "file" if pick_mode == "file" else "folder"
         self.param_widget = icon_button(icon, f"Choose a {pick_mode}", self._pick_path)
         layout.addWidget(self.param_widget)
+        layout.addWidget(self.clear_button())
         self.init_ui(layout)
 
     def _pick_path(self):
@@ -38,8 +40,13 @@ class PathGui(Param):
 
     def _set_widget_value(self, value):
         self._path = str(value)
-        self.display_widget.setText(Path(value).name or str(value))
+        show_preview(self.display_widget, Path(value).name or str(value))
         self.display_widget.setToolTip(str(value))
+
+    def _set_widget_none(self):
+        self._path = None
+        show_preview(self.display_widget, None)
+        self.display_widget.setToolTip("")
 
     def _get_widget_value(self):
         if self._path in (None, ""):

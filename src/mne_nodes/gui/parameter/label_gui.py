@@ -19,7 +19,7 @@ from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList, SimpleList
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
-from .param import Param, icon_button, value_preview
+from .param import Param, icon_button, show_preview, value_preview
 from .utils import convert_list_to_string
 
 
@@ -366,6 +366,7 @@ class LabelDialog(SimpleDialog):
 
 class LabelGui(Param):
     data_type = list
+    inline_none = True
 
     def __init__(self, value_string_length: int | None = 30, **kwargs: Any):
         super().__init__(**kwargs)
@@ -381,9 +382,11 @@ class LabelGui(Param):
         check_list_layout.addWidget(self.value_label)
         self.param_widget = icon_button("brain", "Choose labels", self.show_dialog)
         check_list_layout.addWidget(self.param_widget)
+        check_list_layout.addWidget(self.clear_button())
         self.init_ui(check_list_layout)
 
     def show_dialog(self):
+        self.restore_value()
         if self._dialog is None:
             self._dialog = LabelDialog(self)
             self._dialog.open()
@@ -393,9 +396,13 @@ class LabelGui(Param):
     def _set_widget_value(self, value):
         if value is not None:
             self.cached_value = value
-        self.value_label.setText(
-            convert_list_to_string(value, self.unit, self.value_string_length)
+        show_preview(
+            self.value_label,
+            convert_list_to_string(value, self.unit, self.value_string_length),
         )
+
+    def _set_widget_none(self):
+        show_preview(self.value_label, None)
 
     def _get_widget_value(self):
         if self.value is None:
@@ -403,7 +410,6 @@ class LabelGui(Param):
                 value = self.cached_value
             else:
                 value = []
-            self.value_label.clear()
         else:
             value = self.value
 

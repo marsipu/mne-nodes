@@ -55,6 +55,22 @@ and the node and everything after it are outlined until they have run again.
 
 ![A changed parameter with an orange bar](../_static/screenshots/linux/parameters.png)
 
+Many functions accept `None` for a parameter, like `l_freq=None` to skip the
+high-pass filter. Such a parameter shows a gray "None" while it is empty:
+
+- To set `None`, click the clear button (a circled ✕) in or next to the field,
+  or delete the number.
+- To set a value again, type one. The arrows of a number field bring back the
+  last value, and the edit button of a list or table starts from it.
+- In a pair of numbers, like `baseline`, each number can be `None` on its own.
+  `(None, 0)`, for example, reaches from the start of the epochs to 0 s.
+
+Some parameters keep a checkbox before their name, which sets the whole
+parameter to `None`. A pair of numbers has one, because `baseline=None` (no
+baseline correction) differs from `(None, None)` (the whole epoch). Text fields
+and on/off switches have one too, because an empty text or an unchecked box is a
+value of its own.
+
 For a clearer overview of large pipelines, choose **View > Compact Nodes**
 (`Ctrl+Shift+P`). Nodes then show a gear button instead of their parameters,
 which opens the parameters in a window.

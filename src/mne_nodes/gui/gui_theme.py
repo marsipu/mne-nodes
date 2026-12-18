@@ -34,6 +34,7 @@ from qtpy.QtWidgets import QApplication, QProxyStyle, QStyle, QWidget
 
 from mne_nodes import resources
 from mne_nodes.backend.settings import Settings
+from mne_nodes.gui import icons
 from mne_nodes.logger import logger
 
 THEMES: dict[str, dict[str, str]] = {
@@ -530,6 +531,9 @@ QLabel#valuePreview {
     padding: 3px 6px; color: $text_muted; min-height: 18px;
 }
 QLabel#valuePreview:disabled { background: $surface; color: $text_disabled; }
+QLabel#valuePreview[none="true"], QComboBox[none="true"] {
+    color: $text_disabled;
+}
 QWidget#parameterPanel { background: transparent; }
 QFrame#parameterRow { border: none; border-left: 2px solid transparent; }
 QFrame#parameterRow[changed="true"] {
@@ -597,6 +601,12 @@ class AppStyle(QProxyStyle):
             font = widget.font() if widget is not None else QApplication.font()
             size = max(size, QFontMetrics(font).height())
         return size
+
+    def standardIcon(self, standard_icon, option=None, widget=None):
+        """Draw the clear button of text fields with the icon set of the app."""
+        if standard_icon == QStyle.StandardPixmap.SP_LineEditClearButton:
+            return icons.icon("clear", color=theme_color("text_muted"))
+        return super().standardIcon(standard_icon, option, widget)
 
 
 # Qt owns the application style; this reference keeps its Python wrapper.

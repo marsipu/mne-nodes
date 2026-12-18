@@ -6,12 +6,13 @@ from qtpy.QtWidgets import QHBoxLayout
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
-from .param import Param, icon_button, value_preview
+from .param import Param, icon_button, show_preview, value_preview
 from .utils import convert_list_to_string
 
 
 class CheckListGui(Param):
     data_type = list
+    inline_none = True
 
     def __init__(
         self,
@@ -30,9 +31,11 @@ class CheckListGui(Param):
         check_list_layout.addWidget(self.value_label)
         self.param_widget = icon_button("checklist", "Choose items", self.open_dialog)
         check_list_layout.addWidget(self.param_widget)
+        check_list_layout.addWidget(self.clear_button())
         self.init_ui(check_list_layout)
 
     def open_dialog(self):
+        self.restore_value()
         dlg = SimpleDialog(
             CheckList(data=self.options, checked=self.value, one_check=self.one_check),
             self,
@@ -49,9 +52,13 @@ class CheckListGui(Param):
     def _set_widget_value(self, value):
         if value is not None:
             self.cached_value = value
-        self.value_label.setText(
-            convert_list_to_string(value, self.unit, self.value_string_length)
+        show_preview(
+            self.value_label,
+            convert_list_to_string(value, self.unit, self.value_string_length),
         )
+
+    def _set_widget_none(self):
+        show_preview(self.value_label, None)
 
     def _get_widget_value(self):
         if self.value is None:
@@ -59,7 +66,6 @@ class CheckListGui(Param):
                 value = self.cached_value
             else:
                 value = []
-            self.value_label.clear()
         else:
             value = self._value
 

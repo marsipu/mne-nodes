@@ -66,6 +66,7 @@ ICONS = {
     "rename": "mdi6.form-textbox",
     "copy": "mdi6.content-copy",
     "close": "mdi6.close",
+    "clear": "mdi6.close-circle-outline",
     "refresh": "mdi6.refresh",
     "reset": "mdi6.restore",
     "search": "mdi6.magnify",

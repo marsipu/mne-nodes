@@ -36,6 +36,19 @@ data source, and emit `paramChanged`. Subclasses provide the widget-specific
 get/set hooks and `data_type`. Reuse the base None-selection behavior rather
 than adding a competing checkbox implementation.
 
+Widgets that can show `None` themselves set `inline_none = True`. With
+`none_select`, they get no None-checkbox; instead they implement
+`_set_widget_none()`, return `None` from `_get_widget_value()` for an empty
+field, and add `clear_button()` to their row. The base class shows that button
+only while there is a value. Number fields use `OptionalSpinBox` or
+`OptionalDoubleSpinBox` from `gui/widgets/optional_spinbox.py`, which have a
+real None state, show the gray "None" placeholder and bring back their last
+value with the arrows. Value previews show `None` with `show_preview(label,
+None)`; call `restore_value()` before an editor changes the value in place.
+Keep the checkbox where an empty field is a value of its own, like an empty
+string, or where `None` for the whole parameter differs from `None` in its
+elements, like the pair of `DualTupleGui`.
+
 ## Styling
 
 mne-nodes always uses Qt's Fusion style and draws everything else itself, so

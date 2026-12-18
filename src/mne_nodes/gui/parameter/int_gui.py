@@ -1,12 +1,13 @@
 from typing import Any
 
-from qtpy.QtWidgets import QSpinBox
+from mne_nodes.gui.widgets.optional_spinbox import OptionalSpinBox
 
 from .param import Param, number_row
 
 
 class IntGui(Param):
     data_type = int
+    inline_none = True
 
     def __init__(
         self,
@@ -21,7 +22,7 @@ class IntGui(Param):
         min_val = 0 if min_val is None else min_val
         max_val = 1000 if max_val is None else max_val
 
-        self.param_widget = QSpinBox()
+        self.param_widget = OptionalSpinBox(optional=self.none_select)
         self.param_widget.setMinimum(min_val)
         self.param_widget.setMaximum(max_val)
         # Commit typed numbers on Enter or focus loss rather than per keystroke.
@@ -31,7 +32,7 @@ class IntGui(Param):
             self.param_widget.setSpecialValueText(special_value_text)
         if self.unit:
             self.param_widget.setSuffix(f" {self.unit}")
-        self.param_widget.valueChanged.connect(self._on_widget_changed)
+        self.param_widget.optionalValueChanged.connect(self._on_widget_changed)
 
         self.init_ui(number_row(self.param_widget))
 
@@ -44,7 +45,10 @@ class IntGui(Param):
             widget.setMinimum(value)
         if self._limits[1] is None and value > widget.maximum():
             widget.setMaximum(value)
-        widget.setValue(value)
+        widget.set_value_or_none(value)
+
+    def _set_widget_none(self):
+        self.param_widget.set_value_or_none(None)
 
     def _get_widget_value(self):
-        return self.param_widget.value()
+        return self.param_widget.value_or_none()
