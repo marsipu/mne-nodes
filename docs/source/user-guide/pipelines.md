@@ -98,8 +98,10 @@ saved outputs, reusing readable upstream results rather than computing them agai
 Dependencies that cannot be loaded are rerun as needed. Each recording has its
 own plan: a stale result for one recording does not rerun other current recordings.
 
-The label previews saved outputs **to update**, **new** and **skipped**. Counts
-are per recording and distinct saved checkpoint, not per node. Group
+The line above **Run** counts the saved outputs **to update** (orange arrows),
+**new** (green plus) and **skipped** (gray check). Counts
+are per recording and saved output. **Details** lists them per recording, with
+the node, output and file of each. Group
 outputs are counted per selected group; a condition or hemisphere collection
 counts as one output. Processing and plotting steps without a **Save** button turned on
 save nothing; their planned runs per recording or group appear as
@@ -117,10 +119,6 @@ appears in the dedicated **UI** area at the right end of the status bar, without
 opening progress dialogs. This is separate from generated pipeline execution:
 the console continues to show progress and errors from processing subprocesses.
 Run checks the plan again before starting.
-
-If several saved steps write the same derivative filename, the last step owns
-that checkpoint. Earlier results are recomputed when needed, rather than loaded
-from the later step's file.
 
 Run requires selected inputs. The console shows progress and errors;
 press `C` to show or hide it. Indicators clear only after a successful run;

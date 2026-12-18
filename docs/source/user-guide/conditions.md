@@ -1,13 +1,13 @@
 # Events and conditions
 
-A condition is a selection of trials, e.g. all trials of auditory stimuli.
+A condition is a selection of trials, either by event-id or by combining event-ids (have a look at the official mne-documentation for that [here](https://mne.tools/stable/auto_tutorials/epochs/10_epochs_overview.html#subselecting-epochs))
 Conditions are defined once for the whole pipeline, so that all nodes using
 them, e.g. for evoked responses and their source estimates, select the same
 trials.
 
 ## Events and event IDs
 
-The input node offers the `events` and `event_id` of each recording, if its
+The input node offers ports for the `events` and `event_id` of each recording, if its
 `_events.tsv` in the dataset has trial types. See
 [Datasets and recordings](data.md#associated-data). Recordings of one dataset
 can have different events and event IDs.
@@ -22,11 +22,7 @@ Choose **BIDS > Events and conditions...**. The events of all recordings are
 read first, which can take a moment. Then add a **condition set**, which defines
 event IDs and conditions for a selection of recordings:
 
-- **Recordings**: choose how to select recordings. Check them under
-  **Recordings**, select them by **BIDS entities**, such as session or task, or
-  by a **Regular expression** for the file name. Entities and expressions also
-  select recordings added to the dataset later. Without checked entity values,
-  all recordings are selected.
+- **Recordings**: [Select](data.md#select-recordings)
 - **Event IDs**: **Show events...** lists the events of the selected
   recordings with their values, names and numbers. For recordings without trial
   types, add names and values here, or add the unnamed values from the events
@@ -43,7 +39,7 @@ different recordings.
 
 ## Select conditions in a node
 
-A parameter for conditions lists the conditions of the pipeline. Check the
+A speical parameter for conditions lists the conditions of the pipeline that are available. Check the
 conditions to use, or click **Define conditions…** to edit them. Without a
 selection, all trials are used as the condition `all`.
 
@@ -59,7 +55,8 @@ Some nodes combine all conditions instead, e.g. a plot comparing them. They run
 once and get the data of every condition.
 
 Saved results get a collision-resistant condition label in their file name,
-e.g. `sub-01_task-audvis_desc-auditory<id>_ave.fif`. When you start from a
+after the node's label, e.g.
+`sub-01_task-audvis_desc-makeEvokedsauditory<id>_ave.fif`. When you start from a
 later node, only conditions saved by the latest run are read again.
 
 To write functions using conditions, see

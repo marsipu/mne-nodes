@@ -41,6 +41,19 @@ describes as a BIDS derivative dataset in its `dataset_description.json`. To
 use another folder, choose **BIDS > Derivative storage...**. Existing results are not
 moved. Coregistration transformations are stored in the same folder.
 
+Each saved output gets its own file, named after its recording and its node with
+the BIDS entity `desc-`, e.g. `sub-01_task-rest_desc-filterRaw_raw.fif` for the
+node `filter_raw`. A second node of the same function, `filter_raw-1`, saves to
+`desc-filterRaw1`, so a later node never overwrites the result of an earlier
+one. Of a node with several outputs, the output name is added if their suffixes
+do not tell them apart. Results per condition add the condition to the label.
+
+Earlier versions of mne-nodes saved results without `desc-`, e.g. as
+`sub-01_task-rest_raw.fif`. If the JSON file of such a result names a node of
+the pipeline, it counts as that node's saved result, and the next Run renames
+it instead of computing it again. Files of nodes that no longer exist keep
+their names.
+
 ## Start from saved results
 
 When you run only part of a pipeline with **Start selected nodes**, the results

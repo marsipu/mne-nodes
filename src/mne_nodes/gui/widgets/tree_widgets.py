@@ -79,6 +79,8 @@ class TreeWidget(BaseTree):
         Show the number of children next to each branch.
     editable : bool
         Edit keys and the values of leaves by double-clicking them.
+    icons : dict[str, QIcon] | None
+        Icons shown next to cells by their text, e.g. a symbol for a status.
 
     Notes
     -----
@@ -95,6 +97,7 @@ class TreeWidget(BaseTree):
         title=None,
         item_counts=True,
         editable=False,
+        icons=None,
     ):
         # Initialize the tree view
         view = QTreeView()
@@ -105,7 +108,12 @@ class TreeWidget(BaseTree):
 
         # Create the model
         model = TreeModel(
-            data, headers, parent, item_counts=item_counts, editable=editable
+            data,
+            headers,
+            parent,
+            item_counts=item_counts,
+            editable=editable,
+            icons=icons,
         )
 
         super().__init__(model=model, view=view, parent=parent, title=title)

@@ -91,6 +91,16 @@ JSON outputs use a separate `.provenance.json` sidecar, and bilateral source
 estimates record both hemisphere files in `MNENodes.Artifacts` when saving.
 History inspection and checkpoint reuse require every recorded artifact to exist.
 
+`CodeGenerator.resolve_write` names each saved output with `desc-<label>`, where
+`CodeGenerator.output_label` makes the label from the node name in camel case,
+plus the output name for nodes whose outputs share a suffix. Readers derive the
+same file from the producer and output with `CodeGenerator.saved_fields`, so no
+two node outputs share a file. Results saved without the label by earlier
+versions are adopted by `provenance.adopt_legacy_result` when their sidecar
+names the node: the planner inspects them in place and records them in
+`PlannedOutput.legacy`; Run, and `PipelineItem.save` and `load` in scripts,
+rename them with their sidecars, artifacts, split files and condition manifest.
+
 Sidecars also carry `MNENodes.ProcessingHistory`: per-item, per-node snapshots of
 parameters, function identity, connections, I/O configuration and condition
 definitions. Computation appends its own context to the actual histories of its
@@ -191,8 +201,8 @@ is called through `Controller.call_per_condition` (`backend/conditions.py`),
 which returns a `ConditionResults` dict by condition name. Lists of group
 members' results are regrouped per condition. Inputs marked `all_conditions`
 get all conditions through `Controller.all_conditions`. Other nodes keep their
-plain calls. Results per condition are saved with a collision-resistant
-`desc-<condition>` label and the condition name in the sidecar. A manifest
+plain calls. Results per condition append a collision-resistant condition
+label to the node's `desc-` label, with the condition name in the sidecar. A manifest
 tracks the conditions from the latest save, so stale condition files are not
 loaded by `Controller.read_conditions`. The definitions of the selected
 conditions are part of the fingerprint, so changing a condition rewrites its

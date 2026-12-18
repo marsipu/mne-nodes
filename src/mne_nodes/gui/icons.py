@@ -45,6 +45,11 @@ ICONS = {
     "overwrite": "mdi6.file-replace-outline",
     "created": "mdi6.creation",
     "conflicts": "mdi6.file-compare",
+    "details": "mdi6.text-box-search-outline",
+    # What a run does with a saved output, see gui/dialogs/run_plan_dialog.py
+    "output_created": "mdi6.plus-circle",
+    "output_updated": "mdi6.autorenew",
+    "output_skipped": "mdi6.check-circle-outline",
     "apply": "mdi6.check-all",
     "auto_layout": "mdi6.sitemap-outline",
     # Plugins and code

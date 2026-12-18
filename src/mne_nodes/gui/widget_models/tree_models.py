@@ -94,14 +94,23 @@ class TreeModel(QAbstractItemModel):
         Show the number of children next to each branch.
     editable : bool
         Edit keys and the values of leaves in place, e.g. by double-clicking.
+    icons : dict[str, QIcon] | None
+        Icons shown next to cells by their text, e.g. a symbol for a status.
     """
 
     def __init__(
-        self, data=None, headers=None, parent=None, item_counts=True, editable=False
+        self,
+        data=None,
+        headers=None,
+        parent=None,
+        item_counts=True,
+        editable=False,
+        icons=None,
     ):
         super().__init__(parent)
         self.item_counts = item_counts
         self.editable = editable
+        self.icons = icons or {}
         if data is None:
             self._data = {}
         elif not isinstance(data, dict):
@@ -230,6 +239,8 @@ class TreeModel(QAbstractItemModel):
         if role == Qt.ItemDataRole.EditRole:
             value = index.internalPointer().data(index.column())
             return "" if value is None else str(value)
+        if role == Qt.ItemDataRole.DecorationRole and self.icons:
+            return self.icons.get(index.internalPointer().data(index.column()))
 
         return None
 

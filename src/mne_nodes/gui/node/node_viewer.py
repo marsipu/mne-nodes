@@ -34,7 +34,11 @@ from qtpy.QtWidgets import (
 from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.exception_handling import get_exception_tuple
-from mne_nodes.backend.provenance import ParameterConflict, SavedParameterHistory
+from mne_nodes.backend.provenance import (
+    ParameterConflict,
+    SavedParameterHistory,
+    adopt_legacy_result,
+)
 from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
 )
@@ -1452,6 +1456,12 @@ class NodeViewer(QGraphicsView):
     def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list]:
         """Create missing derivatives and update changed results, reusing the rest."""
         plan = self.run_plan()
+        # Results saved before desc-<node> get their new names, also when reused.
+        for output in plan.outputs:
+            if output.legacy is not None:
+                adopt_legacy_result(
+                    output.legacy, output.path, output.node, output.per_condition
+                )
         sequence = self.get_node_sequence([self.input_node])
         for target, descriptions in sequence.items():
             sequence[target] = [
@@ -1553,6 +1563,10 @@ class NodeViewer(QGraphicsView):
         )
         if match is None or fields is None or not recordings:
             return False
+        output = next(
+            cp.name for cp in port.execution_connected_ports if cp.node is upstream
+        )
+        fields = CodeGenerator.saved_fields(self.ct, fields, upstream.name, output)
         for recording in recordings:
             path = (
                 recording.copy()

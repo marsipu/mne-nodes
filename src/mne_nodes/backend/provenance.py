@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from mne_bids.config import BIDS_VERSION
 
+from mne_nodes.backend.conditions import condition_label
 from mne_nodes.backend.io import TypedJSONEncoder, type_json_hook
 from mne_nodes.logger import logger
 
@@ -138,6 +139,8 @@ class SavedParameterHistory:
     exists: bool = False
     history_readable: bool = True
     scope: str | None = None
+    # The result saved under its name before desc-<node>, if it is renamed
+    legacy: Path | None = None
 
 
 @dataclass
@@ -391,6 +394,122 @@ def condition_paths(path: str | PathLike) -> dict[str, Path]:
         name = _read_sidecar(variant).get(SIDECAR_KEY, {}).get("Condition", label)
         paths[name] = variant
     return paths
+
+
+def condition_variant(path: str | PathLike, condition: str) -> Path:
+    """Return the file of a condition for ``path``, which ends with ``desc-``."""
+    path = _file_path(path)
+    stem, _, tail = path.name.rpartition("_")
+    return path.with_name(f"{stem}{condition_label(condition)}_{tail}")
+
+
+def _result_files(path: Path, target: Path) -> dict[Path, Path] | None:
+    """Map the files of the result saved at ``path`` to their names at ``target``.
+
+    These are its artifacts and the further files of split FIF data, e.g.
+    ``<name>_raw-1.fif``. Returns None if a file is missing or named otherwise.
+    """
+    fields = _read_sidecar(path).get(SIDECAR_KEY, {})
+    files = _saved_artifacts(path, fields)
+    if not all(file.is_file() for file in files):
+        return None
+    stem, extension = path.name.split(".")[0], "".join(path.suffixes)
+    files += [
+        file
+        for file in path.parent.glob(f"{stem}-*{extension}")
+        if file.name[len(stem) + 1 : len(file.name) - len(extension)].isdigit()
+    ]
+    prefix, new_prefix = path.name.rpartition("_")[0], target.name.rpartition("_")[0]
+    if not all(file.name.startswith(f"{prefix}_") for file in files):
+        return None
+    return {
+        file: target.with_name(new_prefix + file.name[len(prefix) :]) for file in files
+    }
+
+
+def legacy_moves(
+    legacy: str | PathLike, path: str | PathLike, node: str, per_condition=False
+) -> list[tuple[Path, Path]] | None:
+    """Plan renaming a result of ``node`` saved under its name before ``desc-``.
+
+    Before node outputs were told apart by ``desc-<node>``, they were saved
+    without it, e.g. as ``sub-01_task-rest_raw.fif``. Such a result is renamed
+    only if its sidecars name ``node`` as the function, all its files exist and
+    the new names are free. Results per condition need their manifest.
+    Returns the old and new path of each saved file, or None.
+    """
+    legacy, path = _file_path(legacy), _file_path(path)
+    if legacy == path or path.exists() or sidecar_path(path).exists():
+        return None
+    try:
+        if per_condition:
+            manifest = _read_sidecar(legacy).get(SIDECAR_KEY, {}).get("Conditions")
+            if not isinstance(manifest, dict) or not manifest:
+                return None
+            results = [
+                (file, condition_variant(path, name))
+                for name, file in condition_paths(legacy).items()
+            ]
+        else:
+            results = [(legacy, path)]
+        targets = []
+        for file, target in results:
+            files = _result_files(file, target)
+            function = _read_sidecar(file).get(SIDECAR_KEY, {}).get("Function")
+            if function != node or files is None:
+                return None
+            targets += [*files.values(), sidecar_path(target)]
+    except (OSError, ValueError, TypeError):
+        return None
+    if any(target.exists() for target in targets):
+        return None
+    return results
+
+
+def adopt_legacy_result(
+    legacy: str | PathLike, path: str | PathLike, node: str, per_condition=False
+) -> bool:
+    """Rename a result of ``node`` saved before ``desc-<node>`` to ``path``.
+
+    See :func:`legacy_moves`. Returns whether the result was renamed.
+    """
+    results = legacy_moves(legacy, path, node, per_condition)
+    if results is None:
+        return False
+    legacy, path = _file_path(legacy), _file_path(path)
+    for file, target in results:
+        sidecar = _read_sidecar(file)
+        prefix = file.name.rpartition("_")[0]
+        new_prefix = target.name.rpartition("_")[0]
+        artifacts = sidecar.get(SIDECAR_KEY, {}).get("Artifacts")
+        if artifacts is not None:
+            sidecar[SIDECAR_KEY]["Artifacts"] = [
+                new_prefix + name[len(prefix) :] for name in artifacts
+            ]
+        for old, new in _result_files(file, target).items():
+            old.rename(new)
+        _write_json(sidecar_path(target), sidecar)
+        sidecar_path(file).unlink()
+    if per_condition:
+        manifest = _read_sidecar(legacy)
+        manifest[SIDECAR_KEY]["Conditions"] = {
+            name: target.name
+            for name, (_, target) in zip(
+                manifest[SIDECAR_KEY]["Conditions"], results, strict=True
+            )
+        }
+        _write_json(sidecar_path(path), manifest)
+        sidecar_path(legacy).unlink()
+    logger.info(
+        "Renamed the saved result %s of %s to %s.", legacy.name, node, path.name
+    )
+    return True
+
+
+def _write_json(path: Path, fields: dict) -> None:
+    path.write_text(
+        json.dumps(fields, indent=1, cls=TypedJSONEncoder), encoding="utf-8"
+    )
 
 
 def needs_saving(

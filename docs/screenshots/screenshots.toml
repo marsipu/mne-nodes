@@ -242,7 +242,7 @@ position = "bottom"
 
 [[screenshots.highlights]]
 target = "node:input.input_widget.run_summary"
-text = "Preview updated, new and skipped outputs"
+text = "Preview updated, new and skipped outputs; Details lists them"
 color = "#ef6c00"
 position = "right"
 

@@ -251,8 +251,13 @@ def test_codegen_conditions(ct, monkeypatch):
 
     expected = {"a": "a: ['show_stimulus']!", "b": "b: ['start_experiment']!"}
     assert run(nodes) == expected
-    saved = sorted(deriv_root.rglob("*_desc-*"))
-    assert [path.name.split("_desc-")[1][0] for path in saved] == ["a", "a", "b", "b"]
+    saved = sorted(deriv_root.rglob("*_desc-makeEvokeds[ab]*"))
+    assert [path.name.split("_desc-makeEvokeds")[1][0] for path in saved] == [
+        "a",
+        "a",
+        "b",
+        "b",
+    ]
     sidecars = [path for path in saved if path.suffix == ".json"]
     assert {
         json.loads(path.read_text())["MNENodes"]["Condition"] for path in sidecars
@@ -616,10 +621,17 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     def finish():
         processes[-1].allFinished.emit(0, QProcess.ExitStatus.NormalExit)
 
-    def output(recording, suffix):
+    def output(recording, suffix, node=None):
+        node = node or {"epo": "historySource", "ave": "historyStep"}[suffix]
         return (
             recording.copy()
-            .update(root=ct.deriv_root, suffix=suffix, extension=".txt", check=False)
+            .update(
+                root=ct.deriv_root,
+                suffix=suffix,
+                description=node,
+                extension=".txt",
+                check=False,
+            )
             .fpath
         )
 
@@ -742,6 +754,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
             root=ct.deriv_root,
             subject="cohort",
             suffix="summary",
+            description="historyGroup",
             extension=".txt",
             check=False,
         )
@@ -785,11 +798,24 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
         unchanged.read_bytes(),
         sidecar_path(unchanged).read_bytes(),
     ) == unchanged_bytes
+    # A result saved before outputs were named by their node is reused, and
+    # renamed by the run.
+    legacy = unchanged.with_name(unchanged.name.replace("_desc-historySource", ""))
+    unchanged.rename(legacy)
+    fields = json.loads(sidecar_path(unchanged).read_text())
+    fields["MNENodes"]["Artifacts"] = [legacy.name]
+    sidecar_path(legacy).write_text(json.dumps(fields))
+    sidecar_path(unchanged).unlink()
     plan = viewer.run_plan()
     assert (plan.updated, plan.created, plan.skipped) == (0, 0, 4)
     started = len(processes)
     assert not any(viewer.run_pipeline().values())
     assert len(processes) == started
+    assert not legacy.exists()
+    assert (
+        unchanged.read_bytes(),
+        sidecar_path(unchanged).read_bytes(),
+    ) == unchanged_bytes
     assert source_calls == [recordings[0].basename]
 
     # Forced writes also invalidate dependent group results. Notebook execution
@@ -839,7 +865,8 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
         sidecar_path(untouched).read_bytes(),
     ) == untouched_bytes
 
-    # Sequential saves to the same derivative leave only the final checkpoint.
+    # Nodes saving the same suffix keep separate derivatives, so a later node
+    # does not overwrite the result an earlier one reuses.
     ct.set("selected_inputs", {"eeg": [recording.basename for recording in recordings]})
     source.setChecked(True)
     ct.function_meta["history_step"]["outputs"]["evoked"]["suffix"] = "epo"
@@ -848,17 +875,15 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     finish()
     assert not viewer.parameter_conflicts()
     plan = viewer.run_plan()
-    assert (plan.updated, plan.created, plan.skipped) == (0, 0, 3)
+    assert (plan.updated, plan.created, plan.skipped) == (0, 0, 6)
     source_calls.clear()
     step.parameter_guis["gain"].value = 4
     viewer.run_pipeline()
     finish()
-    assert source_calls == [recording.basename for recording in recordings]
-    assert [output(recording, "epo").read_text() for recording in recordings] == [
-        "7",
-        "7",
-        "7",
-    ]
+    assert source_calls == []
+    assert [
+        output(recording, "epo", "historyStep").read_text() for recording in recordings
+    ] == ["7", "7", "7"]
     assert not viewer.parameter_conflicts()
     started = len(processes)
     assert not any(viewer.run_pipeline().values())
@@ -869,17 +894,12 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     source_calls.clear()
     step.parameter_guis["gain"].value = 5
     sequence = viewer.update_changed_nodes()
-    assert [node["name"] for node in sequence["file"]] == [
-        "history_source",
-        "history_step",
-    ]
+    assert [node["name"] for node in sequence["file"]] == ["history_step"]
     finish()
-    assert source_calls == [recording.basename for recording in recordings]
-    assert [output(recording, "epo").read_text() for recording in recordings] == [
-        "8",
-        "8",
-        "8",
-    ]
+    assert source_calls == []
+    assert [
+        output(recording, "epo", "historyStep").read_text() for recording in recordings
+    ] == ["8", "8", "8"]
 
 
 @pytest.mark.parametrize("converged", [False, True])
@@ -2649,6 +2669,16 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
     viewer = NodeViewer(ct)
     qtbot.addWidget(viewer)
     _add_complex_nodes(viewer)
+    if storage != "memory":
+        # A second node of the same function saves its own result.
+        second = viewer.add_function_node("test_filter")
+        viewer.node(node_name="test_filter").output(port_name="raw").connect_to(
+            second.input(port_name="raw")
+        )
+        epochs = viewer.node(node_name="test_epochs").input(port_name="raw")
+        first = viewer.node(node_name="test_filter").output(port_name="raw")
+        epochs.disconnect_from(first)
+        second.output(port_name="raw").connect_to(epochs)
 
     eeg_files = []
     for extension in (".vhdr", ".edf", ".bdf", ".set"):
@@ -2784,8 +2814,12 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
         source = get_bids_path_from_fname(eeg_files[0]).update(
             root=derivative_root, extension=".fif", check=False
         )
-        epochs_path = source.copy().update(suffix="epo").fpath
-        evoked_path = source.copy().update(suffix="ave").fpath
+        epochs_path = source.copy().update(suffix="epo", description="testEpochs")
+        epochs_path = epochs_path.fpath
+        evoked_path = source.copy().update(suffix="ave", description="testEvokeds")
+        evoked_path = evoked_path.fpath
+        for label in ("testFilter", "testFilter1"):
+            assert source.copy().update(suffix="raw", description=label).fpath.is_file()
         assert epochs_path.is_file()
         assert evoked_path.is_file()
         assert len(mne.read_epochs(epochs_path)) > 0

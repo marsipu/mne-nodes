@@ -16,6 +16,12 @@ from mne_nodes.backend.pipeline_script import DATASET, node_identifier
 from mne_nodes.logger import logger
 
 
+def bids_label(name: str) -> str:
+    """Return a name as BIDS label in camel case, e.g. ``testFilter1``."""
+    parts = [part for part in re.split(r"[^a-zA-Z0-9]+", name) if part] or ["node"]
+    return parts[0] + "".join(part[:1].upper() + part[1:] for part in parts[1:])
+
+
 @dataclass
 class _Statement:
     """A line of a generated item loop and the variables it reads and assigns."""
@@ -168,7 +174,34 @@ class CodeGenerator:
         fields = {"suffix": re.sub(r"[^a-zA-Z0-9]", "", suffix)}
         if extension or match.extension:
             fields["extension"] = extension or match.extension
+        fields["description"] = CodeGenerator.output_label(
+            controller, func_name, output_name, fields["suffix"]
+        )
         return match, fields
+
+    @staticmethod
+    def saved_fields(controller, fields, producer, output):
+        """Return the read ``fields`` of an input for the saved output of a node."""
+        label = CodeGenerator.output_label(
+            controller, producer, output, fields["suffix"]
+        )
+        return {**fields, "description": label}
+
+    @staticmethod
+    def output_label(controller, func_name, output_name, suffix):
+        """Return the ``desc-`` label of the saved files of a node output.
+
+        It is the node name in camel case, e.g. ``testFilter1`` for the node
+        ``test_filter-1``, so outputs of different nodes never share a file.
+        Of a node with several outputs, it adds the output name, unless the
+        suffix is the output name, which tells the outputs apart already.
+        """
+        label = bids_label(func_name)
+        outputs = controller.get_function_meta(func_name).get("outputs", {})
+        output = bids_label(output_name)
+        if len(outputs) > 1 and output.lower() != suffix.lower():
+            label += output[:1].upper() + output[1:]
+        return label
 
     def _build_header(self, *_args) -> str:
         """Return the code loading the pipeline."""

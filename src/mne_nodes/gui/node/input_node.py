@@ -26,6 +26,11 @@ from mne_nodes.gui.dialogs.parameter_history_dialog import (
 )
 from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
 from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
+from mne_nodes.gui.dialogs.run_plan_dialog import (
+    OUTPUT_STATUS,
+    RunPlanDialog,
+    output_status_icon,
+)
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.gui_theme import set_style_property, theme_color
 from mne_nodes.gui.icons import icon, icon_size
@@ -123,14 +128,44 @@ class InputWidget(QWidget):
         )
         self.apply_button.clicked.connect(self.show_apply_parameters)
         actions.addWidget(self.apply_button)
-        self.run_summary = QLabel()
-        self.run_summary.setWordWrap(True)
+        self.run_summary = QWidget()
         self.run_summary.setToolTip(
             "Planned saved outputs based on parameter and upstream history, "
             "per recording or group. "
             "Each condition or hemisphere collection counts as one output. "
             "Unsaved counts planned runs of steps whose Save button is off."
         )
+        summary_layout = QHBoxLayout(self.run_summary)
+        summary_layout.setContentsMargins(0, 0, 0, 0)
+        # Keep each symbol close to its count, so the line fits narrow nodes.
+        summary_layout.setSpacing(2)
+        self.status_labels = {}
+        for index, status in enumerate(OUTPUT_STATUS):
+            if index:
+                summary_layout.addSpacing(6)
+            # The symbol and count of a status share their tooltip.
+            for label in (symbol := QLabel(), count := QLabel()):
+                label.setToolTip(f"Saved outputs {OUTPUT_STATUS[status][1]}")
+                summary_layout.addWidget(label)
+            symbol.setPixmap(output_status_icon(status).pixmap(icon_size()))
+            self.status_labels[status] = count
+        self.unsaved_label = QLabel()
+        summary_layout.addSpacing(6)
+        summary_layout.addWidget(self.unsaved_label)
+        summary_layout.addStretch()
+        summary_layout.addSpacing(6)
+        self.details_button = QToolButton()
+        self.details_button.setText("Details")
+        self.details_button.setIcon(icon("details"))
+        self.details_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.details_button.setToolTip(
+            "List the saved outputs of each recording that are new, updated or skipped."
+        )
+        self.details_button.clicked.connect(self.show_run_details)
+        summary_layout.addWidget(self.details_button)
+        self._plan = RunPlan()
         run_layout.addWidget(self.run_summary)
         self.run_button = QPushButton("Run")
         self.run_button.setProperty("primary", True)
@@ -165,14 +200,24 @@ class InputWidget(QWidget):
             if allow_mixed
             else "Enforce current parameters. Apply chooses recordings."
         )
-        summary = (
-            f"{plan.updated} to update | {plan.created} new | {plan.skipped} skipped"
-        )
-        if plan.unsaved:
-            summary += f" | {plan.unsaved} unsaved"
-        self.run_summary.setText(summary)
+        self._plan = plan
+        counts = {
+            "updated": plan.updated,
+            "created": plan.created,
+            "skipped": plan.skipped,
+        }
+        for status, label in self.status_labels.items():
+            label.setText(str(counts[status]))
+        self.unsaved_label.setText(f"{plan.unsaved} unsaved")
+        self.unsaved_label.setVisible(bool(plan.unsaved))
+        self.details_button.setEnabled(bool(plan.outputs))
         pending = plan.updated + plan.created
         set_style_property(self.run_button, "attention", bool(pending))
+
+    def show_run_details(self) -> None:
+        """List the planned saved outputs per recording with their status."""
+        with gui_error():
+            RunPlanDialog(self._plan, parent=self).open()
 
     def _parameter_policy_changed(self, allow_mixed: bool) -> None:
         with gui_error():

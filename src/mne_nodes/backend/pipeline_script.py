@@ -33,6 +33,7 @@ from mne_nodes.backend.conditions import (
     call_per_condition,
     condition_parameter,
 )
+from mne_nodes.backend.provenance import adopt_legacy_result
 
 DATASET = "dataset"
 # The item whose data the pipeline functions process, see Pipeline.recordings.
@@ -363,6 +364,16 @@ class PipelineItem:
     def _paths(self, fields: dict) -> list:
         raise NotImplementedError
 
+    @staticmethod
+    def _adopt_legacy(node: str, fields: dict, paths, per_condition: bool) -> None:
+        """Rename results of ``node`` saved under their names before ``desc-``.
+
+        ``paths`` returns the files of the result for its BIDS fields.
+        """
+        legacy = {key: value for key, value in fields.items() if key != "description"}
+        for path, old in zip(paths(fields), paths(legacy), strict=True):
+            adopt_legacy_result(old, path, node, per_condition)
+
     def load(self, node: str, input: str, source: str, *, ports=None, conditions=False):
         """Load the saved result ``source`` (``"node:output"``) for an input.
 
@@ -379,6 +390,9 @@ class PipelineItem:
         )
         if match is None:
             raise ValueError(f"No read function found for {node}/{input}.")
+        if producer != DATASET:
+            fields = CodeGenerator.saved_fields(self.ct, fields, producer, port)
+            self._adopt_legacy(producer, fields, self._paths, conditions)
         reader = self.pipeline.resolve(match.function, builtin=match.builtin)
         kwargs = dict(self.ct.get_input_meta(node, input).get("read_kwargs") or {})
         if match.function.endswith("read_evokeds") and name == "evoked":
@@ -459,7 +473,9 @@ class PipelineItem:
             )
             return path
 
-        if isinstance(value, ConditionResults):
+        per_condition = isinstance(value, ConditionResults)
+        self._adopt_legacy(node, fields, lambda f: [self._path(f)], per_condition)
+        if per_condition:
             paths = {cond: save_one(data, cond) for cond, data in value.items()}
             self.provenance.write_condition_manifest(self._path(fields), paths)
         else:
@@ -627,7 +643,8 @@ class Recording(PipelineItem):
             raise ValueError(f"No recording is known to save results of {self.name}.")
         updates = {**fields, "root": self.ct.deriv_root, "check": False}
         if condition is not None:
-            updates["description"] = self.ct.condition_label(condition)
+            label = self.ct.condition_label(condition)
+            updates["description"] = fields.get("description", "") + label
         path = self.source.copy().update(**updates).fpath
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
@@ -652,7 +669,8 @@ class Group(PipelineItem):
     def _path(self, fields, condition=None):
         updates = {**fields, "subject": self.name, "root": self.ct.deriv_root}
         if condition is not None:
-            updates["description"] = self.ct.condition_label(condition)
+            label = self.ct.condition_label(condition)
+            updates["description"] = fields.get("description", "") + label
         path = self.source[0].copy().update(**updates, check=False)
         path.mkdir(exist_ok=True)
         return path

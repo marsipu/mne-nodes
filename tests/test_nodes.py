@@ -648,6 +648,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
         .update(
             root=ct.ensure_deriv_root(False),
             suffix="epo",
+            description="testEpochs",
             extension=".fif",
             check=False,
         )
