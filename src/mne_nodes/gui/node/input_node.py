@@ -132,8 +132,7 @@ class InputWidget(QWidget):
         self.run_summary.setToolTip(
             "Planned saved outputs based on parameter and upstream history, "
             "per recording or group. "
-            "Each condition or hemisphere collection counts as one output. "
-            "Unsaved counts planned runs of steps whose Save button is off."
+            "Each condition or hemisphere collection counts as one output."
         )
         summary_layout = QHBoxLayout(self.run_summary)
         summary_layout.setContentsMargins(0, 0, 0, 0)
@@ -149,9 +148,6 @@ class InputWidget(QWidget):
                 summary_layout.addWidget(label)
             symbol.setPixmap(output_status_icon(status).pixmap(icon_size()))
             self.status_labels[status] = count
-        self.unsaved_label = QLabel()
-        summary_layout.addSpacing(6)
-        summary_layout.addWidget(self.unsaved_label)
         summary_layout.addStretch()
         summary_layout.addSpacing(6)
         self.details_button = QToolButton()
@@ -208,8 +204,6 @@ class InputWidget(QWidget):
         }
         for status, label in self.status_labels.items():
             label.setText(str(counts[status]))
-        self.unsaved_label.setText(f"{plan.unsaved} unsaved")
-        self.unsaved_label.setVisible(bool(plan.unsaved))
         self.details_button.setEnabled(bool(plan.outputs))
         pending = plan.updated + plan.created
         set_style_property(self.run_button, "attention", bool(pending))

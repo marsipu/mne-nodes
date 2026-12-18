@@ -189,15 +189,6 @@ class RunPlan:
     created: int = 0
     skipped: int = 0
 
-    @property
-    def unsaved(self) -> int:
-        """Count planned runs of a node and item that save no outputs."""
-        return sum(
-            item not in self.writes.get(name, {})
-            for name, items in self.runs.items()
-            for item in items
-        )
-
 
 def _overwrites(description: dict, output: str | None = None) -> bool:
     """Whether a node saves *output*, or any output, on every run."""

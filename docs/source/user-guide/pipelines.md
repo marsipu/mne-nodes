@@ -103,9 +103,7 @@ The line above **Run** counts the saved outputs **to update** (orange arrows),
 are per recording and saved output. **Details** lists them per recording, with
 the node, output and file of each. Group
 outputs are counted per selected group; a condition or hemisphere collection
-counts as one output. Processing and plotting steps without a **Save** button turned on
-save nothing; their planned runs per recording or group appear as
-**unsaved** when there are any. The button is outlined in orange when derivatives need
+counts as one output. The button is outlined in orange when derivatives need
 creating or updating. Use a node's [overwrite box](derivatives.md#when-results-are-overwritten)
 to force its results and affected downstream outputs to update.
 
