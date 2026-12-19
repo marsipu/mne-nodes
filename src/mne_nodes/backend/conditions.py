@@ -3,13 +3,18 @@
 Recordings of one dataset can have different events, so conditions are defined
 in condition sets, each for a selection of recordings. A set can also give
 event IDs to recordings without trial types in their events.tsv, e.g. for
-events found with ``mne.find_events``. The pipeline config stores them as::
+events found with ``mne.find_events``, and change the names or values of the
+event IDs in the events.tsv of the others, only for mne-nodes. The pipeline
+config stores them as::
 
     "conditions": [
         {
             "name": "Auditory task",
             "recordings": {"entities": {"task": ["auditory"]}, "regex": ""},
             "event_id": {},
+            "event_id_changes": {
+                "Auditory/Left": {"name": "auditory/left", "value": 1},
+            },
             "conditions": {
                 "left": {"events": ["auditory/left"], "query": ""},
             },
@@ -19,8 +24,8 @@ events found with ``mne.find_events``. The pipeline config stores them as::
 A condition selects the trials of all its events, using the tags of
 hierarchical event names like ``"auditory/left"``, and those matching its
 metadata query. For a recording, the first matching set defining a condition
-name or event IDs counts, so one condition name can stand for different events
-in different recordings.
+name, event IDs or event-ID changes counts, so one condition name can stand for
+different events in different recordings.
 """
 
 import hashlib
@@ -62,6 +67,7 @@ class ConditionSet:
     recordings: RecordingSelection = field(default_factory=RecordingSelection)
     event_id: dict[str, int] = field(default_factory=dict)
     conditions: dict[str, Condition] = field(default_factory=dict)
+    event_id_changes: dict[str, dict] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ConditionSet":
@@ -75,6 +81,7 @@ class ConditionSet:
             RecordingSelection.from_dict(data.get("recordings")),
             dict(data.get("event_id", {})),
             conditions,
+            dict(data.get("event_id_changes", {})),
         )
 
 
@@ -88,6 +95,19 @@ def recording_event_id(sets: list[ConditionSet], recording: BIDSPath) -> dict[st
     for condition_set in sets:
         if condition_set.event_id and condition_set.recordings.matches(recording):
             return dict(condition_set.event_id)
+    return {}
+
+
+def recording_event_id_changes(
+    sets: list[ConditionSet], recording: BIDSPath
+) -> dict[str, dict]:
+    """Return the changes a condition set makes to the event IDs of a recording's
+    events.tsv, see ``changed_event_id``."""
+    for condition_set in sets:
+        if condition_set.event_id_changes and condition_set.recordings.matches(
+            recording
+        ):
+            return dict(condition_set.event_id_changes)
     return {}
 
 

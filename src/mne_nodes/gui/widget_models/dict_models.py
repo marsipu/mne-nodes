@@ -74,6 +74,9 @@ class EditDictModel(BaseDictModel):
 
     only_edit : 'keys' | 'values' | None
         Makes only keys or only values editable. Both are editable if None.
+    locked : set | None
+        Keys whose rows are shown disabled and can't be edited or selected,
+        e.g. entries coming from elsewhere. Change ``locked`` to unlock them.
 
     Notes
     -----
@@ -81,9 +84,10 @@ class EditDictModel(BaseDictModel):
      when inserting a normal dict (or use OrderedDict)
     """
 
-    def __init__(self, data=None, only_edit=None, **kwargs):
+    def __init__(self, data=None, only_edit=None, locked=None, **kwargs):
         super().__init__(data, **kwargs)
         self.only_edit = only_edit
+        self.locked = set() if locked is None else locked
 
     def _set_items(self, items):
         """Replace the items in order, keeping the dictionary reference."""
@@ -116,6 +120,8 @@ class EditDictModel(BaseDictModel):
         return False
 
     def flags(self, index):
+        if self.locked and self.getData(index.siblingAtColumn(0)) in self.locked:
+            return Qt.ItemFlag.NoItemFlags
         if (
             not self.only_edit
             or index.column() == 0

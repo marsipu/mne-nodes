@@ -150,6 +150,9 @@ class EditDict(BaseDict):
         Set True to resize the rows to contents.
     resize_columns : bool
         Set True to resize the columns to contents.
+    locked : set | None
+        Keys whose entries are shown disabled and can't be edited or removed,
+        see ``set_locked``.
     """
 
     def __init__(
@@ -161,12 +164,13 @@ class EditDict(BaseDict):
         title=None,
         resize_rows=False,
         resize_columns=False,
+        locked=None,
     ):
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
 
         super().__init__(
-            model=EditDictModel(data),
+            model=EditDictModel(data, locked=locked),
             view=QTableView(),
             parent=parent,
             title=title,
@@ -196,6 +200,12 @@ class EditDict(BaseDict):
             value = index.siblingAtColumn(1)
             self.view.setCurrentIndex(value)
             self.view.edit(value)
+
+    def set_locked(self, keys):
+        """Lock the entries of these keys, which can't be edited or removed."""
+        self.view.clearSelection()
+        self.model.locked = set(keys)
+        self.model.layoutChanged.emit()
 
     def remove_row(self):
         # From the bottom, since removing a row moves the rows below it.

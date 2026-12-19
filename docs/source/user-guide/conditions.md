@@ -15,6 +15,8 @@ can have different events and event IDs.
 Without trial types, find the events with a node instead, e.g. with
 `mne.find_events`, and give their values names in
 **BIDS > Events and conditions**. The `event_id` port then offers these names.
+Without such names, the event IDs of the event markers stored in the raw file,
+if any, are used when it is loaded.
 
 ## Define conditions
 
@@ -24,9 +26,15 @@ event IDs and conditions for a selection of recordings:
 
 - **Recordings**: [Select](data.md#select-recordings)
 - **Event IDs**: **Show events...** lists the events of the selected
-  recordings with their values, names and numbers. For recordings without trial
-  types, add names and values here, or add the unnamed values from the events
+  recordings with their values, names and numbers. The event IDs of the trial
+  types in the dataset are listed first. For recordings without trial types,
+  add names and values below them, or add the unnamed values from the events
   list and rename them.
+
+  To rename events of the dataset or change their values, check **Change event
+  IDs of the dataset**. This isn't recommended: the changes only apply when
+  mne-nodes loads the recordings. The dataset stays unchanged, so other tools
+  still see the original event IDs. **Restore** removes the changes.
 - **Conditions**: name a condition and check its events. Event names can be
   nested with `/`, e.g. `auditory/left`. Checking the tag `auditory` then
   selects the trials of `auditory/left` and `auditory/right`. A metadata query,

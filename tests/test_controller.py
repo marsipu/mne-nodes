@@ -143,7 +143,17 @@ def test_conditions_per_recording(ct):
     assert ct.event_id(recording) == {"start_experiment": 1, "show_stimulus": 2}
     conditions = ct.conditions(recording)
     assert conditions["stim"].events == ["show_stimulus"]
+    # Changes of the dataset's event IDs apply to the loaded data only.
+    sets = ct.get("conditions")
+    sets[1]["event_id_changes"] = {"show_stimulus": {"name": "stim/show", "value": 5}}
+    ct.set("conditions", sets)
     events_path = events_tsv_path(ct.recording_path(recording))
+    original = events_path.read_bytes()
+    raw, event_id = ct.load_raw(ct.recording_path(recording))
+    assert event_id == {"start_experiment": 1, "stim/show": 5}
+    assert "stim/show" in raw.annotations.description
+    assert 5 in ct.load_events(raw, event_id)[:, 2]
+    assert events_path.read_bytes() == original
     events_path.write_text("onset\tduration\tvalue\n0\t0\t1\n", encoding="utf-8")
     assert ct.event_id(recording) == {"stim/left": 2}
     # Recordings without events.tsv, e.g. empty-room recordings, load too.

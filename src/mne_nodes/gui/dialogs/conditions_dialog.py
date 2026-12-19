@@ -6,6 +6,7 @@ from copy import deepcopy
 import pandas as pd
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -22,7 +23,11 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.conditions import event_tags
-from mne_nodes.backend.events import discover_recording_event_ids
+from mne_nodes.backend.events import (
+    changed_event_id,
+    discover_recording_event_ids,
+    event_id_changes,
+)
 from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.gui.background_task import BackgroundTask
@@ -311,6 +316,34 @@ class ConditionsDialog(QDialog):
         show_events_bt.clicked.connect(self._show_events)
         summary_layout.addWidget(show_events_bt)
         events_layout.addLayout(summary_layout)
+        events_layout.addWidget(QLabel("Event IDs (name, value) of the dataset:"))
+        self.dataset_ids = {}
+        self.shown_dataset_ids = {}
+        self.dataset_id_widget = EditDict(self.shown_dataset_ids, ui_buttons=False)
+        self.dataset_id_widget.setToolTip(
+            "The event IDs of the trial types in the events.tsv of the selected "
+            "recordings, with the changes of this condition set."
+        )
+        self.dataset_id_widget.setMaximumHeight(160)
+        self.dataset_id_widget.dataChanged.connect(self._dataset_ids_edited)
+        events_layout.addWidget(self.dataset_id_widget)
+        change_layout = QHBoxLayout()
+        self.change_dataset_check = QCheckBox(
+            "Change event IDs of the dataset (not recommended)"
+        )
+        self.change_dataset_check.setToolTip(
+            "Rename events of the dataset or change their values. The changes "
+            "only apply when mne-nodes loads the recordings. The dataset stays "
+            "unchanged, so other tools and pipelines still see the original "
+            "event IDs."
+        )
+        self.change_dataset_check.toggled.connect(self._lock_dataset_ids)
+        change_layout.addWidget(self.change_dataset_check, stretch=1)
+        self.restore_bt = QPushButton(icon("reset"), "Restore")
+        self.restore_bt.setToolTip("Restore the event IDs of the dataset.")
+        self.restore_bt.clicked.connect(self._restore_dataset_ids)
+        change_layout.addWidget(self.restore_bt)
+        events_layout.addLayout(change_layout)
         events_layout.addWidget(
             QLabel("Event IDs (name, value) for recordings without trial types:")
         )
@@ -351,8 +384,12 @@ class ConditionsDialog(QDialog):
         layout.addStretch()
         self.scroll.setWidget(editor)
 
-        selection_widget.selectionChanged.connect(self._update_tags)
-        self._update_tags()
+        selection_widget.selectionChanged.connect(self._update_dataset_ids)
+        # Unlocked if changed, to see and restore the changes.
+        self.change_dataset_check.setChecked(
+            bool(self.current_set.get("event_id_changes"))
+        )
+        self._update_dataset_ids()
         self._fill_conditions(0)
 
     def _matching_recordings(self):
@@ -363,26 +400,68 @@ class ConditionsDialog(QDialog):
             # The selection widget shows the invalid expression.
             return []
 
-    def _update_tags(self, *_args):
-        """Show the event IDs of the selected recordings and their tags."""
+    def _update_dataset_ids(self, *_args):
+        """Show the event IDs of the selected recordings with their changes."""
         if self.current_set is None:
             return
         matching = self._matching_recordings()
-        event_id = {}
+        self.dataset_ids = {}
         without = 0
         for recording in matching:
             dataset_ids = self.dataset_event_ids.get(recording.basename, {})
-            event_id.update(dataset_ids)
+            self.dataset_ids.update(dataset_ids)
             without += not dataset_ids
-        text = f"{len(event_id)} event names in the dataset."
+        text = f"{len(self.dataset_ids)} event names in the dataset."
         if without:
             text += (
                 f" {without} of {len(matching)} recordings have no trial types, "
-                "add event IDs for them below."
+                "add event IDs for them below. Without them, the event markers "
+                "stored in the raw files are used when loading them, if any."
             )
         self.events_label.setText(text)
+        changes = self.current_set.get("event_id_changes", {})
+        shown, _ = changed_event_id(self.dataset_ids, changes)
+        self.shown_dataset_ids.clear()
+        self.shown_dataset_ids.update(shown)
+        self.dataset_id_widget.content_changed()
+        self._lock_dataset_ids(self.change_dataset_check.isChecked())
+        self._update_tags()
+
+    def _lock_dataset_ids(self, unlocked):
+        self.dataset_id_widget.set_locked(() if unlocked else self.shown_dataset_ids)
+        self.restore_bt.setEnabled(unlocked)
+
+    def _dataset_ids_edited(self, *_args):
+        """Store the changes of the dataset's event IDs."""
+        # Incomplete entries keep their original name or value.
+        edited = {}
+        for (name, value), (new_name, new_value) in zip(
+            self.dataset_ids.items(), self.shown_dataset_ids.items(), strict=True
+        ):
+            new_name = str(new_name) if new_name not in (None, "") else name
+            try:
+                edited[new_name] = int(new_value)
+            except (TypeError, ValueError):
+                edited[new_name] = value
+        if edited != self.shown_dataset_ids:
+            self.shown_dataset_ids.clear()
+            self.shown_dataset_ids.update(edited)
+            self.dataset_id_widget.content_changed()
+        changes = event_id_changes(self.dataset_ids, edited)
+        if changes:
+            self.current_set["event_id_changes"] = changes
+        else:
+            self.current_set.pop("event_id_changes", None)
+        self._update_tags()
+
+    def _restore_dataset_ids(self):
+        self.current_set.pop("event_id_changes", None)
+        self._update_dataset_ids()
+
+    def _update_tags(self, *_args):
+        event_id = dict(self.shown_dataset_ids)
         event_id.update(_valid_event_id(self.current_set["event_id"]))
-        self.tags[:] = event_tags(event_id)
+        self.tags[:] = event_tags(_valid_event_id(event_id))
         self.events_list.content_changed()
 
     def _show_events(self):

@@ -214,6 +214,7 @@ def parameter_conflicts(
         "IO": "Storage",
         "Recordings": "Recordings",
         "EventIDs": "Event IDs",
+        "EventIDChanges": "Event ID changes",
     }
     for report in reports:
         if report.state == "current":

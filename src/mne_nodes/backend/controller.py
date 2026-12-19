@@ -46,10 +46,11 @@ from mne_nodes.backend.conditions import (
     condition_sets,
     recording_conditions,
     recording_event_id,
+    recording_event_id_changes,
 )
 from mne_nodes.backend.controller_signals import ControllerSignals
 from mne_nodes.backend.coregistration import find_trans
-from mne_nodes.backend.events import events_from_raw, read_event_id
+from mne_nodes.backend.events import changed_event_id, events_from_raw, read_event_id
 from mne_nodes.backend.execution import build_command
 from mne_nodes.backend.freesurfer import (
     discover_freesurfer,
@@ -921,7 +922,8 @@ class Controller:
             "write_kwargs",
             "all_conditions",
         )
-        return {
+        sets = self.condition_sets()
+        context = {
             "Function": {
                 key: meta.get(key)
                 for key in (
@@ -948,10 +950,14 @@ class Controller:
             },
             "Recordings": [recording.basename for recording in recordings],
             "EventIDs": [
-                recording_event_id(self.condition_sets(), recording)
-                for recording in recordings
+                recording_event_id(sets, recording) for recording in recordings
             ],
         }
+        changes = [recording_event_id_changes(sets, r) for r in recordings]
+        # Only if used, so that results of earlier versions stay current.
+        if any(changes):
+            context["EventIDChanges"] = changes
+        return context
 
     def analysis_copy(self) -> "Controller":
         """Snapshot backend state for workers without config reloads or writes."""
@@ -1670,11 +1676,17 @@ class Controller:
     def raw_event_id(self, recording: BIDSPath, raw) -> dict[str, int]:
         """Return the event IDs of a loaded recording.
 
-        These come from its events.tsv, as read_raw_bids would return them, else
-        from the condition sets, else from the annotations of the raw file. They
-        are empty for recordings without events, e.g. empty-room recordings.
+        These come from its events.tsv, as read_raw_bids would return them, with
+        the changes of the condition sets, else from the condition sets, else
+        from the annotations of the raw file. They are empty for recordings
+        without events, e.g. empty-room recordings. Renamed events are renamed
+        in the loaded annotations only.
         """
-        event_id = self.event_id(recording)
+        event_id, renamed = self._changed_event_id(recording)
+        descriptions = set(raw.annotations.description)
+        renamed = {old: new for old, new in renamed.items() if old in descriptions}
+        if renamed:
+            raw.annotations.rename(renamed)
         if not event_id and len(raw.annotations):
             _, event_id = mne.events_from_annotations(raw, verbose=False)
         return event_id
@@ -1691,11 +1703,22 @@ class Controller:
     def event_id(self, recording: BIDSPath | str) -> dict[str, int]:
         """Return the event IDs of a recording.
 
-        These come from its events.tsv, else from the condition sets.
+        These come from its events.tsv with the changes of the condition sets,
+        see ``changed_event_id``, else from the condition sets.
         """
+        return self._changed_event_id(recording)[0]
+
+    def _changed_event_id(
+        self, recording: BIDSPath | str
+    ) -> tuple[dict[str, int], dict[str, str]]:
+        """Return the event IDs of a recording and its renamed events."""
         recording = self.recording_path(recording)
-        return read_event_id(recording) or recording_event_id(
-            self.condition_sets(), recording
+        sets = self.condition_sets()
+        dataset_ids = read_event_id(recording)
+        if not dataset_ids:
+            return recording_event_id(sets, recording), {}
+        return changed_event_id(
+            dataset_ids, recording_event_id_changes(sets, recording)
         )
 
     def conditions(self, recording: BIDSPath | str) -> dict[str, Condition]:
