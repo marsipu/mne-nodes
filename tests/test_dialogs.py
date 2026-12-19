@@ -346,14 +346,17 @@ def test_diagnostics_are_minimal_and_do_not_reload(monkeypatch):
                     "distribution_name": "private-package",
                 },
             },
+            "name": "private pipeline",
+            "bids_dataset_name": "private dataset",
+        },
+        _profile={
             "selected_inputs": {
                 "eeg": ["private-subject"],
                 "meg": ["private-run"],
                 "ieeg": ["private-session"],
                 "subject": ["private-subject"],
                 "private-task": ["secret"],
-            },
-            "bids_dataset_name": "private dataset",
+            }
         },
         raw_datatypes=("eeg", "meg", "ieeg"),
         get=lambda *args: pytest.fail("Must not reload config"),

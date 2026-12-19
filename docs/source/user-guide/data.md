@@ -101,9 +101,12 @@ dataset/
   files of a BrainVision `.vhdr` header.
 * The dataset folder must be writable, unless you store
   [results](derivatives.md) and FreeSurfer subjects elsewhere. Raw recordings
-  are never modified.
-* Switching to another dataset clears selections, groups, and folder settings
-  after a confirmation. No files are moved or deleted.
+  are never modified. mne-nodes stores the settings of the dataset, such as
+  selections, groups and conditions, in its `code/mne-nodes` folder, see
+  [Folders](settings.md#folders).
+* Switching to another dataset resets the folder settings after a confirmation.
+  Its selections and groups are those stored with it. No files are moved or
+  deleted.
 
 ## Select recordings
 

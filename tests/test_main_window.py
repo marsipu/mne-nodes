@@ -428,6 +428,7 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
     """The real tour loads fresh demo state and follows its input node."""
     from mne_bids import BIDSPath
 
+    from mne_nodes.backend.dataset_profile import profile_path
     from tests.conftest import create_test_controller
 
     monkeypatch.setattr(BIDSPath, "find_empty_room", lambda self: None)
@@ -440,7 +441,7 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
     selected = recordings.recordings[0].basename
     ct.input_selection_changed([selected], "eeg")
     previous_selection = ct.get("selected_inputs")
-    previous_root, previous_config = ct.bids_root, ct.config_path
+    previous_root = ct.bids_root
     monkeypatch.setattr(
         "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
     )
@@ -529,8 +530,8 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
         tour.finish(notify=False)
     # The sample replaced neither the user's dataset nor their selections.
     assert ct.bids_root == previous_root
-    saved = json.loads(previous_config.read_text(encoding="utf-8"))
-    assert saved["selected_inputs"]["eeg"] == [selected]
+    profile = json.loads(profile_path(previous_root).read_text(encoding="utf-8"))
+    assert profile["selected_inputs"]["eeg"] == [selected]
 
 
 def test_input_widget_refresh_uses_current_selection(ct, main_window):

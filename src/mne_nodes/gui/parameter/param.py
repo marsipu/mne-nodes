@@ -191,6 +191,11 @@ class Param(QWidget):
         """Reload the current value from the data source."""
         self._value = self._load_from_data(self.name)
 
+    def reload_param(self):
+        """Reload the current value from the data source and show it."""
+        self.read_param()
+        self._update_gui()
+
     def set_param(self, value):
         """Set the parameter value (equivalent to assigning to :attr:`value`)."""
         self.value = value

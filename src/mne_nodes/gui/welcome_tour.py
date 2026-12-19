@@ -1489,7 +1489,8 @@ def start_welcome_tour(
     removed and existing plugins restored on completion or cancellation without
     changing disabled settings. The user's BIDS root and output folders are
     restored when the tour ends, unless there was no BIDS root before, as on
-    first start, where the sample remains selected.
+    first start, where the sample remains selected. Changes to the settings saved
+    with the dataset, such as input selections, are discarded.
     Returns None when the user declines.
     """
     if not ask_user("Would you like to start the welcome tour?", parent=main_window):
@@ -1497,7 +1498,14 @@ def start_welcome_tour(
     # Save pending changes before the demo replaces the user's pipeline.
     main_window.viewer.store_graph()
     ct.flush()
-    restore_paths = _remember_user_paths(ct)
+    # The demo must not change the settings saved with a dataset.
+    ct.keep_dataset_settings_in_memory(True)
+    remember_paths = _remember_user_paths(ct)
+
+    def restore_paths() -> None:
+        ct.keep_dataset_settings_in_memory(False)
+        remember_paths()
+
     try:
         _ensure_welcome_sample(ct, main_window, activate=False)
     except Exception:
@@ -1520,6 +1528,8 @@ def start_welcome_tour(
         finally:
             ct.settings.set("config_path", previous_config_path)
         ct.ensure_bids_root()
+        # The demo starts without selections, also on a dataset used before.
+        ct.set("selected_inputs", {})
         main_window.viewer.load_active_graph()
         cleanup_plugin = _load_welcome_plugin(ct)
         tour = WelcomeTour(

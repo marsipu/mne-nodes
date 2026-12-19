@@ -36,10 +36,18 @@ Settings and folders belong to this device, not to the pipeline file.
 
 When you open another pipeline, you choose whether to keep the current dataset.
 
+The settings of a dataset are stored with it in `code/mne-nodes/dataset.json`:
+its input selections, conditions, the conditions each node selects, custom
+groups and FreeSurfer subject mappings. BIDS leaves the `code` folder to tools,
+and the recordings stay unchanged. So the settings travel with the dataset, are
+the same for every pipeline you use with it and are used again when you switch
+back to it. The code mne-nodes generates to run a pipeline is saved in this
+folder too.
+
 If a folder is missing, for example after moving to another device, mne-nodes
 asks for its new location. If you choose the same dataset (by its BIDS name),
-its selections are kept and results inside the dataset move with it. For another
-dataset, you are asked whether to reset them. For a missing separate folder, you
+results inside the dataset move with it. For another dataset, you are asked
+whether to reset the output folders. For a missing separate folder, you
 choose between the folder inside the dataset and another folder.
 
 If setup cannot finish, for example at startup or when you open another

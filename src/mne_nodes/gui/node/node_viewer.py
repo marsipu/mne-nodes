@@ -69,6 +69,7 @@ from mne_nodes.gui.node.node_scene import NodeScene
 from mne_nodes.gui.node.pipes import LivePipeItem, Pipe, SlicerPipeItem
 from mne_nodes.gui.node.ports import Port
 from mne_nodes.gui.node.routing import separate_overlaps
+from mne_nodes.gui.parameter.condition_gui import ConditionGui
 from mne_nodes.gui.widget_registry import dialog_parent, get_widget, widget_registry
 from mne_nodes.logger import logger
 
@@ -1050,6 +1051,11 @@ class NodeViewer(QGraphicsView):
     def _dataset_changed(self) -> None:
         if self._input_node is not None:
             self._input_node.update_widgets()
+        # The conditions nodes select are stored with each dataset.
+        for node in self.function_nodes.values():
+            for gui in node.parameter_guis.values():
+                if isinstance(gui, ConditionGui):
+                    gui.reload_param()
 
     def _selection_replaced(self) -> None:
         if self._input_node is not None:

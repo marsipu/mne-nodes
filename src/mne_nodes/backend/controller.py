@@ -50,6 +50,12 @@ from mne_nodes.backend.conditions import (
 )
 from mne_nodes.backend.controller_signals import ControllerSignals
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.dataset_profile import (
+    merge_legacy_config,
+    profile_path,
+    read_profile,
+    write_profile,
+)
 from mne_nodes.backend.events import changed_event_id, events_from_raw, read_event_id
 from mne_nodes.backend.execution import build_command
 from mne_nodes.backend.freesurfer import (
@@ -105,15 +111,20 @@ from mne_nodes.gui.dialogs.user_interaction import (
 from mne_nodes.logger import logger
 
 # Raise it, with a migration on loading, when older pipeline files need one.
-PIPELINE_FORMAT_VERSION = 1
-default_config = {
-    # BIDS
+# Version 2 stores the settings of the dataset with it, see dataset_profile.py.
+PIPELINE_FORMAT_VERSION = 2
+# Settings stored in the dataset profile instead of the pipeline file
+profile_defaults = {
     "selected_inputs": {},  # BIDS entity values as keys for lists
-    "group_by": "subject",
     "custom_groups": {},
-    "bids_dataset_name": None,  # Cached BIDS dataset name from dataset_description.json
     # Event IDs and conditions per recording selection, see conditions.py
     "conditions": [],
+    "coreg_subjects": {},
+}
+default_config = {
+    # BIDS
+    "group_by": "subject",
+    "bids_dataset_name": None,  # Cached BIDS dataset name from dataset_description.json
     # Parameters
     "parameters": {},
     "allow_mixed_parameters": False,
@@ -127,15 +138,15 @@ default_config = {
     "function_aliases": {},
     # Nodes
     "node_config": {"nodes": {}, "connections": {}},
-    "coreg_subjects": {},
 }
 
 
 PLUGIN_SOURCE_KEYS = ("config_path", "script_path")
 BIDS_ROOT_RESET_MESSAGE = (
-    "When you change the BIDS-root, all input selections, FreeSurfer subject "
-    "mappings, custom groups and output-folder settings will be reset. Existing "
-    "files will not be moved. Do you want to proceed?"
+    "When you change the BIDS-root, the output-folder settings will be reset. "
+    "Input selections, custom groups, FreeSurfer subject mappings and conditions "
+    "are stored with each dataset and are used again with it. Existing files "
+    "will not be moved. Do you want to proceed?"
 )
 
 
@@ -178,6 +189,15 @@ class Controller:
         self._unreadable_config: Path | None = None
         # The last pipeline file found to be saved by a newer version
         self._newer_config: Path | None = None
+        # The settings stored with the dataset, see dataset_profile.py
+        self._profile: dict[str, Any] | None = None
+        self._profile_root: Path | None = None
+        self._profile_dirty = False
+        # Profiles that could not be read are never written over.
+        self._unreadable_profile: Path | None = None
+        self._unwritable_profile: Path | None = None
+        # Changes are kept in memory only, e.g. during the welcome tour.
+        self._profile_in_memory = False
         self._paths_config_path = self._as_path(self.settings.get("config_path"))
         self._bids_root_confirmation_pending = False
         self._config_lock = None
@@ -620,6 +640,9 @@ class Controller:
             same = PureWindowsPath(old_root).name == new_root.name
         if not same:
             return False
+        if self._profile_root == old_root:
+            # Unsaved settings of the dataset follow it.
+            self._profile_root = new_root
         deriv_root = self._as_path(self.settings.get("deriv_root"))
         if deriv_root is not None and deriv_root.is_relative_to(old_root):
             moved_deriv = new_root / deriv_root.relative_to(old_root)
@@ -643,9 +666,7 @@ class Controller:
         self._reset_input_directory_state()
 
     def _reset_input_directory_state(self) -> None:
-        self.set("selected_inputs", {})
-        self.set("custom_groups", deepcopy(default_config["custom_groups"]))
-        self.set("coreg_subjects", {})
+        # Selections and groups come from the profile of the new dataset.
         self.settings.set("deriv_root", None)
         self.settings.set("plot_root", None)
         self.signals.dataset_changed.emit()
@@ -828,6 +849,7 @@ class Controller:
                     )
                     if new_root != bids_root:
                         self._activate_bids_root(new_root)
+                self._migrate_legacy_config(self._config)
                 self._check_bids_root_mismatch(self._config)
                 active_root = self._validate_existing_dir(
                     self.settings.get("bids_root"), key="bids_root"
@@ -963,6 +985,8 @@ class Controller:
         """Snapshot backend state for workers without config reloads or writes."""
         snapshot = copy(self)
         snapshot._config = deepcopy(self._config)
+        snapshot._profile = deepcopy(self.dataset_profile())
+        snapshot._profile_dirty = False
         snapshot.function_meta = deepcopy(self.function_meta)
         snapshot._config_path = None
         # Workers must not notify the GUI.
@@ -1035,13 +1059,11 @@ class Controller:
         return deepcopy(default_config.get(key, None))
 
     def _check_bids_root_mismatch(self, config: dict) -> None:
-        """Warn and reset selections if bids_root differs from the loaded dataset.
+        """Tell the user if the BIDS root holds another dataset than last used.
 
-        ``bids_root`` is a device-wide setting. If the currently
-        configured ``bids_root`` points to a different dataset than the one this
-        project was last used with (recorded as ``bids_dataset_name``), the
-        BIDS input selections and custom groups are stale and must be re-selected.
-        FreeSurfer subject selections and coregistration mappings are dataset-local.
+        ``bids_root`` is a device-wide setting. The input selections, groups and
+        conditions of each dataset are stored with it, so the pipeline uses
+        those of the current dataset, see dataset_profile.py.
         """
         cached_name = config.get("bids_dataset_name")
         if not cached_name:
@@ -1054,14 +1076,57 @@ class Controller:
             return
         raise_user_attention(
             f"The configured BIDS-root '{bids_root}' belongs to dataset "
-            f"'{actual_name}', but this project was last used with dataset "
-            f"'{cached_name}'. All input selections, FreeSurfer subject mappings "
-            "and custom groups will be considered stale and removed."
+            f"'{actual_name}', but this pipeline was last used with dataset "
+            f"'{cached_name}'. The input selections, groups and conditions of "
+            f"'{actual_name}' are used, which are stored with each dataset. Check "
+            "the conditions the nodes select."
         )
-        config["selected_inputs"] = {}
-        config["coreg_subjects"] = {}
-        config["custom_groups"] = deepcopy(default_config["custom_groups"])
+        self._keep_legacy_dataset(config, actual_name)
         config["bids_dataset_name"] = actual_name
+
+    @staticmethod
+    def _keep_legacy_dataset(config: dict, new_name: str | None) -> None:
+        """Remember the dataset of not yet moved settings of an older pipeline
+        file, before the pipeline is used with another one."""
+        old_name = config.get("bids_dataset_name")
+        if (
+            old_name
+            and new_name != old_name
+            and any(key in config for key in profile_defaults)
+        ):
+            config.setdefault("legacy_dataset_name", old_name)
+
+    def _migrate_legacy_config(self, config: dict) -> None:
+        """Move dataset settings of an older pipeline file to the dataset profile.
+
+        They are moved only if the pipeline was last used with this dataset,
+        otherwise they stay in the file until it is opened with its dataset.
+        """
+        conditions = {}
+        for node, values in config.get("parameters", {}).items():
+            try:
+                parameter = condition_parameter(self.get_function_meta(node))
+            except KeyError:
+                # Plugins of the node aren't loaded yet, moved on a later load.
+                continue
+            if parameter is not None and parameter in values:
+                conditions[node] = parameter
+        if not conditions and not any(key in config for key in profile_defaults):
+            return
+        bids_root = self._setting_folder("bids_root")
+        if bids_root is None:
+            return
+        dataset = config.get("legacy_dataset_name", config.get("bids_dataset_name"))
+        actual = self._read_bids_dataset_name(bids_root)
+        if dataset and actual and dataset != actual:
+            config.setdefault("legacy_dataset_name", dataset)
+            return
+        profile = self.dataset_profile()
+        if bids_root == self._unreadable_profile:
+            return
+        if merge_legacy_config(profile, config, conditions):
+            config.pop("legacy_dataset_name", None)
+            self._profile_dirty = True
 
     def _load_config(self):
         """Load the config from disk.
@@ -1100,6 +1165,7 @@ class Controller:
         self._newer_config = config_path if newer else None
 
         if not self._bids_root_confirmation_pending:
+            self._migrate_legacy_config(config)
             self._check_bids_root_mismatch(config)
 
         return config
@@ -1120,6 +1186,9 @@ class Controller:
             return
         try:
             with self.config_lock:
+                if not self._profile_dirty:
+                    # Read the profile again, too.
+                    self._profile = None
                 self._config = self._load_config()
                 self._last_load = perf_counter()
                 self._local_set = False
@@ -1133,6 +1202,7 @@ class Controller:
 
     def flush(self) -> bool:
         """Force writing the current config to disk and return whether it was."""
+        self._save_profile()
         if self._config_path is None:
             logger.debug("Config path is not set. Skipping config flush.")
             return False
@@ -1168,6 +1238,11 @@ class Controller:
         ):
             self._last_load = now
             self.load()
+        if key in profile_defaults:
+            store = self.dataset_profile()
+            if key not in store:
+                store[key] = deepcopy(profile_defaults[key])
+            return store[key]
         value = self._config.get(key, self.default(key) if default is None else default)
         return value
 
@@ -1185,9 +1260,74 @@ class Controller:
             self._local_set = True
 
     def set(self, key, value) -> None:
-        """Set a specific key in the config-file."""
-        self._config[key] = value
+        """Set a specific key in the config-file, or in the dataset profile."""
+        if key == "bids_dataset_name":
+            self._keep_legacy_dataset(self._config, value)
+        if key in profile_defaults:
+            self.dataset_profile()[key] = value
+            self._profile_dirty = True
+        else:
+            self._config[key] = value
         self._delayed_flush()
+
+    def dataset_profile(self) -> dict[str, Any]:
+        """Return the settings stored with the active dataset.
+
+        See dataset_profile.py. Without a dataset, they are kept in memory.
+        """
+        root = self._as_path(self.settings.get("bids_root"))
+        if self._profile is None or root != self._profile_root:
+            # Keep the changes made for the previous dataset.
+            self._save_profile()
+            self._profile, error = ({}, None) if root is None else read_profile(root)
+            self._profile_root = root
+            self._profile_dirty = False
+            if error is None:
+                self._unreadable_profile = None
+            elif self._unreadable_profile != root:
+                self._unreadable_profile = root
+                raise_user_attention(
+                    f"The settings of the dataset in {profile_path(root)} could not "
+                    f"be read:\n{error}\n\nmne-nodes will not save over them. Fix "
+                    "the file and open the pipeline again."
+                )
+        return self._profile
+
+    def keep_dataset_settings_in_memory(self, keep: bool) -> None:
+        """Keep changes to the dataset settings in memory only, e.g. for a demo.
+
+        Ending it discards these changes, so the saved settings are read again.
+        """
+        self._profile_in_memory = keep
+        if not keep:
+            self._profile = None
+            self._profile_dirty = False
+
+    def _save_profile(self) -> None:
+        """Write the changed dataset profile, if it can be written."""
+        root = self._profile_root
+        if (
+            not self._profile_dirty
+            or self._profile_in_memory
+            or self._config_path is None
+            or root is None
+            or root == self._unreadable_profile
+            or not root.is_dir()
+        ):
+            return
+        try:
+            write_profile(root, self._profile)
+        except OSError as error:
+            if self._unwritable_profile != root:
+                self._unwritable_profile = root
+                raise_user_attention(
+                    f"The settings of the dataset could not be saved in "
+                    f"{profile_path(root)}:\n{error}\n\nThey are kept until "
+                    "mne-nodes is closed."
+                )
+            return
+        self._unwritable_profile = None
+        self._profile_dirty = False
 
     def set_dict_value(self, config_name, key, value):
         """Set a specific key in a dictionary within the config-file."""
@@ -1203,11 +1343,22 @@ class Controller:
             self._delayed_flush()
 
     @property
-    def run_script_folder(self):
-        """Path to the local config folder."""
+    def run_script_folder(self) -> Path:
+        """The folder of generated pipeline code.
+
+        It is ``code/mne-nodes`` in the dataset, so that the code is kept with
+        it, else the local config folder if the dataset can't be written.
+        """
+        bids_root = self.bids_root
+        if bids_root is not None:
+            folder = profile_path(bids_root).parent
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                return folder
+            except OSError as error:
+                logger.warning(f"Pipeline code is not saved in {folder}: {error}")
         local_config_path = Path.home() / ".mne-nodes"
         local_config_path.mkdir(parents=True, exist_ok=True)
-
         return local_config_path
 
     ####################################################################################
@@ -1918,6 +2069,16 @@ class Controller:
         parameters = self.get("parameters")
         if parameter_name == "subjects_dir":
             return self.subjects_dir
+        elif parameter_name == self._condition_parameter(function_name):
+            # Conditions are stored with the dataset defining them.
+            choices = self._condition_choices().get(function_name, {})
+            if parameter_name in choices:
+                return choices[parameter_name]
+            # Not yet moved from a pipeline file of an earlier version
+            legacy = parameters.get(function_name, {})
+            if parameter_name in legacy:
+                return legacy[parameter_name]
+            return self.get_default(parameter_name, function_name)
         elif parameter_name not in parameters.get(function_name, {}):
             # logger.debug(
             #     f"Parameter '{parameter_name}' not found in project for function '{function_name}'. Setting default value."
@@ -1932,11 +2093,31 @@ class Controller:
         self, parameter_name: str, value: Any, function_name: str
     ) -> None:
         """Set a specific parameter in the project parameters."""
+        if parameter_name == self._condition_parameter(function_name):
+            choices = self._condition_choices()
+            choices.setdefault(function_name, {})[parameter_name] = value
+            self._config.get("parameters", {}).get(function_name, {}).pop(
+                parameter_name, None
+            )
+            self._profile_dirty = True
+            self._delayed_flush()
+            return
         parameters = self.get("parameters")
         if function_name not in parameters:
             parameters[function_name] = {}
         parameters[function_name][parameter_name] = value
         self.set("parameters", parameters)
+
+    def _condition_parameter(self, function_name: str) -> str | None:
+        """Return the parameter of a node selecting conditions, if any."""
+        try:
+            return condition_parameter(self.get_function_meta(function_name))
+        except KeyError:
+            return None
+
+    def _condition_choices(self) -> dict[str, dict[str, Any]]:
+        """Return the conditions selected by the nodes, by node name."""
+        return self.dataset_profile().setdefault("condition_choices", {})
 
     def find_io(
         self, kind: str, candidates: list[str], override: Any = None
@@ -3091,6 +3272,12 @@ class Controller:
 
         parameters = self.get("parameters")
         self.set("parameters", {renamed(name): v for name, v in parameters.items()})
+        choices = self._condition_choices()
+        if any(renamed(name) != name for name in choices):
+            renamed_choices = {renamed(name): v for name, v in choices.items()}
+            choices.clear()
+            choices.update(renamed_choices)
+            self._profile_dirty = True
         node_config = deepcopy(self.get("node_config"))
         for node in node_config.get("nodes", {}).values():
             if node.get("class") in ("FunctionNode", "CommandNode"):

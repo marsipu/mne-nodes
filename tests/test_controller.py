@@ -175,6 +175,7 @@ def test_codegen_conditions(ct, monkeypatch):
     from unittest.mock import Mock
 
     from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.dataset_profile import profile_path
     from tests._test_utils import run_generated
 
     source = next(ct.bids_root.rglob("*_eeg.vhdr"))
@@ -219,6 +220,15 @@ def test_codegen_conditions(ct, monkeypatch):
         }
     )
     ct.set_parameter("condition", ["a", "b"], "make_evokeds")
+    # Conditions and the choices of nodes are stored with the dataset.
+    ct.flush()
+    profile = json.loads(profile_path(ct.bids_root).read_text(encoding="utf-8"))
+    choices = profile["condition_choices"]
+    assert choices == {"make_evokeds": {"condition": ["a", "b"]}}
+    assert profile["conditions"] == ct.get("conditions")
+    pipeline_file = json.loads(ct.config_path.read_text(encoding="utf-8"))
+    assert "conditions" not in pipeline_file
+    assert "condition" not in pipeline_file["parameters"].get("make_evokeds", {})
     compare = Mock()
     monkeypatch.setitem(
         ct.plugins,
@@ -1937,7 +1947,7 @@ def test_config_persistence_and_switch(tmp_path, ct, monkeypatch):
 
     # Pipeline files are saved with their format version. An unreadable file is
     # never saved over, and a file of a newer version keeps its version.
-    assert json.loads(new_config_path.read_text())["format_version"] == 1
+    assert json.loads(new_config_path.read_text())["format_version"] == 2
     warnings = []
     monkeypatch.setattr(
         "mne_nodes.backend.controller.raise_user_attention",
@@ -1951,12 +1961,12 @@ def test_config_persistence_and_switch(tmp_path, ct, monkeypatch):
     assert broken.read_text(encoding="utf-8") == '{"name": "broken",'
     assert len(warnings) == 2
     newer = tmp_path / "newer.json"
-    newer.write_text('{"name": "newer", "format_version": 2}', encoding="utf-8")
+    newer.write_text('{"name": "newer", "format_version": 3}', encoding="utf-8")
     ct.config_path = newer
     ct.load()
     assert len(warnings) == 3 and "newer version" in warnings[-1]
     assert ct.save_config() == newer
-    assert json.loads(newer.read_text())["format_version"] == 2
+    assert json.loads(newer.read_text())["format_version"] == 3
 
 
 def test_fresh_controller_prompts(settings, tmp_path, monkeypatch):
@@ -2071,15 +2081,20 @@ def test_startup_config_switch_defers_confirmation(ct, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("trigger", ["reselect", "config", "root"])
-def test_dataset_mismatch_clears_dataset_selections(ct, tmp_path, monkeypatch, trigger):
-    """A different BIDS dataset never keeps dataset-local selections."""
+def test_dataset_settings_stay_with_their_dataset(ct, tmp_path, monkeypatch, trigger):
+    """Selections and groups are stored with each dataset and come back with it.
+
+    They are shared by all pipelines using the dataset. Those of older pipeline
+    files move to the profile of their own dataset only, without overwriting it.
+    """
+    from mne_nodes.backend.dataset_profile import profile_path
+
     old_name = ct.get_dataset_name()
     old_root = ct.bids_root
-    for folder in ("mri", "surf", "label"):
-        (ct.ensure_subjects_dir() / "old-subject" / folder).mkdir(parents=True)
-    ct.set("selected_inputs", {"subject": ["old-subject"], "eeg": ["old_file.vhdr"]})
+    ct.set("selected_inputs", {"eeg": ["old_file.vhdr"]})
     ct.set("custom_groups", {"old-group": ["old_file.vhdr"]})
     ct.flush()
+    assert profile_path(old_root).is_file()
     new_root = tmp_path / "new_bids"
     new_root.mkdir()
     (new_root / "dataset_description.json").write_text(
@@ -2122,24 +2137,38 @@ def test_dataset_mismatch_clears_dataset_selections(ct, tmp_path, monkeypatch, t
         ct.load_config(new_config)
 
     assert len(confirmations if trigger == "reselect" else warnings) == 1
+    if trigger == "config":
+        assert "different dataset" in warnings[0]
+        assert ct.bids_root == old_root
+        assert ct.get("bids_dataset_name") == old_name
+        # The settings of the current dataset are used, those of the file stay.
+        assert ct.get("selected_inputs") == {"eeg": ["old_file.vhdr"]}
+        assert ct.get("custom_groups") == {"old-group": ["old_file.vhdr"]}
+        ct.flush()
+        saved = json.loads(new_config.read_text(encoding="utf-8"))
+        assert saved["selected_inputs"] == {"subject": ["01"]}
+        assert saved["legacy_dataset_name"] == "different dataset"
+        return
+    assert ct.bids_root == new_root
+    assert ct.get("bids_dataset_name") == "New dataset"
     assert ct.get("selected_inputs") == {}
     assert ct.get("custom_groups") == {}
-    if trigger == "config":
-        assert ct.bids_root == old_root
-        assert "different dataset" in warnings[0]
-        assert ct.get("bids_dataset_name") == old_name
-    else:
-        assert ct.bids_root == new_root
-        assert ct.get("bids_dataset_name") == "New dataset"
     if trigger == "root":
         assert old_name in warnings[0]
         assert "New dataset" in warnings[0]
         assert ct.subjects_dir is None
         assert ct.get_datatype_items("subject") == []
-    ct.flush()
+    # Back with the old dataset, its settings are used again.
+    ct.settings.set("bids_root", old_root)
     ct.load()
-    ct.settings.remove("bids_root")
-    assert ct.get_dataset_name() == ct.get("bids_dataset_name")
+    assert ct.get("custom_groups") == {"old-group": ["old_file.vhdr"]}
+    assert ct.get("selected_inputs") == {"eeg": ["old_file.vhdr"]}
+    if trigger != "root":
+        # The older file's settings were moved without overwriting the profile.
+        ct.flush()
+        saved = json.loads(new_config.read_text(encoding="utf-8"))
+        assert "selected_inputs" not in saved
+        assert "legacy_dataset_name" not in saved
 
 
 def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):

@@ -3,7 +3,10 @@
 A condition is a selection of trials, either by event-id or by combining event-ids (have a look at the official mne-documentation for that [here](https://mne.tools/stable/auto_tutorials/epochs/10_epochs_overview.html#subselecting-epochs))
 Conditions are defined once for the whole pipeline, so that all nodes using
 them, e.g. for evoked responses and their source estimates, select the same
-trials.
+trials. They depend on the events of the recordings, so they are stored with the
+dataset, as are the conditions each node selects (by node name), see
+[Folders](settings.md#folders). With another dataset, define its conditions and
+select them in the nodes.
 
 ## Events and event IDs
 

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mne_nodes.backend.bids_mapping import bids_label
+from mne_nodes.backend.dataset_profile import profile_path, profile_text
 from mne_nodes.backend.function_parser import suffix_for_ports
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import match_port
@@ -793,6 +794,10 @@ package = false
     with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("pipeline.py", script)
         archive.writestr("pipeline.json", config_json)
+        # The settings of the dataset, for a copy of it in the data folder
+        archive.writestr(
+            profile_path("data").as_posix(), profile_text(controller.dataset_profile())
+        )
         if environment_lock is None:
             archive.writestr("pyproject.toml", pyproject)
         else:
