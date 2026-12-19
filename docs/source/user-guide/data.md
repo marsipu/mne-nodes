@@ -109,7 +109,7 @@ dataset/
   deleted.
 
 ## Select recordings
-
+Select them by **BIDS entities**, such as session or task, or by a **Regular expression** for the file name. Entities and expressions also select recordings added to the dataset later. Without checked entity values, all recordings are selected.
 Check the recordings to process in the tab of their datatype.
 The recordings are nested by the entities that tell them apart, e.g. subject
 and then run, so each row shows only a short label such as `run-1`. Check a

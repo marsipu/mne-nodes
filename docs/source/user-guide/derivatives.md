@@ -2,8 +2,7 @@
 
 By default, results are only passed from node to node in memory. Turn on
 **Save**, the disk button next to an output, to also write it to disk. Each
-output has its own button, so a node with several outputs can save only some
-of them.
+output has its own button, so for a node with several outputs you can select which outputs to save and which not.
 
 ![A node with Save turned on for its epochs](../_static/screenshots/linux/save-results.png)
 
