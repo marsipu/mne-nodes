@@ -28,8 +28,8 @@ MNE-Python.
   functions are called, `Condition`) and the names of saved derivatives. Read
   older files by filling in defaults or migrating them on load instead of
   rejecting them, and never write over a file that could not be read. If a
-  break is unavoidable, ask the maintainer first and note it in the release
-  notes. Internal modules, classes and signals may change freely.
+  break is unavoidable, ask the maintainer first and note it in the changelog
+  (see Changelog). Internal modules, classes and signals may change freely.
 
 ## Safety
 
@@ -64,6 +64,24 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   review threads first (e.g. with `gh api graphql`). After pushing the fixes,
   reply to each thread with the fixing commit and resolve it. Leave threads you
   did not fix unresolved and say why in the reply.
+
+## Changelog
+
+- Record each change that users or plugin authors notice in
+  `docs/source/changelog.md` under "Unreleased", in the commit that makes it.
+  Internal refactoring, tests, CI and documentation fixes need no entry.
+- Write for users: what changed and what they need to do, not how it was
+  implemented. Use one bullet per change, under Compatibility, Added, Changed,
+  Fixed or Removed, and link to the documentation where it helps.
+- List each migration or break of pipeline files, plugin configurations, the
+  plugin interface or derivative names under Compatibility, with what older
+  versions of mne-nodes do with the new files.
+- Update an existing entry instead of adding a second one when a later change
+  revises an unreleased change.
+- On a final release, rename "Unreleased" to the version and date, e.g.
+  `## 0.2.0 (2027-01-15)`, and start a new, empty "Unreleased" section. A
+  workflow copies the section into the GitHub release notes (see
+  CONTRIBUTING.md).
 
 ## GitHub Labels
 

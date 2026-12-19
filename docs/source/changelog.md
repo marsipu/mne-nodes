@@ -1,0 +1,64 @@
+# Changelog
+
+The changes in each version of mne-nodes that matter to users and plugin
+authors. Versions up to 0.1.1 are described on the
+[releases page](https://github.com/marsipu/mne-nodes/releases).
+
+## Unreleased
+
+### Compatibility
+
+* Pipeline files now have format version 2. Input selections, conditions, the
+  conditions each node selects, custom groups and FreeSurfer subject mappings
+  are no longer stored in the pipeline file, but with the dataset in
+  `code/mne-nodes/dataset.json`, see [Folders](user-guide/settings.md#folders).
+  A pipeline file of an earlier version moves these settings there when you open
+  it with the dataset it was last used with. Settings already stored with the
+  dataset are kept. mne-nodes 0.1.1 and earlier warn about pipeline files of
+  version 2 and don't see their selections and conditions.
+* Saved node outputs are named by their node (`desc-<node>`). Results saved by
+  earlier versions are reused and renamed when the pipeline runs again.
+
+### Added
+
+* The recordings of the input node are shown in a tree of their BIDS entities,
+  e.g. subject and then run, with short labels such as `run-1`. Checking a
+  branch checks all its recordings. **Group by** sets the order of the levels,
+  and a button next to it shows full file names, see
+  [Select recordings](user-guide/data.md#select-recordings).
+* The conditions dialog shows the event IDs of the trial types in the dataset's
+  `events.tsv`. You can change them after opting in, which is not recommended:
+  the changes apply only to the data mne-nodes loads, the dataset stays
+  unchanged. See [Conditions](user-guide/conditions.md).
+* The run summary lists the outputs to update, new and skipped, per recording
+  with **Details**.
+* Each output of a node has its own Save and Overwrite buttons.
+* Compact nodes open their parameters in a dialog.
+* Dropped nodes snap to the grid or to straight pipes (**View > Snap Nodes**).
+* Groups of data types can have their own colors.
+* The standalone application can be downloaded from the
+  [installation page](installation.md).
+
+### Changed
+
+* The settings of a dataset stay the same for every pipeline you use with it
+  and come back when you switch back to it. Switching to another dataset no
+  longer clears selections and groups.
+* The code mne-nodes generates to run a pipeline is saved in the dataset's
+  `code/mne-nodes` folder instead of `~/.mne-nodes`.
+* New visual design that looks the same on every system, with icons from one
+  set that grow with the font size.
+* Optional parameters show an empty value as "None" with a clear button instead
+  of a checkbox. Each number of a pair can be None on its own, e.g.
+  `baseline=(None, 0.3)`.
+* Condition names of lowercase letters and digits are used unchanged in file
+  names.
+* Recordings with identical digitization share one coregistration
+  transformation.
+* The run summary no longer shows the number of unsaved outputs.
+
+### Fixed
+
+* Chained nodes of the same data type, e.g. two filters, no longer overwrite
+  each other's saved file.
+* Pipe arrows point in the direction of the data flow.
