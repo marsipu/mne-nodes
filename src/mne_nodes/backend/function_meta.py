@@ -137,6 +137,14 @@ def docstring_descriptions(obj: Any) -> dict[str, Any]:
     }
 
 
+def docstring_summary(obj: Any) -> str:
+    """Return the summary line of the docstring of ``obj`` as plain text."""
+    docstring = inspect.getdoc(obj)
+    if not docstring:
+        return ""
+    return " ".join((docstring_parser.parse(docstring).short_description or "").split())
+
+
 @cache
 def rst_to_qt_rich_text(text: str | None) -> str:
     """Convert a docstring fragment from reStructuredText to Qt rich text."""

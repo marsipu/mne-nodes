@@ -309,10 +309,11 @@ text = "Save the epochs"
 position = "top"
 
 [[screenshots]]
-name = "file-menu"
-window_size = [1000, 340]
+name = "export-dialog"
+capture = "export"
+size = [520, 470]
 steps = [
-    { menu = "window.File", item = "Export Python Script..." },
+    { create = "mne_nodes.gui.dialogs.export_dialog.ExportDialog", args = ["@window"], store = "export" },
 ]
 
 [[screenshots]]

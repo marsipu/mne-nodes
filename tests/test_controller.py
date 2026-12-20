@@ -2816,7 +2816,9 @@ def test_codegen_submodule_function_executes(ct, monkeypatch):
     headings = [
         "".join(c["source"]) for c in notebook["cells"] if c["cell_type"] == "markdown"
     ]
-    assert headings.count("#### `make_watershed_bem`\n") == len(selected_items)
+    # With the summary of the function's docstring
+    node_heading = "#### `make_watershed_bem`\n\nCreate BEM surfaces using the"
+    assert sum(h.startswith(node_heading) for h in headings) == len(selected_items)
     assert sum(heading.startswith("### Item ") for heading in headings) == len(
         selected_items
     )
@@ -3282,8 +3284,8 @@ def test_codegen_multi_type_read_write(ct, caplog, tmp_path, monkeypatch):
     # Loading and saving resolve the I/O functions when the script runs.
     assert (
         "    evoked = group.load('grand_average', 'all_inst', 'test_evokeds:evoked')\n"
-        "    grand_average_result = grand_average(all_inst=evoked)\n"
-        "    group.save(grand_average_result)\n"
+        "    grand_average = nodes.grand_average(all_inst=evoked)\n"
+        "    group.save(grand_average)\n"
     ) in code
     assert "import mne" not in code and "read_kwargs" not in code
     read, fields, write, out_fields = resolved()

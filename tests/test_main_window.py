@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QMenu
+from qtpy.QtWidgets import QDialog, QMenu
 
 from mne_nodes.backend.io import type_json_hook
 from mne_nodes.gui.main_window import DOCUMENTATION_URL, MainWindow
@@ -235,6 +235,7 @@ def test_export_actions(main_window, monkeypatch, tmp_path):
         [
             tmp_path / "pipeline.py",
             tmp_path / "pipeline_jupyter",
+            tmp_path / "pipeline_standalone.py",
             tmp_path / "pipeline_project.zip",
             tmp_path / "pipeline_locked.zip",
         ]
@@ -256,17 +257,30 @@ def test_export_actions(main_window, monkeypatch, tmp_path):
         "mne_nodes.gui.main_window.raise_user_attention",
         lambda message, **kwargs: warnings.append(message),
     )
+
+    def choose(export_format, comments=True, reproducible=False):
+        """Choose ``export_format`` in the export dialog."""
+        dialog = SimpleNamespace(
+            exec=lambda: QDialog.DialogCode.Accepted,
+            export_format=export_format,
+            comments=comments,
+            reproducible=reproducible,
+        )
+        monkeypatch.setattr(
+            "mne_nodes.gui.main_window.ExportDialog", lambda parent: dialog
+        )
+
     file_menu = next(
         menu
         for menu in main_window.menuBar().findChildren(QMenu)
         if menu.title() == "&File"
     )
     actions = {action.text(): action for action in file_menu.actions()}
-
-    actions["Export Python Script..."].trigger()
-    actions["Export Jupyter Notebook..."].trigger()
-    actions["Export Complete Project..."].trigger()
-    actions["Export Reproducible Project..."].trigger()
+    for export_format in ("script", "notebook", "standalone", "project"):
+        choose(export_format, comments=export_format != "project")
+        actions["&Export Pipeline..."].trigger()
+    choose("project", reproducible=True)
+    actions["&Export Pipeline..."].trigger()
     assert not warnings
 
     script = (tmp_path / "pipeline.py").read_text()
@@ -296,8 +310,13 @@ def test_export_actions(main_window, monkeypatch, tmp_path):
         assert archive.read("environment.json") == b"{}"
         locked_script = archive.read("pipeline.py").decode()
         assert "verify_environment" in locked_script
-    for code in (script, notebook_code, project_script):
+    standalone = (tmp_path / "pipeline_standalone.py").read_text()
+    assert "mne_nodes" not in standalone
+    for code in (script, notebook_code, standalone, project_script):
         compile(code, "<exported-pipeline>", "exec")
+    # The project was exported without comments.
+    assert "# The functions of the pipeline's nodes" in script
+    assert "# The functions of the pipeline's nodes" not in project_script
 
     # Expected problems, e.g. editable installs, are shown before choosing a file.
     problems.append("The package 'plugin' is installed from a local folder.")
@@ -305,7 +324,8 @@ def test_export_actions(main_window, monkeypatch, tmp_path):
         "mne_nodes.gui.main_window.get_user_input",
         lambda *args, **kwargs: pytest.fail("No file is chosen for a failed check."),
     )
-    actions["Export Complete Project..."].trigger()
+    choose("project")
+    actions["&Export Pipeline..."].trigger()
     assert len(warnings) == 1 and problems[0] in warnings[0]
 
 

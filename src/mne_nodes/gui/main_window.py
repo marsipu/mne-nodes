@@ -30,6 +30,7 @@ from mne_nodes.backend.reproducible_export import (
     lock_environment,
     plugin_sources,
 )
+from mne_nodes.backend.standalone_export import StandaloneCodeGenerator
 from mne_nodes.gui.background_task import BackgroundTask, UIProgress
 from mne_nodes.gui.colors import refresh_datatype_colors
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
@@ -39,6 +40,7 @@ from mne_nodes.gui.dialogs.add_plugin_dialog import AddPluginDialog
 from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregDialog
 from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
+from mne_nodes.gui.dialogs.export_dialog import ExportDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import (
     FreeSurferImportDialog,
     FreeSurferSetupDialog,
@@ -172,38 +174,15 @@ class MainWindow(QMainWindow):
         file_menu.addAction(save_config_action)
         file_menu.addAction(save_config_as_action)
         file_menu.addSeparator()
-        export_python_action = QAction(
-            "Export Python Script...",
+        export_action = QAction(
+            "&Export Pipeline...",
             parent=self,
-            icon=icon("export_python"),
-            statusTip="Export the generated execution code as a Python script.",
+            icon=icon("export"),
+            statusTip="Export the pipeline code as a script, notebook or project.",
+            shortcut=QKeySequence("Ctrl+E"),
         )
-        export_python_action.triggered.connect(self.export_python_script)
-        export_jupyter_action = QAction(
-            "Export Jupyter Notebook...",
-            parent=self,
-            icon=icon("export_notebook"),
-            statusTip="Export the generated execution code as a Jupyter notebook.",
-        )
-        export_jupyter_action.triggered.connect(self.export_jupyter_notebook)
-        export_project_action = QAction(
-            "Export Complete Project...",
-            parent=self,
-            icon=icon("export_project"),
-            statusTip="Export the code, pipeline, plugins, and dependencies as a ZIP.",
-        )
-        export_project_action.triggered.connect(self.export_complete_project)
-        export_reproducible_action = QAction(
-            "Export Reproducible Project...",
-            parent=self,
-            icon=icon("export_reproducible"),
-            statusTip="Export a project with locked Python dependencies.",
-        )
-        export_reproducible_action.triggered.connect(self.export_reproducible_project)
-        file_menu.addAction(export_python_action)
-        file_menu.addAction(export_jupyter_action)
-        file_menu.addAction(export_project_action)
-        file_menu.addAction(export_reproducible_action)
+        export_action.triggered.connect(self.export_pipeline)
+        file_menu.addAction(export_action)
         # BIDS Menu
         sample_action = QAction(
             "&Add Sample BIDS Data",
@@ -809,58 +788,59 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(f"{description.capitalize()} exported to {path}.")
 
-    def export_python_script(self, _checked=False):
+    def export_pipeline(self, _checked=False):
+        """Ask for the format and options of an export, then export the pipeline."""
         node_sequence = self._export_node_sequence()
         if node_sequence is None:
             return
-        script_path = get_user_input(
-            "Select a file for the generated Python script.",
+        dialog = ExportDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if dialog.export_format == "project":
+            self._export_project(
+                node_sequence,
+                reproducible=dialog.reproducible,
+                comments=dialog.comments,
+            )
+        else:
+            self._export_code(node_sequence, dialog.export_format, dialog.comments)
+
+    def _export_code(self, node_sequence, export_format: str, comments: bool):
+        """Export the code as a Python script, standalone or not, or a notebook."""
+        notebook = export_format == "notebook"
+        description = {
+            "script": "Python script",
+            "notebook": "Jupyter notebook",
+            "standalone": "standalone Python script",
+        }[export_format]
+        suffix = "ipynb" if notebook else "py"
+        path = get_user_input(
+            f"Select a file for the generated {description}.",
             input_type="file_new",
-            file_filter="Python files (*.py)",
-            default_suffix="py",
+            file_filter=(
+                "Jupyter notebooks (*.ipynb)" if notebook else "Python files (*.py)"
+            ),
+            default_suffix=suffix,
             parent=self,
         )
-        if script_path is None:
+        if path is None:
             return
-        script_path = Path(script_path)
-        if script_path.suffix.lower() != ".py":
-            script_path = script_path.with_suffix(".py")
-        self._write_export(
-            script_path,
-            lambda: CodeGenerator(self.controller, node_sequence).code,
-            "Python script",
-        )
+        path = Path(path)
+        if path.suffix.lower() != f".{suffix}":
+            path = path.with_suffix(f".{suffix}")
 
-    def export_jupyter_notebook(self, _checked=False):
-        node_sequence = self._export_node_sequence()
-        if node_sequence is None:
-            return
-        script_path = get_user_input(
-            "Select a file for the generated Jupyter notebook.",
-            input_type="file_new",
-            file_filter="Jupyter notebooks (*.ipynb)",
-            default_suffix="ipynb",
-            parent=self,
-        )
-        if script_path is None:
-            return
-        script_path = Path(script_path)
-        if script_path.suffix.lower() != ".ipynb":
-            script_path = script_path.with_suffix(".ipynb")
-        self._write_export(
-            script_path,
-            lambda: CodeGenerator(self.controller, node_sequence).jupyter_notebook,
-            "Jupyter notebook",
-        )
+        def content():
+            if export_format == "standalone":
+                generator = StandaloneCodeGenerator
+            else:
+                generator = CodeGenerator
+            code = generator(self.controller, node_sequence, comments=comments)
+            return code.jupyter_notebook if notebook else code.code
 
-    def export_reproducible_project(self, _checked=False):
-        """Export a project with the current environment locked."""
-        self.export_complete_project(reproducible=True)
+        self._write_export(path, content, description)
 
-    def export_complete_project(self, _checked=False, *, reproducible=False):
-        node_sequence = self._export_node_sequence()
-        if node_sequence is None:
-            return
+    def _export_project(self, node_sequence, *, reproducible: bool, comments: bool):
+        """Export a project ZIP, with locked dependencies if ``reproducible``."""
         # Report all expected problems at once, before choosing a file.
         problems = BackgroundTask.run(
             self,
@@ -870,15 +850,14 @@ class MainWindow(QMainWindow):
             reproducible=reproducible,
         )
         if problems:
-            kind = "a reproducible" if reproducible else "the complete"
             raise_user_attention(
-                f"Fix these problems to export {kind} project:\n"
+                "Fix these problems to export the project:\n"
                 + "\n".join(f"- {problem}" for problem in problems),
                 parent=self,
             )
             return
         archive_path = get_user_input(
-            "Select a ZIP file for the complete project.",
+            "Select a ZIP file for the project.",
             input_type="file_new",
             file_filter="ZIP archives (*.zip)",
             default_suffix="zip",
@@ -905,13 +884,14 @@ class MainWindow(QMainWindow):
                 archive_path,
                 self.viewer.to_dict(),
                 environment_lock=environment_lock,
+                comments=comments,
             )
         except (ExportError, OSError) as error:
             raise_user_attention(f"Could not export the project:\n{error}", parent=self)
             return
         except (ValueError, LookupError, TypeError, RuntimeError):
             ErrorDialog(
-                get_exception_tuple(), self, "Could not export the complete project."
+                get_exception_tuple(), self, "Could not export the project."
             ).open()
             return
         self.statusBar().showMessage(f"Project exported to {archive_path}.")

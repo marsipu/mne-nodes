@@ -2,42 +2,54 @@
 
 ## Share a pipeline
 
-Save or export the pipeline from the **File** menu.
+Save the pipeline with **File > Save Pipeline** or **Save Pipeline As...**
+as a `.json` file to reopen it in mne-nodes. To run it elsewhere, choose
+**File > Export Pipeline...** (`Ctrl+E`) and the kind of export.
 
-![The File menu with the export entries](../_static/screenshots/linux/file-menu.png)
+![The export dialog](../_static/screenshots/linux/export-dialog.png)
 
-| Menu entry | Creates | Use it to |
+| Export as | Creates | Use it to |
 | --- | --- | --- |
-| **Save Pipeline** / **Save Pipeline As...** | `.json` | Reopen the pipeline in mne-nodes |
-| **Export Python Script...** | `.py` | Run the pipeline without the application |
-| **Export Jupyter Notebook...** | `.ipynb` | Run it step by step in a notebook |
-| **Export Complete Project...** | `.zip` | Pass on code, `pipeline.json`, `pyproject.toml` with the dependencies, and local plugins |
-| **Export Reproducible Project...** | `.zip` | Lock the current Python package versions and the hashes of their published wheels |
+| **Python script** | `.py` | Run the pipeline without the application, with provenance |
+| **Jupyter notebook** | `.ipynb` | Run it step by step in a notebook |
+| **Standalone Python script** | `.py` | Run it with MNE-Python and the plugins only, without mne-nodes (see [Standalone scripts](#standalone-scripts)) |
+| **Project** | `.zip` | Pass on code, `pipeline.json`, `pyproject.toml` with the dependencies, and local plugins |
+
+For a project, **Lock all package versions (reproducible)** also locks the
+current Python package versions and the hashes of their published wheels (see
+[Reproducible projects](#reproducible-projects)).
 
 The exported code contains only the analysis steps: one loop over the selected
-recordings that loads data, calls the pipeline's functions and saves their results.
+recordings that loads data, calls the pipeline's nodes and saves their results.
+With **Comment the code of each node**, a comment with the node's name and the
+summary of its function starts the code of each node.
 
 ```python
 from mne_nodes.backend.pipeline_script import Pipeline
 
 pipeline = Pipeline(r"C:\pipelines\my_pipeline.json")
+nodes = pipeline.nodes
 
-filter_raw = pipeline.function("filter_raw")
-make_epochs = pipeline.function("make_epochs")
-
+# Process each selected recording of 'meg'.
 for recording in pipeline.recordings("meg"):
+    # filter_raw: Filter the raw data.
     raw = recording.load_raw()
-    raw = filter_raw(raw=raw)
+    raw = nodes.filter_raw(raw=raw)
     recording.save(raw)
+
+    # make_epochs: Make epochs from the raw data.
     events = recording.load_events()
-    epochs = make_epochs(raw=raw, events=events)
+    epochs = nodes.make_epochs(raw=raw, events=events)
     recording.save(epochs)
 
 pipeline.finish()
 ```
 
-The functions from `pipeline.function()` take care of parameters, conditions,
-progress output and provenance, so you can edit the loop like any other script.
+`nodes` holds a function for each node of the pipeline, named like the node.
+Names that are not valid in Python are written with underscores, e.g.
+`nodes.filter_raw_1` for the node `filter_raw-1`. These functions take care of
+parameters, conditions, progress output and provenance, so you can edit the loop
+like any other script.
 Where one result feeds several functions, `copy()` keeps them from changing each
 other's data. Intermediate results stay in memory until the loop moves to the
 next recording. If long pipelines run out of memory, turn on
@@ -63,6 +75,71 @@ environment, external software and dependencies of local plugins are not
 included; install those separately. Review the requirements and plugin versions
 before sharing or rerunning the project.
 
+### Standalone scripts
+
+A standalone script needs only the packages the pipeline uses, e.g. MNE-Python,
+MNE-BIDS and the plugins; it doesn't import mne-nodes. Everything mne-nodes
+looks up when a pipeline runs is written into the script at export: the
+parameters that differ from the functions' defaults, the selected recordings and
+groups, event IDs, the conditions each node runs for and the paths of the
+dataset. Reading and saving results is written out with MNE's functions, and
+the nodes are imported from their plugins:
+
+```python
+from my_plugin import compute_evoked, filter_raw, make_epochs
+
+BIDS_ROOT = Path(r"C:\data\my_study")
+# The results of this script, apart from those of mne-nodes
+RESULTS_ROOT = Path(r"C:\data\my_study\derivatives\my_pipeline-standalone")
+
+# The recordings, by data type
+RECORDINGS = {"meg": ["sub-01_task-audvis_meg.fif"]}
+
+# The conditions compute_evoked runs for
+COMPUTE_EVOKED_CONDITIONS = [
+    Condition("auditory", events=["Auditory"]),
+    Condition("visual", events=["Visual"]),
+]
+
+...
+
+for recording in RECORDINGS["meg"]:
+    # filter_raw: Filter raw data.
+    raw = read_raw(recording)
+    raw = filter_raw(raw=raw, h_freq=40.0)
+
+    # make_epochs: Create epochs.
+    events = read_events(recording)
+    epochs = make_epochs(raw=raw, events=events, event_id=EVENT_ID)
+
+    # compute_evoked: Average the trials of a condition.
+    evoked = {
+        condition.name: compute_evoked(epochs=epochs, condition=condition)
+        for condition in COMPUTE_EVOKED_CONDITIONS
+    }
+    save_each(
+        evoked,
+        lambda data, path: mne.write_evokeds(path, data, overwrite=True),
+        recording,
+        suffix="ave",
+        extension=".fif",
+        description="computeEvoked",
+    )
+```
+
+Results per condition or route are dictionaries, keyed by condition or route.
+Nodes receive a small `Condition` class defined in the script, which selects the
+trials of a condition like the one mne-nodes passes. Converging routes are
+written out one after the other. Local plugins are imported from their folders,
+which the script adds to `sys.path`; installed plugins must be installed where
+the script runs.
+
+The script saves its results to `RESULTS_ROOT`, which you can change at its top.
+They use the file names of mne-nodes, but have no provenance, so mne-nodes
+doesn't treat them as up to date. The script doesn't skip results that exist
+and doesn't check the environment. Nodes that run FreeSurfer or other commands
+can't be exported this way yet; the export lists such problems.
+
 ### Reproducible projects
 
 The reproducible export records the current versions of mne-nodes, the Qt
@@ -71,7 +148,7 @@ the published wheels of these versions from the package index in your uv
 configuration, and requires network access and uv during export. Editable,
 direct-URL and GitHub plugin installations cannot be locked this way. Install
 published wheels instead; local plugins must have a `pyproject.toml` with static
-dependencies. Before asking for a file name, both project exports check for such
+dependencies. Before asking for a file name, the project export checks for such
 problems, e.g. a missing plugin file or an editable installation, and list all of
 them. Export also stops with a message if a required version or wheel is
 unavailable, or if the running mne-nodes or plugin code is not loaded from its

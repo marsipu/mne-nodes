@@ -75,6 +75,12 @@ authors. Versions up to 0.1.1 are described on the
 * **Help > About mne-nodes** shows the version, links, acknowledgments and the
   use of AI in development. **Licenses** lists the license of mne-nodes and of
   each package it uses, **About Qt** the license of Qt.
+* Export a pipeline as a standalone Python script, which runs with MNE-Python
+  and the plugins only, without mne-nodes. Parameters, recordings, event IDs
+  and conditions are written into the script, and results are saved to a folder
+  set at its top, without provenance. Plugin functions taking a condition get a
+  small `Condition` class defined in the script. See
+  [Standalone scripts](user-guide/sharing.md#standalone-scripts).
 
 ### Changed
 
@@ -100,6 +106,18 @@ authors. Versions up to 0.1.1 are described on the
 * Recordings with identical digitization share one coregistration
   transformation.
 * The run summary no longer shows the number of unsaved outputs.
+* **File > Export Pipeline...** (`Ctrl+E`) opens one dialog for all exports:
+  Python script, Jupyter notebook, standalone Python script and project. It
+  replaces the four export entries of the **File** menu. The complete and the
+  reproducible project are one project export; **Lock all package versions**
+  makes it reproducible. See
+  [Share a pipeline](user-guide/sharing.md#share-a-pipeline).
+* Generated code starts the code of each node with a comment naming the node
+  and the summary line of its function, and notebooks show this summary under
+  the node's heading. Turn it off in the export dialog. Node functions are
+  called as `nodes.filter_raw(...)` instead of being assigned one by one at the
+  top of the script. Scripts exported earlier still run; scripts exported now
+  need this version of mne-nodes.
 
 ### Fixed
 

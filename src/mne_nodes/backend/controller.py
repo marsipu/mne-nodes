@@ -1,5 +1,6 @@
 import ast
 import builtins
+import html
 import json
 import keyword
 import os
@@ -78,6 +79,7 @@ from mne_nodes.backend.function_conflicts import (
 )
 from mne_nodes.backend.function_meta import (
     docstring_descriptions,
+    docstring_summary,
     expand_function_meta,
     pop_plugin_format,
 )
@@ -3510,6 +3512,19 @@ class Controller:
             return descriptions["description"]
         return descriptions["parameters"].get(parameter_name, "")
 
+    def get_summary(self, function_name: str) -> str:
+        """Get the first sentence of a function's description as plain text."""
+        description = self.get_function_meta(function_name).get("description")
+        if description:
+            # Descriptions in plugin configurations can be rich text.
+            text = html.unescape(re.sub(r"<[^>]+>", " ", description))
+            text = " ".join(text.split("\n\n")[0].split())
+        else:
+            function = self._get_function_object(function_name)
+            text = docstring_summary(function) if function is not None else ""
+        sentence, period, _ = text.partition(". ")
+        return sentence + period.strip()
+
     def _get_function_object(self, function_name: str) -> Any:
         """Get the Python object of a function, class or method, if available."""
         func_meta = self.get_function_meta(function_name)
@@ -3743,8 +3758,8 @@ class Controller:
         # Generate code file
         code = CodeGenerator(self, node_sequence).code
         run_file_path = code_root / f"{self.name}_code.py"
-        with open(run_file_path, "w") as file:
-            file.write(code)
+        # Python reads scripts as UTF-8, also on Windows.
+        run_file_path.write_text(code, encoding="utf-8")
         logger.info(f"Pipeline code generated at {run_file_path}.\nStarting execution.")
         if getattr(sys, "frozen", False):
             return ["--run-script", str(run_file_path)]

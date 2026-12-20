@@ -191,6 +191,13 @@ class Pipeline:
         """Return the function of a node, which runs with its parameters."""
         return PipelineFunction(self, name)
 
+    @property
+    def nodes(self) -> "PipelineNodes":
+        """The functions of the pipeline's nodes, e.g. ``nodes.filter_raw``."""
+        if not hasattr(self, "_nodes"):
+            self._nodes = PipelineNodes(self)
+        return self._nodes
+
     def recordings(self, selection_type: str, items=None) -> Iterator["Recording"]:
         """Iterate over the selected recordings of a data type.
 
@@ -277,6 +284,50 @@ class PipelineFunction:
                 f"{self.name}, e.g. with 'for recording in pipeline.recordings(...)'."
             )
         return _active.call(self.name, inputs)
+
+
+class PipelineNodes:
+    """The node functions of a pipeline as attributes, named like the nodes.
+
+    Node names that are no Python names are spelled with underscores, e.g.
+    ``nodes.recon_all`` for ``recon-all`` and ``nodes.filter_raw_1`` for the
+    second node of ``filter_raw``, ``filter_raw-1``.
+    """
+
+    def __init__(self, pipeline: Pipeline):
+        self._pipeline = pipeline
+        self._functions: dict[str, PipelineFunction] = {}
+
+    def _node_names(self) -> list[str]:
+        """Return the names of the nodes in the pipeline file."""
+        nodes = self._pipeline.ct.get("node_config", {}).get("nodes", {})
+        return [node["name"] for node in nodes.values() if "name" in node]
+
+    def _name(self, identifier: str) -> str | None:
+        """Return the node name spelled ``identifier``, if there is one."""
+        ct = self._pipeline.ct
+        functions = [*ct.function_meta, *ct.io_meta]
+        for names in (self._node_names(), functions):
+            name = next((n for n in names if node_identifier(n) == identifier), None)
+            if name is not None:
+                return name
+        # Further nodes of a function, e.g. "filter_raw-1"
+        match = re.fullmatch(r"(.+)_(\d+)", identifier)
+        base = match and self._name(match.group(1))
+        return f"{base}-{match.group(2)}" if base else None
+
+    def __getattr__(self, identifier: str) -> PipelineFunction:
+        if identifier.startswith("_"):
+            raise AttributeError(identifier)
+        if identifier not in self._functions:
+            name = self._name(identifier)
+            if name is None:
+                raise AttributeError(f"The pipeline has no node '{identifier}'.")
+            self._functions[identifier] = PipelineFunction(self._pipeline, name)
+        return self._functions[identifier]
+
+    def __dir__(self) -> list[str]:
+        return sorted({node_identifier(name) for name in self._node_names()})
 
 
 class PipelineItem:
