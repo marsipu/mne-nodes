@@ -78,6 +78,7 @@ WELCOME_CONFIG_PATH = Path(__file__).parents[1] / "resources" / "Welcome_pipelin
 WELCOME_PATH_SETTINGS = (
     "bids_root",
     "deriv_root",
+    "code_root",
     "plot_root",
     "plot_root_is_config_specific",
 )

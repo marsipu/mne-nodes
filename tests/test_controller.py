@@ -2294,6 +2294,69 @@ def test_dataset_settings_stay_with_their_dataset(ct, tmp_path, monkeypatch, tri
         assert "legacy_dataset_name" not in saved
 
 
+def test_unwritable_dataset_asks_for_other_folders(ct, tmp_path, monkeypatch):
+    """Settings of an older pipeline file stay in it while the dataset can't be
+    written. A run asks for writable folders and saves the settings there."""
+    from types import SimpleNamespace
+
+    from mne_nodes.backend import dataset_profile
+    from mne_nodes.backend.dataset_profile import profile_path
+
+    read_only = [profile_path(ct.bids_root).parent, ct.ensure_deriv_root(False)]
+
+    def write_profile(folder, profile):
+        if Path(folder) in read_only:
+            raise OSError("Read-only dataset")
+        dataset_profile.write_profile(folder, profile)
+
+    monkeypatch.setattr("mne_nodes.backend.controller.write_profile", write_profile)
+    monkeypatch.setattr(
+        Controller, "_writable", staticmethod(lambda folder: folder not in read_only)
+    )
+    warnings = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.raise_user_attention", warnings.append
+    )
+    old_config = tmp_path / "old_pipeline.json"
+    old_config.write_text(
+        json.dumps(
+            {
+                "name": "old",
+                "bids_dataset_name": ct.get_dataset_name(),
+                "selected_inputs": {"eeg": ["old_file.vhdr"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    ct.load_config(old_config)
+    assert ct.get("selected_inputs") == {"eeg": ["old_file.vhdr"]}
+    ct.flush()
+    saved = json.loads(old_config.read_text(encoding="utf-8"))
+    assert saved["selected_inputs"] == {"eeg": ["old_file.vhdr"]}
+    assert warnings
+
+    code_root, deriv_root = tmp_path / "code", tmp_path / "derivatives"
+    code_root.mkdir()
+    deriv_root.mkdir()
+    chosen = [None, code_root, deriv_root]
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.get_user_input",
+        lambda *args, **kwargs: chosen.pop(0),
+    )
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.CodeGenerator",
+        lambda *args: SimpleNamespace(code="# pipeline"),
+    )
+    # Canceled, the pipeline doesn't run.
+    assert ct.prepare_run({}) is None
+    arguments = ct.prepare_run({})
+    assert Path(arguments[0]).parent == code_root
+    assert ct.deriv_root == deriv_root
+    # The run reads the settings from the new folder.
+    profile, _ = dataset_profile.read_profile(code_root)
+    assert profile["selected_inputs"] == {"eeg": ["old_file.vhdr"]}
+
+
 def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     """Derivatives default to the dataset; plots stay optional without prompts."""
     monkeypatch.setattr(

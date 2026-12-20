@@ -1112,6 +1112,8 @@ class NodeViewer(QGraphicsView):
     def run_sequence(self, node_sequence):
         """Generate the pipeline code and run it in the main window's console."""
         arguments = self.ct.prepare_run(node_sequence)
+        if arguments is None:
+            return None
         main_window = get_widget("main_window")
         if main_window is None:
             raise RuntimeError("Pipelines run in the console of the main window.")

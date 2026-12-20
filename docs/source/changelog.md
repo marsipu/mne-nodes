@@ -68,7 +68,10 @@ authors. Versions up to 0.1.1 are described on the
   and come back when you switch back to it. Switching to another dataset no
   longer clears selections and groups.
 * The code mne-nodes generates to run a pipeline is saved in the dataset's
-  `code/mne-nodes` folder instead of `~/.mne-nodes`.
+  `code/mne-nodes` folder instead of `~/.mne-nodes`. If the dataset can't be
+  written, mne-nodes asks for another folder for the code and the settings of
+  the dataset, and for derivatives, see
+  [Folders](user-guide/settings.md#folders).
 * New visual design that looks the same on every system, with icons from one
   set that grow with the font size.
 * Optional parameters show an empty value as "None" with a clear button instead

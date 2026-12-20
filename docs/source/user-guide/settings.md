@@ -32,6 +32,7 @@ Settings and folders belong to this device, not to the pipeline file.
 | --- | --- |
 | **BIDS > Set BIDS root...** | The [dataset](data.md) |
 | **BIDS > Derivative storage...** | The folder for [results](derivatives.md) |
+| **BIDS > Code storage...** | The folder for the settings of the dataset and the pipeline code |
 | **BIDS > FreeSurfer subjects directory...** | The folder with [reconstructions](freesurfer.md) |
 
 When you open another pipeline, you choose whether to keep the current dataset.
@@ -43,6 +44,12 @@ and the recordings stay unchanged. So the settings travel with the dataset, are
 the same for every pipeline you use with it and are used again when you switch
 back to it. The code mne-nodes generates to run a pipeline is saved in this
 folder too.
+
+mne-nodes needs to write to the `code/mne-nodes` and derivatives folders. If
+the dataset is read-only, for example on a shared drive, it asks for other
+folders when you open a pipeline or run it. The settings of the dataset are
+then saved in the folder you choose, and a pipeline runs only with saved
+settings.
 
 If a folder is missing, for example after moving to another device, mne-nodes
 asks for its new location. If you choose the same dataset (by its BIDS name),

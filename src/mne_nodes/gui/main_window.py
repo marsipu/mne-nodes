@@ -275,6 +275,14 @@ class MainWindow(QMainWindow):
         )
         derivatives_action.triggered.connect(self.change_deriv_root)
         bids_menu.addAction(derivatives_action)
+        code_action = QAction(
+            "C&ode storage...",
+            parent=self,
+            icon=icon("derivatives"),
+            statusTip="Choose where the dataset settings and pipeline code are saved.",
+        )
+        code_action.triggered.connect(self.change_code_root)
+        bids_menu.addAction(code_action)
         bids_menu.addSeparator()
 
         # Plugin Menu
@@ -475,6 +483,37 @@ class MainWindow(QMainWindow):
         )
         self.controller.refresh_input_outputs()
         self.retry_controller_setup()
+
+    def change_code_root(self) -> None:
+        """Choose where the dataset settings and the pipeline code are saved."""
+        local = ask_user_custom(
+            "Where should the settings of the dataset and the pipeline code be "
+            "saved? Settings already saved in the chosen folder are used, "
+            "otherwise the current settings are saved there.",
+            buttons=["Inside BIDS dataset", "Separate folder"],
+            parent=self,
+        )
+        if local is None:
+            return
+        root = None
+        if not local:
+            root = get_user_input(
+                "Select/create a folder for the settings and code.",
+                "folder",
+                parent=self,
+                cancel_allowed=True,
+            )
+            if root is None:
+                return
+        try:
+            self.controller.code_root = root
+        except (OSError, ValueError):
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not set the code storage."
+            ).open()
+            return
+        self.statusBar().showMessage(f"Settings and code: {self.controller.code_root}")
+        self._refresh_dataset_inputs()
 
     def change_subjects_dir(self) -> None:
         """Choose a FreeSurfer subjects directory for the active BIDS dataset."""

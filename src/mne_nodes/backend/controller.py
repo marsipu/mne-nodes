@@ -5,6 +5,7 @@ import keyword
 import os
 import re
 import sys
+import tempfile
 from collections import defaultdict
 from collections.abc import Callable
 from copy import copy, deepcopy
@@ -54,6 +55,7 @@ from mne_nodes.backend.conditions import (
 from mne_nodes.backend.controller_signals import ControllerSignals
 from mne_nodes.backend.coregistration import find_trans
 from mne_nodes.backend.dataset_profile import (
+    PROFILE_NAME,
     merge_legacy_config,
     profile_path,
     read_profile,
@@ -454,6 +456,34 @@ class Controller:
             raise RuntimeError("Failed to initialize required path.")
         return selected_path
 
+    @staticmethod
+    def _writable(folder: Path) -> bool:
+        """Return whether files can be created in ``folder``, created if needed."""
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            # os.access doesn't tell it for folders on Windows.
+            with tempfile.TemporaryFile(dir=folder):
+                pass
+        except OSError:
+            return False
+        return True
+
+    def _choose_writable_folder(self, message: str) -> Path:
+        """Ask for a folder replacing one that can't be written.
+
+        Raises ``RuntimeError`` if the user cancels.
+        """
+        logger.warning(message)
+        while True:
+            folder = self._as_path(
+                get_user_input(f"{message} Select/create another folder.", "folder")
+            )
+            if folder is None:
+                raise RuntimeError(message)
+            if self._writable(folder):
+                return folder
+            message = f"mne-nodes can't write to {folder} either."
+
     def _ensure_setting_path(
         self, *, key: str, prompt: str, missing_message: str, interactive: bool
     ) -> Path:
@@ -643,15 +673,15 @@ class Controller:
             same = PureWindowsPath(old_root).name == new_root.name
         if not same:
             return False
-        if self._profile_root == old_root:
+        profile_root = self._profile_root
+        if profile_root is not None and profile_root.is_relative_to(old_root):
             # Unsaved settings of the dataset follow it.
-            self._profile_root = new_root
-        deriv_root = self._as_path(self.settings.get("deriv_root"))
-        if deriv_root is not None and deriv_root.is_relative_to(old_root):
-            moved_deriv = new_root / deriv_root.relative_to(old_root)
-            self.settings.set(
-                "deriv_root", moved_deriv if moved_deriv.is_dir() else None
-            )
+            self._profile_root = new_root / profile_root.relative_to(old_root)
+        for key in ("deriv_root", "code_root"):
+            folder = self._as_path(self.settings.get(key))
+            if folder is not None and folder.is_relative_to(old_root):
+                moved = new_root / folder.relative_to(old_root)
+                self.settings.set(key, moved if moved.is_dir() else None)
         subjects_dirs = self.settings.get("subjects_dirs", {})
         subjects_dir = subjects_dirs.pop(str(old_root.resolve()), None)
         if subjects_dir is not None:
@@ -671,6 +701,7 @@ class Controller:
     def _reset_input_directory_state(self) -> None:
         # Selections and groups come from the profile of the new dataset.
         self.settings.set("deriv_root", None)
+        self.settings.set("code_root", None)
         self.settings.set("plot_root", None)
         self.signals.dataset_changed.emit()
 
@@ -885,7 +916,10 @@ class Controller:
             self.ensure_bids_root()
 
     def ensure_deriv_root(self, interactive: bool = True) -> Path:
-        """Use an explicit root or create the dataset-local default."""
+        """Use an explicit root or create the dataset-local default.
+
+        If ``interactive``, the user chooses another folder if it can't be written.
+        """
         bids_root = self.ensure_bids_root(interactive=interactive)
         configured = self._as_path(self.settings.get("deriv_root"))
         if configured is not None and not configured.is_dir():
@@ -903,6 +937,11 @@ class Controller:
                     f"Derivatives directory points outside the dataset: {deriv_root}"
                 )
             deriv_root.mkdir(parents=True, exist_ok=True)
+            self.settings.set("deriv_root", deriv_root)
+        if interactive and not self._writable(deriv_root):
+            deriv_root = self._choose_writable_folder(
+                f"mne-nodes can't save derivatives in {deriv_root}."
+            )
             self.settings.set("deriv_root", deriv_root)
         return deriv_root
 
@@ -1037,7 +1076,12 @@ class Controller:
     def ensure_ready(
         self,
         *,
-        required: tuple[str, ...] = ("config_path", "bids_root", "deriv_root"),
+        required: tuple[str, ...] = (
+            "config_path",
+            "bids_root",
+            "deriv_root",
+            "code_root",
+        ),
         interactive: bool = True,
     ) -> None:
         missing = []
@@ -1046,6 +1090,7 @@ class Controller:
             "name": self.ensure_name,
             "bids_root": self.ensure_bids_root,
             "deriv_root": self.ensure_deriv_root,
+            "code_root": self.ensure_code_root,
             "plot_root": self.ensure_plot_root,
             "subjects_dir": self.ensure_subjects_dir,
         }
@@ -1109,6 +1154,7 @@ class Controller:
 
         They are moved only if the pipeline was last used with this dataset,
         otherwise they stay in the file until it is opened with its dataset.
+        They also stay until the dataset settings could be saved.
         """
         conditions = {}
         for node, values in config.get("parameters", {}).items():
@@ -1130,11 +1176,17 @@ class Controller:
             config.setdefault("legacy_dataset_name", dataset)
             return
         profile = self.dataset_profile()
-        if bids_root == self._unreadable_profile:
+        if self._profile_root == self._unreadable_profile:
             return
-        if merge_legacy_config(profile, config, conditions):
-            config.pop("legacy_dataset_name", None)
+        moved = deepcopy(config)
+        if merge_legacy_config(profile, moved, conditions):
+            moved.pop("legacy_dataset_name", None)
             self._profile_dirty = True
+            self._save_profile()
+            # Kept in the pipeline file until the dataset settings are saved
+            if not self._profile_dirty:
+                config.clear()
+                config.update(moved)
 
     def _load_config(self):
         """Load the config from disk.
@@ -1283,7 +1335,7 @@ class Controller:
 
         See dataset_profile.py. Without a dataset, they are kept in memory.
         """
-        root = self._as_path(self.settings.get("bids_root"))
+        root = self.code_root
         if self._profile is None or root != self._profile_root:
             # Keep the changes made for the previous dataset.
             self._save_profile()
@@ -1295,7 +1347,7 @@ class Controller:
             elif self._unreadable_profile != root:
                 self._unreadable_profile = root
                 raise_user_attention(
-                    f"The settings of the dataset in {profile_path(root)} could not "
+                    f"The settings of the dataset in {root / PROFILE_NAME} could not "
                     f"be read:\n{error}\n\nmne-nodes will not save over them. Fix "
                     "the file and open the pipeline again."
                 )
@@ -1320,7 +1372,7 @@ class Controller:
             or self._config_path is None
             or root is None
             or root == self._unreadable_profile
-            or not root.is_dir()
+            or self.bids_root is None
         ):
             return
         try:
@@ -1330,8 +1382,9 @@ class Controller:
                 self._unwritable_profile = root
                 raise_user_attention(
                     f"The settings of the dataset could not be saved in "
-                    f"{profile_path(root)}:\n{error}\n\nThey are kept until "
-                    "mne-nodes is closed."
+                    f"{root / PROFILE_NAME}:\n{error}\n\nThey are kept until "
+                    "mne-nodes is closed, but pipelines don't run with them. "
+                    "Choose another folder with BIDS > Code storage..."
                 )
             return
         self._unwritable_profile = None
@@ -1351,23 +1404,47 @@ class Controller:
             self._delayed_flush()
 
     @property
-    def run_script_folder(self) -> Path:
-        """The folder of generated pipeline code.
+    def code_root(self) -> Path | None:
+        """The folder of the dataset settings and the generated pipeline code.
 
-        It is ``code/mne-nodes`` in the dataset, so that the code is kept with
-        it, else the local config folder if the dataset can't be written.
+        It is ``code/mne-nodes`` in the dataset, so that both are kept with it,
+        or another folder chosen if the dataset can't be written.
         """
-        bids_root = self.bids_root
-        if bids_root is not None:
-            folder = profile_path(bids_root).parent
-            try:
-                folder.mkdir(parents=True, exist_ok=True)
-                return folder
-            except OSError as error:
-                logger.warning(f"Pipeline code is not saved in {folder}: {error}")
-        local_config_path = Path.home() / ".mne-nodes"
-        local_config_path.mkdir(parents=True, exist_ok=True)
-        return local_config_path
+        # Read often, so without checking the folders on disk.
+        bids_root = self._as_path(self.settings.get("bids_root"))
+        if bids_root is None:
+            return None
+        configured = self._as_path(self.settings.get("code_root"))
+        return configured or profile_path(bids_root).parent
+
+    @code_root.setter
+    def code_root(self, value: Any) -> None:
+        folder = None
+        if value is not None:
+            folder = self._validate_existing_dir(value, key="code_root")
+        self.dataset_profile()
+        self.settings.set("code_root", folder)
+        root = self.code_root
+        if root is not None and not (root / PROFILE_NAME).is_file():
+            # The settings of the dataset move to the new folder.
+            self._profile_root = root
+            self._profile_dirty = True
+            self._save_profile()
+
+    def ensure_code_root(self, interactive: bool = True) -> Path:
+        """Return the code folder of the dataset.
+
+        If ``interactive``, the user chooses another folder if it can't be written.
+        """
+        self.ensure_bids_root(interactive=interactive)
+        folder = self.code_root
+        if interactive and not self._writable(folder):
+            self.code_root = self._choose_writable_folder(
+                "mne-nodes can't save the settings of the dataset and the "
+                f"pipeline code in {folder}."
+            )
+            folder = self.code_root
+        return folder
 
     ####################################################################################
     # BIDS
@@ -3586,13 +3663,30 @@ class Controller:
         if self.settings.get("keep_plots_open"):
             wait_for_plots()
 
-    def prepare_run(self, node_sequence) -> list[str]:
-        """Write the pipeline code and return the arguments to run it with."""
+    def prepare_run(self, node_sequence) -> list[str] | None:
+        """Write the pipeline code and return the arguments to run it with.
+
+        Returns None if the run would not use the current dataset settings.
+        """
+        try:
+            # The user chooses other folders if these can't be written.
+            code_root = self.ensure_code_root()
+            self.ensure_deriv_root()
+        except RuntimeError as error:
+            raise_user_attention(f"The pipeline doesn't run. {error}")
+            return None
         self.ensure_ready(interactive=False)
         self.flush()
+        # The run reads the dataset settings from their file.
+        if self._profile_dirty and not self._profile_in_memory:
+            raise_user_attention(
+                "The pipeline doesn't run, because the settings of the dataset "
+                f"could not be saved in {code_root}."
+            )
+            return None
         # Generate code file
         code = CodeGenerator(self, node_sequence).code
-        run_file_path = self.run_script_folder / f"{self.name}_code.py"
+        run_file_path = code_root / f"{self.name}_code.py"
         with open(run_file_path, "w") as file:
             file.write(code)
         logger.info(f"Pipeline code generated at {run_file_path}.\nStarting execution.")
