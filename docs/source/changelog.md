@@ -34,7 +34,8 @@ authors. Versions up to 0.1.1 are described on the
 
 * Connect several outputs of the same data type to one input to compare
   analysis routes, e.g. evoked data of different conditions. Nodes after them
-  run once per route and show the number of routes, see
+  run once per route, or get all routes at once, and show the number of
+  routes, see
   [Compare analysis routes](user-guide/pipelines.md#compare-analysis-routes).
   Plugin functions get all routes at once with `"all_routes": true` on an
   input, see the [plugin format](development/plugin_format.md#conditions).

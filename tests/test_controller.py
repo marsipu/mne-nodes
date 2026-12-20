@@ -1094,6 +1094,7 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         assert not viewer.changed_nodes()
         # An input combining routes gets them at once.
         ct.function_meta["branch_sink"]["inputs"]["raw"]["all_routes"] = True
+        assert viewer.node_routes()[2][first_sink] == routes[::-1]
         provenance = execute()
         assert results == [
             {

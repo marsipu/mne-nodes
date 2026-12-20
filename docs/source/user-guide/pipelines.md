@@ -58,7 +58,8 @@ route, with the route in the `desc-` label, e.g. `desc-plotEvokedComputeEvoked1`
 
 A function made to compare data gets all routes at once instead, e.g. a plot
 comparing them in one figure (see `all_routes` in the
-[plugin format](../development/plugin_format.md#conditions)). If such a
+[plugin format](../development/plugin_format.md#conditions)). Its header shows
+the number of routes it gets, e.g. **Σ2**. If such a
 function also compares conditions, it gets the data of all routes and
 conditions in one dict by condition name. Condition names used by several
 routes get the route in front, e.g. `compute_evoked-1/auditory`.

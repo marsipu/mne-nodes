@@ -1135,11 +1135,13 @@ class NodeViewer(QGraphicsView):
         Outputs of the same data type converging on an input are routes, see
         ``mne_nodes.backend.routes``. ``inputs`` maps input ports to their
         connected outputs, by default as drawn. Also returns the nodes whose
-        inputs come from different routes, which cannot run.
+        inputs come from different routes, which cannot run, and the routes each
+        node gets at once through inputs marked ``all_routes``.
         """
         inputs = self._connected_inputs() if inputs is None else inputs
         routes: dict[BaseNode, list[str] | None] = {}
         conflicts = []
+        combined: dict[BaseNode, list[str]] = {}
 
         def routes_of(node):
             if node in routes:
@@ -1152,7 +1154,7 @@ class NodeViewer(QGraphicsView):
             found = None
             for port in node.inputs:
                 sources = route_order(inputs.get(port, []))
-                if not sources or meta.get(port.name, {}).get("all_routes"):
+                if not sources:
                     continue
                 if len(sources) > 1:
                     members = [(s.node.name, routes_of(s.node)) for s in sources]
@@ -1160,6 +1162,9 @@ class NodeViewer(QGraphicsView):
                 else:
                     port_routes = routes_of(sources[0].node)
                 if port_routes is None:
+                    continue
+                if meta.get(port.name, {}).get("all_routes"):
+                    combined.setdefault(node, []).extend(port_routes)
                     continue
                 if found is not None and port_routes != found:
                     conflicts.append(node)
@@ -1169,13 +1174,13 @@ class NodeViewer(QGraphicsView):
 
         for node in self.nodes.values():
             routes_of(node)
-        return routes, conflicts
+        return routes, conflicts, combined
 
     def update_route_badges(self) -> None:
-        """Show on each function node how many routes it runs for."""
-        routes = self.node_routes()[0]
+        """Show on each function node the routes it runs for or gets at once."""
+        routes, _, combined = self.node_routes()
         for node in self.function_nodes.values():
-            node.set_routes(routes.get(node))
+            node.set_routes(routes.get(node), combined.get(node))
 
     def _migrate_implicit_chains(self) -> None:
         """Connect transforms that older versions chained implicitly in sequence.

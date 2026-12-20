@@ -182,7 +182,7 @@ class FunctionNode(BaseNode):
         # Buttons to save and overwrite outputs which can be saved, by name
         self.save_buttons = {}
         self.overwrite_buttons = {}
-        # The number of routes the node runs for, see set_routes
+        # The number of routes the node runs for or gets at once, see set_routes
         self.route_badge = QLabel()
         self.route_badge.setVisible(False)
         self.header_bar.layout().addWidget(self.route_badge)
@@ -422,16 +422,28 @@ class FunctionNode(BaseNode):
         description["condition_inputs"] = self.condition_inputs()
         return description, target
 
-    def set_routes(self, routes: list[str] | None) -> None:
-        """Show how many routes the node runs for, nothing if it runs once."""
-        text = f"\u00d7{len(routes)}" if routes else ""
-        if text == self.route_badge.text():
+    def set_routes(
+        self, routes: list[str] | None, combined: list[str] | None = None
+    ) -> None:
+        """Show the routes the node runs for and those it gets at once.
+
+        ``routes`` are shown as e.g. "×2", ``combined`` as e.g. "Σ2". Nothing is
+        shown for a node that runs once with data of one route.
+        """
+        badges = []
+        tips = []
+        if routes:
+            badges.append(f"\u00d7{len(routes)}")
+            tips.append(f"Runs once per route: {', '.join(routes)}")
+        if combined and len(combined) > 1:
+            badges.append(f"\u03a3{len(combined)}")
+            tips.append(f"Gets all routes at once: {', '.join(combined)}")
+        text, tip = " ".join(badges), "\n".join(tips)
+        if (text, tip) == (self.route_badge.text(), self.route_badge.toolTip()):
             return
         self.route_badge.setText(text)
-        self.route_badge.setToolTip(
-            f"Runs once per route: {', '.join(routes)}" if routes else ""
-        )
-        self.route_badge.setVisible(bool(routes))
+        self.route_badge.setToolTip(tip)
+        self.route_badge.setVisible(bool(badges))
         if self.scene() is not None:
             self.draw_node()
 
