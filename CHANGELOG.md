@@ -16,6 +16,9 @@ authors. Versions up to 0.1.1 are described on the
   nodes between their ends.
 * After switching the theme in the settings, newly opened windows and nodes
   show their icons in the colors of the new theme.
+* Exporting a script, notebook or project no longer freezes the window: a
+  dialog shows the export while it runs. Standalone scripts are created in
+  seconds instead of a long wait.
 
 ## 0.2.0 (2026-12-20)
 

@@ -775,7 +775,10 @@ class MainWindow(QMainWindow):
     def _write_export(self, path: Path, content, description: str) -> None:
         """Write an export, reporting expected problems as a warning."""
         try:
-            path.write_text(content(), encoding="utf-8")
+            text = BackgroundTask.run(
+                self, content, title=f"Exporting the {description}", dialog=True
+            )
+            path.write_text(text, encoding="utf-8")
         except (ExportError, OSError) as error:
             raise_user_attention(
                 f"Could not export the {description}:\n{error}", parent=self
@@ -878,11 +881,15 @@ class MainWindow(QMainWindow):
                     dialog=True,
                     plugin_meta=plugin_sources(self.controller),
                 )
-            export_project(
-                self.controller,
-                node_sequence,
-                archive_path,
-                self.viewer.to_dict(),
+            BackgroundTask.run(
+                self,
+                export_project,
+                title="Exporting the project",
+                dialog=True,
+                controller=self.controller,
+                node_sequence=node_sequence,
+                archive_path=archive_path,
+                node_config=self.viewer.to_dict(),
                 environment_lock=environment_lock,
                 comments=comments,
             )

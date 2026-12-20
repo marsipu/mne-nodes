@@ -18,6 +18,7 @@ import math
 import re
 import sys
 import textwrap
+from functools import cached_property
 from importlib import import_module
 from pathlib import Path
 
@@ -325,6 +326,11 @@ class StandaloneCodeGenerator(CodeGenerator):
         self._problems: list[str] = []
         super().__init__(controller, node_sequence, comments=comments)
 
+    @cached_property
+    def _installed_modules(self) -> dict[str, list[str]]:
+        """Top-level modules of installed packages, read once as it takes seconds."""
+        return importlib.metadata.packages_distributions()
+
     def generate_code(self):
         """Convert the node sequence to the code of a standalone script."""
         for nodes in self.node_sequence.values():
@@ -459,7 +465,7 @@ class StandaloneCodeGenerator(CodeGenerator):
             while alias in used:
                 alias, number = f"{attribute}_{number}", number + 1
             self._from_imports[key] = alias
-            if top not in importlib.metadata.packages_distributions():
+            if top not in self._installed_modules:
                 path = Path(sys.modules[top].__file__)
                 root = path.parents[1] if path.name == "__init__.py" else path.parent
                 self._import_roots[str(root)] = None
