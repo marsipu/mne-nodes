@@ -17,7 +17,8 @@ its `subjects` folder if there is one.
 The import copies the checked subjects. It never overwrites existing subjects
 and never changes the originals.
 
-![The import dialog with two checked subjects](../_static/screenshots/linux/freesurfer-import.png)
+![The import dialog with two checked subjects](../_static/screenshots/linux/freesurfer-import.png#only-light)
+![The import dialog with two checked subjects](../_static/screenshots/linux/freesurfer-import-dark.png#only-dark)
 
 ## Run FreeSurfer from mne-nodes
 
@@ -30,7 +31,8 @@ You need:
 **BIDS > FreeSurfer setup...** explains the installation, and **Discover**
 checks whether everything is found.
 
-![The FreeSurfer setup dialog](../_static/screenshots/linux/freesurfer-setup.png)
+![The FreeSurfer setup dialog](../_static/screenshots/linux/freesurfer-setup.png#only-light)
+![The FreeSurfer setup dialog](../_static/screenshots/linux/freesurfer-setup-dark.png#only-dark)
 
 Then connect the input node to the FreeSurfer nodes:
 

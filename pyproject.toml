@@ -108,6 +108,8 @@ exclude = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mne_nodes"]
+# Shipped once, in the metadata licenses (see license-files)
+exclude = ["src/mne_nodes/gui/node/nodegraphqt_license.md"]
 # Metadata 2.5 (hatchling>=1.33) is not yet accepted by twine's check
 core-metadata-version = "2.4"
 

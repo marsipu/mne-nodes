@@ -3,7 +3,8 @@
 Click **Settings** in the menu bar. Changes are saved and applied immediately;
 only the window size needs a restart.
 
-![The settings dialog](../_static/screenshots/linux/settings.png)
+![The settings dialog](../_static/screenshots/linux/settings.png#only-light)
+![The settings dialog](../_static/screenshots/linux/settings-dark.png#only-dark)
 
 | Tab | Options |
 | --- | --- |

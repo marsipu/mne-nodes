@@ -626,6 +626,8 @@ def set_app_theme() -> None:
     _current.update(theme_tokens(_current_name))
     app.setPalette(get_palette(_current_name))
     app.setStyleSheet(build_stylesheet(_current))
+    # Cached icons keep the color of the theme they were first drawn in.
+    qta.reset_cache()
     qta.set_defaults(color=_current["text"], color_disabled=_current["text_disabled"])
     icon_name = (
         "mne_pipeline_icon_light.png"

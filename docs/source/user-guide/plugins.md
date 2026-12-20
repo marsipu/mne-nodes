@@ -11,7 +11,8 @@ analysis functions.
 
 Choose **Plugins > Add Plugin...** and select where the plugin comes from.
 
-![The Plugins menu](../_static/screenshots/linux/plugins-menu.png)
+![The Plugins menu](../_static/screenshots/linux/plugins-menu.png#only-light)
+![The Plugins menu](../_static/screenshots/linux/plugins-menu-dark.png#only-dark)
 
 | Option | You provide |
 | --- | --- |
@@ -33,7 +34,8 @@ such conflicts before you start it.
 
 **Plugins > Manage Plugins** lists all plugins of the pipeline.
 
-![The plugin manager with two enabled plugins](../_static/screenshots/linux/plugin-manager.png)
+![The plugin manager with two enabled plugins](../_static/screenshots/linux/plugin-manager.png#only-light)
+![The plugin manager with two enabled plugins](../_static/screenshots/linux/plugin-manager-dark.png#only-dark)
 
 | Button | Effect |
 | --- | --- |

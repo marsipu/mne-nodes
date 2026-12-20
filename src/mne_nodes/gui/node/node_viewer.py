@@ -140,7 +140,7 @@ class NodeViewer(QGraphicsView):
         self._ct = None
         self.ct = ct
 
-        self.default_x_distance = 200
+        self.default_x_distance = 120
         self.default_y_distance = 50
 
         widget_registry().register("viewer", self, retain=parent is None)

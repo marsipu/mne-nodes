@@ -3,7 +3,7 @@
 Every image in this documentation is generated from the running application.
 `development/screenshots.py` reads scenarios from
 `docs/screenshots/screenshots.toml`, performs their steps in a disposable
-project, and saves one PNG per scenario.
+project, and saves one PNG per scenario and theme.
 
 ## Generate and preview
 
@@ -16,6 +16,8 @@ zensical serve                                    # preview the site
 
 * Images go to `docs/source/_static/screenshots/linux`, the folder the pages
   link to on every platform. It is ignored by Git.
+* Every scenario is captured in each theme of `themes` in `[project]`:
+  `<name>.png` in the light theme, `<name>-dark.png` in the dark theme.
 * Set `QT_SCALE_FACTOR=1` on HiDPI screens. Windows open briefly while
   capturing. A headless Linux machine needs `xvfb-run -a`.
 * The `Render Documentation` workflow captures on `ubuntu-latest`, checks that
@@ -27,8 +29,13 @@ zensical serve                                    # preview the site
 
 1. Add a `[[screenshots]]` entry to `docs/screenshots/screenshots.toml`.
 2. Generate it and look at the result.
-3. Reference it in a page:
-   `![Description](../_static/screenshots/linux/<name>.png)`.
+3. Reference both themes in a page. The site shows the one that matches its
+   color scheme:
+
+   ```markdown
+   ![Description](../_static/screenshots/linux/<name>.png#only-light)
+   ![Description](../_static/screenshots/linux/<name>-dark.png#only-dark)
+   ```
 
 This entry produces the image below it:
 
@@ -38,27 +45,29 @@ name = "connect-ports"            # output file: connect-ports.png
 capture = "viewer"                # widget to capture, default "window"
 window_size = [1000, 560]         # size of the main window
 steps = [
-    { call = "output:prepare_eeg.raw.disconnect_from", args = ["@input:example_filter.raw"] },
-    { call = "viewer.zoom_to_nodes", args = [["@node:prepare_eeg", "@node:example_filter"]] },
-    { drag = "output:prepare_eeg.raw", to = "input:example_filter.raw", offset = [-40, 0], release = false },
+    { call = "output:example_filter.raw.disconnect_from", args = ["@input:create_epochs.raw"] },
+    { call = "viewer.zoom_to_nodes", args = [["@node:example_filter", "@node:create_epochs"]] },
+    { drag = "output:example_filter.raw", to = "input:create_epochs.raw", offset = [-40, 0], release = false },
 ]
 
 [[screenshots.highlights]]
-target = "output:prepare_eeg.raw"
+target = "output:example_filter.raw"
 text = "Drag from an output port"
 position = "top"
 
 [[screenshots.highlights]]
-target = "input:example_filter.raw"
+target = "input:create_epochs.raw"
 text = "Release on a compatible input"
 color = "#1e88e5"
 position = "top"
 ```
 
-![The generated connect-ports screenshot](../_static/screenshots/linux/connect-ports.png)
+![The generated connect-ports screenshot](../_static/screenshots/linux/connect-ports.png#only-light)
+![The generated connect-ports screenshot](../_static/screenshots/linux/connect-ports-dark.png#only-dark)
 
 Use `size = [width, height]` instead of `window_size` to fix the size of a
-captured dialog. Unknown keys and targets that cannot be resolved fail the run.
+captured dialog, and `font_size` to change the font size of the project for
+one screenshot. Unknown keys and targets that cannot be resolved fail the run.
 
 ## The project
 
@@ -72,7 +81,8 @@ generated files live in a temporary folder, and nothing is downloaded.
 dataset = "../../tests/tiny_bids"           # copied for every screenshot
 plugins = ["resource:example_plugin_config.json"]
 inputs = { eeg = ["*.vhdr"] }               # checked recordings per datatype
-connections = ["input.eeg -> prepare_eeg.raw"]
+themes = ["light", "dark"]                  # one image per theme
+connections = ["input.eeg -> example_filter.raw"]
 
 [[project.imports]]                         # Python file saved as a plugin
 file = "documentation_processing.py"
@@ -115,7 +125,8 @@ entries with ` > `:
 steps = [{ menu = "viewer", item = "documentation_processing > create_epochs" }]
 ```
 
-![The generated add-node screenshot with an open context menu](../_static/screenshots/linux/add-node.png)
+![The generated add-node screenshot with an open context menu](../_static/screenshots/linux/add-node.png#only-light)
+![The generated add-node screenshot with an open context menu](../_static/screenshots/linux/add-node-dark.png#only-dark)
 
 ## Targets
 
@@ -126,7 +137,7 @@ A target is a dot-separated path.
 | `window`, `viewer`, `controller`, `app` | The main objects of the application |
 | A stored name | The result of a `call` or `create` step with `store` |
 | `node:example_filter` | A node; `node:input` is the input node |
-| `output:prepare_eeg.raw`, `input:example_filter.raw` | A port |
+| `output:example_filter.raw`, `input:create_epochs.raw` | A port |
 
 Every further segment is looked up as an attribute, dictionary key, list index,
 Qt object name, or the text of a child widget such as a button or a menu

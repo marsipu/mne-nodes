@@ -86,7 +86,8 @@ jobs:
           config = Path("docs/screenshots/screenshots.toml").read_text("utf-8")
           names = [shot["name"] for shot in tomllib.loads(config)["screenshots"]]
           folder = Path("docs/source/_static/screenshots/linux")
-          missing = [n for n in names if not (folder / f"{n}.png").is_file()]
+          files = [f"{n}{s}.png" for n in names for s in ("", "-dark")]
+          missing = [f for f in files if not (folder / f).is_file()]
           assert not missing, f"Missing screenshots: {missing}"
     - name: Build docs
       run: zensical build --clean --strict

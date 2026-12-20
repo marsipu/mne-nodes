@@ -3,7 +3,8 @@
 Every screenshot starts from a fresh, disposable project described by the
 ``[project]`` table of the configuration file. Its ``steps`` then click, drag,
 select or call into widgets before the capture is saved, optionally with
-highlight rectangles and labels drawn on top. See
+highlight rectangles and labels drawn on top. Every screenshot is taken once
+per theme in ``themes``. See
 ``docs/source/development/screenshots.md`` for the configuration format.
 
 Run from the repository root::
@@ -55,7 +56,7 @@ import mne_nodes
 from mne_nodes.backend import controller as controller_module
 from mne_nodes.backend.controller import Controller, default_config
 from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
+from mne_nodes.gui.gui_theme import THEMES, set_app_font_size, set_app_theme
 from mne_nodes.gui.gui_utils import mouseMove, mousePress, mouseRelease
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,7 +96,15 @@ HIGHLIGHT_KEYS = {
     "padding",
     "position",
 }
-SCREENSHOT_KEYS = {"name", "capture", "size", "window_size", "steps", "highlights"}
+SCREENSHOT_KEYS = {
+    "name",
+    "capture",
+    "size",
+    "window_size",
+    "font_size",
+    "steps",
+    "highlights",
+}
 RECIPES: dict[str, Callable[..., Any]] = {}
 
 
@@ -177,10 +186,15 @@ class Scenario:
         Directory of the configuration file for relative paths.
     workdir : Path
         Temporary directory for settings, data and generated files.
+    theme : str
+        The application theme, e.g. ``"dark"``.
     """
 
-    def __init__(self, project: dict, shot: dict, base: Path, workdir: Path):
+    def __init__(
+        self, project: dict, shot: dict, base: Path, workdir: Path, theme: str = "light"
+    ):
         self.project = project
+        self.theme = theme
         self.shot = shot
         self.base = base
         self.workdir = workdir
@@ -201,7 +215,7 @@ class Scenario:
         os.environ["MNENODES_SETTINGS_DIR"] = str(self.workdir / "settings")
         settings = Settings()
         settings.set("first_start", False)
-        settings.set("app_theme", project.get("theme", "light"))
+        settings.set("app_theme", self.theme)
         settings.set("keep_plots_open", False)
         settings.set("log_file_path", self.workdir / "mne_nodes.log")
         bids_root = self.workdir / "bids"
@@ -213,7 +227,7 @@ class Scenario:
         )
         settings.set("bids_root", bids_root)
         set_app_theme()
-        set_app_font_size(project.get("font_size", 12))
+        set_app_font_size(self.shot.get("font_size", project.get("font_size", 12)))
         pipeline = self.workdir / "pipeline.json"
         config = {**default_config, "name": project.get("name", "Documentation")}
         pipeline.write_text(json.dumps(config), encoding="utf-8")
@@ -830,7 +844,16 @@ def load_config(path: Path) -> dict:
         unknown = set(shot) - SCREENSHOT_KEYS
         if unknown:
             raise ScreenshotError(f"Unknown keys {sorted(unknown)} in {shot['name']}.")
+    unknown = set(config["project"].get("themes", ["light"])) - set(THEMES)
+    if unknown:
+        raise ScreenshotError(f"Unknown themes {sorted(unknown)}, use {list(THEMES)}.")
     return config
+
+
+def screenshot_path(output: Path, name: str, theme: str) -> Path:
+    """Return the file of a screenshot, e.g. ``groups-dark.png`` in dark mode."""
+    suffix = "" if theme == "light" else f"-{theme}"
+    return output / f"{name}{suffix}.png"
 
 
 def _script_folder(controller: Controller) -> Path:
@@ -839,11 +862,13 @@ def _script_folder(controller: Controller) -> Path:
     return folder
 
 
-def take_screenshot(config: dict, shot: dict, base: Path, output: Path) -> Path:
+def take_screenshot(
+    config: dict, shot: dict, base: Path, output: Path, theme: str = "light"
+) -> Path:
     """Perform one screenshot in a fresh project and save it as PNG."""
     workdir = TemporaryDirectory(prefix="mne-nodes-docs-", ignore_cleanup_errors=True)
     with workdir as tmp:
-        scenario = Scenario(config["project"], shot, base, Path(tmp))
+        scenario = Scenario(config["project"], shot, base, Path(tmp), theme)
         try:
             scenario.setup()
             for step in shot.get("steps", []):
@@ -851,7 +876,7 @@ def take_screenshot(config: dict, shot: dict, base: Path, output: Path) -> Path:
             image = scenario.capture()
         finally:
             scenario.close()
-    path = output / f"{shot['name']}.png"
+    path = screenshot_path(output, shot["name"], theme)
     path.parent.mkdir(parents=True, exist_ok=True)
     if not image.save(str(path), "PNG") or QImage(str(path)).isNull():
         raise ScreenshotError(f"Could not save screenshot: {path}")
@@ -889,16 +914,19 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("mne-nodes")
     failures = 0
-    for shot in selected:
-        try:
-            path = take_screenshot(config, shot, config_path.parent, args.output)
-        except Exception:  # noqa: BLE001
-            # Report every failing scenario instead of stopping at the first.
-            failures += 1
-            print(f"FAILED {shot['name']}:", file=sys.stderr)
-            traceback.print_exc()
-        else:
-            print(f"Saved {path}")
+    for theme in config["project"].get("themes", ["light"]):
+        for shot in selected:
+            try:
+                path = take_screenshot(
+                    config, shot, config_path.parent, args.output, theme
+                )
+            except Exception:  # noqa: BLE001
+                # Report every failing scenario instead of stopping at the first.
+                failures += 1
+                print(f"FAILED {shot['name']} ({theme}):", file=sys.stderr)
+                traceback.print_exc()
+            else:
+                print(f"Saved {path}")
     return 1 if failures else 0
 
 
