@@ -55,19 +55,44 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python development/run_frozen_smoke.py dist
-      - name: Archive macOS application
-        if: startsWith(matrix.platform, 'macos-')
-        run: ditto -c -k --sequesterRsrc --keepParent dist/mne-nodes.app mne-nodes-${{ matrix.platform }}.zip
-      - name: Archive application
-        if: ${{ !startsWith(matrix.platform, 'macos-') }}
-        run: python -c "import shutil; shutil.make_archive('mne-nodes-${{ matrix.platform }}', 'zip', root_dir='dist', base_dir='mne-nodes')"
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v iscc && [ ! -d "/c/Program Files (x86)/Inno Setup 6" ]; then
+            choco install innosetup --no-progress -y
+          fi
+      - name: Install nfpm
+        if: runner.os == 'Linux'
+        env:
+          NFPM_VERSION: "2.49.2"
+        run: |
+          archive="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          url="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$url/$archive" -O "$url/checksums.txt"
+          grep " $archive\$" checksums.txt | sha256sum --check
+          tar -xzf "$archive" nfpm
+          sudo install nfpm /usr/local/bin/nfpm
+      - name: Build and test installer
+        timeout-minutes: 45
+        run: python development/build_installer.py dist --check
       - uses: actions/upload-artifact@v7
         with:
           name: mne-nodes-${{ matrix.platform }}
-          path: mne-nodes-${{ matrix.platform }}.zip
+          path: |
+            dist/mne-nodes-*-setup.exe
+            dist/mne-nodes-*.dmg
+            dist/mne-nodes-*.deb
+            dist/mne-nodes-*.rpm
           if-no-files-found: error
+          # The installers are compressed already.
+          compression-level: 0
       - name: Attach application to GitHub release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" "mne-nodes-${{ matrix.platform }}.zip" --clobber
+        run: |
+          shopt -s nullglob
+          gh release upload "$GITHUB_REF_NAME" --clobber \
+            dist/mne-nodes-*-setup.exe dist/mne-nodes-*.dmg \
+            dist/mne-nodes-*.deb dist/mne-nodes-*.rpm

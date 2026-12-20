@@ -3,30 +3,105 @@
 ## Standalone application
 
 The standalone application runs without a separate Python or MNE installation.
-Download the archive of the latest release for your platform:
+Download the installer of the latest release for your platform:
 
-| Platform | Download | Start |
-| --- | --- | --- |
-| Windows | [mne-nodes-windows.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-windows.zip) | `mne-nodes\mne-nodes.exe` |
-| Linux | [mne-nodes-linux.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-linux.zip) | `mne-nodes/mne-nodes` |
-| macOS (Apple silicon) | [mne-nodes-macos-arm64.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-macos-arm64.zip) | `mne-nodes.app` |
+| Platform | Download |
+| --- | --- |
+| Windows | [mne-nodes-windows-setup.exe](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-windows-setup.exe) |
+| macOS (Apple silicon) | [mne-nodes-macos-arm64.dmg](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-macos-arm64.dmg) |
+| Ubuntu, Debian | [mne-nodes-linux-amd64.deb](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-linux-amd64.deb) |
+| Fedora, openSUSE | [mne-nodes-linux-x86_64.rpm](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-linux-x86_64.rpm) |
 
-Extract the archive and start the application from the extracted folder. Keep
-the files of the folder together; the executable needs them. To update,
-download the archive again and replace the folder. Your settings are kept.
+- **Windows:** Run the installer. It installs MNE-Nodes for your user account,
+  which needs no administrator rights, and adds it to the Start menu. Choose
+  **Install for all users** in the first dialog to install it for everyone.
+  Uninstall it in **Settings > Apps**. If Windows warns about the installer,
+  see [Install MNE-Nodes on Windows](#install-mne-nodes-on-windows).
+- **macOS:** Open the disk image and drag `mne-nodes.app` onto the
+  `Applications` folder next to it. The first time you open it, allow it as
+  described in [Open MNE-Nodes on macOS](#open-mne-nodes-on-macos).
+- **Linux:** Install the package with your package manager, which also
+  installs the graphics libraries it needs, e.g.
+  `sudo apt install ./mne-nodes-linux-amd64.deb` or
+  `sudo dnf install ./mne-nodes-linux-x86_64.rpm`. Start MNE-Nodes from the
+  application menu or with `mne-nodes`. The packages need a recent
+  distribution, e.g. Ubuntu 24.04 or newer.
 
-Archives of older releases and pre-releases are on the
+To update, install the new version the same way. On Windows and Linux, the
+installer removes the previous version first; on macOS, confirm to replace
+the application. Your settings and data are kept.
+
+Installers of older releases and pre-releases are on the
 [GitHub Releases page](https://github.com/marsipu/mne-nodes/releases).
 Builds of the development version can be downloaded as artifacts of the
 [build workflow runs](https://github.com/marsipu/mne-nodes/actions/workflows/build_executable.yml)
 when you are signed in to GitHub.
 
-The applications are not signed. Windows may show a SmartScreen warning; choose
-**More info > Run anyway**. macOS may require you to approve the app in
-**System Settings > Privacy & Security** before opening it. On macOS, the
-archive is only provided for Apple silicon, because some scientific packages no
-longer support Intel Macs. On an Intel Mac, install MNE-Nodes into a
-[Python environment](#python-environment) instead.
+The installers are not signed, so Windows and macOS warn about them, as
+described below.
+
+On macOS, the installer is only provided for Apple silicon, because some
+scientific packages no longer support Intel Macs. On an Intel Mac, install
+MNE-Nodes into a [Python environment](#python-environment) instead.
+
+### Install MNE-Nodes on Windows
+
+MNE-Nodes is not signed with a code signing certificate, so Windows does not
+know it yet and may warn you while you download and install it:
+
+1. **Browser:** The browser may report that `mne-nodes-windows-setup.exe` is
+   not commonly downloaded or may be unsafe. In Edge, choose **...** next to
+   the download, then **Keep**, **Show more** and **Keep anyway**. In Chrome,
+   open the downloads and choose **Keep** or **Download anyway**.
+2. **SmartScreen:** When you run the installer, Windows may show "Windows
+   protected your PC". Choose **More info**, check that the app is
+   `mne-nodes-windows-setup.exe`, and choose **Run anyway**.
+
+If **Run anyway** is missing, your organization may have disabled it, e.g. on
+computers managed by a university. Ask your IT department, or install MNE-Nodes
+into a [Python environment](#python-environment) instead.
+
+If Windows reports that **Smart App Control** blocked the installer or
+MNE-Nodes, it cannot be allowed for single applications. Install MNE-Nodes
+into a [Python environment](#python-environment), or turn Smart App Control
+off in **Windows Security > App & browser control > Smart App Control
+settings**. This removes its protection for all applications, and on some
+versions of Windows, it can only be turned on again by reinstalling Windows.
+
+Only allow installers you downloaded from the
+[MNE-Nodes releases](https://github.com/marsipu/mne-nodes/releases).
+
+### Open MNE-Nodes on macOS
+
+MNE-Nodes is not signed by Apple, which would need a paid membership, so
+macOS blocks it the first time you open it. Allow it once for each version you
+install:
+
+1. Open `mne-nodes.app` in your Applications folder. macOS reports that it
+   could not verify that the application is free of malware. Choose **Done**,
+   not **Move to Trash**.
+2. Open **System Settings > Privacy & Security** and scroll down to
+   **Security**. Next to the message that "mne-nodes" was blocked, choose
+   **Open Anyway**. The button is shown for about an hour after you tried to
+   open the application.
+3. Confirm with your password or Touch ID and choose **Open Anyway** in the
+   dialog that follows.
+
+From then on, MNE-Nodes opens like any other application. Since macOS 15
+Sequoia, opening it with **Control-click > Open** no longer skips the check.
+
+If macOS reports that the application "is damaged and can't be opened", or
+**Open Anyway** is not shown, remove the mark that macOS sets on downloaded
+files. Run this in the **Terminal** application:
+
+```console
+xattr -dr com.apple.quarantine /Applications/mne-nodes.app
+```
+
+Do this only for an application you downloaded from the
+[MNE-Nodes releases](https://github.com/marsipu/mne-nodes/releases).
+
+### Plugins in the standalone application
 
 The standalone application cannot install Python packages. Add plugins that
 only need the bundled packages from their folder with
