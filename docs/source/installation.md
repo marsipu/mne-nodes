@@ -3,30 +3,49 @@
 ## Standalone application
 
 The standalone application runs without a separate Python or MNE installation.
-Download the archive of the latest release for your platform:
+Download the installer of the latest release for your platform:
 
-| Platform | Download | Start |
-| --- | --- | --- |
-| Windows | [mne-nodes-windows.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-windows.zip) | `mne-nodes\mne-nodes.exe` |
-| Linux | [mne-nodes-linux.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-linux.zip) | `mne-nodes/mne-nodes` |
-| macOS (Apple silicon) | [mne-nodes-macos-arm64.zip](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-macos-arm64.zip) | `mne-nodes.app` |
+| Platform | Download |
+| --- | --- |
+| Windows | [mne-nodes-windows-setup.exe](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-windows-setup.exe) |
+| macOS (Apple silicon) | [mne-nodes-macos-arm64.dmg](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-macos-arm64.dmg) |
+| Ubuntu, Debian | [mne-nodes-linux-amd64.deb](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-linux-amd64.deb) |
+| Fedora, openSUSE | [mne-nodes-linux-x86_64.rpm](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-linux-x86_64.rpm) |
 
-Extract the archive and start the application from the extracted folder. Keep
-the files of the folder together; the executable needs them. To update,
-download the archive again and replace the folder. Your settings are kept.
+- **Windows:** Run the installer. It installs MNE-Nodes for your user account,
+  which needs no administrator rights, and adds it to the Start menu. Choose
+  **Install for all users** in the first dialog to install it for everyone.
+  Uninstall it in **Settings > Apps**.
+- **macOS:** Open the disk image and drag `mne-nodes.app` onto the
+  `Applications` folder next to it.
+- **Linux:** Install the package with your package manager, which also
+  installs the graphics libraries it needs, e.g.
+  `sudo apt install ./mne-nodes-linux-amd64.deb` or
+  `sudo dnf install ./mne-nodes-linux-x86_64.rpm`. Start MNE-Nodes from the
+  application menu or with `mne-nodes`. The packages need a recent
+  distribution, e.g. Ubuntu 24.04 or newer.
 
-Archives of older releases and pre-releases are on the
+To update, install the new version the same way. On Windows and Linux, the
+installer removes the previous version first; on macOS, confirm to replace
+the application. Your settings and data are kept.
+
+Installers of older releases and pre-releases are on the
 [GitHub Releases page](https://github.com/marsipu/mne-nodes/releases).
 Builds of the development version can be downloaded as artifacts of the
 [build workflow runs](https://github.com/marsipu/mne-nodes/actions/workflows/build_executable.yml)
 when you are signed in to GitHub.
 
-The applications are not signed. Windows may show a SmartScreen warning; choose
-**More info > Run anyway**. macOS may require you to approve the app in
-**System Settings > Privacy & Security** before opening it. On macOS, the
-archive is only provided for Apple silicon, because some scientific packages no
-longer support Intel Macs. On an Intel Mac, install MNE-Nodes into a
-[Python environment](#python-environment) instead.
+The installers are not signed yet, so your system may warn you:
+
+- **Windows:** SmartScreen may show "Windows protected your PC". Choose
+  **More info > Run anyway**.
+- **macOS:** If macOS reports that it cannot verify the application, open
+  **System Settings > Privacy & Security** and choose **Open Anyway** next to
+  the message about MNE-Nodes.
+
+On macOS, the installer is only provided for Apple silicon, because some
+scientific packages no longer support Intel Macs. On an Intel Mac, install
+MNE-Nodes into a [Python environment](#python-environment) instead.
 
 The standalone application cannot install Python packages. Add plugins that
 only need the bundled packages from their folder with

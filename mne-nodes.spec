@@ -1,16 +1,22 @@
 import importlib.metadata
 import importlib.util
+import os
 import sys
 import tomllib
 from pathlib import Path
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+from packaging.version import Version
 from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 root = Path(SPECPATH)
 pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
 bundle_group = pyproject["dependency-groups"]["bundle"]
+installers = root / "development" / "installers"
+# Signs the macOS application, e.g. "Developer ID Application: Name (TEAMID)".
+# Without it, the application is signed ad hoc.
+codesign_identity = os.environ.get("MACOS_CODESIGN_IDENTITY") or None
 
 
 def bundled_distributions(requirements):
@@ -110,6 +116,9 @@ exe = EXE(
     name="mne-nodes",
     console=False,
     upx=False,
+    icon=str(installers / "mne-nodes.ico"),
+    codesign_identity=codesign_identity,
+    entitlements_file=str(installers / "entitlements.plist"),
 )
 coll = COLLECT(
     exe,
@@ -120,9 +129,18 @@ coll = COLLECT(
     name="mne-nodes",
 )
 if sys.platform == "darwin":
+    # macOS expects up to three numbers as the version of an application.
+    release = Version(importlib.metadata.version("mne-nodes")).base_version
     BUNDLE(
         coll,
         name="mne-nodes.app",
+        icon=str(installers / "mne-nodes.png"),
         bundle_identifier="org.marsipu.mne-nodes",
-        info_plist={"NSHighResolutionCapable": "True"},
+        version=release,
+        info_plist={
+            "CFBundleDisplayName": "MNE-Nodes",
+            "CFBundleName": "MNE-Nodes",
+            "CFBundleVersion": release,
+            "NSHighResolutionCapable": "True",
+        },
     )

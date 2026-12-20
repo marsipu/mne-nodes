@@ -966,7 +966,7 @@ class MainWindow(QMainWindow):
     def update_app(self, version):
         if getattr(sys, "frozen", False):
             raise RuntimeError(
-                "Update MNE-Nodes by downloading and replacing the application."
+                "Update MNE-Nodes by downloading and running the new installer."
             )
         if version == "stable":
             command = package_commands("install", "--upgrade", "mne_nodes")

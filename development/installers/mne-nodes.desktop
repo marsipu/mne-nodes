@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MNE-Nodes
+GenericName=MEG/EEG Pipeline Editor
+Comment=Build and run MEG/EEG processing pipelines with MNE-Python
+Exec=/opt/mne-nodes/mne-nodes
+Icon=mne-nodes
+Terminal=false
+Categories=Science;MedicalSoftware;DataVisualization;
