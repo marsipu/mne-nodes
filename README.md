@@ -19,7 +19,11 @@
 > are very welcome and help make mne-nodes better.
 <!-- --8<-- [end:status] -->
 
-![Overview](https://marsipu.github.io/mne-nodes/_static/screenshots/linux/pipeline-dark.png "Generated example workflow in mne-nodes")
+<!-- GitHub shows the screenshot of its theme; elsewhere the dark one. -->
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://marsipu.github.io/mne-nodes/_static/screenshots/linux/pipeline.png">
+  <img alt="Generated example workflow in mne-nodes" src="https://marsipu.github.io/mne-nodes/_static/screenshots/linux/pipeline-dark.png">
+</picture>
 
 ## Documentation
 
