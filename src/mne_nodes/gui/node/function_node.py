@@ -13,7 +13,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.backend.conditions import condition_parameter
+from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plugin_package import get_plugin_source
@@ -26,6 +26,7 @@ from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import BaseNode, NodeProxyWidget, icon_toggle
 from mne_nodes.gui.node.node_defaults import defaults
+from mne_nodes.gui.parameter.condition_gui import ConditionGui
 from mne_nodes.gui.widget_registry import dialog_parent
 
 # Nodes with more parameters scroll them, at most this high.
@@ -38,7 +39,9 @@ def _set_changed(frame: QFrame, changed: bool) -> None:
     set_style_property(frame, "changed", changed)
 
 
-def create_parameter_panel(ct, node_name, on_changed, scroll=True):
+def create_parameter_panel(
+    ct, node_name, on_changed, scroll=True, available_conditions=None
+):
     """Create the parameter widgets of a function node.
 
     Parameters
@@ -51,6 +54,9 @@ def create_parameter_panel(ct, node_name, on_changed, scroll=True):
         Called with the parameter name when a parameter changes.
     scroll : bool
         Scroll many parameters inside a panel of limited height.
+    available_conditions : callable | None
+        Returns the conditions a ``ConditionGui`` can select, see
+        ``FunctionNode.available_conditions``.
 
     Returns
     -------
@@ -79,6 +85,8 @@ def create_parameter_panel(ct, node_name, on_changed, scroll=True):
         parameter_gui = gui(
             data=ct, name=param_name, function_name=node_name, **param_kwargs
         )
+        if isinstance(parameter_gui, parameter.ConditionGui):
+            parameter_gui.available_conditions = available_conditions
         frame = QFrame()
         frame.setObjectName("parameterRow")
         frame_layout = QVBoxLayout(frame)
@@ -114,7 +122,11 @@ class ParameterDialog(QDialog):
         self.setWindowTitle(f"Parameters of {node.name}")
         self.node = node
         content, self.guis, self.frames = create_parameter_panel(
-            node.ct, node.name, self._parameter_changed, scroll=False
+            node.ct,
+            node.name,
+            self._parameter_changed,
+            scroll=False,
+            available_conditions=node.available_conditions,
         )
         for name, frame in self.frames.items():
             _set_changed(frame, bool(node.parameter_frames[name].property("changed")))
@@ -212,7 +224,12 @@ class FunctionNode(BaseNode):
             self.set_saved_outputs(save_outputs)
         # Initialize the parameters
         self.param_box, self.parameter_guis, self.parameter_frames = (
-            create_parameter_panel(ct, self.name, self._parameter_changed)
+            create_parameter_panel(
+                ct,
+                self.name,
+                self._parameter_changed,
+                available_conditions=self.available_conditions,
+            )
         )
         self._parameter_dialog = None
         self.param_proxy = self.add_widget(self.param_box)
@@ -432,6 +449,57 @@ class FunctionNode(BaseNode):
             )
         return memo[self.id]
 
+    def available_conditions(self, memo=None) -> list[str] | None:
+        """Return the conditions of the inputs, None without inputs per condition.
+
+        Inputs combining all conditions are left out. ``memo`` caches the
+        conditions of nodes already visited.
+        """
+        memo = {} if memo is None else memo
+        inputs = self.ct.get_function_meta(self.name)["inputs"]
+        names = None
+        for port in self.inputs:
+            if inputs.get(port.name, {}).get("all_conditions"):
+                continue
+            for cp in port.execution_connected_ports:
+                output_conditions = getattr(cp.node, "output_conditions", None)
+                conditions = output_conditions(memo) if output_conditions else None
+                if conditions is not None:
+                    names = [*(names or []), *conditions]
+        return None if names is None else list(dict.fromkeys(names))
+
+    def output_conditions(self, memo=None) -> list[str] | None:
+        """Return the conditions of the results, None if they aren't per condition.
+
+        A node selecting conditions narrows those of its inputs, see
+        ``Controller.selected_conditions``.
+        """
+        memo = {} if memo is None else memo
+        if self.id not in memo:
+            # Guards against cycles while this node is evaluated.
+            memo[self.id] = None
+            available = self.available_conditions(memo)
+            parameter = condition_parameter(self.ct.get_function_meta(self.name))
+            selected = self.ct.parameter(parameter, self.name) if parameter else None
+            if parameter is None:
+                memo[self.id] = available
+            elif available is None:
+                memo[self.id] = list(selected or [ALL_TRIALS])
+            else:
+                memo[self.id] = [
+                    name for name in selected or available if name in available
+                ]
+        return memo[self.id]
+
+    def reload_conditions(self) -> None:
+        """Show the conditions selected in the controller, e.g. after changes."""
+        guis = list(self.parameter_guis.values())
+        if self._parameter_dialog is not None:
+            guis += self._parameter_dialog.guis.values()
+        for gui in guis:
+            if isinstance(gui, ConditionGui):
+                gui.reload_param()
+
     def to_dict(self):
         # "checked" and "force_overwrite" keep pipelines readable for versions
         # before per-output saving, which save all outputs or none.
@@ -460,6 +528,8 @@ class FunctionNode(BaseNode):
         self.set_parameter_dirty(parameter_name, True)
         if self.viewer is not None:
             self.viewer.mark_dirty(self)
+            if isinstance(self.parameter_guis.get(parameter_name), ConditionGui):
+                self.viewer.narrow_conditions(self)
         else:
             self.dirty = True
 

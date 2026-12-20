@@ -53,12 +53,21 @@ authors. Versions up to 0.1.1 are described on the
   `baseline=(None, 0.3)`.
 * Condition names of lowercase letters and digits are used unchanged in file
   names.
+* Renaming or removing a condition updates the nodes selecting it. A node after
+  another node selecting conditions offers only the conditions selected there,
+  and runs for all of them without a selection, see
+  [Select conditions in a node](user-guide/conditions.md#select-conditions-in-a-node).
 * Recordings with identical digitization share one coregistration
   transformation.
 * The run summary no longer shows the number of unsaved outputs.
 
 ### Fixed
 
+* A node selecting conditions after another such node no longer gets empty
+  data.
+* Removed conditions no longer stay checked in a node, e.g. after **Define
+  conditions…**, and conditions checked in a node are no longer checked in other
+  nodes of the same function.
 * Chained nodes of the same data type, e.g. two filters, no longer overwrite
   each other's saved file.
 * Pipe arrows point in the direction of the data flow.

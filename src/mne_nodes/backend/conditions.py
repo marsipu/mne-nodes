@@ -183,6 +183,13 @@ def _of_condition(value, name):
     return value.get(name)
 
 
+def input_conditions(value) -> list[str]:
+    """Return the condition names of data per condition, also of group members."""
+    if isinstance(value, list):
+        return list(dict.fromkeys(name for member in value for name in member))
+    return list(value)
+
+
 def all_conditions(value):
     """Return the data of all conditions for an input combining them.
 
@@ -240,12 +247,7 @@ def call_per_condition(
     }
     if conditions is None:
         first = next(iter(per_condition.values()), ConditionResults())
-        names = (
-            dict.fromkeys(name for member in first for name in member)
-            if isinstance(first, list)
-            else first
-        )
-        conditions = [Condition(name) for name in names]
+        conditions = [Condition(name) for name in input_conditions(first)]
     results = [ConditionResults() for _ in range(n_outputs)]
     for condition in conditions:
         kwargs = {**inputs, **combined_inputs, **parameters}

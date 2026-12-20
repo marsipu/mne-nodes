@@ -951,6 +951,7 @@ class NodeViewer(QGraphicsView):
             "pipeline_switched": self._pipeline_switched,
             "saving": self.store_graph,
             "dataset_changed": self._dataset_changed,
+            "conditions_changed": self._reload_conditions,
             "selection_replaced": self._selection_replaced,
             "selection_changed": self.enable_start_buttons,
             "outputs_changed": self._outputs_changed,
@@ -1052,10 +1053,29 @@ class NodeViewer(QGraphicsView):
         if self._input_node is not None:
             self._input_node.update_widgets()
         # The conditions nodes select are stored with each dataset.
+        self._reload_conditions()
+
+    def _reload_conditions(self) -> None:
         for node in self.function_nodes.values():
-            for gui in node.parameter_guis.values():
-                if isinstance(gui, ConditionGui):
-                    gui.reload_param()
+            node.reload_conditions()
+
+    def narrow_conditions(self, node) -> None:
+        """Drop the conditions of later nodes that ``node`` no longer passes on."""
+        for current in self.downstream_nodes([node]):
+            if not isinstance(current, FunctionNode):
+                continue
+            available = current.available_conditions()
+            if available is None:
+                continue
+            for name, gui in current.parameter_guis.items():
+                if not isinstance(gui, ConditionGui) or not gui.value:
+                    continue
+                narrowed = [value for value in gui.value if value in available]
+                if narrowed != gui.value:
+                    self.ct.set_parameter(name, narrowed, current.name)
+                    current.reload_conditions()
+                    # Also narrows the nodes after it.
+                    current._parameter_changed(name)
 
     def _selection_replaced(self) -> None:
         if self._input_node is not None:

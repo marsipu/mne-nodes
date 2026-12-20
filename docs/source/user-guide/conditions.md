@@ -52,7 +52,14 @@ different recordings.
 
 A speical parameter for conditions lists the conditions of the pipeline that are available. Check the
 conditions to use, or click **Define conditions…** to edit them. Without a
-selection, all trials are used as the condition `all`.
+selection, all trials are used as the condition `all`. If you rename or remove a
+condition, the nodes selecting it follow.
+
+A node after another node selecting conditions only offers the conditions
+selected there. Check some of them to run only those, or none to run all of them.
+Different branches after a node can select different conditions. If you no
+longer select a condition in a node, the nodes after it no longer select it
+either.
 
 ## Conditions in the following nodes
 

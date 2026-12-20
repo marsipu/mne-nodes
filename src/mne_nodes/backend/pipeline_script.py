@@ -32,6 +32,7 @@ from mne_nodes.backend.conditions import (
     all_conditions,
     call_per_condition,
     condition_parameter,
+    input_conditions,
 )
 from mne_nodes.backend.provenance import adopt_legacy_result
 
@@ -526,7 +527,14 @@ class PipelineItem:
             if per_condition:
                 conditions = None
                 if selecting is not None:
-                    conditions = ct.selected_conditions(name, selecting, self.source)
+                    # After nodes selecting conditions, only those are available.
+                    upstream = [args[param] for param in per_condition_inputs]
+                    if receiver is not None and _per_condition(args.get(receiver)):
+                        upstream.append(args[receiver])
+                    available = input_conditions(upstream[0]) if upstream else None
+                    conditions = ct.selected_conditions(
+                        name, selecting, self.source, available
+                    )
                     # The definitions of the conditions are part of the fingerprint.
                     fingerprint_parameters = {**parameters, selecting: conditions}
 

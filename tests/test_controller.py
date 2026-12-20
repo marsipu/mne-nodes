@@ -170,7 +170,10 @@ def test_conditions_per_recording(ct):
 
 
 def test_codegen_conditions(ct, monkeypatch):
-    """Nodes after a node selecting conditions run and save per condition."""
+    """Nodes after a node selecting conditions run and save per condition.
+
+    Later nodes selecting conditions narrow those of the nodes before.
+    """
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -210,6 +213,7 @@ def test_codegen_conditions(ct, monkeypatch):
             ),
             "process": meta(
                 inputs={"evoked": {"accepted_ports": ["evoked"], "read": "load"}},
+                parameters={"condition": {"gui": "ConditionGui", "default": []}},
                 outputs={"stc": {"accepted_ports": ["stc"]}},
             ),
             "compare": meta(
@@ -219,12 +223,15 @@ def test_codegen_conditions(ct, monkeypatch):
             "load": meta(),
         }
     )
+    # Widgets checking conditions in place must not change the default.
+    ct.parameter("condition", "make_evokeds").append("a")
+    assert ct.parameter("condition", "make_evokeds") == []
     ct.set_parameter("condition", ["a", "b"], "make_evokeds")
     # Conditions and the choices of nodes are stored with the dataset.
     ct.flush()
     profile = json.loads(profile_path(ct.bids_root).read_text(encoding="utf-8"))
     choices = profile["condition_choices"]
-    assert choices == {"make_evokeds": {"condition": ["a", "b"]}}
+    assert choices["make_evokeds"] == {"condition": ["a", "b"]}
     assert profile["conditions"] == ct.get("conditions")
     pipeline_file = json.loads(ct.config_path.read_text(encoding="utf-8"))
     assert "conditions" not in pipeline_file
@@ -235,7 +242,7 @@ def test_codegen_conditions(ct, monkeypatch):
         "cond_plugin",
         SimpleNamespace(
             make_evokeds=lambda condition: f"{condition.name}: {condition.events}",
-            process=lambda evoked: f"{evoked}!",
+            process=lambda evoked, condition: f"{evoked}!",
             compare=compare,
             save=lambda path, data: Path(path).write_text(data),
             load=lambda path: Path(path).read_text(),
@@ -287,9 +294,19 @@ def test_codegen_conditions(ct, monkeypatch):
     } == {"a", "b"}
     # Started from a later node, the data per condition is read again.
     assert run(nodes[1:]) == expected
+    ct.set_parameter("condition", ["b"], "process")
+    assert run(nodes) == {"b": expected["b"]}
     ct.set_parameter("condition", ["a"], "make_evokeds")
     run(nodes)
+    assert run(nodes[1:]) == {}
+    ct.set_parameter("condition", [], "process")
     assert run(nodes[1:]) == {"a": expected["a"]}
+
+    # Selections follow renamed conditions and drop removed ones.
+    ct.set_parameter("condition", ["b"], "process")
+    ct.set_conditions([{"conditions": {"c": {"events": ["x"]}}}], {"a": "c"})
+    assert ct.parameter("condition", "make_evokeds") == ["c"]
+    assert ct.parameter("condition", "process") == []
 
 
 def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):

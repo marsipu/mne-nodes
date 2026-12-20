@@ -1885,20 +1885,64 @@ class Controller:
         """Return the names of all conditions of the pipeline."""
         return condition_names(self.condition_sets())
 
+    def set_conditions(
+        self, sets: list[dict[str, Any]], renamed: dict[str, str] | None = None
+    ) -> None:
+        """Store the condition sets and update the conditions nodes select.
+
+        Selected conditions follow ``renamed``, the new names by old name, and
+        are dropped if they were removed.
+        """
+        renamed = renamed or {}
+        old_names = set(self.condition_names())
+        self.set("conditions", sets)
+        names = set(self.condition_names())
+        for choices in self._condition_choices().values():
+            for parameter, selected in choices.items():
+                if not isinstance(selected, list):
+                    continue
+                updated = [
+                    name if name in names else renamed.get(name, name)
+                    for name in selected
+                ]
+                # Conditions that were missing before stay selected.
+                choices[parameter] = [
+                    name
+                    for name in dict.fromkeys(updated)
+                    if name in names or name not in old_names
+                ]
+        self._profile_dirty = True
+        self._delayed_flush()
+        self.signals.conditions_changed.emit()
+        self.refresh_input_outputs()
+
     def selected_conditions(
-        self, function_name: str, parameter: str, recordings
+        self, function_name: str, parameter: str, recordings, available=None
     ) -> list[Condition]:
         """Return the conditions a node's ``ConditionGui`` parameter selects.
 
         ``recordings`` is the recording of the item, or the recordings of a
         group, of which the first defines the conditions. Without a selection,
         all trials form the condition ``"all"``.
+
+        ``available`` are the conditions of the node's inputs, if these are per
+        condition, e.g. after a node selecting conditions. Then the node runs
+        for the selected ones of them, without a selection for all of them.
         """
         names = self.func_parameters(function_name).get(parameter) or []
-        if not names:
-            return [Condition(ALL_TRIALS)]
         recording = recordings[0] if isinstance(recordings, list) else recordings
         defined = self.conditions(recording)
+        if available is not None:
+            unavailable = [name for name in names if name not in available]
+            if unavailable:
+                logger.warning(
+                    f"The conditions {unavailable} of {function_name} are not "
+                    "selected by the nodes before it."
+                )
+            names = [name for name in names or available if name in available]
+            defined = {ALL_TRIALS: Condition(ALL_TRIALS), **defined}
+        elif not names:
+            return [Condition(ALL_TRIALS)]
         missing = [name for name in names if name not in defined]
         if missing:
             logger.warning(
@@ -2061,8 +2105,8 @@ class Controller:
     def get_default(self, parameter_name: str, function_name: str) -> Any:
         """Get the default value for a given parameter name."""
         parameter_meta = self.get_parameter_meta(parameter_name, function_name)
-
-        return parameter_meta["default"]
+        # A copy, since widgets change lists in place, e.g. checked conditions.
+        return deepcopy(parameter_meta["default"])
 
     def parameter(self, parameter_name: str, function_name: str) -> Any:
         """Get a specific parameter from the project parameters."""

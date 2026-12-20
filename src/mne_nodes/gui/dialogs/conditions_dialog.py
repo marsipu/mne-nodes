@@ -184,6 +184,8 @@ class ConditionsDialog(QDialog):
         self.setWindowTitle("Events and conditions")
         self.resize(700, 800)
         self.sets = deepcopy(ct.get("conditions"))
+        # The new names of renamed conditions by old name
+        self.renamed = {}
         self.recordings = []
         self.dataset_event_ids = {}
         self.event_counts = {}
@@ -502,6 +504,10 @@ class ConditionsDialog(QDialog):
         new = self._condition_name()
         if not new:
             return
+        self.renamed = {
+            key: new if value == old else value for key, value in self.renamed.items()
+        }
+        self.renamed[old] = new
         # Keep the order of the conditions.
         self.current_set["conditions"] = {
             new if name == old else name: condition
@@ -541,6 +547,5 @@ class ConditionsDialog(QDialog):
             return
         for condition_set in self.sets:
             condition_set["event_id"] = _valid_event_id(condition_set["event_id"])
-        self.ct.set("conditions", self.sets)
-        self.ct.refresh_input_outputs()
+        self.ct.set_conditions(self.sets, self.renamed)
         super().accept()
