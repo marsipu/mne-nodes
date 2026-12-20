@@ -6,6 +6,11 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Fixed
+
+* After switching the theme in the settings, newly opened windows and nodes
+  show their icons in the colors of the new theme.
+
 ## 0.2.0 (2026-12-20)
 
 ### Compatibility
