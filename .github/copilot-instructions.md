@@ -35,6 +35,9 @@ MNE-Python.
 
 - Do not run dangerous commands that could harm the git history.
 - Do not make uncoordinated changes to the code or the development environment.
+- Other sessions may be working in this checkout. Never stash, reset, check out
+  or restore changes you did not make. To compare with the committed state, use
+  `git show HEAD:<path>` or a separate `git worktree`.
 
 ## Commits
 
