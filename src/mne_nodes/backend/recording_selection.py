@@ -106,12 +106,15 @@ ENTITY_KEYS = {
 DEFAULT_LEVELS = ["subject", "session", "task", "run"]
 
 
-def entity_label(entity: str, value: str | None) -> str:
-    """Return an entity value as in file names, e.g. ``sub-01`` or ``meg``."""
-    if value is None:
-        return f"no {entity}"
-    key = ENTITY_KEYS.get(entity)
-    return f"{key}-{value}" if key else value
+def entity_labels(recording: BIDSPath, entities: Iterable[str]) -> list[str]:
+    """Return the entity values a recording has, as in file names, e.g. ``sub-01``."""
+    labels = []
+    for entity in entities:
+        value = getattr(recording, entity)
+        if value is not None:
+            key = ENTITY_KEYS.get(entity)
+            labels.append(f"{key}-{value}" if key else value)
+    return labels
 
 
 def recording_tree(
@@ -123,8 +126,10 @@ def recording_tree(
     """Nest recordings by the entities telling them apart, e.g. subject › session.
 
     ``levels`` are the entities of the branches, in their order. Entities with
-    one value for all recordings get no level. A recording is labeled by the
-    other entities telling it apart, so its label is short, e.g. ``run-1``.
+    one value for all recordings get no level, and a recording without the
+    entity of a level skips it. A recording is labeled by the other entities
+    telling it apart, or else by its last level, so its label is short, e.g.
+    ``run-1``.
 
     Parameters
     ----------
@@ -160,17 +165,26 @@ def recording_tree(
             for entity in [*levels, *SELECTION_ENTITIES]
             if getattr(recordings[0], entity) is not None
         ][:1]
-    tree = {}
+    # A recording without an entity of a level skips that level.
+    entries = []
     for recording in recordings:
+        path = entity_labels(recording, branches)
+        label = " ".join(entity_labels(recording, rest))
+        # Without its own entities, a recording is labeled by its last level.
+        if not label and path:
+            label = path.pop()
+        entries.append((recording, path, label))
+    branch_paths = {
+        tuple(path[:i]) for _, path, _ in entries for i in range(1, len(path) + 1)
+    }
+    tree = {}
+    for recording, path, label in entries:
         node = tree
-        for entity in branches:
-            label = entity_label(entity, getattr(recording, entity))
-            node = node.setdefault(label, {})
-        label = " ".join(
-            entity_label(entity, getattr(recording, entity)) for entity in rest
-        )
-        # Recordings differing in other ways, e.g. their format, keep their names.
-        if file_names or not label or label in node:
+        for part in path:
+            node = node.setdefault(part, {})
+        # Recordings differing in other ways, e.g. their format, keep their names,
+        # as do recordings whose label is already a branch.
+        if file_names or not label or label in node or (*path, label) in branch_paths:
             label = recording.basename
         node[label] = recording.basename if leaf is None else leaf(recording)
     return tree

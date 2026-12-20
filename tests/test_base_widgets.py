@@ -306,6 +306,16 @@ def test_recording_tree_checks_by_branch():
         names[0]: names[0],
         names[1]: names[1],
     }
+    # Recordings without an entity skip its level instead of a "no ..." label.
+    acq = BIDSPath(subject="02", task="rest", acquisition="a", run="1", datatype="eeg")
+    assert recording_tree([*recordings, acq], ["subject", "run", "acquisition"]) == {
+        "sub-01": {"run-1": names[0], "run-2": names[1]},
+        "sub-02": {
+            "run-1": {"acq-a": acq.basename},
+            names[2]: names[2],
+            "run-2": names[3],
+        },
+    }
 
     checked = [names[0]]
     model = TreeModel(tree, checked=checked)
