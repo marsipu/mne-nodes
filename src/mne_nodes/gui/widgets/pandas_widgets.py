@@ -4,26 +4,14 @@ import numpy as np
 import pandas as pd
 from qtpy import compat
 from qtpy.QtCore import QItemSelectionModel, Qt
-from qtpy.QtGui import QFont
-from qtpy.QtWidgets import (
-    QComboBox,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QSizePolicy,
-    QSpinBox,
-    QStyledItemDelegate,
-    QTableView,
-    QVBoxLayout,
-)
+from qtpy.QtWidgets import QComboBox, QSpinBox, QStyledItemDelegate, QTableView
 
 from mne_nodes.backend.exception_handling import get_exception_tuple
-from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.widget_models.pandas_models import BasePandasModel, EditPandasModel
 from mne_nodes.gui.widget_registry import dialog_parent
-from mne_nodes.gui.widgets.base import Base
+from mne_nodes.gui.widgets.base import Base, ItemToolBar
 from mne_nodes.logger import logger
 
 DATAFRAME_FILE_FILTERS = (
@@ -369,92 +357,44 @@ class EditPandasTable(BasePandasTable):
             )
 
     def init_ui(self):
-        if self.ui_button_pos in ["top", "bottom"]:
-            layout = QVBoxLayout()
-            bt_layout = QHBoxLayout()
-        else:
-            layout = QHBoxLayout()
-            bt_layout = QVBoxLayout()
-
+        toolbar = None
         if self.ui_buttons:
-            addr_layout = QHBoxLayout()
-            addr_bt = QPushButton("Add Row")
-            addr_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            addr_bt.clicked.connect(self.add_row)
-            addr_layout.addWidget(addr_bt)
+            toolbar = ItemToolBar(self.ui_button_pos)
+            toolbar.add_button("mdi6.table-row-plus-after", "Add rows", self.add_row)
             self.rows_chkbx = QSpinBox()
             self.rows_chkbx.setMinimum(1)
-            addr_layout.addWidget(self.rows_chkbx)
-            bt_layout.addLayout(addr_layout)
-
-            addc_layout = QHBoxLayout()
-            addc_bt = QPushButton("Add Column")
-            addc_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            self.rows_chkbx.setToolTip("Number of rows to add")
+            toolbar.add_widget(self.rows_chkbx)
+            toolbar.add_button(
+                "mdi6.table-column-plus-after", "Add columns", self.add_column
             )
-            addc_bt.clicked.connect(self.add_column)
-            addc_layout.addWidget(addc_bt)
             self.cols_chkbx = QSpinBox()
             self.cols_chkbx.setMinimum(1)
-            addc_layout.addWidget(self.cols_chkbx)
-            bt_layout.addLayout(addc_layout)
-
-            rmr_bt = QPushButton("Remove Row")
-            rmr_bt.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum)
-            rmr_bt.clicked.connect(self.remove_row)
-            bt_layout.addWidget(rmr_bt)
-
-            rmc_bt = QPushButton("Remove Column")
-            rmc_bt.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum)
-            rmc_bt.clicked.connect(self.remove_column)
-            bt_layout.addWidget(rmc_bt)
-
-            edit_bt = QPushButton("Edit")
-            edit_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            self.cols_chkbx.setToolTip("Number of columns to add")
+            toolbar.add_widget(self.cols_chkbx)
+            toolbar.add_separator()
+            toolbar.add_button(
+                "mdi6.table-row-remove", "Remove the selected rows", self.remove_row
             )
-            edit_bt.clicked.connect(self.edit_item)
-            bt_layout.addWidget(edit_bt)
-
-            load_bt = QPushButton("Load")
-            load_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar.add_button(
+                "mdi6.table-column-remove",
+                "Remove the selected columns",
+                self.remove_column,
             )
-            load_bt.clicked.connect(self.load_file)
-            bt_layout.addWidget(load_bt)
-
-            editrh_bt = QPushButton("Edit Row-Header")
-            editrh_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar.add_separator()
+            toolbar.add_button("edit", "Edit the current cell", self.edit_item)
+            toolbar.add_button("open", "Load a table from a file", self.load_file)
+            toolbar.add_stretch()
+            toolbar.add_button(
+                "mdi6.table-row", "Rename rows", self.edit_row_header, text="Rows"
             )
-            editrh_bt.clicked.connect(self.edit_row_header)
-            bt_layout.addWidget(editrh_bt)
-
-            editch_bt = QPushButton("Edit Column-Header")
-            editch_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+            toolbar.add_button(
+                "mdi6.table-column",
+                "Rename columns",
+                self.edit_col_header,
+                text="Columns",
             )
-            editch_bt.clicked.connect(self.edit_col_header)
-            bt_layout.addWidget(editch_bt)
-
-            layout.addLayout(bt_layout)
-
-        if self.ui_button_pos in ["top", "left"]:
-            layout.addWidget(self.view)
-        else:
-            layout.insertWidget(0, self.view)
-
-        if self.title:
-            super_layout = QVBoxLayout()
-            title_label = QLabel(self.title)
-            title_label.setFont(QFont(Settings().get("app_font"), 14))
-            super_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-            super_layout.addLayout(layout)
-            self.setLayout(super_layout)
-        else:
-            self.setLayout(layout)
+        self.build_layout(toolbar)
 
     def add_row(self):
         """Add rows after the selected ones or at the bottom, and edit the first."""

@@ -3,15 +3,9 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 from matplotlib.colors import to_rgba
-from qtpy.QtGui import QColor, QPixmap
-from qtpy.QtWidgets import (
-    QColorDialog,
-    QComboBox,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QSizePolicy,
-)
+from qtpy.QtCore import Qt
+from qtpy.QtGui import QColor, QIcon, QPainter, QPixmap
+from qtpy.QtWidgets import QColorDialog, QComboBox, QHBoxLayout, QToolButton
 
 from mne_nodes.gui.widget_registry import dialog_parent
 
@@ -39,6 +33,35 @@ def _get_color(color_spec: Any) -> QColor:
     return QColor.fromRgbF(*to_rgba(color_spec))
 
 
+def _swatch_button(slot) -> QToolButton:
+    """Return a button showing a color swatch and its value, picking on click."""
+    button = QToolButton()
+    button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    button.setObjectName("colorSwatch")
+    button.setToolTip("Pick a color")
+    button.clicked.connect(slot)
+    return button
+
+
+def _show_color(button: QToolButton, color_spec: Any) -> None:
+    """Show *color_spec* as swatch and text on *button*, or 'None'."""
+    if color_spec is None:
+        button.setIcon(QIcon())
+        button.setText("None")
+        return
+    pixmap = QPixmap(16, 16)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QColor(0, 0, 0, 60))
+    painter.setBrush(_get_color(color_spec))
+    painter.drawRoundedRect(0.5, 0.5, 15, 15, 4, 4)
+    painter.end()
+    button.setIcon(QIcon(pixmap))
+    button.setText(str(color_spec))
+
+
 class ColorGui(Param):
     """Parameter GUI for picking a single color.
 
@@ -64,14 +87,9 @@ class ColorGui(Param):
 
     def _init_ui(self):
         layout = QHBoxLayout()
-        self.display_widget = QLabel()
-        self.display_widget.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred
-        )
-        layout.addWidget(self.display_widget)
-        self.param_widget = QPushButton("Pick Color")
-        self.param_widget.clicked.connect(self._pick_color)
+        self.param_widget = _swatch_button(self._pick_color)
         layout.addWidget(self.param_widget)
+        layout.addStretch()
         self.init_ui(layout)
 
     def _color_to_str(self, color) -> str:
@@ -100,11 +118,7 @@ class ColorGui(Param):
             self.value = self._color_to_str(color)
 
     def _set_widget_value(self, value):
-        color = _get_color(value)
-        pixmap = QPixmap(20, 20)
-        pixmap.fill(color)
-        self.display_widget.setPixmap(pixmap)
-        self.display_widget.setToolTip(value)
+        _show_color(self.param_widget, value)
 
     def _get_widget_value(self):
         return self._value
@@ -116,9 +130,14 @@ class ColorDictGui(ColorGui):
     data_type = dict
 
     def __init__(
-        self, keys: dict[str, str] | Sequence[str] | str | None, **kwargs: Any
+        self,
+        keys: dict[str, str] | Sequence[str] | str | None,
+        fallback_colors: dict[str, str] | None = None,
+        **kwargs: Any,
     ):
         self._keys_arg = keys
+        # Colors shown for keys without a value, e.g. defaults of a setting.
+        self.fallback_colors = fallback_colors or {}
         super().__init__(**kwargs)
 
     def _init_ui(self):
@@ -132,27 +151,18 @@ class ColorDictGui(ColorGui):
         self.select_widget = QComboBox()
         self.select_widget.setEditable(True)
         self.select_widget.addItems([str(k) for k in self.keys])
-        self.select_widget.activated.connect(self._change_display_color)
-        layout.addWidget(self.select_widget)
-        self.display_widget = QLabel()
-        self.display_widget.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred
-        )
-        layout.addWidget(self.display_widget)
-        self.param_widget = QPushButton("Pick Color")
-        self.param_widget.clicked.connect(self._pick_color)
+        self.select_widget.currentIndexChanged.connect(self._change_display_color)
+        layout.addWidget(self.select_widget, stretch=1)
+        self.param_widget = _swatch_button(self._pick_color)
         layout.addWidget(self.param_widget)
         self.init_ui(layout)
 
     def _change_display_color(self):
+        if self._cached_value is None:
+            return
         key = self._get_selected_key()
-        if key in self._cached_value:
-            color = _get_color(self._cached_value[key])
-            pixmap = QPixmap(20, 20)
-            pixmap.fill(color)
-            self.display_widget.setPixmap(pixmap)
-        else:
-            self.display_widget.setText("None")
+        color = self._cached_value.get(key, self.fallback_colors.get(key))
+        _show_color(self.param_widget, color)
 
     def _set_widget_value(self, value):
         self._cached_value = value
@@ -168,7 +178,7 @@ class ColorDictGui(ColorGui):
 
     def _pick_color(self):
         key = self._get_selected_key()
-        previous_value = self._cached_value.get(key)
+        previous_value = self._cached_value.get(key, self.fallback_colors.get(key))
         color = self._open_color_dialog(previous_value)
         if color.isValid():
             self._cached_value[key] = self._color_to_str(color)

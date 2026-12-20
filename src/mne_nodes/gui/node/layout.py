@@ -39,6 +39,31 @@ class LayoutEdge:
         return self.source, self.target_offset, self.source_offset
 
 
+def _without_cycles(nodes, edges):
+    """Return *edges* without the pipes that close a cycle."""
+    successors = {node: [] for node in nodes}
+    for edge in edges:
+        successors[edge.source].append(edge)
+    state, back = {}, set()
+    for root in nodes:
+        if root in state:
+            continue
+        state[root] = "open"
+        stack = [(root, iter(successors[root]))]
+        while stack:
+            node, pending = stack[-1]
+            edge = next(pending, None)
+            if edge is None:
+                state[node] = "done"
+                stack.pop()
+            elif state.get(edge.target) == "open":
+                back.add(edge)
+            elif edge.target not in state:
+                state[edge.target] = "open"
+                stack.append((edge.target, iter(successors[edge.target])))
+    return [edge for edge in edges if edge not in back]
+
+
 def _topological_ranks(nodes, edges, down_stream=True):
     successors = {node: [] for node in nodes}
     predecessors = {node: [] for node in nodes}
@@ -267,6 +292,8 @@ def layered_layout(nodes, edges, x_gap, y_gap, down_stream=True, iterations=300)
     """
     if not nodes:
         return {}
+    # Pipes closing a cycle can't point left to right; they are left out.
+    edges = _without_cycles(nodes, edges)
     assign_ranks(nodes, edges, down_stream)
     all_nodes, short_edges = _split_long_edges(nodes, edges)
     layer_count = max(node.rank for node in all_nodes) + 1
@@ -313,3 +340,32 @@ def layered_layout(nodes, edges, x_gap, y_gap, down_stream=True, iterations=300)
             positions[node.key] = (left, node.y)
         x += width + x_gap
     return positions
+
+
+def snap_offset(anchor, port_heights, grid, tolerance):
+    """Return the shift ``(dx, dy)`` which snaps dropped nodes into place.
+
+    The nodes move together, so that their arrangement stays. ``x`` snaps the
+    left edge of the *anchor* node to the grid. ``y`` makes the most level of
+    the pipes to other nodes straight, if one is off by at most *tolerance*;
+    otherwise it snaps the top edge of the *anchor* to the grid.
+
+    Parameters
+    ----------
+    anchor : tuple of float
+        The top left corner of the node the others align with.
+    port_heights : list of tuple
+        Heights of a port of a moved node and of the port of another node it is
+        connected to, in scene coordinates.
+    grid : float
+        The distance between grid lines.
+    tolerance : float
+        The largest height difference of a pipe which is straightened.
+    """
+    dx = round(anchor[0] / grid) * grid - anchor[0]
+    level = [
+        other - own for own, other in port_heights if abs(other - own) <= tolerance
+    ]
+    if level:
+        return dx, min(level, key=abs)
+    return dx, round(anchor[1] / grid) * grid - anchor[1]

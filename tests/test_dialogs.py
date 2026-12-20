@@ -1,5 +1,6 @@
 """Test error reporting without contacting GitHub or sharing private data."""
 
+from pathlib import Path
 from threading import Event, get_ident
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -10,6 +11,7 @@ from qtpy.QtGui import QFontDatabase
 from qtpy.QtWidgets import QApplication, QTextEdit, QWidget
 
 from mne_nodes.backend import issue_reporting
+from mne_nodes.backend.distribution_info import readme_sections
 from mne_nodes.gui import dialogs
 from mne_nodes.gui.dialogs import (
     ErrorDialog,
@@ -17,6 +19,11 @@ from mne_nodes.gui.dialogs import (
     SysInfoMsg,
     error_dialog,
     issue_report_dialog,
+)
+from mne_nodes.gui.dialogs.about_dialog import (
+    ABOUT_SECTIONS,
+    AboutDialog,
+    LicensesDialog,
 )
 from mne_nodes.gui.dialogs.issue_report_dialog import ISSUE_URL, IssueReportDialog
 
@@ -130,7 +137,9 @@ def test_error_dialog_layout(qtbot):
     fixed_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
     assert dialog.display.font().family() == fixed_font.family()
     assert dialog.close_bt.isDefault()
-    assert dialog.copy_bt.y() == dialog.issue_bt.y() == dialog.close_bt.y()
+    # The buttons share one row; icons may make some 1 px taller.
+    rows = {bt.geometry().center().y() for bt in (dialog.copy_bt, dialog.issue_bt)}
+    assert rows == {dialog.close_bt.geometry().center().y()}
     assert dialog.copy_bt.width() < dialog.width() / 2
 
 
@@ -344,14 +353,17 @@ def test_diagnostics_are_minimal_and_do_not_reload(monkeypatch):
                     "distribution_name": "private-package",
                 },
             },
+            "name": "private pipeline",
+            "bids_dataset_name": "private dataset",
+        },
+        _profile={
             "selected_inputs": {
                 "eeg": ["private-subject"],
                 "meg": ["private-run"],
                 "ieeg": ["private-session"],
                 "subject": ["private-subject"],
                 "private-task": ["secret"],
-            },
-            "bids_dataset_name": "private dataset",
+            }
         },
         raw_datatypes=("eeg", "meg", "ieeg"),
         get=lambda *args: pytest.fail("Must not reload config"),
@@ -430,14 +442,22 @@ def test_apply_parameters_discovers_recordings_with_analysis_copy(qtbot, monkeyp
 
 def test_dialog_exports_and_progress(qtbot):
     assert dialogs.ErrorDialog is error_dialog.ErrorDialog
-    assert dialogs.AboutDialog.__module__.endswith(".about_dialog")
     assert dialogs.SysInfoMsg.__module__.endswith(".sys_info_msg")
     assert dialogs.ProgressDialog.__module__.endswith(".progress_dialog")
     assert dialogs.show_error_dialog is error_dialog.show_error_dialog
     parent = QWidget()
     qtbot.addWidget(parent)
-    about = dialogs.AboutDialog(parent)
+    about = AboutDialog(parent)
     qtbot.addWidget(about)
+    # The about dialog shows these README sections, so they must not be renamed.
+    readme = Path(__file__).parents[1] / "README.md"
+    sections = readme_sections(readme.read_text(encoding="utf-8"))
+    assert all(sections.get(heading) for heading in ABOUT_SECTIONS)
+    # Licenses are read from the installed metadata, mne-nodes' own preselected.
+    licenses = LicensesDialog(about)
+    qtbot.waitUntil(lambda: licenses._task is None)
+    assert "mne-nodes" in set(licenses.table.dataframe["Package"])
+    assert "BSD 3-Clause License" in licenses.text.toPlainText()
     progress = ProgressDialog("Loading", maximum=2, parent=parent)
     qtbot.addWidget(progress)
     progress.set_value(2)
@@ -463,3 +483,39 @@ def test_show_error_dialog_without_application(monkeypatch):
         error_dialog, "ErrorDialog", lambda *args, **kwargs: pytest.fail("No GUI")
     )
     error_dialog.show_error_dialog(("ValueError", "Failed", "Traceback"))
+
+
+def test_conditions_dialog_keeps_event_id_changes(ct, qtbot):
+    """Editing event IDs keeps the changes of events not shown and never fails
+    while two events have the same name."""
+    from mne_nodes.backend.events import discover_recording_event_ids
+    from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
+
+    hidden = {"hidden": {"name": "other", "value": 9}}
+    ct.set(
+        "conditions",
+        [
+            {
+                "name": "Set",
+                "recordings": {"mode": "entities"},
+                "event_id": {},
+                "event_id_changes": hidden,
+                "conditions": {},
+            }
+        ],
+    )
+    dialog = ConditionsDialog(ct)
+    qtbot.addWidget(dialog)
+    recordings = [recording for recording, _, _ in discover_recording_event_ids(ct)]
+    dialog._discovered([(recordings[0], {"a": 1, "b": 2}, {})])
+    dialog.change_dataset_check.setChecked(True)
+    # Renamed a to c and b to a, then the name of c is cleared.
+    for event_id in ({"c": 1, "a": 2}, {"": 1, "a": 2}):
+        dialog.event_ids.clear()
+        dialog.event_ids.update(event_id)
+        dialog._event_ids_edited()
+        assert dialog.current_set["event_id_changes"] == {
+            **hidden,
+            "a": {"name": "c", "value": 1},
+            "b": {"name": "a", "value": 2},
+        }

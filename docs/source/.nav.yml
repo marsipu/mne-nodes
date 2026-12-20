@@ -9,3 +9,4 @@ nav:
   - Development:
       - development/contributing.md
       - development/*
+  - changelog.md

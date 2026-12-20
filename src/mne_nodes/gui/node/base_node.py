@@ -1,28 +1,47 @@
 from collections import OrderedDict
 
-import qtawesome as qta
 from qtpy.QtCore import QRectF, Qt
-from qtpy.QtGui import QColor, QPainterPath, QPen
+from qtpy.QtGui import QColor, QFont, QPainterPath, QPen
 from qtpy.QtWidgets import (
-    QCheckBox,
+    QApplication,
     QGraphicsItem,
     QGraphicsProxyWidget,
     QGraphicsTextItem,
     QHBoxLayout,
-    QPushButton,
+    QToolButton,
     QWidget,
 )
 
-from mne_nodes.gui.gui_utils import format_color
+from mne_nodes.gui.colors import datatype_color
+from mne_nodes.gui.gui_theme import theme_color
+from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.node_defaults import defaults
-from mne_nodes.gui.node.ports import Port
+from mne_nodes.gui.node.ports import Port, PortText
 from mne_nodes.logger import logger
+
+
+def title_font() -> QFont:
+    """Return the font of node titles, larger and bolder than the text."""
+    font = QFont(QApplication.font())
+    font.setPointSizeF(font.pointSizeF() + 2)
+    font.setWeight(QFont.Weight.DemiBold)
+    return font
+
+
+def icon_toggle(icon_name: str, tooltip: str) -> QToolButton:
+    """Return an on/off button with an icon, colored by the accent when on."""
+    button = QToolButton()
+    button.setCheckable(True)
+    button.setIcon(icon(icon_name, color_on=theme_color("accent")))
+    button.setToolTip(tooltip)
+    return button
 
 
 class NodeTextItem(QGraphicsTextItem):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        self.setFont(title_font())
 
 
 class NodeProxyWidget(QGraphicsProxyWidget):
@@ -31,6 +50,12 @@ class NodeProxyWidget(QGraphicsProxyWidget):
     def __init__(self, node, parent=None):
         super().__init__(parent)
         self._node = node
+
+    def setWidget(self, widget):
+        if widget is not None:
+            # Show the node body behind the widget instead of a window color.
+            widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        super().setWidget(widget)
 
     def setGeometry(self, rect):
         old_size = self.size()
@@ -47,6 +72,27 @@ class NodeProxyWidget(QGraphicsProxyWidget):
 # ToDo:
 # - color-coding of running and completed/error
 # - optionally show parameters (maybe even slide-out down to avoid recalculation of node-layout)
+class FoldMarker(PortText):
+    """A "+N" below the outputs of a node, which shows its folded outputs."""
+
+    def __init__(self, node):
+        super().__init__("", node)
+        self.node = node
+        self.setAcceptHoverEvents(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setZValue(2)
+        self.setVisible(False)
+
+    def mousePressEvent(self, event):
+        """Show or fold the outputs."""
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.node.ports_unfolded = not self.node.ports_unfolded
+            self.node.fold_ports(self.node.folded_ports)
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+
 class BaseNode(QGraphicsItem):
     """Base class for all nodes in the NodeGraph.
 
@@ -61,8 +107,6 @@ class BaseNode(QGraphicsItem):
         Can also be just a list with kwargs for the :meth:`BaseNode.add_port()`.
     old_id : int, None, optional
         Old id for reestablishing connections.
-    checkbox : str | None
-        If a string is provided add a checkbox with that name. Default is None (no checkbox).
     startable : bool, optional
         If True, the node has a start button. Default is False.
     deletable: bool, optional
@@ -70,14 +114,7 @@ class BaseNode(QGraphicsItem):
     """
 
     def __init__(
-        self,
-        ct,
-        name=None,
-        ports=None,
-        old_id=None,
-        checkbox=None,
-        startable=False,
-        deletable=True,
+        self, ct, name=None, ports=None, old_id=None, startable=False, deletable=True
     ):
         self.ct = ct
         # Initialize QGraphicsItem
@@ -94,23 +131,27 @@ class BaseNode(QGraphicsItem):
         self._name = name
         self.old_id = old_id
         self.id = id(self)
-        self.checkbox = checkbox
         self.startable = startable
         self.deletable = deletable
 
         self._width = defaults["nodes"]["width"]
         self._height = defaults["nodes"]["height"]
-        self._color = defaults["nodes"]["color"]
-        self._selected_color = defaults["nodes"]["selected_color"]
-        self._border_color = defaults["nodes"]["border_color"]
-        self._selected_border_color = defaults["nodes"]["selected_border_color"]
-        self._text_color = defaults["nodes"]["text_color"]
+        self._header_height = 0.0
         self._dirty = False
+        # Ignore resizes of embedded widgets caused by drawing the node.
+        self._drawing = False
 
-        self._title_item = NodeTextItem(self._name, self)
+        # None as text selects the constructor without text, dropping the parent.
+        self._title_item = NodeTextItem(self._name or "", self)
         self._inputs = OrderedDict()
         self._outputs = OrderedDict()
         self._widgets = []
+        # Proxies of buttons next to outputs by output name, see align_ports
+        self.output_bars = {}
+        # Outputs hidden behind the "+N" marker, see fold_ports
+        self.folded_ports = []
+        self.ports_unfolded = False
+        self.fold_marker = FoldMarker(self)
 
         # Initialize iports
         ports = ports or []
@@ -122,33 +163,24 @@ class BaseNode(QGraphicsItem):
             for port_kwargs in ports:
                 self.add_port(**port_kwargs)
 
-        # Initialize checkbox if checkable
-        # Subclasses can add further widgets next to it to checkbox_bar.
-        if self.checkbox:
-            self.checkbox_widget = QCheckBox(self.checkbox)
-            self.checkbox_bar = QWidget()
-            bar_layout = QHBoxLayout(self.checkbox_bar)
-            bar_layout.setContentsMargins(0, 0, 0, 0)
-            bar_layout.addWidget(self.checkbox_widget)
-            self.checkbox_proxy = NodeProxyWidget(self, self)
-            self.checkbox_proxy.setWidget(self.checkbox_bar)
-        else:
-            self.checkbox_widget = None
-            self.checkbox_bar = None
-            self.checkbox_proxy = None
-
+        # Buttons and checkboxes on the right of the title.
+        # Subclasses can add further widgets to header_bar.
+        self.header_bar = QWidget()
+        bar_layout = QHBoxLayout(self.header_bar)
+        bar_layout.setContentsMargins(0, 0, 0, 0)
+        bar_layout.setSpacing(4)
+        self.header_proxy = NodeProxyWidget(self, self)
+        self.header_proxy.setWidget(self.header_bar)
         # Initialize play-button
         if self.startable:
-            self.start_button = QPushButton()
-            self.start_button.setFixedSize(24, 22)
-            self.start_button.setIcon(qta.icon("fa6s.play"))
+            self.start_button = QToolButton()
+            self.start_button.setIcon(icon("start"))
+            self.start_button.setIconSize(icon_size(font=title_font()))
             self.start_button.setToolTip("Start from Node")
             self.start_button.clicked.connect(self.start_clicked)
-            self.start_button_proxy = NodeProxyWidget(self, self)
-            self.start_button_proxy.setWidget(self.start_button)
+            bar_layout.addWidget(self.start_button)
         else:
             self.start_button = None
-            self.start_button_proxy = None
 
     def __repr__(self):
         des, _ = self.get_description()
@@ -186,15 +218,6 @@ class BaseNode(QGraphicsItem):
         self._height = height
 
     @property
-    def color(self):
-        return self._color
-
-    @color.setter
-    def color(self, color):
-        self._color = format_color(color)
-        self.update()
-
-    @property
     def dirty(self):
         """Whether this node needs to be rerun."""
         return self._dirty
@@ -202,42 +225,6 @@ class BaseNode(QGraphicsItem):
     @dirty.setter
     def dirty(self, dirty):
         self._dirty = bool(dirty)
-        self.update()
-
-    @property
-    def selected_color(self):
-        return self._selected_color
-
-    @selected_color.setter
-    def selected_color(self, color):
-        self._selected_color = format_color(color)
-        self.update()
-
-    @property
-    def border_color(self):
-        return self._border_color
-
-    @border_color.setter
-    def border_color(self, color):
-        self._border_color = format_color(color)
-        self.update()
-
-    @property
-    def selected_border_color(self):
-        return self._selected_border_color
-
-    @selected_border_color.setter
-    def selected_border_color(self, color):
-        self._selected_border_color = format_color(color)
-        self.update()
-
-    @property
-    def text_color(self):
-        return self._text_color
-
-    @text_color.setter
-    def text_color(self, color):
-        self._text_color = format_color(color)
         self.update()
 
     @property
@@ -606,10 +593,11 @@ class BaseNode(QGraphicsItem):
         proxy_widget = NodeProxyWidget(self, self)
         proxy_widget.setWidget(widget)
         self.widgets.append(proxy_widget)
+        return proxy_widget
 
     def _on_proxywidget_resized(self):
         """Update node geometry and auto-layout after embedded widget resize."""
-        if self.scene() is None:
+        if self.scene() is None or self._drawing:
             return
 
         old_size = (self.width, self.height)
@@ -628,17 +616,14 @@ class BaseNode(QGraphicsItem):
 
         # Explicitly detach embedded widgets from proxy items to avoid
         # lingering QWidget ownership chains during Qt teardown.
-        proxy_widgets = list(self.widgets)
-        if self.checkbox_proxy is not None:
-            proxy_widgets.append(self.checkbox_proxy)
-        if self.start_button_proxy is not None:
-            proxy_widgets.append(self.start_button_proxy)
-
+        proxy_widgets = [*self.widgets, *self.output_bars.values(), self.header_proxy]
         for proxy in proxy_widgets:
             if proxy is None:
                 continue
             widget = proxy.widget()
             if widget is not None:
+                # Detached, it would be a visible window until it is deleted.
+                widget.hide()
                 proxy.setWidget(None)
                 widget.deleteLater()
             proxy.setParentItem(None)
@@ -646,24 +631,20 @@ class BaseNode(QGraphicsItem):
                 proxy.scene().removeItem(proxy)
 
         self.widgets.clear()
-        self.checkbox_proxy = None
-        self.checkbox_widget = None
-        self.checkbox_bar = None
-        self.start_button_proxy = None
+        self.output_bars.clear()
+        self.header_proxy = None
+        self.header_bar = None
         self.start_button = None
 
         if self.scene() is not None:
             self.scene().removeItem(self)
 
     def isChecked(self):
-        if self.checkbox_widget is not None:
-            return self.checkbox_widget.isChecked()
-        else:
-            return False
+        """Whether the node saves results; only function nodes can."""
+        return False
 
     def setChecked(self, checked):
-        if self.checkbox_widget is not None:
-            self.checkbox_widget.setChecked(checked)
+        """Save the results of the node, if it can."""
 
     def to_dict(self):
         node_dict = {
@@ -696,71 +677,62 @@ class BaseNode(QGraphicsItem):
         # on the position of boundingRect to be (0, 0).
         return QRectF(0, 0, self.width, self.height)
 
+    def accent_color(self) -> QColor | None:
+        """Color of the line on top: the datatype of the first typed port."""
+        for port in self.outputs + self.inputs:
+            color = datatype_color(port.name, port.accepted_ports)
+            if color is not None:
+                return QColor(color)
+        return None
+
     def paint(self, painter, option, widget=None):
         painter.save()
+        radius = defaults["nodes"]["radius"]
+        rect = self.boundingRect().adjusted(1.0, 1.0, -1.0, -1.0)
+        body = QPainterPath()
+        body.addRoundedRect(rect, radius, radius)
+
+        # Body and header
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-
-        # base background.
-        margin = 1.0
-        rect = self.boundingRect()
-        rect = QRectF(
-            rect.left() + margin,
-            rect.top() + margin,
-            rect.width() - (margin * 2),
-            rect.height() - (margin * 2),
-        )
-
-        radius = 4.0
-        painter.setBrush(QColor(*self.color))
-        painter.drawRoundedRect(rect, radius, radius)
-
+        painter.fillPath(body, theme_color("node"))
+        header_rect = QRectF(rect.left(), rect.top(), rect.width(), self._header_height)
+        header = QPainterPath()
+        header.addRect(header_rect)
+        header = header.intersected(body)
+        painter.fillPath(header, theme_color("node_header"))
         if any(port.missing_connection for port in self.inputs):
-            painter.setBrush(QColor(*defaults["nodes"]["missing_input_color"]))
-            painter.drawRoundedRect(rect, radius, radius)
+            painter.fillPath(header, theme_color("danger", 0.18))
+        accent = self.accent_color()
+        if accent is not None:
+            accent_path = QPainterPath()
+            accent_path.addRect(
+                QRectF(
+                    rect.left(),
+                    rect.top(),
+                    rect.width(),
+                    defaults["nodes"]["accent_height"],
+                )
+            )
+            painter.fillPath(accent_path.intersected(body), accent)
+        painter.setPen(QPen(theme_color("node_border"), 1.0))
+        painter.drawLine(header_rect.bottomLeft(), header_rect.bottomRight())
+        self.paint_lane(painter)
 
-        # light overlay on background when selected.
+        # Border showing the state of the node.
         if self.isSelected():
-            painter.setBrush(QColor(*self.selected_color))
-            painter.drawRoundedRect(rect, radius, radius)
-
-        # node name background.
-        padding = 3.0, 2.0
-        text_rect = self._title_item.boundingRect()
-        text_rect = QRectF(
-            text_rect.x() + padding[0],
-            rect.y() + padding[1],
-            rect.width() - padding[0] - margin,
-            text_rect.height() - (padding[1] * 2),
-        )
-        if self.isSelected():
-            painter.setBrush(QColor(*self.selected_color))
-        else:
-            painter.setBrush(QColor(0, 0, 0, 80))
-        painter.drawRoundedRect(text_rect, 3.0, 3.0)
-
-        # node border
-        if self.isSelected():
-            border_width = 1.2
-            border_color = QColor(*self.selected_border_color)
+            pen = QPen(theme_color("accent"), 2.0)
         elif self.dirty:
-            border_width = 2.0
-            border_color = QColor(*defaults["nodes"]["dirty_border_color"])
+            pen = QPen(theme_color("warning"), 2.0)
         else:
-            border_width = 0.8
-            border_color = QColor(*self.border_color)
-
-        border_rect = QRectF(rect.left(), rect.top(), rect.width(), rect.height())
-
-        pen = QPen(border_color, border_width)
+            pen = QPen(theme_color("node_border"), 1.0)
         pen.setCosmetic(True)
-        path = QPainterPath()
-        path.addRoundedRect(border_rect, radius, radius)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(pen)
-        painter.drawPath(path)
-
+        painter.drawPath(body)
         painter.restore()
+
+    def paint_lane(self, painter):
+        """Draw between the input and output labels, see _lane_width."""
 
     def mousePressEvent(self, event):
         """Re-implemented to ignore the event when the left mouse button
@@ -801,11 +773,6 @@ class BaseNode(QGraphicsItem):
         value : Any
             New value.
         """
-        if change == self.GraphicsItemChange.ItemPositionHasChanged and self.scene():
-            viewer = self.viewer
-            viewer.invalidate_execution_connections(canvas_change=True)
-            if not viewer._nodes_moving:
-                viewer._execution_refresh_timer.start()
         if change == self.GraphicsItemChange.ItemSelectedChange and self.scene():
             self.reset_pipes()
             if value:
@@ -817,32 +784,36 @@ class BaseNode(QGraphicsItem):
 
         return super().itemChange(change, value)
 
-    def _set_base_size(self, add_w=0.0, add_h=0.0):
-        """Set the initial base size for the node.
+    def fold_ports(self, ports) -> None:
+        """Hide the outputs *ports* behind a "+N" marker, which shows them on click.
 
-        Parameters
-        ----------
-        add_w : float
-            Additional width to add.
-        add_h : float
-            Additional height to add.
+        Fold only outputs that are not connected, so that no pipe loses its end.
         """
-        width, height = self.calc_size(add_w, add_h)
-        if (width, height) != (self.width, self.height):
-            self.prepareGeometryChange()
-        self.width, self.height = width, height
+        self.folded_ports = list(ports)
+        count = len(self.folded_ports)
+        for port in self.folded_ports:
+            port.setVisible(self.ports_unfolded)
+        names = ", ".join(port.name for port in self.folded_ports)
+        if self.ports_unfolded:
+            self.fold_marker.setPlainText(f"−{count}")
+            self.fold_marker.setToolTip(f"Hide the unavailable outputs: {names}")
+        else:
+            self.fold_marker.setPlainText(f"+{count}")
+            self.fold_marker.setToolTip(f"Show the unavailable outputs: {names}")
+        self.fold_marker.setVisible(bool(count))
+        if self.scene() is not None:
+            self.draw_node()
 
-    def _set_text_color(self, color):
-        """Set text color.
+    def _port_rows(self, inputs, outputs) -> int:
+        """Number of rows of ports, with the "+N" marker below the outputs."""
+        return max(len(inputs), len(outputs) + bool(self.folded_ports))
 
-        Parameters
-        ----------
-        color : tuple
-            Color value in ``(r, g, b, a)`` format.
-        """
+    def _set_text_color(self):
+        """Apply the text colors of the theme to the title and port labels."""
         for port in self.inputs + self.outputs:
-            port.text_color = color
-        self._title_item.setDefaultTextColor(QColor(*color))
+            port.text.setDefaultTextColor(theme_color("text_muted"))
+        self.fold_marker.setDefaultTextColor(theme_color("accent"))
+        self._title_item.setDefaultTextColor(theme_color("node_text"))
 
     def activate_pipes(self):
         """Active pipe color."""
@@ -866,143 +837,207 @@ class BaseNode(QGraphicsItem):
                 pipe.reset()
 
     @staticmethod
-    def _get_ports_size(ports):
-        width = 0.0
-        height = 0.0
-        for port in ports:
-            if not port.isVisible():
-                continue
-            port_width = port.boundingRect().width() / 2
-            text_width = port.text.boundingRect().width()
-            width = max([width, port_width + text_width])
-            height += port.boundingRect().height()
+    def _label_width(ports):
+        """Width of the widest port label, 0 without visible ports."""
+        widths = [p.text.boundingRect().width() for p in ports if p.isVisible()]
+        return max(widths, default=0.0)
+
+    def _visible_widgets(self):
+        return [w for w in self.widgets if w.isVisible()]
+
+    def _visible_items(self):
+        """Visible inputs, outputs and widgets, and whether they are stacked.
+
+        With ports on both sides, the widgets go below the rows of ports, so
+        that the node is only as wide as the wider of both. Without ports on
+        one side, the widgets take that side.
+        """
+        inputs = [p for p in self.inputs if p.isVisible()]
+        outputs = [p for p in self.outputs if p.isVisible()]
+        widgets = self._visible_widgets()
+        return inputs, outputs, widgets, bool(inputs and outputs and widgets)
+
+    def _header_size(self):
+        """Width and height of the title and the buttons next to it."""
+        padding = defaults["nodes"]["padding"]
+        title_rect = self._title_item.boundingRect()
+        height = title_rect.height() + padding
+        width = title_rect.width() + 2 * padding
+        if self.header_proxy.isVisible():
+            bar = self.header_proxy.boundingRect()
+            width += bar.width() + padding
+            height = max(height, bar.height() + padding)
         return width, height
 
-    def calc_size(self, add_w=0.0, add_h=0.0):
-        # width, height from node name text.
-        title_width = self._title_item.boundingRect().width()
-        title_height = self._title_item.boundingRect().height()
+    def _output_bars(self, outputs):
+        """Proxies of the buttons next to the visible outputs."""
+        return [
+            self.output_bars[port.name]
+            for port in outputs
+            if port.name in self.output_bars
+        ]
 
-        # width, height from node ports.
-        input_width, input_height = self._get_ports_size(self.inputs)
+    def _bar_width(self, outputs):
+        """Width of the column of buttons next to the output labels."""
+        bars = self._output_bars(outputs)
+        return max((bar.boundingRect().width() for bar in bars), default=0.0)
 
-        # width, height from outputs
-        output_width, output_height = self._get_ports_size(self.outputs)
+    def _port_spacing(self):
+        """Distance between rows of ports, high enough for their buttons."""
+        bars = self._output_bars(self.outputs)
+        height = max((bar.boundingRect().height() for bar in bars), default=0.0)
+        return max(defaults["ports"]["spacing"], height + 2)
 
-        # width, height from node embedded widgets.
-        widget_width = 0.0
-        widget_height = 0.0
-        for proxy_widget in self.widgets:
-            if not proxy_widget.isVisible():
-                continue
-            w_width = proxy_widget.boundingRect().width()
-            w_height = proxy_widget.boundingRect().height()
-            widget_width = max([widget_width, w_width])
-            widget_height += w_height
+    def _lane_width(self, inputs, outputs):
+        """Width between input and output labels, which subclasses draw on."""
+        return 0.0
 
-        width = input_width + output_width
-        height = max([title_height, input_height, output_height, widget_height])
-        # add additional width for node widget.
-        if widget_width:
-            width += widget_width
-        # add padding if no inputs or outputs.
-        if not self.inputs or not self.outputs:
-            width += 10
-        # add bottom margin for node widget.
-        if widget_height:
-            height += 10
+    def _ports_width(self, inputs, outputs):
+        """Width of the rows of ports with their labels and buttons."""
+        padding = defaults["nodes"]["padding"]
+        inset = defaults["nodes"]["label_inset"]
+        width = self._label_width(inputs) + inset if inputs else 0.0
+        if outputs:
+            width += self._label_width(outputs) + inset
+            bar_width = self._bar_width(outputs)
+            width += bar_width + 4 * bool(bar_width)
+        return width + self._lane_width(inputs, outputs) + 2 * padding
 
-        width += add_w
-        height += add_h
+    def calc_size(self):
+        """Return width, height and the header height of the node."""
+        padding = defaults["nodes"]["padding"]
+        header_width, header_height = self._header_size()
+        inputs, outputs, widgets, stacked = self._visible_items()
+        widget_width = max((w.boundingRect().width() for w in widgets), default=0.0)
+        widget_height = sum(w.boundingRect().height() for w in widgets)
+        ports_height = self._port_spacing() * self._port_rows(inputs, outputs)
+        ports_width = self._ports_width(inputs, outputs)
+        if stacked:
+            # Body: rows of ports, the widgets below them
+            body_width = max(ports_width, widget_width + 2 * padding)
+            body_height = ports_height + widget_height + 2 * padding
+        else:
+            # Body: the widgets next to the ports of one side
+            body_width = ports_width + widget_width + padding * bool(widgets)
+            body_height = max(ports_height, widget_height)
+            body_height += 2 * padding * bool(widgets)
+        body_height = max(body_height, defaults["ports"]["spacing"])
+        width = max(defaults["nodes"]["width"], body_width + 2, header_width)
+        height = max(defaults["nodes"]["height"], header_height + body_height + 4)
+        return width, height, header_height
 
-        width = max([width, title_width])
-
-        return width, height
+    def _update_header(self):
+        """Show the header bar only with visible widgets, at its preferred size."""
+        children = self.header_bar.findChildren(
+            QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly
+        )
+        # Widgets added to the bar count as hidden until Qt shows them later;
+        # only widgets hidden on purpose do not need the bar.
+        explicit = Qt.WidgetAttribute.WA_WState_ExplicitShowHide
+        visible = any(
+            not (child.isHidden() and child.testAttribute(explicit))
+            for child in children
+        )
+        self.header_proxy.setVisible(visible)
+        hint = self.header_bar.sizeHint()
+        if visible and self.header_bar.size() != hint:
+            self.header_bar.resize(hint)
 
     def align_title(self):
-        rect = self.boundingRect()
-        text_rect = self._title_item.boundingRect()
-        x = rect.center().x() - (text_rect.width() / 2)
-        self._title_item.setPos(x, rect.y())
+        padding = defaults["nodes"]["padding"]
+        rect = self._title_item.boundingRect()
+        self._title_item.setPos(padding, (self._header_height - rect.height()) / 2)
+        if self.header_proxy.isVisible():
+            bar = self.header_proxy.boundingRect()
+            x = self._width - bar.width() - padding
+            self.header_proxy.setPos(x, (self._header_height - bar.height()) / 2)
 
-    def align_widgets(self, v_offset=0.0):
-        if not self.widgets:
+    def _body_center(self):
+        """Vertical center of the node body below the header."""
+        return (self._header_height + self._height) / 2
+
+    def _ports_center(self, inputs, outputs, stacked):
+        """Vertical center of the ports."""
+        if not stacked:
+            return self._body_center()
+        rows = self._port_rows(inputs, outputs)
+        padding = defaults["nodes"]["padding"]
+        return self._header_height + padding / 2 + self._port_spacing() * rows / 2
+
+    def align_widgets(self):
+        inputs, outputs, widgets, stacked = self._visible_items()
+        if not widgets:
             return
-        rect = self.boundingRect()
-        y = rect.y() + v_offset
-        inputs = [p for p in self.inputs if p.isVisible()]
-        outputs = [p for p in self.outputs if p.isVisible()]
-        for widget in self.widgets:
-            if not widget.isVisible():
-                continue
-            widget_rect = widget.boundingRect()
-            if not inputs:
-                x = rect.left() + 10
-            elif not outputs:
-                x = rect.right() - widget_rect.width() - 10
-            else:
-                x = rect.center().x() - (widget_rect.width() / 2)
+        padding = defaults["nodes"]["padding"]
+        if stacked:
+            rows = self._port_rows(inputs, outputs)
+            y = self._header_height + padding * 1.5 + self._port_spacing() * rows
+            for widget in widgets:
+                rect = widget.boundingRect()
+                widget.setPos((self._width - rect.width()) / 2, y)
+                y += rect.height()
+            return
+        ports_width = self._ports_width(inputs, outputs) - padding
+        left = ports_width if inputs else padding
+        right = self._width - (ports_width if outputs else padding)
+        y = self._body_center() - sum(w.boundingRect().height() for w in widgets) / 2
+        for widget in widgets:
+            rect = widget.boundingRect()
+            x = left if not inputs else right - rect.width()
             widget.setPos(x, y)
-            y += widget_rect.height()
+            y += rect.height()
 
-    def align_ports(self, v_offset=0.0):
-        width = self._width
-        spacing = 1
+    def align_ports(self):
+        """Spread the ports evenly around the vertical center of each side.
 
-        # adjust input position
-        inputs = [p for p in self.inputs if p.isVisible()]
-        if inputs:
-            port_width = inputs[0].boundingRect().width()
-            port_height = inputs[0].boundingRect().height()
-            port_x = (port_width / 2) * -1
-            port_y = v_offset
-            for port in inputs:
-                port.setPos(port_x, port_y)
-                port_y += port_height + spacing
-
-        # adjust output position
-        outputs = [p for p in self.outputs if p.isVisible()]
-        if outputs:
-            port_width = outputs[0].boundingRect().width()
-            port_height = outputs[0].boundingRect().height()
-            port_x = width - (port_width / 2)
-            port_y = v_offset
-            for port in outputs:
-                port.setPos(port_x, port_y)
-                port_y += port_height + spacing
+        The buttons of outputs form a column left of the output labels.
+        """
+        spacing = self._port_spacing()
+        inputs, outputs, _, stacked = self._visible_items()
+        center = self._ports_center(inputs, outputs, stacked)
+        inset = defaults["nodes"]["label_inset"]
+        bar_right = self._width - self._label_width(outputs) - inset - 4
+        marker = bool(self.folded_ports)
+        for ports, x in ((inputs, 0.0), (outputs, self._width)):
+            rows = len(ports) + (marker and bool(x))
+            y = center - spacing * (rows - 1) / 2
+            for port in ports:
+                rect = port.boundingRect()
+                port.setPos(x - rect.width() / 2, y - rect.height() / 2)
+                bar = self.output_bars.get(port.name) if x else None
+                if bar is not None:
+                    bar_rect = bar.boundingRect()
+                    bar.setPos(bar_right - bar_rect.width(), y - bar_rect.height() / 2)
+                y += spacing
+        if marker:
+            # Right-aligned with the output labels, in the row below them
+            rect = self.fold_marker.boundingRect()
+            right = self._width - inset + 4
+            self.fold_marker.setPos(right - rect.width(), y - rect.height() / 2)
+        visible = {port.name for port in outputs}
+        for name, bar in self.output_bars.items():
+            bar.setVisible(name in visible)
 
     def draw_node(self):
-        if self.scene():
-            height = self._title_item.boundingRect().height() + 4
-
-            # setup initial base size.
-            self._set_base_size(add_h=height)
-            # set text color when node is initialized.
-            self._set_text_color(self.text_color)
-
-            # --- set the initial node layout ---
-            # align title text
-            self.align_title()
-            # arrange input and output ports.
-            self.align_ports(v_offset=height)
-            # arrange node widgets
-            self.align_widgets(v_offset=height)
-            # add checkbox top-right if supplied
-            rect = self.boundingRect()
-            if self.checkbox:
-                x = rect.right() - self.checkbox_proxy.boundingRect().width() - 5
-                y = rect.top() + 2
-                self.checkbox_proxy.setPos(x, y)
-            # add play button left next to title
-            if self.startable:
-                x = (
-                    self._title_item.pos().x()
-                    - self.start_button_proxy.boundingRect().width()
-                    - 5
-                )
-                y = rect.top() + 5
-                self.start_button_proxy.setPos(x, y)
-            # Update the widget
-            self.update()
-        else:
+        if self.scene() is None:
             logger.warning("Node not in scene.")
+            return
+        self._drawing = True
+        try:
+            self._update_header()
+        finally:
+            self._drawing = False
+        width, height, header_height = self.calc_size()
+        if (width, height, header_height) != (
+            self._width,
+            self._height,
+            self._header_height,
+        ):
+            self.prepareGeometryChange()
+        self._width, self._height = width, height
+        self._header_height = header_height
+        self._set_text_color()
+        self.align_title()
+        self.align_ports()
+        self.align_widgets()
+        self.update()

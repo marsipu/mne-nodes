@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from mne_bids.config import BIDS_VERSION
 
+from mne_nodes.backend.conditions import condition_label
 from mne_nodes.backend.io import TypedJSONEncoder, type_json_hook
 from mne_nodes.logger import logger
 
@@ -138,6 +139,8 @@ class SavedParameterHistory:
     exists: bool = False
     history_readable: bool = True
     scope: str | None = None
+    # The result saved under its name before desc-<node>, if it is renamed
+    legacy: Path | None = None
 
 
 @dataclass
@@ -211,6 +214,7 @@ def parameter_conflicts(
         "IO": "Storage",
         "Recordings": "Recordings",
         "EventIDs": "Event IDs",
+        "EventIDChanges": "Event ID changes",
     }
     for report in reports:
         if report.state == "current":
@@ -297,18 +301,23 @@ def _inspect_parameter_history(
                 recorded.extend(history)
             break
         recorded.extend(history)
-        actual_keys = {(entry["Item"], entry["Node"]) for entry in history}
+        # Results per route only have the history of their route, so each file
+        # has a part of the expected history and together they have all of it.
         expected_fingerprints = {
             (entry["Item"], entry["Node"]): fingerprint("history", entry, [])
             for entry in expected
         }
-        if actual_keys != expected_keys or any(
+        if any(
             fingerprint("history", entry, [])
             != expected_fingerprints.get((entry["Item"], entry["Node"]))
             for entry in history
         ):
             state = "different"
             explanation = "Saved parameters or upstream configuration differ."
+    actual_keys = {(entry["Item"], entry["Node"]) for entry in recorded}
+    if state == "current" and actual_keys != expected_keys:
+        state = "different"
+        explanation = "Saved parameters or upstream configuration differ."
     if not paths:
         state = "missing"
         explanation = "No saved condition results were found."
@@ -365,24 +374,54 @@ def read_fingerprint(path: str | PathLike) -> str:
     return f"{path.as_posix()}@{mtime}"
 
 
-def condition_paths(path: str | PathLike) -> dict[str, Path]:
-    """Return the files saved per condition instead of ``path`` by name.
+def _manifest_path(path: Path, value) -> Path:
+    if not isinstance(value, str):
+        raise TypeError(f"Invalid manifest in {sidecar_path(path)}.")
+    variant = Path(value)
+    return variant if variant.is_absolute() else path.parent / variant
 
-    They have the entity ``desc-<condition>`` before the suffix, and their
-    sidecars record the condition name.
+
+def route_paths(path: str | PathLike) -> dict[str, Path | dict[str, Path]] | None:
+    """Return the files of a result saved per route, None if it is not.
+
+    Routes with data per condition map to the files of their conditions.
     """
     path = _file_path(path)
+    routes = _read_sidecar(path).get(SIDECAR_KEY, {}).get("Routes")
+    if routes is None:
+        return None
+    if not isinstance(routes, dict):
+        raise TypeError(f"Invalid route manifest in {sidecar_path(path)}.")
+    return {
+        route: {cond: _manifest_path(path, v) for cond, v in value.items()}
+        if isinstance(value, dict)
+        else _manifest_path(path, value)
+        for route, value in routes.items()
+    }
+
+
+def condition_paths(path: str | PathLike) -> dict[str, Path]:
+    """Return the files saved per condition or route instead of ``path`` by name.
+
+    They have the entity ``desc-<condition>`` before the suffix, and their
+    sidecars record the condition name. Files per route are named
+    ``<route>/<condition>`` or by their route.
+    """
+    path = _file_path(path)
+    routes = route_paths(path)
+    if routes is not None:
+        return {
+            f"{route}/{cond}" if isinstance(value, dict) else route: file
+            for route, value in routes.items()
+            for cond, file in (
+                value.items() if isinstance(value, dict) else [(None, value)]
+            )
+        }
     conditions = _read_sidecar(path).get(SIDECAR_KEY, {}).get("Conditions")
     if conditions is not None:
         if not isinstance(conditions, dict):
             raise TypeError(f"Invalid condition manifest in {sidecar_path(path)}.")
-        paths = {}
-        for name, value in conditions.items():
-            condition_path = Path(value)
-            if not condition_path.is_absolute():
-                condition_path = path.parent / condition_path
-            paths[name] = condition_path
-        return paths
+        return {name: _manifest_path(path, value) for name, value in conditions.items()}
 
     stem, _, suffix = path.name.rpartition("_")
     paths = {}
@@ -391,6 +430,122 @@ def condition_paths(path: str | PathLike) -> dict[str, Path]:
         name = _read_sidecar(variant).get(SIDECAR_KEY, {}).get("Condition", label)
         paths[name] = variant
     return paths
+
+
+def condition_variant(path: str | PathLike, condition: str) -> Path:
+    """Return the file of a condition for ``path``, which ends with ``desc-``."""
+    path = _file_path(path)
+    stem, _, tail = path.name.rpartition("_")
+    return path.with_name(f"{stem}{condition_label(condition)}_{tail}")
+
+
+def _result_files(path: Path, target: Path) -> dict[Path, Path] | None:
+    """Map the files of the result saved at ``path`` to their names at ``target``.
+
+    These are its artifacts and the further files of split FIF data, e.g.
+    ``<name>_raw-1.fif``. Returns None if a file is missing or named otherwise.
+    """
+    fields = _read_sidecar(path).get(SIDECAR_KEY, {})
+    files = _saved_artifacts(path, fields)
+    if not all(file.is_file() for file in files):
+        return None
+    stem, extension = path.name.split(".")[0], "".join(path.suffixes)
+    files += [
+        file
+        for file in path.parent.glob(f"{stem}-*{extension}")
+        if file.name[len(stem) + 1 : len(file.name) - len(extension)].isdigit()
+    ]
+    prefix, new_prefix = path.name.rpartition("_")[0], target.name.rpartition("_")[0]
+    if not all(file.name.startswith(f"{prefix}_") for file in files):
+        return None
+    return {
+        file: target.with_name(new_prefix + file.name[len(prefix) :]) for file in files
+    }
+
+
+def legacy_moves(
+    legacy: str | PathLike, path: str | PathLike, node: str, per_condition=False
+) -> list[tuple[Path, Path]] | None:
+    """Plan renaming a result of ``node`` saved under its name before ``desc-``.
+
+    Before node outputs were told apart by ``desc-<node>``, they were saved
+    without it, e.g. as ``sub-01_task-rest_raw.fif``. Such a result is renamed
+    only if its sidecars name ``node`` as the function, all its files exist and
+    the new names are free. Results per condition need their manifest.
+    Returns the old and new path of each saved file, or None.
+    """
+    legacy, path = _file_path(legacy), _file_path(path)
+    if legacy == path or path.exists() or sidecar_path(path).exists():
+        return None
+    try:
+        if per_condition:
+            manifest = _read_sidecar(legacy).get(SIDECAR_KEY, {}).get("Conditions")
+            if not isinstance(manifest, dict) or not manifest:
+                return None
+            results = [
+                (file, condition_variant(path, name))
+                for name, file in condition_paths(legacy).items()
+            ]
+        else:
+            results = [(legacy, path)]
+        targets = []
+        for file, target in results:
+            files = _result_files(file, target)
+            function = _read_sidecar(file).get(SIDECAR_KEY, {}).get("Function")
+            if function != node or files is None:
+                return None
+            targets += [*files.values(), sidecar_path(target)]
+    except (OSError, ValueError, TypeError):
+        return None
+    if any(target.exists() for target in targets):
+        return None
+    return results
+
+
+def adopt_legacy_result(
+    legacy: str | PathLike, path: str | PathLike, node: str, per_condition=False
+) -> bool:
+    """Rename a result of ``node`` saved before ``desc-<node>`` to ``path``.
+
+    See :func:`legacy_moves`. Returns whether the result was renamed.
+    """
+    results = legacy_moves(legacy, path, node, per_condition)
+    if results is None:
+        return False
+    legacy, path = _file_path(legacy), _file_path(path)
+    for file, target in results:
+        sidecar = _read_sidecar(file)
+        prefix = file.name.rpartition("_")[0]
+        new_prefix = target.name.rpartition("_")[0]
+        artifacts = sidecar.get(SIDECAR_KEY, {}).get("Artifacts")
+        if artifacts is not None:
+            sidecar[SIDECAR_KEY]["Artifacts"] = [
+                new_prefix + name[len(prefix) :] for name in artifacts
+            ]
+        for old, new in _result_files(file, target).items():
+            old.rename(new)
+        _write_json(sidecar_path(target), sidecar)
+        sidecar_path(file).unlink()
+    if per_condition:
+        manifest = _read_sidecar(legacy)
+        manifest[SIDECAR_KEY]["Conditions"] = {
+            name: target.name
+            for name, (_, target) in zip(
+                manifest[SIDECAR_KEY]["Conditions"], results, strict=True
+            )
+        }
+        _write_json(sidecar_path(path), manifest)
+        sidecar_path(legacy).unlink()
+    logger.info(
+        "Renamed the saved result %s of %s to %s.", legacy.name, node, path.name
+    )
+    return True
+
+
+def _write_json(path: Path, fields: dict) -> None:
+    path.write_text(
+        json.dumps(fields, indent=1, cls=TypedJSONEncoder), encoding="utf-8"
+    )
 
 
 def needs_saving(
@@ -603,6 +758,7 @@ class Provenance(dict):
         *,
         force=False,
         condition=None,
+        route=None,
     ):
         """Save a result and its provenance only when its output needs updating."""
         from mne_nodes.backend import process_log
@@ -618,6 +774,7 @@ class Provenance(dict):
                 node,
                 parameters(),
                 condition=condition,
+                route=route,
                 configuration=configuration,
                 artifacts=artifacts,
             )
@@ -636,19 +793,37 @@ class Provenance(dict):
 
     def write_condition_manifest(self, path, condition_paths):
         """Record the condition files that belong to the current saved result."""
+        self._write_manifest(path, "Conditions", condition_paths)
+
+    def write_route_manifest(self, path, route_paths):
+        """Record the files per route, and condition, of the current saved result.
+
+        ``route_paths`` maps each route to its file, or to a dict of the files
+        of its conditions.
+        """
+        self._write_manifest(path, "Routes", route_paths)
+
+    @staticmethod
+    def _write_manifest(path, key, variants):
         path = _file_path(path)
         sidecar = _read_sidecar(path)
         fields = sidecar.setdefault(SIDECAR_KEY, {})
         if not isinstance(fields, dict):
             raise TypeError(f"Invalid {SIDECAR_KEY} fields in {sidecar_path(path)}.")
-        conditions = {}
-        for name, condition_path in condition_paths.items():
-            condition_path = _file_path(condition_path)
+
+        def relative(variant):
+            if isinstance(variant, dict):
+                return {name: relative(value) for name, value in variant.items()}
+            variant = _file_path(variant)
             try:
-                conditions[name] = condition_path.relative_to(path.parent).as_posix()
+                return variant.relative_to(path.parent).as_posix()
             except ValueError:
-                conditions[name] = condition_path.as_posix()
-        fields["Conditions"] = conditions
+                return variant.as_posix()
+
+        # A result is saved either per route or per condition.
+        for other in ("Conditions", "Routes"):
+            fields.pop(other, None)
+        fields[key] = relative(variants)
         manifest_path = sidecar_path(path)
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(
@@ -674,11 +849,12 @@ class Provenance(dict):
         condition=None,
         configuration=None,
         artifacts=None,
+        route=None,
     ):
         """Write the BIDS sidecar of the data of ``name`` saved to ``path``.
 
         Fields of an existing sidecar, e.g. added by other tools, are kept.
-        Data saved per condition records the condition name.
+        Data saved per route or condition records the route and condition name.
         """
         data_fingerprint, sources = self._get(name)
         if configuration is not None:
@@ -703,6 +879,9 @@ class Provenance(dict):
                 ).as_posix()
                 for artifact in artifacts
             ]
+        if route is not None:
+            description += f" along the route {route}"
+            fields["Route"] = route
         if condition is not None:
             description += f" for the condition {condition}"
             fields["Condition"] = condition

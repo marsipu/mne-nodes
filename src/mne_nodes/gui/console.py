@@ -387,9 +387,7 @@ class NotificationTabs(QTabWidget):
     def add_tab(self, widget, tab_name, count=0):
         bubble = QLabel(str(count))
         bubble.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        bubble.setStyleSheet(
-            """background-color: red; color: white; border-radius: 8px; min-width: 16px; min-height: 16px; font-weight: bold; padding: 0 4px; font-size: 10pt;"""
-        )
+        bubble.setObjectName("countBadge")
         index = self.addTab(widget, tab_name)
         bubble_container = QWidget()
         layout = QHBoxLayout(bubble_container)

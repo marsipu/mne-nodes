@@ -6,7 +6,8 @@ new or existing dataset.
 
 ## Import recordings
 
-Choose **Import recordings...** on the input node or under **BIDS**. Select an
+Choose **Import recordings...**, a button at the top of the input node or
+under **BIDS**. Select an
 empty folder for a new source dataset, or an existing raw BIDS dataset to add
 to it. Add one or more original MEG, EEG or intracranial EEG recordings with
 **Add recordings...**, or drop files and folders onto the dialog. **Add
@@ -77,7 +78,7 @@ FreeSurfer reconstruction, and a head-to-MRI transformation.
 
 ## Use your own dataset
 
-Click **Set BIDS Root** on the input node and select the folder that contains
+Click **Set BIDS root**, the folder button on the input node, and select the folder that contains
 `dataset_description.json`.
 
 ```text
@@ -100,18 +101,27 @@ dataset/
   files of a BrainVision `.vhdr` header.
 * The dataset folder must be writable, unless you store
   [results](derivatives.md) and FreeSurfer subjects elsewhere. Raw recordings
-  are never modified.
-* Switching to another dataset clears selections, groups, and folder settings
-  after a confirmation. No files are moved or deleted.
+  are never modified. mne-nodes stores the settings of the dataset, such as
+  selections, groups and conditions, in its `code/mne-nodes` folder, see
+  [Folders](settings.md#folders).
+* Switching to another dataset resets the folder settings after a confirmation.
+  Its selections and groups are those stored with it. No files are moved or
+  deleted.
 
 ## Select recordings
-
+Select them by **BIDS entities**, such as session or task, or by a **Regular expression** for the file name. Entities and expressions also select recordings added to the dataset later. Without checked entity values, all recordings are selected.
 Check the recordings to process in the tab of their datatype.
+The recordings are nested by the entities that tell them apart, e.g. subject
+and then run, so each row shows only a short label such as `run-1`. Check a
+subject or session to check all of its recordings. **Group by** sets the order
+of the levels, and the label button next to it shows the full file names; both
+apply to all lists of recordings.
 
 ![The input node with a checked recording](../_static/screenshots/linux/select-recordings.png)
 
 To process recordings together, switch to **Groups** and group them by subject,
-session, run, task, or your own custom groups.
+session, run, task, or your own custom groups. To fill a custom group, select its
+recordings the same way, by checking them or by BIDS entities.
 
 ![The Groups tab of the input node](../_static/screenshots/linux/groups.png)
 
@@ -130,7 +140,9 @@ do not select it separately.
 | `raw_er` | Empty-room recording | An associated MEG empty-room recording |
 
 A dimmed port is missing or ambiguous for at least one selected recording.
-Hover over it for the reason. Nodes that run once per group get this data as a
+Hover over it for the reason. Unless they are connected, such ports are hidden
+behind a **+N** below the outputs, where N is their number; click it to show
+or hide them. Nodes that run once per group get this data as a
 list with one entry per recording, e.g. each recording's own FreeSurfer
 subject.
 

@@ -27,6 +27,7 @@ default_device_settings = {
     "log_file_path": None,  # Optional custom log file path
     "bids_root": None,  # BIDS root directory
     "deriv_root": None,  # BIDS derivatives root directory
+    "code_root": None,  # Folder of dataset settings and code, if not in the dataset
     "subjects_dirs": {},  # FreeSurfer directory overrides keyed by BIDS root
     "plot_root": None,  # Plot export root directory
     "plot_root_is_config_specific": False,  # Root already includes the config name
@@ -35,11 +36,15 @@ default_device_settings = {
     "enable_cuda": 0,  # GPU usage flag
     "screen_name": None,  # Preferred screen / monitor name
     "app_theme": "auto",  # UI theme (auto/light/dark/high_contrast)
-    "app_style": "fusion",  # Qt style
+    "app_style": "fusion",  # Unused: the application always uses Fusion
+    "theme_colors": {},  # Overrides of theme tokens, e.g. {"accent": "#8a63d2"}
     "app_font": "Calibri",  # Default application font family
     "app_font_size": 12,  # Default application font size
     "keep_plots_open": True,  # Keep plot windows open after a pipeline finished
     "pipe_layout": "curved",  # Node-viewer pipe style (curved/straight/angle/routed)
+    # Entities of the levels of recording trees, e.g. subject › session
+    "recording_levels": ["subject", "session", "task", "run"],
+    "recording_file_names": False,  # Label recordings by their full file names
     "first_start": True,  # Flag indicating if this is the first start of the application
 }
 default_device_settings.update(
@@ -156,3 +161,24 @@ class Settings:
     def keys(self) -> list[str]:
         settings = self._load()
         return list(settings.keys())
+
+
+class RunSettings(Settings):
+    """The device settings for a pipeline run, which keeps its changes in memory.
+
+    A run reads the folders of the device, but must not change them, nor the
+    pipeline opened last, e.g. while the GUI shows another pipeline.
+    ``values`` override settings, e.g. the pipeline file of the run.
+    """
+
+    def __init__(self, **values: Any) -> None:
+        super().__init__()
+        self._values = {**self._load(), **values}
+
+    def _load_locked(self) -> dict:
+        if hasattr(self, "_values"):
+            return deepcopy(self._values)
+        return super()._load_locked()
+
+    def _save_locked(self, settings) -> None:
+        self._values = settings

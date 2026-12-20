@@ -16,7 +16,7 @@ from .int_gui import IntGui
 from .label_gui import LabelDialog, LabelGui, LabelPicker
 from .list_gui import ListGui
 from .multitype_gui import MultiTypeGui
-from .param import Param
+from .param import Param, align_titles
 from .path_gui import PathGui
 from .slice_gui import SliceGui
 from .slider_gui import SliderGui
@@ -50,6 +50,7 @@ __all__ = [
     "SliderGui",
     "StringGui",
     "TupleGui",
+    "align_titles",
     "convert_dict_to_string",
     "convert_list_to_string",
     "eval_param",

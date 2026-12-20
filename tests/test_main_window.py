@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QMenu
+from qtpy.QtWidgets import QDialog, QMenu
 
 from mne_nodes.backend.io import type_json_hook
 from mne_nodes.gui.main_window import DOCUMENTATION_URL, MainWindow
@@ -96,7 +96,7 @@ def test_settings_dialog(main_window, qtbot):
     from mne_nodes.backend.settings import Settings, settings_config
     from mne_nodes.gui.code_editor import HIGHLIGHT_COLORS, CodeEditor
     from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
-    from mne_nodes.gui.gui_theme import get_palette
+    from mne_nodes.gui.gui_theme import build_stylesheet, current_theme, get_palette
 
     editor = CodeEditor()
     qtbot.addWidget(editor)
@@ -114,7 +114,6 @@ def test_settings_dialog(main_window, qtbot):
 
     values = {
         "app_theme": "dark",
-        "app_style": "fusion",
         "app_font": "DejaVu Sans",
         "app_font_size": 16,
         "screen_ratio": 0.65,
@@ -124,7 +123,7 @@ def test_settings_dialog(main_window, qtbot):
     for name, value in values.items():
         dialog.widgets[name].value = value
     app = QApplication.instance()
-    assert app.style().objectName() == "fusion"
+    assert app.styleSheet() == build_stylesheet(current_theme())
     assert app.font().families()[0] == "DejaVu Sans"
     assert app.font().pointSize() == 16
     assert app.palette().color(QPalette.ColorRole.Window) == get_palette("dark").color(
@@ -236,6 +235,7 @@ def test_export_actions(main_window, monkeypatch, tmp_path):
         [
             tmp_path / "pipeline.py",
             tmp_path / "pipeline_jupyter",
+            tmp_path / "pipeline_standalone.py",
             tmp_path / "pipeline_project.zip",
             tmp_path / "pipeline_locked.zip",
         ]
@@ -257,17 +257,30 @@ def test_export_actions(main_window, monkeypatch, tmp_path):
         "mne_nodes.gui.main_window.raise_user_attention",
         lambda message, **kwargs: warnings.append(message),
     )
+
+    def choose(export_format, comments=True, reproducible=False):
+        """Choose ``export_format`` in the export dialog."""
+        dialog = SimpleNamespace(
+            exec=lambda: QDialog.DialogCode.Accepted,
+            export_format=export_format,
+            comments=comments,
+            reproducible=reproducible,
+        )
+        monkeypatch.setattr(
+            "mne_nodes.gui.main_window.ExportDialog", lambda parent: dialog
+        )
+
     file_menu = next(
         menu
         for menu in main_window.menuBar().findChildren(QMenu)
         if menu.title() == "&File"
     )
     actions = {action.text(): action for action in file_menu.actions()}
-
-    actions["Export Python Script..."].trigger()
-    actions["Export Jupyter Notebook..."].trigger()
-    actions["Export Complete Project..."].trigger()
-    actions["Export Reproducible Project..."].trigger()
+    for export_format in ("script", "notebook", "standalone", "project"):
+        choose(export_format, comments=export_format != "project")
+        actions["&Export Pipeline..."].trigger()
+    choose("project", reproducible=True)
+    actions["&Export Pipeline..."].trigger()
     assert not warnings
 
     script = (tmp_path / "pipeline.py").read_text()
@@ -297,8 +310,13 @@ def test_export_actions(main_window, monkeypatch, tmp_path):
         assert archive.read("environment.json") == b"{}"
         locked_script = archive.read("pipeline.py").decode()
         assert "verify_environment" in locked_script
-    for code in (script, notebook_code, project_script):
+    standalone = (tmp_path / "pipeline_standalone.py").read_text()
+    assert "mne_nodes" not in standalone
+    for code in (script, notebook_code, standalone, project_script):
         compile(code, "<exported-pipeline>", "exec")
+    # The project was exported without comments.
+    assert "# The functions of the pipeline's nodes" in script
+    assert "# The functions of the pipeline's nodes" not in project_script
 
     # Expected problems, e.g. editable installs, are shown before choosing a file.
     problems.append("The package 'plugin' is installed from a local folder.")
@@ -306,7 +324,8 @@ def test_export_actions(main_window, monkeypatch, tmp_path):
         "mne_nodes.gui.main_window.get_user_input",
         lambda *args, **kwargs: pytest.fail("No file is chosen for a failed check."),
     )
-    actions["Export Complete Project..."].trigger()
+    choose("project")
+    actions["&Export Pipeline..."].trigger()
     assert len(warnings) == 1 and problems[0] in warnings[0]
 
 
@@ -429,6 +448,7 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
     """The real tour loads fresh demo state and follows its input node."""
     from mne_bids import BIDSPath
 
+    from mne_nodes.backend.dataset_profile import profile_path
     from tests.conftest import create_test_controller
 
     monkeypatch.setattr(BIDSPath, "find_empty_room", lambda self: None)
@@ -437,11 +457,11 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
     qtbot.addWidget(main_window)
     main_window.finalize_controller_setup()
     ct.settings.set("first_start", True)
-    checklist = main_window.viewer.input_node.input_widget.tab_widget.widget(0)
-    selected = checklist.model.index(0, 0).data()
+    recordings = main_window.viewer.input_node.input_widget.tab_widget.widget(0)
+    selected = recordings.recordings[0].basename
     ct.input_selection_changed([selected], "eeg")
     previous_selection = ct.get("selected_inputs")
-    previous_root, previous_config = ct.bids_root, ct.config_path
+    previous_root = ct.bids_root
     monkeypatch.setattr(
         "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
     )
@@ -530,14 +550,14 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
         tour.finish(notify=False)
     # The sample replaced neither the user's dataset nor their selections.
     assert ct.bids_root == previous_root
-    saved = json.loads(previous_config.read_text(encoding="utf-8"))
-    assert saved["selected_inputs"]["eeg"] == [selected]
+    profile = json.loads(profile_path(previous_root).read_text(encoding="utf-8"))
+    assert profile["selected_inputs"]["eeg"] == [selected]
 
 
 def test_input_widget_refresh_uses_current_selection(ct, main_window):
     """Refreshing an existing widget must not reuse a previous pipeline's selection."""
     widget = main_window.viewer.input_node.input_widget
-    filename = widget.tab_widget.widget(0).model.index(0, 0).data()
+    filename = widget.tab_widget.widget(0).recordings[0].basename
     ct.input_selection_changed([filename], "eeg")
     previous_selection = widget.selected_inputs
     ct.set("selected_inputs", {"eeg": [], "subject": []})
@@ -562,7 +582,7 @@ def test_bids_root_switch_replaces_input_dataset_information(
     """An existing input node must display only the newly selected root's data."""
     node = main_window.viewer.input_node
     widget = node.input_widget
-    old_filename = widget.tab_widget.widget(0).model.index(0, 0).data()
+    old_filename = widget.tab_widget.widget(0).recordings[0].basename
     ct.input_selection_changed([old_filename], "eeg")
     ct.set("custom_groups", {"previous-group": [old_filename]})
     ct.set("group_by", "custom")
@@ -597,7 +617,9 @@ def test_bids_root_switch_replaces_input_dataset_information(
     ] == ["meg", "Groups"]
     model = widget.tab_widget.widget(0).model
     assert model.rowCount() == 1
-    assert model.index(0, 0).data() == filename
+    # A lone recording is labeled by its subject; the tooltip names its file.
+    assert model.index(0, 0).data() == "sub-01"
+    assert model.index(0, 0).data(Qt.ItemDataRole.ToolTipRole) == filename
     assert (
         model.index(0, 0).data(Qt.ItemDataRole.CheckStateRole)
         == Qt.CheckState.Unchecked
@@ -622,8 +644,8 @@ def test_welcome_tour_finish_selects_user_pipeline(
     packaged_config = WELCOME_CONFIG_PATH
     packaged_bytes = packaged_config.read_bytes()
     previous_root = ct.bids_root
-    checklist = main_window.viewer.input_node.input_widget.tab_widget.widget(0)
-    selected = checklist.model.index(0, 0).data()
+    recordings = main_window.viewer.input_node.input_widget.tab_widget.widget(0)
+    selected = recordings.recordings[0].basename
     if choice == "restore":
         ct.input_selection_changed([selected], "eeg")
         previous_config = ct.config_path

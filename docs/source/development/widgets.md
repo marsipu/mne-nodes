@@ -36,6 +36,54 @@ data source, and emit `paramChanged`. Subclasses provide the widget-specific
 get/set hooks and `data_type`. Reuse the base None-selection behavior rather
 than adding a competing checkbox implementation.
 
+Widgets that can show `None` themselves set `inline_none = True`. With
+`none_select`, they get no None-checkbox; instead they implement
+`_set_widget_none()`, return `None` from `_get_widget_value()` for an empty
+field, and add `clear_button()` to their row. The base class shows that button
+only while there is a value. Number fields use `OptionalSpinBox` or
+`OptionalDoubleSpinBox` from `gui/widgets/optional_spinbox.py`, which have a
+real None state, show the gray "None" placeholder and bring back their last
+value with the arrows. Value previews show `None` with `show_preview(label,
+None)`; call `restore_value()` before an editor changes the value in place.
+Keep the checkbox where an empty field is a value of its own, like an empty
+string, or where `None` for the whole parameter differs from `None` in its
+elements, like the pair of `DualTupleGui`.
+
+## Styling
+
+mne-nodes always uses Qt's Fusion style and draws everything else itself, so
+it looks the same on every system. `gui.gui_theme` holds one set of color
+tokens per theme (`window`, `surface`, `border`, `accent`, `node`, `port`, ...).
+`set_app_theme()` builds the palette and the application stylesheet from them.
+Users can override single tokens with the `theme_colors` setting.
+
+- Do not set stylesheets on single widgets. Give the widget an object name the
+  stylesheet already styles, e.g. `sectionTitle`, `mutedLabel`, `errorLabel`,
+  `warningBanner` or `countBadge`, or add a rule to `_STYLESHEET`.
+- Show states with dynamic properties, which the stylesheet styles:
+  `set_style_property(widget, "invalid", True)` for invalid input, `changed`
+  for modified parameter rows, `primary` and `attention` for buttons.
+- Painted items, such as nodes, ports and pipes, read colors with
+  `theme_color(token, alpha)` and repaint in `apply_theme()`.
+- Colors of data types come from `gui.colors.datatype_color()`. Users can change
+  them per group of data types under **Settings > Appearance**.
+- Take icons from `gui.icons.icon(name)`, by meaning such as `"save"` or
+  `"delete"`. Add new meanings to `ICONS` there, from the Material Design Icons
+  (`mdi6.*`) of qtawesome, so all icons come from one set. Prefer icon buttons
+  with a tooltip to text buttons in toolbars and node headers; keep text for
+  dialog buttons such as **Close**, and do not add icons to checkable menu
+  entries, where they would replace the check mark. Icons are as high as a line
+  of text, also with larger fonts; use `icon_size(scale, font)` for larger ones,
+  e.g. in node headers.
+- Number fields keep the width of their value range: build their row with
+  `number_row()` instead of stretching them to the width of the node.
+
+Model-backed widgets put their buttons into an `ItemToolBar` below or above the
+view and pass it to `build_layout(toolbar=...)`. Parameter widgets that edit
+their value in a dialog show it with `value_preview()` and open the dialog with
+`icon_button()`. `align_titles(guis)` gives parameter widgets in one column the
+same title width.
+
 ## Registry and Qt ownership
 
 Find shared widgets through the application-scoped registry:

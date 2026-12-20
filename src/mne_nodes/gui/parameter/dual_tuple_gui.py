@@ -1,12 +1,18 @@
 from math import log10
 from typing import Any
 
-from qtpy.QtWidgets import QCheckBox, QDoubleSpinBox, QHBoxLayout
+from mne_nodes.gui.widgets.optional_spinbox import OptionalDoubleSpinBox
 
-from .param import Param
+from .param import Param, number_row
 
 
 class DualTupleGui(Param):
+    """Edit a pair of numbers, each of which can also be None.
+
+    An empty field means None, so pairs like ``(None, 0.3)`` are possible. If
+    *none_select*, a checkbox sets the whole pair to None.
+    """
+
     data_type = tuple
 
     def __init__(
@@ -17,64 +23,26 @@ class DualTupleGui(Param):
         **kwargs: Any,
     ):
         super().__init__(**kwargs)
-
-        self.param_widget1 = QDoubleSpinBox()
-        self.param_widget2 = QDoubleSpinBox()
-        decimals = int(-log10(step))
-        self.param_widget1.setDecimals(decimals)
-        self.param_widget2.setDecimals(decimals)
-
         self._external_set = False
+        self.param_widget1 = self._number_field(min_val, max_val, step)
+        self.param_widget2 = self._number_field(min_val, max_val, step)
+        self.init_ui(number_row(self.param_widget1, self.param_widget2))
 
-        self.param_widget1.setToolTip(
-            f"MinValue = {min_val}\nMaxVal = {max_val}\nStep = {step}\n"
+    def _number_field(self, min_val, max_val, step) -> OptionalDoubleSpinBox:
+        widget = OptionalDoubleSpinBox(optional=True)
+        widget.setDecimals(int(-log10(step)))
+        widget.setToolTip(
+            f"MinValue = {min_val}\nMaxVal = {max_val}\nStep = {step}\nEmpty = None"
         )
-        self.param_widget2.setToolTip(
-            f"MinValue = {min_val}\nMaxVal = {max_val}\nStep = {step}\n"
-        )
-
-        self.param_widget1.setMinimum(min_val)
-        self.param_widget1.setMaximum(max_val)
-        self.param_widget1.setSingleStep(step)
+        widget.setMinimum(min_val)
+        widget.setMaximum(max_val)
+        widget.setSingleStep(step)
         # Commit typed numbers on Enter or focus loss rather than per keystroke.
-        self.param_widget1.setKeyboardTracking(False)
+        widget.setKeyboardTracking(False)
         if self.unit:
-            self.param_widget1.setSuffix(f" {self.unit}")
-        self.param_widget1.valueChanged.connect(self._on_widget_changed)
-
-        self.param_widget2.setMinimum(min_val)
-        self.param_widget2.setMaximum(max_val)
-        self.param_widget2.setSingleStep(step)
-        self.param_widget2.setKeyboardTracking(False)
-        if self.unit:
-            self.param_widget2.setSuffix(f" {self.unit}")
-        self.param_widget2.valueChanged.connect(self._on_widget_changed)
-
-        # Small checkboxes toggling each element between its numeric value and None.
-        self.none_chkbx1 = QCheckBox()
-        self.none_chkbx1.setChecked(True)
-        self.none_chkbx1.setToolTip("Uncheck to set this value to None")
-        self.none_chkbx1.toggled.connect(
-            lambda checked: self._on_element_none_toggled(self.param_widget1, checked)
-        )
-
-        self.none_chkbx2 = QCheckBox()
-        self.none_chkbx2.setChecked(True)
-        self.none_chkbx2.setToolTip("Uncheck to set this value to None")
-        self.none_chkbx2.toggled.connect(
-            lambda checked: self._on_element_none_toggled(self.param_widget2, checked)
-        )
-
-        tuple_layout = QHBoxLayout()
-        tuple_layout.addWidget(self.none_chkbx1)
-        tuple_layout.addWidget(self.param_widget1)
-        tuple_layout.addWidget(self.none_chkbx2)
-        tuple_layout.addWidget(self.param_widget2)
-        self.init_ui(tuple_layout)
-
-    def _on_element_none_toggled(self, widget, checked):
-        widget.setEnabled(checked)
-        self._on_widget_changed()
+            widget.setSuffix(f" {self.unit}")
+        widget.optionalValueChanged.connect(self._on_widget_changed)
+        return widget
 
     def _set_widget_value(self, value):
         if not len(value) == 2:
@@ -83,24 +51,15 @@ class DualTupleGui(Param):
             )
         self._external_set = True
         try:
-            for val, widget, chkbx in (
-                (value[0], self.param_widget1, self.none_chkbx1),
-                (value[1], self.param_widget2, self.none_chkbx2),
-            ):
-                is_none = val is None
-                chkbx.setChecked(not is_none)
-                widget.setEnabled(not is_none)
-                if not is_none:
-                    widget.setValue(val)
+            self.param_widget1.set_value_or_none(value[0])
+            self.param_widget2.set_value_or_none(value[1])
         except TypeError:
             pass
         self._external_set = False
         self._on_widget_changed()
 
     def _get_widget_value(self):
-        value1 = self.param_widget1.value() if self.none_chkbx1.isChecked() else None
-        value2 = self.param_widget2.value() if self.none_chkbx2.isChecked() else None
-        return value1, value2
+        return self.param_widget1.value_or_none(), self.param_widget2.value_or_none()
 
     def _on_widget_changed(self):
         if not self._external_set:

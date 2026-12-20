@@ -6,6 +6,7 @@ from copy import deepcopy
 import pandas as pd
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -21,13 +22,18 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.backend.conditions import event_tags
-from mne_nodes.backend.events import discover_recording_event_ids
+from mne_nodes.backend.conditions import SET_SEPARATOR, condition_entry, event_tags
+from mne_nodes.backend.events import (
+    changed_event_id,
+    discover_recording_event_ids,
+    event_id_changes,
+)
 from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.dict_widgets import EditDict
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
@@ -55,9 +61,9 @@ class _ChoiceBar(QWidget):
         layout.addWidget(QLabel(label))
         self.combo = QComboBox()
         layout.addWidget(self.combo, stretch=1)
-        self.add_bt = QPushButton("Add")
-        self.rename_bt = QPushButton("Rename...")
-        self.remove_bt = QPushButton("Remove")
+        self.add_bt = QPushButton(icon("add"), "Add")
+        self.rename_bt = QPushButton(icon("rename"), "Rename...")
+        self.remove_bt = QPushButton(icon("delete"), "Remove")
         for button in (self.add_bt, self.rename_bt, self.remove_bt):
             layout.addWidget(button)
 
@@ -136,7 +142,7 @@ class EventsDialog(QDialog):
         layout.addWidget(table)
 
         buttons = QHBoxLayout()
-        name_bt = QPushButton("Add unnamed values to the event IDs")
+        name_bt = QPushButton(icon("add"), "Add unnamed values to the event IDs")
         name_bt.setToolTip(
             'Add values without a name as "event/<value>" to the event IDs of '
             "the condition set, which you can rename there."
@@ -178,6 +184,15 @@ class ConditionsDialog(QDialog):
         self.setWindowTitle("Events and conditions")
         self.resize(700, 800)
         self.sets = deepcopy(ct.get("conditions"))
+        # The new names of renamed conditions by old name
+        self.renamed = {}
+        # The sets with their names and conditions when the dialog opened, and
+        # the current names of their renamed conditions by original name, to
+        # update what nodes select. The sets are kept, so that ids stay unique.
+        self._original = [
+            (s, s.get("name", ""), list(s.get("conditions", {}))) for s in self.sets
+        ]
+        self._renamed_in_set = {}
         self.recordings = []
         self.dataset_event_ids = {}
         self.event_counts = {}
@@ -256,9 +271,13 @@ class ConditionsDialog(QDialog):
         self._show_set(self.set_bar.combo.currentIndex())
 
     def _add_set(self):
+        names = {condition_set.get("name") for condition_set in self.sets}
+        number = len(self.sets) + 1
+        while f"Condition set {number}" in names:
+            number += 1
         self.sets.append(
             {
-                "name": f"Condition set {len(self.sets) + 1}",
+                "name": f"Condition set {number}",
                 "recordings": {"mode": "entities"},
                 "event_id": {},
                 "conditions": {},
@@ -269,7 +288,14 @@ class ConditionsDialog(QDialog):
     def _rename_set(self):
         index = self.set_bar.combo.currentIndex()
         name = get_user_input("Name of the condition set:", parent=self)
-        if name:
+        if not name or name == self.sets[index].get("name"):
+            return
+        # Nodes select conditions of a set by its name, see condition_entry.
+        if SET_SEPARATOR in name:
+            self.status.setText(f"Set names can't contain {SET_SEPARATOR!r}.")
+        elif any(condition_set.get("name") == name for condition_set in self.sets):
+            self.status.setText(f"A condition set named {name!r} exists already.")
+        else:
             self.sets[index]["name"] = name
             self.set_bar.combo.setItemText(index, name)
 
@@ -302,7 +328,7 @@ class ConditionsDialog(QDialog):
         self.events_label = QLabel()
         self.events_label.setWordWrap(True)
         summary_layout.addWidget(self.events_label, stretch=1)
-        show_events_bt = QPushButton("Show events...")
+        show_events_bt = QPushButton(icon("events"), "Show events...")
         show_events_bt.setToolTip(
             "Show the events of the selected recordings with their values, names "
             "and numbers."
@@ -310,18 +336,37 @@ class ConditionsDialog(QDialog):
         show_events_bt.clicked.connect(self._show_events)
         summary_layout.addWidget(show_events_bt)
         events_layout.addLayout(summary_layout)
-        events_layout.addWidget(
-            QLabel("Event IDs (name, value) for recordings without trial types:")
-        )
-        self.event_id_widget = EditDict(self.current_set["event_id"])
+        self.dataset_ids = {}
+        self.event_ids = {}
+        self.hidden_event_ids = {}
+        self.event_id_widget = EditDict(self.event_ids)
         self.event_id_widget.setToolTip(
-            "Event IDs for recordings without trial types in their events.tsv, "
-            'e.g. for events found with mne.find_events. Use "/" for nested '
-            'names like "auditory/left".'
+            "The event IDs (name, value) of the trial types in the events.tsv of "
+            "the selected recordings come first, with the changes of this "
+            "condition set. Add event IDs below them for recordings without "
+            'trial types, e.g. for events found with mne.find_events. Use "/" '
+            'for nested names like "auditory/left".'
         )
-        self.event_id_widget.setMaximumHeight(160)
-        self.event_id_widget.dataChanged.connect(self._update_tags)
+        self.event_id_widget.setMaximumHeight(240)
+        self.event_id_widget.dataChanged.connect(self._event_ids_edited)
         events_layout.addWidget(self.event_id_widget)
+        change_layout = QHBoxLayout()
+        self.change_dataset_check = QCheckBox(
+            "Change event IDs of the dataset (not recommended)"
+        )
+        self.change_dataset_check.setToolTip(
+            "Rename events of the dataset or change their values. The changes "
+            "only apply when mne-nodes loads the recordings. The dataset stays "
+            "unchanged, so other tools and pipelines still see the original "
+            "event IDs."
+        )
+        self.change_dataset_check.toggled.connect(self._lock_dataset_ids)
+        change_layout.addWidget(self.change_dataset_check, stretch=1)
+        self.restore_bt = QPushButton(icon("reset"), "Restore")
+        self.restore_bt.setToolTip("Restore the event IDs of the dataset.")
+        self.restore_bt.clicked.connect(self._restore_dataset_ids)
+        change_layout.addWidget(self.restore_bt)
+        events_layout.addLayout(change_layout)
         layout.addWidget(events_box)
 
         conditions_box = QGroupBox("Conditions")
@@ -350,8 +395,12 @@ class ConditionsDialog(QDialog):
         layout.addStretch()
         self.scroll.setWidget(editor)
 
-        selection_widget.selectionChanged.connect(self._update_tags)
-        self._update_tags()
+        selection_widget.selectionChanged.connect(self._update_dataset_ids)
+        # Unlocked if changed, to see and restore the changes.
+        self.change_dataset_check.setChecked(
+            bool(self.current_set.get("event_id_changes"))
+        )
+        self._update_dataset_ids()
         self._fill_conditions(0)
 
     def _matching_recordings(self):
@@ -362,34 +411,97 @@ class ConditionsDialog(QDialog):
             # The selection widget shows the invalid expression.
             return []
 
-    def _update_tags(self, *_args):
-        """Show the event IDs of the selected recordings and their tags."""
+    def _update_dataset_ids(self, *_args):
+        """Show the event IDs of the selected recordings with their changes."""
         if self.current_set is None:
             return
         matching = self._matching_recordings()
-        event_id = {}
+        self.dataset_ids = {}
         without = 0
         for recording in matching:
             dataset_ids = self.dataset_event_ids.get(recording.basename, {})
-            event_id.update(dataset_ids)
+            self.dataset_ids.update(dataset_ids)
             without += not dataset_ids
-        text = f"{len(event_id)} event names in the dataset."
+        text = f"{len(self.dataset_ids)} event names in the dataset."
         if without:
             text += (
                 f" {without} of {len(matching)} recordings have no trial types, "
-                "add event IDs for them below."
+                "add event IDs for them. Without them, the event markers "
+                "stored in the raw files are used when loading them, if any."
             )
         self.events_label.setText(text)
-        event_id.update(_valid_event_id(self.current_set["event_id"]))
-        self.tags[:] = event_tags(event_id)
+        self._fill_event_ids()
+
+    def _fill_event_ids(self):
+        """Show the dataset's changed event IDs first, then those of the set."""
+        changes = self.current_set.get("event_id_changes", {})
+        shown, _ = changed_event_id(self.dataset_ids, changes)
+        self.event_ids.clear()
+        self.event_ids.update(shown)
+        # Those named like an event of the dataset are kept, but not shown.
+        self.hidden_event_ids = {
+            name: value
+            for name, value in self.current_set["event_id"].items()
+            if name in shown
+        }
+        for name, value in self.current_set["event_id"].items():
+            self.event_ids.setdefault(name, value)
+        self.event_id_widget.content_changed()
+        self._lock_dataset_ids(self.change_dataset_check.isChecked())
+        self._update_tags()
+
+    def _lock_dataset_ids(self, unlocked):
+        self.event_id_widget.set_fixed_rows(len(self.dataset_ids), editable=unlocked)
+        self.restore_bt.setEnabled(unlocked)
+
+    def _event_ids_edited(self, *_args):
+        """Store the changes of the dataset's event IDs and those of the set."""
+        items = list(self.event_ids.items())
+        n_dataset = len(self.dataset_ids)
+        # Incomplete entries of the dataset keep their original name or value.
+        edited = []
+        for (name, value), (new_name, new_value) in zip(
+            self.dataset_ids.items(), items[:n_dataset], strict=True
+        ):
+            new_name = str(new_name) if new_name not in (None, "") else name
+            try:
+                edited.append((new_name, int(new_value)))
+            except (TypeError, ValueError):
+                edited.append((new_name, value))
+        # The original name of a cleared one can be taken by another event.
+        if len(dict(edited)) == len(edited):
+            if edited != items[:n_dataset]:
+                self.event_ids.clear()
+                self.event_ids.update(edited)
+                self.event_ids.update(items[n_dataset:])
+                self.event_id_widget.content_changed()
+            # Changes of events of recordings not selected now are kept.
+            changes = {
+                name: change
+                for name, change in self.current_set.get("event_id_changes", {}).items()
+                if name not in self.dataset_ids
+            }
+            changes |= event_id_changes(self.dataset_ids, dict(edited))
+            if changes:
+                self.current_set["event_id_changes"] = changes
+            else:
+                self.current_set.pop("event_id_changes", None)
+        self.current_set["event_id"] = self.hidden_event_ids | dict(items[n_dataset:])
+        self._update_tags()
+
+    def _restore_dataset_ids(self):
+        self.current_set.pop("event_id_changes", None)
+        self._update_dataset_ids()
+
+    def _update_tags(self, *_args):
+        self.tags[:] = event_tags(_valid_event_id(self.event_ids))
         self.events_list.content_changed()
 
     def _show_events(self):
         matching = self._matching_recordings()
         counts = {r.basename: self.event_counts.get(r.basename, {}) for r in matching}
         dialog = EventsDialog(counts, self.current_set["event_id"], self)
-        dialog.finished.connect(self.event_id_widget.content_changed)
-        dialog.finished.connect(self._update_tags)
+        dialog.finished.connect(self._fill_event_ids)
         dialog.open()
 
     # Conditions of the current set
@@ -418,6 +530,13 @@ class ConditionsDialog(QDialog):
         new = self._condition_name()
         if not new:
             return
+        self.renamed = {
+            key: new if value == old else value for key, value in self.renamed.items()
+        }
+        self.renamed[old] = new
+        renamed = self._renamed_in_set.setdefault(id(self.current_set), {})
+        original = next((key for key, value in renamed.items() if value == old), old)
+        renamed[original] = new
         # Keep the order of the conditions.
         self.current_set["conditions"] = {
             new if name == old else name: condition
@@ -448,6 +567,21 @@ class ConditionsDialog(QDialog):
         if self.current_condition is not None:
             self.current_condition["query"] = text
 
+    def _renamed_entries(self):
+        """Return the new entries of renamed sets and conditions by old entry."""
+        renamed = dict(self.renamed)
+        for condition_set, old_set, old_conditions in self._original:
+            if not any(condition_set is current for current in self.sets):
+                continue
+            new_names = self._renamed_in_set.get(id(condition_set), {})
+            for old in old_conditions:
+                new = new_names.get(old, old)
+                if new in condition_set["conditions"]:
+                    old_entry = condition_entry(old_set, old)
+                    new_entry = condition_entry(condition_set.get("name", ""), new)
+                    renamed[old_entry] = new_entry
+        return renamed
+
     def accept(self):
         try:
             for condition_set in self.sets:
@@ -457,6 +591,5 @@ class ConditionsDialog(QDialog):
             return
         for condition_set in self.sets:
             condition_set["event_id"] = _valid_event_id(condition_set["event_id"])
-        self.ct.set("conditions", self.sets)
-        self.ct.refresh_input_outputs()
+        self.ct.set_conditions(self.sets, self._renamed_entries())
         super().accept()

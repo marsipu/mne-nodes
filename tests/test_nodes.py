@@ -1,3 +1,4 @@
+import math
 from copy import deepcopy
 
 import pytest
@@ -62,6 +63,30 @@ def test_input_outputs_require_selection(nodeviewer):
     for data_type in ("anat", "event_id", "info", "trans", "subject"):
         assert node.output(port_name=data_type).accepted_ports == [data_type]
         assert data_type not in tabs
+
+    # Nodes Run doesn't include are dimmed, with the reason.
+    for name, target in (("idle_file", "file"), ("idle_group", "group")):
+        ct.function_meta[name] = {
+            "inputs": {"raw": {"accepted_ports": ["raw"]}},
+            "outputs": {},
+            "parameters": {},
+            "class_name": None,
+            "plugin": "idle_plugin",
+            "target": target,
+        }
+    file_node = nodeviewer.add_function_node("idle_file")
+    group_node = nodeviewer.add_function_node("idle_group")
+    nodeviewer.update_idle_nodes()
+    assert file_node.idle_reason and group_node.idle_reason
+    for function_node in (file_node, group_node):
+        node.output(port_name="eeg").connect_to(function_node.input(port_name="raw"))
+    ct.input_selection_changed([], "eeg")
+    assert file_node.idle_reason and group_node.idle_reason
+    ct.input_selection_changed([eeg.basename], "eeg")
+    assert file_node.idle_reason is None
+    assert group_node.idle_reason and group_node.opacity() < 1
+    ct.input_selection_changed([eeg.subject], "subject")
+    assert group_node.idle_reason is None and group_node.opacity() == 1
 
 
 def test_same_root_refresh_preserves_selections_connections_and_output_settings(
@@ -289,10 +314,19 @@ def test_port_connections(nodeviewer, qtbot, capfd):
         nodeviewer.end_live_connection()
         assert live_pipe.input_port is None
         assert live_pipe.output_port is None
-        for layout in ("curved", "straight", "angle", "routed"):
-            nodeviewer.pipe_layout = layout
-            node2.setPos(node2.pos() + QPointF(10, 10))
+    # The arrow on the pipe points along the data flow, also between nodes that
+    # are close and almost level.
+    for layout in ("curved", "straight", "angle", "routed"):
+        nodeviewer.pipe_layout = layout
+        for offset in (QPointF(300, 200), QPointF(150, 20)):
+            node2.setPos(node2.pos() + port1.scenePos() - port2.scenePos() + offset)
             nodeviewer.redraw_pipes()
+            pointer = port1.connected_pipes[port2.id]._dir_pointer
+            assert pointer.isVisible()
+            tip = pointer.mapToScene(QPointF(0, -1)) - pointer.scenePos()
+            cos = QPointF.dotProduct(tip, offset) / math.hypot(offset.x(), offset.y())
+            # Orthogonal layouts may point down a vertical segment.
+            assert cos > (0 if layout in ("angle", "routed") else 0.7), (layout, offset)
     moved_nodes = {node2: node2.xy_pos}
     with qtbot.waitSignal(nodeviewer.MovedNodes) as signal:
         nodeviewer.MovedNodes.emit(moved_nodes)
@@ -346,6 +380,8 @@ def test_node_serialization(nodeviewer):
     for index, node in enumerate(nodeviewer.nodes.values()):
         node.setPos(800 * (index + 1), 200 * (index + 1))
     positions = {node.name: node.pos() for node in nodeviewer.nodes.values()}
+    function.set_saved_outputs(["raw"])
+    function.overwrite_buttons["raw"].setChecked(True)
     viewer_dict = nodeviewer.to_dict()
     nodeviewer.clear()
     nodeviewer.from_dict(viewer_dict)
@@ -364,9 +400,20 @@ def test_node_serialization(nodeviewer):
         [item for item in input_node.childItems() if isinstance(item, Port)]
     ) == len(input_node.ports)
     assert {node.name: node.pos() for node in nodeviewer.nodes.values()} == positions
+    assert function_node.saved_outputs() == ["raw"]
+    assert function_node.overwritten_outputs() == ["raw"]
     trans = input_node.output(port_name="trans")
     assert not trans.isEnabled()
     assert len(trans.connected_ports) == 1
+
+    # Pipelines before per-output saving save and overwrite all outputs.
+    old_dict = deepcopy(second_viewer_dict)
+    for node_dict in old_dict["nodes"].values():
+        if node_dict["name"] == "test_filter":
+            del node_dict["save_outputs"], node_dict["overwrite_outputs"]
+    nodeviewer.from_dict(old_dict)
+    old_node = nodeviewer.node(node_name="test_filter")
+    assert old_node.saved_outputs() == old_node.overwritten_outputs() == ["raw"]
 
     # Saved ports no longer in the configuration are not restored.
     del ct.function_meta["test_filter"]["inputs"]["trans"]
@@ -432,7 +479,7 @@ def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
     assert viewer.get_selected_node_sequence([node])["file"]
 
 
-def test_exec_order(qtbot, ct):
+def test_exec_order(qtbot, ct, monkeypatch):
     """Respect upstream chains, run side-effect branches first, reject cycles."""
     from mne_nodes.gui.node.node_viewer import NodeViewer
 
@@ -495,12 +542,27 @@ def test_exec_order(qtbot, ct):
     filter_out = filter_node.output(port_name="raw")
     loop_node = viewer.add_function_node("test_filter")
     filter_out.connect_to(loop_node.input(port_name="raw"))
-    loop_node.output(port_name="raw").connect_to(filter_node.input(port_name="raw"))
+    loop_out, filter_in = (
+        loop_node.output(port_name="raw"),
+        filter_node.input(port_name="raw"),
+    )
+    # The connection check rejects the cycle, a direct connect_to doesn't.
+    warnings = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.node.node_viewer.raise_user_attention",
+        lambda message, **kwargs: warnings.append(message),
+    )
+    assert not viewer._validate_execution_connection(loop_out, filter_in, loop_out)
+    assert "cycle" in warnings[-1]
+    loop_out.connect_to(filter_in)
     assert loop_node.output(port_name="raw").connected(
         filter_node.input(port_name="raw")
     )
     with pytest.raises(RuntimeError, match="cycle"):
         viewer.get_node_sequence([in_node])
+    # Auto-layout, which also follows widget resizes, still handles cycles.
+    viewer.auto_layout_nodes()
+    assert loop_node.x() != filter_node.x()
 
 
 def test_selected_node_sequence(qtbot, ct):
@@ -592,9 +654,9 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     assert all(
         node.dirty for node in (filter_node, epochs_node, evokeds_node, plot_node)
     )
-    assert filter_node.parameter_frames["l_freq"].styleSheet()
+    assert filter_node.parameter_frames["l_freq"].property("changed")
     assert not any(
-        frame.styleSheet() for frame in epochs_node.parameter_frames.values()
+        frame.property("changed") for frame in epochs_node.parameter_frames.values()
     )
     executed_revisions = {
         node: viewer._dirty_revisions[node]
@@ -602,7 +664,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     }
     viewer._mark_sequence_clean(executed_revisions)
     assert not viewer.changed_nodes()
-    assert not filter_node.parameter_frames["l_freq"].styleSheet()
+    assert not filter_node.parameter_frames["l_freq"].property("changed")
 
     filter_node.parameter_guis["l_freq"].value = 1.0
     executed_revisions = {
@@ -616,7 +678,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     )
 
     # A saved checkpoint lets an update omit the unchanged preprocessing chain.
-    epochs_node.checkbox_widget.setChecked(True)
+    epochs_node.setChecked(True)
     recording = ct.get_datatype_items("eeg")[0]
     ct.input_selection_changed([recording], "eeg")
     path = (
@@ -625,6 +687,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
         .update(
             root=ct.ensure_deriv_root(False),
             suffix="epo",
+            description="testEpochs",
             extension=".fif",
             check=False,
         )
@@ -648,7 +711,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
 
     # Missing checkpoints and unchecked Save both require upstream recomputation.
     for saved in (False, True):
-        epochs_node.checkbox_widget.setChecked(saved)
+        epochs_node.setChecked(saved)
         if saved:
             path.unlink()
         evokeds_node.parameter_guis["conditions"].value = [str(saved)]
@@ -668,6 +731,22 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     evokeds_node.parameter_guis["conditions"].value = ["newer"]
     process.allFinished.emit(0, QProcess.ExitStatus.NormalExit)
     assert evokeds_node.dirty
+
+    # A new node shows the Save button of its output also before Qt shows it.
+    new_node = viewer.add_function_node("test_epochs")
+    assert new_node.output_bars["epochs"].isVisible()
+    # Compact nodes edit their parameters in a window, which updates the node.
+    viewer.set_compact_nodes(True)
+    assert not filter_node.param_proxy.isVisible()
+    assert filter_node.parameter_button_proxy.isVisible()
+    filter_node.open_parameter_dialog()
+    dialog = filter_node._parameter_dialog
+    qtbot.addWidget(dialog)
+    dialog.guis["l_freq"].value = 3.0
+    assert ct.parameter("l_freq", filter_node.name) == 3.0
+    assert filter_node.parameter_guis["l_freq"].value == 3.0
+    assert filter_node.dirty
+    assert dialog.frames["l_freq"].property("changed")
 
 
 def test_multiple_func_nodes(nodeviewer):

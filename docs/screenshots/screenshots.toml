@@ -207,6 +207,21 @@ text = "Changed since the last run"
 position = "bottom"
 
 [[screenshots]]
+name = "compact-nodes"
+capture = "viewer"
+window_size = [1000, 560]
+steps = [
+    { call = "window.console_dock.hide" },
+    { call = "viewer.set_compact_nodes", args = [true] },
+    { call = "viewer.zoom_to_nodes", args = [["@node:prepare_eeg", "@node:create_epochs"]] },
+]
+
+[[screenshots.highlights]]
+target = "node:example_filter.parameter_button"
+text = "Open the parameters"
+position = "bottom"
+
+[[screenshots]]
 name = "run-pipeline"
 window_size = [1350, 750]
 steps = [
@@ -227,7 +242,7 @@ position = "bottom"
 
 [[screenshots.highlights]]
 target = "node:input.input_widget.run_summary"
-text = "Preview updated, new and skipped outputs"
+text = "Preview updated, new and skipped outputs; Details lists them"
 color = "#ef6c00"
 position = "right"
 
@@ -284,20 +299,21 @@ capture = "viewer"
 window_size = [1000, 560]
 steps = [
     # Epochs are saved with Epochs.save from the built-in I/O registry.
-    { click = "node:create_epochs.checkbox_widget" },
+    { click = "node:create_epochs.save_buttons.epochs" },
     { call = "viewer.zoom_to_nodes", args = [["@node:create_epochs", "@node:average_epochs"]] },
 ]
 
 [[screenshots.highlights]]
-target = "node:create_epochs.checkbox_widget"
-text = "Save this node's results"
+target = "node:create_epochs.save_buttons.epochs"
+text = "Save the epochs"
 position = "top"
 
 [[screenshots]]
-name = "file-menu"
-window_size = [1000, 340]
+name = "export-dialog"
+capture = "export"
+size = [520, 470]
 steps = [
-    { menu = "window.File", item = "Export Python Script..." },
+    { create = "mne_nodes.gui.dialogs.export_dialog.ExportDialog", args = ["@window"], store = "export" },
 ]
 
 [[screenshots]]

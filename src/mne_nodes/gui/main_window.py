@@ -30,13 +30,17 @@ from mne_nodes.backend.reproducible_export import (
     lock_environment,
     plugin_sources,
 )
+from mne_nodes.backend.standalone_export import StandaloneCodeGenerator
 from mne_nodes.gui.background_task import BackgroundTask, UIProgress
+from mne_nodes.gui.colors import refresh_datatype_colors
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
 from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
+from mne_nodes.gui.dialogs.about_dialog import AboutDialog
 from mne_nodes.gui.dialogs.add_plugin_dialog import AddPluginDialog
 from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregDialog
 from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
+from mne_nodes.gui.dialogs.export_dialog import ExportDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import (
     FreeSurferImportDialog,
     FreeSurferSetupDialog,
@@ -61,6 +65,7 @@ from mne_nodes.gui.gui_utils import (
     recording_mime_paths,
     set_ratio_geometry,
 )
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.node_viewer import (
     PIPE_LAYOUTS,
     GraphState,
@@ -133,6 +138,7 @@ class MainWindow(QMainWindow):
         new_config_action = QAction(
             "&New Pipeline",
             parent=self,
+            icon=icon("new"),
             statusTip="Create a new pipeline file.",
             shortcut=QKeySequence("Ctrl+N"),
         )
@@ -140,6 +146,7 @@ class MainWindow(QMainWindow):
         load_config_action = QAction(
             "&Load Pipeline",
             parent=self,
+            icon=icon("open"),
             statusTip="Load another pipeline file.",
             shortcut=QKeySequence("Ctrl+O"),
         )
@@ -147,6 +154,7 @@ class MainWindow(QMainWindow):
         save_config_action = QAction(
             "&Save Pipeline",
             parent=self,
+            icon=icon("save"),
             statusTip="Save the current pipeline file to disk.",
             shortcut=QKeySequence("Ctrl+S"),
         )
@@ -154,6 +162,7 @@ class MainWindow(QMainWindow):
         save_config_as_action = QAction(
             "Save Pipeline &As...",
             parent=self,
+            icon=icon("save_as"),
             statusTip="Save the current pipeline to a different pipeline file.",
             shortcut=QKeySequence("Ctrl+Shift+S"),
         )
@@ -165,71 +174,67 @@ class MainWindow(QMainWindow):
         file_menu.addAction(save_config_action)
         file_menu.addAction(save_config_as_action)
         file_menu.addSeparator()
-        export_python_action = QAction(
-            "Export Python Script...",
+        export_action = QAction(
+            "&Export Pipeline...",
             parent=self,
-            statusTip="Export the generated execution code as a Python script.",
+            icon=icon("export"),
+            statusTip="Export the pipeline code as a script, notebook or project.",
+            shortcut=QKeySequence("Ctrl+E"),
         )
-        export_python_action.triggered.connect(self.export_python_script)
-        export_jupyter_action = QAction(
-            "Export Jupyter Notebook...",
-            parent=self,
-            statusTip="Export the generated execution code as a Jupyter notebook.",
-        )
-        export_jupyter_action.triggered.connect(self.export_jupyter_notebook)
-        export_project_action = QAction(
-            "Export Complete Project...",
-            parent=self,
-            statusTip="Export the code, pipeline, plugins, and dependencies as a ZIP.",
-        )
-        export_project_action.triggered.connect(self.export_complete_project)
-        export_reproducible_action = QAction(
-            "Export Reproducible Project...",
-            parent=self,
-            statusTip="Export a project with locked Python dependencies.",
-        )
-        export_reproducible_action.triggered.connect(self.export_reproducible_project)
-        file_menu.addAction(export_python_action)
-        file_menu.addAction(export_jupyter_action)
-        file_menu.addAction(export_project_action)
-        file_menu.addAction(export_reproducible_action)
+        export_action.triggered.connect(self.export_pipeline)
+        file_menu.addAction(export_action)
         # BIDS Menu
         sample_action = QAction(
-            "&Add Sample BIDS Data", parent=self, statusTip="Add Sample BIDS Data"
+            "&Add Sample BIDS Data",
+            parent=self,
+            icon=icon("sample"),
+            statusTip="Add Sample BIDS Data",
         )
         sample_action.triggered.connect(self.add_sample_bids)
         bids_menu = self.menuBar().addMenu("&BIDS")
         root_action = QAction(
             "&Set BIDS root...",
             parent=self,
+            icon=icon("bids_root"),
             statusTip="Select the BIDS dataset used by the input node.",
         )
         root_action.triggered.connect(self.change_bids_root)
         bids_menu.addAction(root_action)
-        import_recordings_action = QAction("&Import recordings...", parent=self)
+        import_recordings_action = QAction(
+            "&Import recordings...", parent=self, icon=icon("import")
+        )
         import_recordings_action.triggered.connect(self.import_recordings)
         bids_menu.addAction(import_recordings_action)
-        manage_recordings_action = QAction("&Manage recordings...", parent=self)
+        manage_recordings_action = QAction(
+            "&Manage recordings...", parent=self, icon=icon("manage")
+        )
         manage_recordings_action.triggered.connect(self.manage_recordings)
         bids_menu.addAction(manage_recordings_action)
         bids_menu.addAction(sample_action)
-        overview_action = QAction("&Data overview...", parent=self)
+        overview_action = QAction(
+            "&Data overview...", parent=self, icon=icon("overview")
+        )
         overview_action.triggered.connect(self.show_data_overview)
         bids_menu.addAction(overview_action)
         subjects_directory_action = QAction(
-            "FreeSurfer subjects &directory...", parent=self
+            "FreeSurfer subjects &directory...", parent=self, icon=icon("subjects")
         )
         subjects_directory_action.triggered.connect(self.change_subjects_dir)
         bids_menu.addAction(subjects_directory_action)
-        import_subjects_action = QAction("&Import FreeSurfer subjects...", parent=self)
+        import_subjects_action = QAction(
+            "&Import FreeSurfer subjects...", parent=self, icon=icon("brain")
+        )
         import_subjects_action.triggered.connect(self.import_freesurfer_subjects)
         bids_menu.addAction(import_subjects_action)
-        setup_action = QAction("FreeSurfer &setup...", parent=self)
+        setup_action = QAction(
+            "FreeSurfer &setup...", parent=self, icon=icon("freesurfer")
+        )
         setup_action.triggered.connect(self.show_freesurfer_setup)
         bids_menu.addAction(setup_action)
         coreg_action = QAction(
             "&Coregistration...",
             parent=self,
+            icon=icon("coregistration"),
             statusTip="Manage head-to-MRI transformations for raw recordings.",
         )
         coreg_action.triggered.connect(self.show_coregistration)
@@ -237,6 +242,7 @@ class MainWindow(QMainWindow):
         conditions_action = QAction(
             "&Events and conditions...",
             parent=self,
+            icon=icon("conditions"),
             statusTip="Define event IDs and conditions in condition sets.",
         )
         conditions_action.triggered.connect(self.show_conditions)
@@ -244,22 +250,33 @@ class MainWindow(QMainWindow):
         derivatives_action = QAction(
             "&Derivative storage...",
             parent=self,
+            icon=icon("derivatives"),
             statusTip="Choose dataset-local or separate derivative storage.",
         )
         derivatives_action.triggered.connect(self.change_deriv_root)
         bids_menu.addAction(derivatives_action)
+        code_action = QAction(
+            "C&ode storage...",
+            parent=self,
+            icon=icon("derivatives"),
+            statusTip="Choose where the dataset settings and pipeline code are saved.",
+        )
+        code_action.triggered.connect(self.change_code_root)
+        bids_menu.addAction(code_action)
         bids_menu.addSeparator()
 
         # Plugin Menu
         add_plugin_action = QAction(
             "&Add Plugin...",
             parent=self,
+            icon=icon("plugin_add"),
             statusTip="Add a plugin from a folder or a GitHub repository.",
         )
         add_plugin_action.triggered.connect(self.add_plugin)
         manage_plugins_action = QAction(
             "&Manage Plugins",
             parent=self,
+            icon=icon("plugins"),
             statusTip="View, disable or remove loaded plugins.",
         )
         manage_plugins_action.triggered.connect(self.manage_plugins)
@@ -267,6 +284,7 @@ class MainWindow(QMainWindow):
         import_functions_action = QAction(
             "&Import Functions...",
             parent=self,
+            icon=icon("plugin_import"),
             statusTip="Create a plugin from Python functions.",
         )
         import_functions_action.triggered.connect(
@@ -283,6 +301,7 @@ class MainWindow(QMainWindow):
         autolayout_action = QAction(
             "&Auto-Layout Nodes",
             parent=self,
+            icon=icon("auto_layout"),
             statusTip="Automatically arrange all nodes in the viewer.",
             shortcut=QKeySequence("Ctrl+L"),
         )
@@ -300,6 +319,28 @@ class MainWindow(QMainWindow):
             self.pipe_style_group.addAction(action)
             pipe_style_menu.addAction(action)
         self.pipe_style_group.triggered.connect(self.set_pipe_layout)
+        compact_nodes_action = QAction(
+            "&Compact Nodes",
+            parent=self,
+            checkable=True,
+            statusTip="Hide parameters in nodes; edit them with the node's "
+            "parameter button instead.",
+            shortcut=QKeySequence("Ctrl+Shift+P"),
+        )
+        compact_nodes_action.setChecked(bool(self.settings.get("compact_nodes")))
+        compact_nodes_action.toggled.connect(self.set_compact_nodes)
+        view_menu.addAction(compact_nodes_action)
+        self.compact_nodes_action = compact_nodes_action
+        snap_nodes_action = QAction(
+            "&Snap Nodes",
+            parent=self,
+            checkable=True,
+            statusTip="Align dropped nodes with the grid or with straight pipes.",
+        )
+        snap_nodes_action.setChecked(bool(self.settings.get("snap_nodes")))
+        snap_nodes_action.toggled.connect(self.set_snap_nodes)
+        view_menu.addAction(snap_nodes_action)
+        self.snap_nodes_action = snap_nodes_action
         console_wrap_action = QAction(
             "Console &Word Wrap",
             parent=self,
@@ -320,6 +361,7 @@ class MainWindow(QMainWindow):
         welcome_tour_action = QAction(
             "&Restart Welcome Tour",
             parent=self,
+            icon=icon("tour"),
             statusTip="Start the welcome tour again with the sample dataset.",
         )
         welcome_tour_action.triggered.connect(self.restart_welcome_tour)
@@ -328,10 +370,20 @@ class MainWindow(QMainWindow):
         documentation_action = QAction(
             "&Documentation",
             parent=self,
+            icon=icon("documentation"),
             statusTip="Open the mne-nodes online documentation.",
         )
         documentation_action.triggered.connect(self.open_documentation)
         help_menu.addAction(documentation_action)
+        about_action = QAction(
+            "&About mne-nodes",
+            parent=self,
+            icon=icon("info"),
+            statusTip="Show the version, acknowledgments and licenses of mne-nodes.",
+            menuRole=QAction.MenuRole.AboutRole,
+        )
+        about_action.triggered.connect(self.show_about)
+        help_menu.addAction(about_action)
 
         # Pipeline Menu
         self.menuBar().addAction(exit_action)
@@ -420,6 +472,37 @@ class MainWindow(QMainWindow):
         )
         self.controller.refresh_input_outputs()
         self.retry_controller_setup()
+
+    def change_code_root(self) -> None:
+        """Choose where the dataset settings and the pipeline code are saved."""
+        local = ask_user_custom(
+            "Where should the settings of the dataset and the pipeline code be "
+            "saved? Settings already saved in the chosen folder are used, "
+            "otherwise the current settings are saved there.",
+            buttons=["Inside BIDS dataset", "Separate folder"],
+            parent=self,
+        )
+        if local is None:
+            return
+        root = None
+        if not local:
+            root = get_user_input(
+                "Select/create a folder for the settings and code.",
+                "folder",
+                parent=self,
+                cancel_allowed=True,
+            )
+            if root is None:
+                return
+        try:
+            self.controller.code_root = root
+        except (OSError, ValueError):
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not set the code storage."
+            ).open()
+            return
+        self.statusBar().showMessage(f"Settings and code: {self.controller.code_root}")
+        self._refresh_dataset_inputs()
 
     def change_subjects_dir(self) -> None:
         """Choose a FreeSurfer subjects directory for the active BIDS dataset."""
@@ -590,6 +673,16 @@ class MainWindow(QMainWindow):
         self.settings.set("pipe_layout", layout)
         self._apply_setting("pipe_layout", layout)
 
+    def set_compact_nodes(self, compact: bool) -> None:
+        """Apply and persist whether nodes hide their parameters."""
+        self.settings.set("compact_nodes", compact)
+        self._apply_setting("compact_nodes", compact)
+
+    def set_snap_nodes(self, snap: bool) -> None:
+        """Apply and persist whether dropped nodes snap into place."""
+        self.settings.set("snap_nodes", snap)
+        self._apply_setting("snap_nodes", snap)
+
     def set_console_word_wrap(self, enabled: bool) -> None:
         """Apply and persist console word wrapping for all open consoles."""
         self.settings.set("console_word_wrap", enabled)
@@ -604,17 +697,28 @@ class MainWindow(QMainWindow):
         self.settings_dialog.open()
 
     def _apply_setting(self, name: str, value: object) -> None:
-        if name in ("app_theme", "app_style"):
+        if name == "app_theme":
             set_app_theme()
-            if name == "app_theme":
-                from mne_nodes.gui.code_editor import resolve_theme
+            self.viewer.apply_theme()
+            from mne_nodes.gui.code_editor import resolve_theme
 
-                theme = resolve_theme()
-                for widget in QApplication.allWidgets():
-                    highlighter = getattr(widget, "highlighter", None)
-                    set_theme = getattr(highlighter, "set_theme", None)
-                    if callable(set_theme):
-                        set_theme(theme)
+            theme = resolve_theme()
+            for widget in QApplication.allWidgets():
+                highlighter = getattr(widget, "highlighter", None)
+                set_theme = getattr(highlighter, "set_theme", None)
+                if callable(set_theme):
+                    set_theme(theme)
+        elif name == "datatype_colors":
+            refresh_datatype_colors()
+            self.viewer.apply_theme()
+        elif name == "compact_nodes":
+            self.viewer.set_compact_nodes(bool(value))
+            with QSignalBlocker(self.compact_nodes_action):
+                self.compact_nodes_action.setChecked(bool(value))
+        elif name == "snap_nodes":
+            self.viewer.snap_nodes = bool(value)
+            with QSignalBlocker(self.snap_nodes_action):
+                self.snap_nodes_action.setChecked(bool(value))
         elif name in ("app_font", "app_font_size"):
             set_app_font_size()
         elif name == "pipe_layout":
@@ -684,58 +788,59 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(f"{description.capitalize()} exported to {path}.")
 
-    def export_python_script(self, _checked=False):
+    def export_pipeline(self, _checked=False):
+        """Ask for the format and options of an export, then export the pipeline."""
         node_sequence = self._export_node_sequence()
         if node_sequence is None:
             return
-        script_path = get_user_input(
-            "Select a file for the generated Python script.",
+        dialog = ExportDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if dialog.export_format == "project":
+            self._export_project(
+                node_sequence,
+                reproducible=dialog.reproducible,
+                comments=dialog.comments,
+            )
+        else:
+            self._export_code(node_sequence, dialog.export_format, dialog.comments)
+
+    def _export_code(self, node_sequence, export_format: str, comments: bool):
+        """Export the code as a Python script, standalone or not, or a notebook."""
+        notebook = export_format == "notebook"
+        description = {
+            "script": "Python script",
+            "notebook": "Jupyter notebook",
+            "standalone": "standalone Python script",
+        }[export_format]
+        suffix = "ipynb" if notebook else "py"
+        path = get_user_input(
+            f"Select a file for the generated {description}.",
             input_type="file_new",
-            file_filter="Python files (*.py)",
-            default_suffix="py",
+            file_filter=(
+                "Jupyter notebooks (*.ipynb)" if notebook else "Python files (*.py)"
+            ),
+            default_suffix=suffix,
             parent=self,
         )
-        if script_path is None:
+        if path is None:
             return
-        script_path = Path(script_path)
-        if script_path.suffix.lower() != ".py":
-            script_path = script_path.with_suffix(".py")
-        self._write_export(
-            script_path,
-            lambda: CodeGenerator(self.controller, node_sequence).code,
-            "Python script",
-        )
+        path = Path(path)
+        if path.suffix.lower() != f".{suffix}":
+            path = path.with_suffix(f".{suffix}")
 
-    def export_jupyter_notebook(self, _checked=False):
-        node_sequence = self._export_node_sequence()
-        if node_sequence is None:
-            return
-        script_path = get_user_input(
-            "Select a file for the generated Jupyter notebook.",
-            input_type="file_new",
-            file_filter="Jupyter notebooks (*.ipynb)",
-            default_suffix="ipynb",
-            parent=self,
-        )
-        if script_path is None:
-            return
-        script_path = Path(script_path)
-        if script_path.suffix.lower() != ".ipynb":
-            script_path = script_path.with_suffix(".ipynb")
-        self._write_export(
-            script_path,
-            lambda: CodeGenerator(self.controller, node_sequence).jupyter_notebook,
-            "Jupyter notebook",
-        )
+        def content():
+            if export_format == "standalone":
+                generator = StandaloneCodeGenerator
+            else:
+                generator = CodeGenerator
+            code = generator(self.controller, node_sequence, comments=comments)
+            return code.jupyter_notebook if notebook else code.code
 
-    def export_reproducible_project(self, _checked=False):
-        """Export a project with the current environment locked."""
-        self.export_complete_project(reproducible=True)
+        self._write_export(path, content, description)
 
-    def export_complete_project(self, _checked=False, *, reproducible=False):
-        node_sequence = self._export_node_sequence()
-        if node_sequence is None:
-            return
+    def _export_project(self, node_sequence, *, reproducible: bool, comments: bool):
+        """Export a project ZIP, with locked dependencies if ``reproducible``."""
         # Report all expected problems at once, before choosing a file.
         problems = BackgroundTask.run(
             self,
@@ -745,15 +850,14 @@ class MainWindow(QMainWindow):
             reproducible=reproducible,
         )
         if problems:
-            kind = "a reproducible" if reproducible else "the complete"
             raise_user_attention(
-                f"Fix these problems to export {kind} project:\n"
+                "Fix these problems to export the project:\n"
                 + "\n".join(f"- {problem}" for problem in problems),
                 parent=self,
             )
             return
         archive_path = get_user_input(
-            "Select a ZIP file for the complete project.",
+            "Select a ZIP file for the project.",
             input_type="file_new",
             file_filter="ZIP archives (*.zip)",
             default_suffix="zip",
@@ -780,13 +884,14 @@ class MainWindow(QMainWindow):
                 archive_path,
                 self.viewer.to_dict(),
                 environment_lock=environment_lock,
+                comments=comments,
             )
         except (ExportError, OSError) as error:
             raise_user_attention(f"Could not export the project:\n{error}", parent=self)
             return
         except (ValueError, LookupError, TypeError, RuntimeError):
             ErrorDialog(
-                get_exception_tuple(), self, "Could not export the complete project."
+                get_exception_tuple(), self, "Could not export the project."
             ).open()
             return
         self.statusBar().showMessage(f"Project exported to {archive_path}.")
@@ -1028,6 +1133,10 @@ class MainWindow(QMainWindow):
         )
         if ans:
             self.restart()
+
+    def show_about(self) -> None:
+        """Open the about dialog of mne-nodes."""
+        AboutDialog(self).open()
 
     def show_sys_info(self):
         SysInfoMsg(self).show()

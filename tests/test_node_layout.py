@@ -89,3 +89,25 @@ def test_auto_layout(viewer):
     positions = [QPointF(node.pos()) for node in nodes.values()]
     viewer.auto_layout_nodes()
     assert [node.pos() for node in nodes.values()] == positions
+
+
+def test_snap_dropped_nodes(viewer):
+    """Dropped nodes snap to straight pipes, otherwise to the grid."""
+    source, target = _node(viewer, "source"), _node(viewer, "target")
+    _connect(source, target)
+    output = source.output(port_name="raw")
+    port_input = target.input(port_name="raw")
+    grid = viewer.scene().grid_size
+
+    def drop(node, x, y):
+        viewer._press_node_positions = {n: n.pos() for n in viewer.nodes.values()}
+        viewer._nodes_moving = True
+        node.setPos(x, y)
+        viewer._finish_node_move()
+
+    source.setPos(0, 0)
+    drop(target, 310, output.scenePos().y() - port_input.pos().y() + 12)
+    assert port_input.scenePos().y() == output.scenePos().y()
+    assert target.pos().x() == 300
+    drop(target, 420, 500)
+    assert (target.pos().x() % grid, target.pos().y() % grid) == (0, 0)

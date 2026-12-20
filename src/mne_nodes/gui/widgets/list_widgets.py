@@ -2,18 +2,9 @@ from collections.abc import Hashable
 from typing import ClassVar
 
 from qtpy.QtCore import Qt, Signal
-from qtpy.QtGui import QColor, QFont, QIcon
-from qtpy.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QListView,
-    QPushButton,
-    QSizePolicy,
-    QStyledItemDelegate,
-    QVBoxLayout,
-)
+from qtpy.QtGui import QColor, QIcon
+from qtpy.QtWidgets import QListView, QStyledItemDelegate
 
-from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.widget_models.list_models import (
     BaseListModel,
     CheckDictEditModel,
@@ -22,7 +13,7 @@ from mne_nodes.gui.widget_models.list_models import (
     EditListModel,
     MarkListModel,
 )
-from mne_nodes.gui.widgets.base import BaseList
+from mne_nodes.gui.widgets.base import BaseList, ItemToolBar
 from mne_nodes.logger import logger
 
 
@@ -120,44 +111,12 @@ class EditList(BaseList):
         )
 
     def init_ui(self):
-        if self.ui_button_pos in ["top", "bottom"]:
-            layout = QVBoxLayout()
-            bt_layout = QHBoxLayout()
-        else:
-            layout = QHBoxLayout()
-            bt_layout = QVBoxLayout()
-
+        toolbar = None
         if self.ui_buttons:
-            addrow_bt = QPushButton("Add")
-            addrow_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            addrow_bt.clicked.connect(self.add_row)
-            bt_layout.addWidget(addrow_bt)
-
-            rmrow_bt = QPushButton("Remove")
-            rmrow_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            rmrow_bt.clicked.connect(self.remove_row)
-            bt_layout.addWidget(rmrow_bt)
-
-            layout.addLayout(bt_layout)
-
-        if self.ui_button_pos in ["top", "left"]:
-            layout.addWidget(self.view)
-        else:
-            layout.insertWidget(0, self.view)
-
-        if self.title:
-            super_layout = QVBoxLayout()
-            title_label = QLabel(self.title)
-            title_label.setFont(QFont(Settings().get("app_font"), 14))
-            super_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-            super_layout.addLayout(layout)
-            self.setLayout(super_layout)
-        else:
-            self.setLayout(layout)
+            toolbar = ItemToolBar(self.ui_button_pos)
+            toolbar.add_button("add", "Add an item", self.add_row)
+            toolbar.add_button("remove", "Remove the selected items", self.remove_row)
+        self.build_layout(toolbar)
 
     def add_row(self):
         """Add an item after the selected ones, or at the end, and edit it."""
@@ -194,6 +153,9 @@ class CheckList(BaseList):
         An optional title
     model : QAbstractItemModel
         Provide an alternative to CheckListModel.
+    movable : bool
+        Add buttons moving the current item up or down, which reorder data in
+        place, e.g. to choose an order.
 
     Notes
     -----
@@ -215,9 +177,11 @@ class CheckList(BaseList):
         parent=None,
         title=None,
         model=None,
+        movable=False,
     ):
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
+        self.movable = movable
 
         model = model or CheckListModel(data, checked, one_check, show_index)
         super().__init__(
@@ -231,46 +195,35 @@ class CheckList(BaseList):
         self.model.dataChanged.connect(self._checked_changed)
 
     def init_ui(self):
-        if self.ui_button_pos in ["top", "bottom"]:
-            layout = QVBoxLayout()
-            bt_layout = QHBoxLayout()
-        else:
-            layout = QHBoxLayout()
-            bt_layout = QVBoxLayout()
-
+        toolbar = None
         if self.ui_buttons:
+            toolbar = ItemToolBar(self.ui_button_pos)
             # Checking all items would contradict a single check.
             if not self.model.one_check:
-                all_bt = QPushButton("All")
-                all_bt.setSizePolicy(
-                    QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
+                toolbar.add_button("check_all", "Check all items", self.select_all)
+            toolbar.add_button("check_none", "Uncheck all items", self.clear_all)
+            if self.movable:
+                toolbar.add_separator()
+                toolbar.add_button(
+                    "move_up", "Move the current item up", lambda: self.move_current(-1)
                 )
-                all_bt.clicked.connect(self.select_all)
-                bt_layout.addWidget(all_bt)
+                toolbar.add_button(
+                    "move_down",
+                    "Move the current item down",
+                    lambda: self.move_current(1),
+                )
+        self.build_layout(toolbar)
 
-            clear_bt = QPushButton("Clear")
-            clear_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            clear_bt.clicked.connect(self.clear_all)
-            bt_layout.addWidget(clear_bt)
-
-            layout.addLayout(bt_layout)
-
-        if self.ui_button_pos in ["top", "left"]:
-            layout.addWidget(self.view)
-        else:
-            layout.insertWidget(0, self.view)
-
-        if self.title:
-            super_layout = QVBoxLayout()
-            title_label = QLabel(self.title)
-            title_label.setFont(QFont(Settings().get("app_font"), 14))
-            super_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-            super_layout.addLayout(layout)
-            self.setLayout(super_layout)
-        else:
-            self.setLayout(layout)
+    def move_current(self, step: int) -> None:
+        """Move the current item by *step* rows, reordering data in place."""
+        row = self.view.currentIndex().row()
+        target = row + step
+        data = self.model._data
+        if row < 0 or not 0 <= target < len(data):
+            return
+        data[row], data[target] = data[target], data[row]
+        self.content_changed()
+        self.view.setCurrentIndex(self.model.index(target, 0))
 
     def _checked_changed(self):
         self.checkedChanged.emit(self.model._checked)

@@ -19,6 +19,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.plugin_package import find_plugin_config
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.icons import icon
 
 
 class AddPluginDialog(QDialog):
@@ -42,7 +43,7 @@ class AddPluginDialog(QDialog):
         self.config_edit = QLineEdit()
         self.config_edit.setPlaceholderText("The folder of the plugin")
         grid.addWidget(self.config_edit, 1, 0)
-        self.browse_button = QPushButton("Browse...")
+        self.browse_button = QPushButton(icon("browse"), "Browse...")
         self.browse_button.clicked.connect(self._browse)
         grid.addWidget(self.browse_button, 1, 1)
 

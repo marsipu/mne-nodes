@@ -37,6 +37,12 @@ def digitizations_match(
     )
 
 
+def bids_label(name: str, default: str = "label") -> str:
+    """Return a name as BIDS label in camel case, e.g. ``testFilter1``."""
+    parts = [part for part in re.split(r"[^a-zA-Z0-9]+", name) if part] or [default]
+    return parts[0] + "".join(part[:1].upper() + part[1:] for part in parts[1:])
+
+
 def validate_bids_label(value: str, label: str, optional: bool = False) -> None:
     """Validate an ASCII BIDS entity label."""
     if optional and not value:

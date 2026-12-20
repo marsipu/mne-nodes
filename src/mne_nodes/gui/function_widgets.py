@@ -15,7 +15,6 @@ from textwrap import dedent
 from typing import get_type_hints
 
 import docstring_parser
-import qtawesome as qta
 from qtpy.QtCore import Qt, QTimer
 from qtpy.QtGui import QFont, QTextCursor
 from qtpy.QtWidgets import (
@@ -80,6 +79,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
     raise_user_attention,
 )
 from mne_nodes.gui.gui_utils import edit_font
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.parameter import (
     BoolGui,
     CallableGui,
@@ -239,6 +239,19 @@ class DataConfiguration(QDialog):
                     "for a comparison plot, instead of running once per condition.",
                 )
             )
+            layout.addWidget(
+                BoolGui(
+                    data=configuration,
+                    name="all_routes",
+                    alias="Get all routes at once",
+                    default=False,
+                    none_select=False,
+                    groupbox_layout=False,
+                    description="Get the data of all routes converging on this "
+                    "input together, e.g. to compare them, instead of running once "
+                    "per route.",
+                )
+            )
         layout.addWidget(
             StringGui(
                 data=configuration,
@@ -265,7 +278,7 @@ class DataConfiguration(QDialog):
                 "this data, or enter a function of the plugin.",
             )
         )
-        parameters_bt = QPushButton("Parameters…")
+        parameters_bt = QPushButton(icon("parameters"), "Parameters…")
         parameters_bt.clicked.connect(self._open_io_parameters)
         io_layout.addWidget(parameters_bt, alignment=Qt.AlignmentFlag.AlignBottom)
         layout.addLayout(io_layout)
@@ -315,7 +328,7 @@ class IOParameters(QDialog):
         add_layout = QHBoxLayout()
         self.parameter_cmbx = QComboBox()
         add_layout.addWidget(self.parameter_cmbx, stretch=1)
-        add_bt = QPushButton("Add")
+        add_bt = QPushButton(icon("add"), "Add")
         add_bt.clicked.connect(lambda: self._add(self.parameter_cmbx.currentText()))
         add_layout.addWidget(add_bt)
         layout.addLayout(add_layout)
@@ -345,7 +358,7 @@ class IOParameters(QDialog):
             ),
             stretch=1,
         )
-        remove_bt = QPushButton(qta.icon("mdi6.close"), "")
+        remove_bt = QPushButton(icon("close"), "")
         remove_bt.setToolTip("Remove argument")
         remove_bt.clicked.connect(lambda: self._remove(name, row))
         row_layout.addWidget(remove_bt)
@@ -561,14 +574,13 @@ class FunctionImporter(QDialog):
             warning = QLabel(self.EDIT_WARNING)
             warning.setObjectName("edit_warning")
             warning.setWordWrap(True)
-            warning.setStyleSheet("QLabel#edit_warning { color: #d97706; }")
             tab_layout.addWidget(warning)
         # Load button
-        load_bt = QPushButton(qta.icon("fa6s.file-import"), "Load File")
+        load_bt = QPushButton(icon("load"), "Load File")
         load_bt.clicked.connect(self._load_file_clicked)
         load_bt.setEnabled(source is None)
         tab_layout.addWidget(load_bt)
-        api_bt = QPushButton("Add Package API...")
+        api_bt = QPushButton(icon("package"), "Add Package API...")
         api_bt.setEnabled(function is None)
         api_bt.clicked.connect(self._add_api_clicked)
         tab_layout.addWidget(api_bt)
@@ -582,15 +594,13 @@ class FunctionImporter(QDialog):
         layout.addLayout(tab_layout)
         # Reanalyze button
         bt_layout = QHBoxLayout()
-        analyze_bt = QPushButton(qta.icon("mdi6.reload"), "Re-analyze Code")
+        analyze_bt = QPushButton(icon("reanalyze"), "Re-analyze Code")
         analyze_bt.clicked.connect(self.reanalyze)
         bt_layout.addWidget(analyze_bt)
-        dsc_bt = QPushButton(
-            qta.icon("mdi.file-document-edit"), "Change Function Description"
-        )
+        dsc_bt = QPushButton(icon("description"), "Change Function Description")
         dsc_bt.clicked.connect(self.change_description)
         bt_layout.addWidget(dsc_bt)
-        save_bt = QPushButton(qta.icon("fa5.save"), "Save")
+        save_bt = QPushButton(icon("save"), "Save")
         self.save_button = save_bt
         save_bt.setEnabled(not self.read_only)
         save_bt.clicked.connect(self.save)
@@ -608,7 +618,7 @@ class FunctionImporter(QDialog):
         self.function_cmbx.currentIndexChanged.connect(self.update_config)
         self.function_cmbx.setEnabled(function is None)
         self.rename_button = QPushButton()
-        self.rename_button.setIcon(qta.icon("mdi6.pencil"))
+        self.rename_button.setIcon(icon("rename"))
         self.rename_button.setSizePolicy(
             QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum
         )
@@ -1438,12 +1448,14 @@ class FunctionImporter(QDialog):
                 move_bt.setSizePolicy(
                     QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum
                 )
-                move_bt.setIcon(qta.icon("fa5s.exchange-alt"))
+                move_bt.setIcon(icon("move"))
+                move_bt.setToolTip("Move between inputs and parameters")
                 move_bt.clicked.connect(partial(move_slot, item))
                 bt_layout.addWidget(move_bt)
             ip_bt = QPushButton()
             ip_bt.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
-            ip_bt.setIcon(qta.icon("fa5s.cog"))
+            ip_bt.setIcon(icon("settings"))
+            ip_bt.setToolTip("Configure")
             ip_bt.clicked.connect(partial(config_slot, item))
             bt_layout.addWidget(ip_bt)
             layout.addRow(item, bt_layout)

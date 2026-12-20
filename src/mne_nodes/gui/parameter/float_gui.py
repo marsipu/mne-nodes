@@ -1,13 +1,14 @@
 import math
 from typing import Any
 
-from qtpy.QtWidgets import QDoubleSpinBox, QHBoxLayout
+from mne_nodes.gui.widgets.optional_spinbox import OptionalDoubleSpinBox
 
-from .param import Param
+from .param import Param, number_row
 
 
 class FloatGui(Param):
     data_type = float
+    inline_none = True
 
     def __init__(
         self,
@@ -22,7 +23,7 @@ class FloatGui(Param):
         self._limits = (min_val, max_val)
         min_val = -1000.0 if min_val is None else min_val
         max_val = 1000.0 if max_val is None else max_val
-        self.param_widget = QDoubleSpinBox()
+        self.param_widget = OptionalDoubleSpinBox(optional=self.none_select)
         self.param_widget.setMinimum(min_val)
         self.param_widget.setMaximum(max_val)
         self.param_widget.setSingleStep(step)
@@ -32,11 +33,9 @@ class FloatGui(Param):
         self.param_widget.setToolTip(f"MinValue = {min_val}\nMaxVal = {max_val}")
         if self.unit:
             self.param_widget.setSuffix(f" {self.unit}")
-        self.param_widget.valueChanged.connect(self._on_widget_changed)
+        self.param_widget.optionalValueChanged.connect(self._on_widget_changed)
 
-        layout = QHBoxLayout()
-        layout.addWidget(self.param_widget)
-        self.init_ui(layout)
+        self.init_ui(number_row(self.param_widget))
 
     def _set_widget_value(self, value):
         value = float(value)
@@ -53,7 +52,10 @@ class FloatGui(Param):
         ):
             decimals += 1
         widget.setDecimals(decimals)
-        widget.setValue(value)
+        widget.set_value_or_none(value)
+
+    def _set_widget_none(self):
+        self.param_widget.set_value_or_none(None)
 
     def _get_widget_value(self):
-        return self.param_widget.value()
+        return self.param_widget.value_or_none()

@@ -260,6 +260,40 @@ def test_save_group_and_overwrite_guard(tmp_path):
     assert not list((tmp_path / "other").glob("**/*"))
 
 
+def test_share_group_trans(tmp_path):
+    """Fill in a group's transformation, but never across conflicts."""
+    root = tmp_path / "derivatives"
+    group = make_group(tmp_path, count=3)
+    source = write_trans_file(tmp_path / "legacy" / "sub-01_ses-01_trans.fif")
+    group.recordings[0].existing_trans = source
+    paths = backend.share_group_trans(group, root)
+    assert paths == [
+        backend.trans_path(r.bids_path, root) for r in group.recordings[1:]
+    ]
+    assert not backend.trans_path(group.recordings[0].bids_path, root).exists()
+    assert group.trans == source and group.warning is None
+    assert backend.share_group_trans(group, root) == []
+
+    # Different transformations within a group are reported, not resolved.
+    group.recordings.append(
+        backend.CoregRecording(make_path(tmp_path, "04"), make_info())
+    )
+    shifted = mne.transforms.Transform("head", "mri", np.eye(4))
+    shifted["trans"][0, 3] = 0.01
+    mne.write_trans(paths[0], shifted, overwrite=True)
+    assert backend.share_group_trans(group, root) == []
+    assert "different transformations" in str(group.warning)
+    assert group.trans is None
+    assert not backend.trans_path(group.recordings[3].bids_path, root).exists()
+
+    # Recordings with other digitization are verified again before writing.
+    group = make_group(tmp_path / "other", count=2)
+    group.recordings[0].existing_trans = source
+    group.recordings[1].info = make_info(0.001)
+    assert backend.share_group_trans(group, root) == []
+    assert "different digitizations" in str(group.warning)
+
+
 @pytest.mark.parametrize("outcome", ["success", "cancel", "failure"])
 def test_automatic_recipe(tmp_path, monkeypatch, outcome):
     """Verify tutorial stages and that cancellation/failure save nothing."""

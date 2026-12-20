@@ -6,10 +6,20 @@ from types import NoneType
 from typing import Any, get_args
 
 from qtpy.QtCore import Qt, Signal
-from qtpy.QtWidgets import QCheckBox, QGroupBox, QHBoxLayout, QLabel, QWidget
+from qtpy.QtWidgets import (
+    QAbstractSpinBox,
+    QCheckBox,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QSizePolicy,
+    QToolButton,
+    QWidget,
+)
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.settings import Settings
+from mne_nodes.gui import icons
 from mne_nodes.logger import logger
 
 _NEIGHBORING_TYPES: dict[type, type] = {
@@ -20,6 +30,58 @@ _NEIGHBORING_TYPES: dict[type, type] = {
     Path: str,
     str: Path,
 }
+
+
+def value_preview() -> QLabel:
+    """Return a read-only field showing a value that is edited elsewhere."""
+    label = QLabel()
+    label.setObjectName("valuePreview")
+    label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    label.setMinimumWidth(60)
+    return label
+
+
+def icon_button(icon: str, tooltip: str, slot=None) -> QToolButton:
+    """Return a compact button with an *icon* from ``icons.ICONS`` or qtawesome next to a value."""
+    button = QToolButton()
+    button.setIcon(icons.icon(icon))
+    button.setToolTip(tooltip)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    if slot is not None:
+        button.clicked.connect(slot)
+    return button
+
+
+def mark_none(widget: QWidget, none: bool) -> None:
+    """Draw the text of *widget* muted while it shows ``None``."""
+    widget.setProperty("none", none)
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+
+
+def show_preview(label: QLabel, text: str | None) -> None:
+    """Show *text* in a value preview, or a muted "None" for ``None``."""
+    label.setText("None" if text is None else text)
+    mark_none(label, text is None)
+
+
+def number_row(*widgets: QWidget | None) -> QHBoxLayout:
+    """Return a row with number fields as wide as their range, not wider."""
+    layout = QHBoxLayout()
+    for widget in filter(None, widgets):
+        if isinstance(widget, QAbstractSpinBox):
+            widget.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        layout.addWidget(widget)
+    layout.addStretch()
+    return layout
+
+
+def align_titles(guis) -> None:
+    """Align the values of parameter widgets behind their widest title."""
+    titles = [gui.title_widget for gui in guis if gui.title_widget is not None]
+    width = max((title.sizeHint().width() for title in titles), default=0)
+    for title in titles:
+        title.setMinimumWidth(width)
 
 
 class Param(QWidget):
@@ -46,7 +108,9 @@ class Param(QWidget):
         If ``True``, wrap the widget in a checkable :class:`~qtpy.QtWidgets.QGroupBox`
         (used for none-selection). If ``False``, use a plain label/checkbox layout.
     none_select : bool
-        If ``True``, allow the value to be set to ``None`` via a checkbox or groupbox.
+        If ``True``, allow the value to be set to ``None``. Widgets with
+        :attr:`inline_none` show ``None`` as an empty field with a clear button,
+        the others get a checkbox or a checkable groupbox.
     show_title : bool
         Whether to display *alias* as a title/label.
     description : str | None
@@ -56,6 +120,10 @@ class Param(QWidget):
     """
 
     data_type = object
+    #: Whether the widget shows ``None`` itself, as an empty field, instead of
+    #: a None-checkbox. Such widgets implement :meth:`_set_widget_none` and
+    #: return ``None`` from :meth:`_get_widget_value` for an empty field.
+    inline_none = False
     paramChanged = Signal(object)
 
     @classmethod
@@ -109,7 +177,11 @@ class Param(QWidget):
             self.setToolTip(description)
         self.group_box = None
         self.none_chkbx = None
+        # The button setting an inline None, see clear_button().
+        self.clear_bt = None
         self.param_layout = None
+        # The label or None-checkbox showing the alias, aligned by containers.
+        self.title_widget = None
 
         self._value = self._load_from_data(self.name)
         if self._value is not None:
@@ -118,6 +190,11 @@ class Param(QWidget):
     def read_param(self):
         """Reload the current value from the data source."""
         self._value = self._load_from_data(self.name)
+
+    def reload_param(self):
+        """Reload the current value from the data source and show it."""
+        self.read_param()
+        self._update_gui()
 
     def set_param(self, value):
         """Set the parameter value (equivalent to assigning to :attr:`value`)."""
@@ -151,6 +228,10 @@ class Param(QWidget):
         self._check_none_state()
         if self._value is not None:
             self._set_widget_value(self._value)
+        elif self._inline_none():
+            self._set_widget_none()
+        if self.clear_bt is not None:
+            self.clear_bt.setVisible(self._inline_none() and self._value is not None)
 
     def _on_widget_changed(self):
         """Handle changes originating from the underlying widget."""
@@ -182,9 +263,33 @@ class Param(QWidget):
                 if widget is not None:
                     widget.setEnabled(enabled)
 
+    def _inline_none(self) -> bool:
+        """Return whether ``None`` is shown in the widget instead of a checkbox."""
+        return self.none_select and self.inline_none
+
+    def clear_button(self) -> QToolButton:
+        """Return a button setting the value to ``None``.
+
+        It is shown only for :attr:`inline_none` and while there is a value.
+        """
+        self.clear_bt = icon_button(
+            "clear", "Set to None", lambda: self.set_param(None)
+        )
+        # Keep the space, so that fields of a column stay as wide with None.
+        policy = self.clear_bt.sizePolicy()
+        policy.setRetainSizeWhenHidden(self._inline_none())
+        self.clear_bt.setSizePolicy(policy)
+        self.clear_bt.setVisible(False)
+        return self.clear_bt
+
+    def restore_value(self) -> None:
+        """Bring back the last value from ``None``, before it is edited."""
+        if self._value is None:
+            self.value = self._get_widget_value()
+
     def _is_enabled(self):
         """Return whether the parameter widget is currently enabled."""
-        if self.groupbox_layout and self.group_box:
+        if self.groupbox_layout and self.group_box and self.group_box.isCheckable():
             return self.group_box.isChecked()
         if self.none_chkbx:
             return self.none_chkbx.isChecked()
@@ -192,7 +297,7 @@ class Param(QWidget):
 
     def _check_none_state(self):
         """Sync the none-checkbox/groupbox checked state with :attr:`value`."""
-        if self.none_select:
+        if self.none_select and not self.inline_none:
             checked = self._value is not None
             if self.groupbox_layout:
                 self.group_box.setChecked(checked)
@@ -267,29 +372,40 @@ class Param(QWidget):
     def _set_widget_value(self, value):
         """Display *value* in the widget (subclass hook)."""
 
+    def _set_widget_none(self):
+        """Show ``None`` in the widget, for :attr:`inline_none` (subclass hook)."""
+
     def init_ui(self, layout):
         """Build the surrounding groupbox/checkbox/label layout around *layout*."""
         self.param_layout = layout
+        layout.setSpacing(4)
         main_layout = QHBoxLayout()
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(8)
         if self.groupbox_layout:
+            layout.setContentsMargins(6, 4, 6, 4)
             self.group_box = QGroupBox(self.alias)
             self.group_box.setLayout(layout)
 
-            if self.none_select:
+            if self.none_select and not self.inline_none:
                 self.group_box.setCheckable(True)
                 self.group_box.toggled.connect(self._on_none_changed)
             else:
                 self.group_box.setCheckable(False)
             main_layout.addWidget(self.group_box)
         else:
-            if self.none_select:
+            layout.setContentsMargins(0, 0, 0, 0)
+            if self.none_select and not self.inline_none:
                 self.none_chkbx = QCheckBox(self.alias if self.show_title else "")
+                self.none_chkbx.setToolTip("Uncheck to pass None")
                 self.none_chkbx.checkStateChanged.connect(self._on_none_changed)
-                main_layout.addWidget(self.none_chkbx)
+                self.title_widget = self.none_chkbx
             elif self.show_title:
-                name_label = QLabel(self.alias)
-                main_layout.addWidget(name_label)
-            main_layout.addLayout(layout)
+                self.title_widget = QLabel(self.alias)
+                self.title_widget.setObjectName("paramLabel")
+            if self.title_widget is not None:
+                main_layout.addWidget(self.title_widget)
+            main_layout.addLayout(layout, stretch=1)
 
         self.setLayout(main_layout)
         self._update_gui()

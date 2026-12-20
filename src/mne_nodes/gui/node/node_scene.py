@@ -1,18 +1,22 @@
 from qtpy.QtCore import QLineF, Qt
-from qtpy.QtGui import QColor, QPainter, QPen
+from qtpy.QtGui import QPainter, QPen
 from qtpy.QtWidgets import QGraphicsScene
 
+from mne_nodes.gui.gui_theme import theme_color
 from mne_nodes.gui.node.node_defaults import defaults
 
 
 class NodeScene(QGraphicsScene):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._grid_mode = "lines"
+        self._grid_mode = defaults["viewer"]["grid_mode"]
         self._grid_size = defaults["viewer"]["grid_size"]
-        self._grid_color = defaults["viewer"]["grid_color"]
-        self._bg_color = defaults["viewer"]["background_color"]
-        self.setBackgroundBrush(QColor(*self._bg_color))
+        self.apply_theme()
+
+    def apply_theme(self):
+        """Take the canvas colors from the current theme."""
+        self.setBackgroundBrush(theme_color("canvas"))
+        self.update()
 
     @property
     def grid_mode(self):
@@ -33,27 +37,6 @@ class NodeScene(QGraphicsScene):
         if size is None:
             size = defaults["viewer"]["grid_size"]
         self._grid_size = size
-
-    @property
-    def grid_color(self):
-        return self._grid_color
-
-    @grid_color.setter
-    def grid_color(self, color=None):
-        if color is None:
-            color = defaults["viewer"]["grid_color"]
-        self._grid_color = color
-
-    @property
-    def bg_color(self):
-        return self._bg_color
-
-    @bg_color.setter
-    def bg_color(self, color=None):
-        if color is None:
-            color = defaults["viewer"]["background_color"]
-        self._bg_color = color
-        self.setBackgroundBrush(QColor(*self._bg_color))
 
     def _draw_grid(self, painter, rect, pen, grid_size):
         """Draw the grid lines in the scene.
@@ -131,19 +114,15 @@ class NodeScene(QGraphicsScene):
         painter.setBrush(self.backgroundBrush())
 
         if self._grid_mode == "dots":
-            pen = QPen(QColor(*self.grid_color), 0.65)
+            pen = QPen(theme_color("canvas_grid_major"), 0.65)
             self._draw_dots(painter, rect, pen, self._grid_size)
 
         elif self._grid_mode == "lines":
             zoom = self.viewer().get_zoom()
             if zoom > -0.5:
-                pen = QPen(QColor(*self.grid_color), 0.65)
+                pen = QPen(theme_color("canvas_grid"), 0.65)
                 self._draw_grid(painter, rect, pen, self.grid_size)
-
-            color = QColor(*self._bg_color).darker(200)
-            if zoom < -0.0:
-                color = color.darker(100 - int(zoom * 110))
-            pen = QPen(color, 0.65)
+            pen = QPen(theme_color("canvas_grid_major"), 0.65)
             self._draw_grid(painter, rect, pen, self.grid_size * 8)
 
         painter.restore()

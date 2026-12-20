@@ -114,6 +114,11 @@ def test_param_load_incompatible_types(qtbot, caplog, data_type, loaded, default
         (parameter.ListGui, (1, 2), [1, 2], {}),
         (parameter.TupleGui, [1, 2], (1, 2), {}),
         (parameter.DualTupleGui, [1, 2], (1, 2), {}),
+        # Single elements and the whole pair can be None
+        (parameter.DualTupleGui, [None, 0.3], (None, 0.3), {}),
+        (parameter.DualTupleGui, None, None, {"none_select": True}),
+        (parameter.IntGui, None, None, {"none_select": True}),
+        (parameter.ComboGui, None, None, {"none_select": True, "options": ["a"]}),
         (parameter.PathGui, "data", Path("data"), {}),
         (parameter.StringGui, Path("data"), "data", {}),
         (parameter.MultiTypeGui, 3, 3.0, {"types": ["float", "str"]}),
@@ -134,6 +139,10 @@ def test_widget_load_neighboring_types(qtbot, gui_class, loaded, expected, kwarg
     qtbot.addWidget(gui)
 
     assert gui.value == expected
+    if gui.inline_none or gui_class is parameter.DualTupleGui:
+        # Values shown in the widget, also None, are read back unchanged
+        gui._on_widget_changed()
+        assert gui.value == expected
     assert type(gui.value) is type(expected)
     gui._set_param()
     assert data["value"] == expected

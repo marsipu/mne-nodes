@@ -42,6 +42,50 @@ def read_event_id(recording: BIDSPath) -> dict[str, int]:
     return dict(annotations_info["event_id"])
 
 
+def changed_event_id(
+    dataset_ids: dict[str, int], changes: dict[str, dict]
+) -> tuple[dict[str, int], dict[str, str]]:
+    """Apply changes of mne-nodes to the event IDs of a recording's events.tsv.
+
+    ``changes`` gives the new ``"name"`` and ``"value"`` by the original name,
+    e.g. ``{"Auditory/Left": {"name": "auditory/left", "value": 1}}``. A new
+    name of another event of the recording is ignored, so that events aren't
+    merged. The dataset stays unchanged.
+
+    Returns
+    -------
+    event_id : dict
+        The changed event IDs.
+    renamed : dict
+        The renamed events, old to new name, to rename in loaded annotations.
+    """
+    event_id = {}
+    renamed = {}
+    for name, value in dataset_ids.items():
+        change = changes.get(name, {})
+        new_name = str(change.get("name") or name)
+        if new_name in dataset_ids or new_name in event_id:
+            new_name = name
+        if new_name != name:
+            renamed[name] = new_name
+        event_id[new_name] = int(change.get("value", value))
+    return event_id, renamed
+
+
+def event_id_changes(
+    dataset_ids: dict[str, int], event_id: dict[str, int]
+) -> dict[str, dict]:
+    """Return the changes of event IDs, which are the dataset's in the same order
+    with other names or values, see ``changed_event_id``."""
+    return {
+        name: {"name": new_name, "value": new_value}
+        for (name, value), (new_name, new_value) in zip(
+            dataset_ids.items(), event_id.items(), strict=True
+        )
+        if (name, value) != (new_name, new_value)
+    }
+
+
 def read_event_counts(recording: BIDSPath) -> dict[tuple[str, str], int]:
     """Count the events of a recording by value and trial type.
 

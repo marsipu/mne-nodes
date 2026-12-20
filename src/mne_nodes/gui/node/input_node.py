@@ -1,8 +1,8 @@
 from copy import deepcopy
 
-import qtawesome as qta
-from qtpy.QtCore import QRectF, Signal
-from qtpy.QtGui import QColor, QPainter, QPen
+from mne_bids import get_bids_path_from_fname
+from qtpy.QtCore import Qt, Signal
+from qtpy.QtGui import QColor, QIcon, QPainter, QPixmap
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -10,10 +10,8 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QStyle,
-    QStyleOptionTabWidgetFrame,
-    QTabBar,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -21,12 +19,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.backend.selection_analysis import RunPlan, inspect_input_availability
 from mne_nodes.gui.background_task import BackgroundTask
-from mne_nodes.gui.colors import (
-    ACCENT_OPACITY,
-    ACTIVE_ACCENT_OPACITY,
-    CATEGORY_DATATYPES,
-    datatype_color,
-)
+from mne_nodes.gui.colors import datatype_color, datatype_order
 from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
 from mne_nodes.gui.dialogs.parameter_history_dialog import (
     ApplyParametersDialog,
@@ -34,65 +27,35 @@ from mne_nodes.gui.dialogs.parameter_history_dialog import (
 )
 from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
 from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
+from mne_nodes.gui.dialogs.run_plan_dialog import (
+    OUTPUT_STATUS,
+    RunPlanDialog,
+    output_status_icon,
+)
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
+from mne_nodes.gui.gui_theme import set_style_property, theme_color
+from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widget_registry import dialog_parent, get_widget
-from mne_nodes.gui.widgets.list_widgets import CheckListProgress
-from mne_nodes.gui.widgets.tree_widgets import CustomGroupTreeWidget, ShallowTreeWidget
+from mne_nodes.gui.widgets.tree_widgets import (
+    CustomGroupTreeWidget,
+    RecordingTreeWidget,
+    ShallowTreeWidget,
+)
 from mne_nodes.logger import logger
 
 
-class DatatypeTabBar(QTabBar):
-    """Native-looking tabs with restrained datatype-color underline accents."""
-
-    def paintEvent(self, event) -> None:
-        """Keep native tab styling and overlay only a thin semantic accent."""
-        super().paintEvent(event)
-        painter = QPainter(self)
-        for index in range(self.count()):
-            datatype = self.tabData(index)
-            color = datatype_color(datatype) if isinstance(datatype, str) else None
-            if color is None:
-                continue
-            accent = QColor(color)
-            opacity = (
-                ACTIVE_ACCENT_OPACITY
-                if index == self.currentIndex() and self.isTabEnabled(index)
-                else ACCENT_OPACITY
-            )
-            accent.setAlphaF(opacity)
-            rect = self.tabRect(index).adjusted(8, 0, -8, -3)
-            rect.setTop(rect.bottom() - 1)
-            painter.fillRect(rect, accent)
-        painter.end()
-
-
-class DatatypeTabWidget(QTabWidget):
-    """Datatype tabs with a subtle matching border around the active page."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setTabBar(DatatypeTabBar(self))
-        self.currentChanged.connect(self.update)
-
-    def paintEvent(self, event) -> None:
-        """Tint only the native page frame, leaving page contents unchanged."""
-        super().paintEvent(event)
-        datatype = self.tabBar().tabData(self.currentIndex())
-        color = datatype_color(datatype) if isinstance(datatype, str) else None
-        if color is None:
-            return
-        option = QStyleOptionTabWidgetFrame()
-        self.initStyleOption(option)
-        frame = self.style().subElementRect(
-            QStyle.SubElement.SE_TabWidgetTabPane, option, self
-        )
-        accent = QColor(color)
-        accent.setAlphaF(ACCENT_OPACITY)
-        painter = QPainter(self)
-        painter.setPen(QPen(accent, 1))
-        painter.drawRect(QRectF(frame).adjusted(0.5, 0.5, -0.5, -0.5))
-        painter.end()
+def color_dot(color: str | QColor, size: int = 10) -> QIcon:
+    """Return an icon of a filled circle, e.g. for the color of a datatype."""
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    painter.drawEllipse(1, 1, size - 2, size - 2)
+    painter.end()
+    return QIcon(pixmap)
 
 
 class InputWidget(QWidget):
@@ -108,28 +71,32 @@ class InputWidget(QWidget):
         self.setLayout(layout)
         self.setMinimumSize(400, 300)
 
-        # Add bids-root button
+        # Buttons for the dataset, also in the BIDS menu
         hbox = QHBoxLayout()
+        hbox.setSpacing(2)
         layout.addLayout(hbox)
-        self.root_bt = QPushButton("Set BIDS Root")
-        self.root_bt.clicked.connect(self.set_root)
-        hbox.addWidget(self.root_bt)
-        self.import_bt = QPushButton("Import recordings...")
-        self.import_bt.clicked.connect(self.import_recordings)
-        hbox.addWidget(self.import_bt)
-        self.manage_bt = QPushButton("Manage recordings...")
-        self.manage_bt.clicked.connect(self.manage_recordings)
-        hbox.addWidget(self.manage_bt)
-        self.overview_bt = QPushButton("Data overview")
-        self.overview_bt.clicked.connect(self.show_data_overview)
-        hbox.addWidget(self.overview_bt)
+        self.root_bt = self._tool_button("bids_root", "Set BIDS root", self.set_root)
+        self.import_bt = self._tool_button(
+            "import", "Import recordings...", self.import_recordings
+        )
+        self.manage_bt = self._tool_button(
+            "manage", "Manage recordings...", self.manage_recordings
+        )
+        self.overview_bt = self._tool_button(
+            "overview", "Data overview", self.show_data_overview
+        )
+        for button in (self.root_bt, self.import_bt, self.manage_bt, self.overview_bt):
+            hbox.addWidget(button)
+        hbox.addStretch()
 
         # Datatype Tab Widget
-        self.tab_widget = DatatypeTabWidget()
+        self.tab_widget = QTabWidget()
         layout.addWidget(self.tab_widget)
         # Group Widget
         self.group_widget = QWidget()
         self.group_tree = None
+        # The conditions of the group nodes, see mark_without_conditions
+        self._group_conditions = []
         self.group_layout = QVBoxLayout(self.group_widget)
         self.group_cmbx = QComboBox()
         self.group_cmbx.addItems(self.ct.scopes)
@@ -154,30 +121,57 @@ class InputWidget(QWidget):
         actions = QHBoxLayout()
         run_layout.addLayout(actions)
         self.history_button = QPushButton("Conflicts")
-        self.history_button.setIcon(qta.icon("fa6s.list-check"))
+        self.history_button.setIcon(icon("conflicts"))
         self.history_button.setToolTip(
             "Show conflicting saved parameters and affected nodes for selected inputs."
         )
         self.history_button.clicked.connect(self.show_parameter_history)
         actions.addWidget(self.history_button)
         self.apply_button = QPushButton("Apply...")
-        self.apply_button.setIcon(qta.icon("fa6s.check"))
+        self.apply_button.setIcon(icon("apply"))
         self.apply_button.setToolTip(
             "Choose recordings and apply current parameters by rerunning affected steps."
         )
         self.apply_button.clicked.connect(self.show_apply_parameters)
         actions.addWidget(self.apply_button)
-        self.run_summary = QLabel()
-        self.run_summary.setWordWrap(True)
+        self.run_summary = QWidget()
         self.run_summary.setToolTip(
             "Planned saved outputs based on parameter and upstream history, "
             "per recording or group. "
-            "Each condition or hemisphere collection counts as one output. "
-            "Unsaved counts planned runs of steps whose Save box is unchecked."
+            "Each condition or hemisphere collection counts as one output."
         )
+        summary_layout = QHBoxLayout(self.run_summary)
+        summary_layout.setContentsMargins(0, 0, 0, 0)
+        # Keep each symbol close to its count, so the line fits narrow nodes.
+        summary_layout.setSpacing(2)
+        self.status_labels = {}
+        for index, status in enumerate(OUTPUT_STATUS):
+            if index:
+                summary_layout.addSpacing(6)
+            # The symbol and count of a status share their tooltip.
+            for label in (symbol := QLabel(), count := QLabel()):
+                label.setToolTip(f"Saved outputs {OUTPUT_STATUS[status][1]}")
+                summary_layout.addWidget(label)
+            symbol.setPixmap(output_status_icon(status).pixmap(icon_size()))
+            self.status_labels[status] = count
+        summary_layout.addStretch()
+        summary_layout.addSpacing(6)
+        self.details_button = QToolButton()
+        self.details_button.setText("Details")
+        self.details_button.setIcon(icon("details"))
+        self.details_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.details_button.setToolTip(
+            "List the saved outputs of each recording that are new, updated or skipped."
+        )
+        self.details_button.clicked.connect(self.show_run_details)
+        summary_layout.addWidget(self.details_button)
+        self._plan = RunPlan()
         run_layout.addWidget(self.run_summary)
         self.run_button = QPushButton("Run")
-        self.run_button.setIcon(qta.icon("fa6s.play"))
+        self.run_button.setProperty("primary", True)
+        self.run_button.setIcon(icon("run", color=theme_color("accent_text")))
         self.run_button.setToolTip(
             "Create missing derivatives and update changed results for selected "
             "inputs. Reuse unchanged saved results."
@@ -187,6 +181,15 @@ class InputWidget(QWidget):
         layout.addWidget(run_box)
 
         self.update_widgets()
+
+    @staticmethod
+    def _tool_button(icon_name: str, tooltip: str, slot) -> QToolButton:
+        button = QToolButton()
+        button.setIcon(icon(icon_name))
+        button.setIconSize(icon_size(1.3))
+        button.setToolTip(tooltip)
+        button.clicked.connect(slot)
+        return button
 
     def update_run_controls(self, enabled: bool, plan: RunPlan) -> None:
         """Preview derivative changes and respect input selection."""
@@ -199,17 +202,22 @@ class InputWidget(QWidget):
             if allow_mixed
             else "Enforce current parameters. Apply chooses recordings."
         )
-        summary = (
-            f"{plan.updated} to update | {plan.created} new | {plan.skipped} skipped"
-        )
-        if plan.unsaved:
-            summary += f" | {plan.unsaved} unsaved"
-        self.run_summary.setText(summary)
+        self._plan = plan
+        counts = {
+            "updated": plan.updated,
+            "created": plan.created,
+            "skipped": plan.skipped,
+        }
+        for status, label in self.status_labels.items():
+            label.setText(str(counts[status]))
+        self.details_button.setEnabled(bool(plan.outputs))
         pending = plan.updated + plan.created
-        self.run_button.setObjectName("pendingRun" if pending else "")
-        self.run_button.setStyleSheet(
-            "QPushButton#pendingRun { border: 2px solid #ff7828; }" if pending else ""
-        )
+        set_style_property(self.run_button, "attention", bool(pending))
+
+    def show_run_details(self) -> None:
+        """List the planned saved outputs per recording with their status."""
+        with gui_error():
+            RunPlanDialog(self._plan, parent=self).open()
 
     def _parameter_policy_changed(self, allow_mixed: bool) -> None:
         with gui_error():
@@ -262,17 +270,24 @@ class InputWidget(QWidget):
                 )
                 checked[:] = [name for name in checked if name in available]
         self.ct.set("selected_inputs", self.selected_inputs)
-        # Clear tab widget
-        self.tab_widget.clear()
+        # Remove the old tabs, deleting their lists but keeping the group page
+        while self.tab_widget.count():
+            page = self.tab_widget.widget(0)
+            self.tab_widget.removeTab(0)
+            if page is not self.group_widget:
+                page.deleteLater()
         # Populate lists
         for dt, data in inventory.items():
             checked = self.selected_inputs.setdefault(dt, [])
-            dt_list = CheckListProgress(data, checked=checked, ui_button_pos="bottom")
+            recordings = [get_bids_path_from_fname(name) for name in data]
+            dt_list = RecordingTreeWidget(recordings, checked)
             dt_list.checkedChanged.connect(
                 lambda slct, dt=dt: self.ct.input_selection_changed(slct, data_type=dt)
             )
             index = self.tab_widget.addTab(dt_list, dt)
-            self.tab_widget.tabBar().setTabData(index, dt)
+            color = datatype_color(dt)
+            if color is not None:
+                self.tab_widget.setTabIcon(index, color_dot(color))
         # Initialize group widget via combobox
         self.tab_widget.addTab(self.group_widget, "Groups")
         gb = self.ct.get("group_by")
@@ -342,8 +357,40 @@ class InputWidget(QWidget):
                 checked, data_type=group_by
             )
         )
+        if group_by == "custom":
+            self.group_tree.dataChanged.connect(self._mark_members)
+            self._mark_members()
         self.group_layout.addWidget(self.group_tree)
         self.group_widget.update()
+
+    def mark_without_conditions(self, names: list[str]) -> None:
+        """Mark recordings of custom groups defining none of the conditions."""
+        if names != self._group_conditions:
+            self._group_conditions = names
+            self._mark_members()
+
+    def _mark_members(self, *_args) -> None:
+        if not isinstance(self.group_tree, CustomGroupTreeWidget):
+            return
+        names = self._group_conditions
+        items = {
+            item: get_bids_path_from_fname(item)
+            for members in self.group_tree.model._data.values()
+            for item in members
+        }
+        lacking = {
+            id(path) for path in self.ct.without_conditions(names, [*items.values()])
+        }
+        note = (
+            "Defines none of the conditions of the group nodes "
+            f"({', '.join(names)}), so these leave it out. Define them in "
+            "BIDS > Events and conditions."
+        )
+        self.group_tree.set_item_notes(
+            {item: note for item, path in items.items() if id(path) in lacking}
+            if names
+            else {}
+        )
 
     def show_data_overview(self) -> None:
         """Show availability in a native dialog outside the node's graphics proxy."""
@@ -413,24 +460,19 @@ class InputNode(BaseNode):
                 old_id=port_kwargs.get("old_id"),
                 warn_existing=False,
             )
-        # Use the palette's category and datatype order; keep unknown types last.
-        order = {
-            datatype: index
-            for index, datatype in enumerate(
-                datatype
-                for datatypes in CATEGORY_DATATYPES.values()
-                for datatype in datatypes
-            )
-        }
+        # Order outputs like the datatype groups; keep unknown types last.
         ordered = sorted(
-            self.outputs,
-            key=lambda port: (order.get(port.name.lower(), len(order)), port.name),
+            self.outputs, key=lambda port: (datatype_order(port.name), port.name)
         )
         for port in ordered:
             self._outputs.move_to_end(port.id)
         self.update_output_availability()
         if self.scene() is not None:
             self.draw_node()
+
+    def accent_color(self) -> QColor:
+        """The dataset is the start of every pipeline, marked in the accent."""
+        return theme_color("accent")
 
     def enable_start(self, enable: bool = True) -> None:
         """Enable the dedicated run controls when inputs are selected."""
@@ -441,6 +483,8 @@ class InputNode(BaseNode):
         """Refresh the pending-update indicator without rebuilding the node."""
         if self.input_widget is not None:
             viewer = self.viewer
+            if viewer is not None:
+                viewer.update_idle_nodes()
             plan = viewer.run_plan() if viewer is not None else RunPlan()
             self.input_widget.update_run_controls(self._run_enabled, plan)
 
@@ -461,17 +505,20 @@ class InputNode(BaseNode):
         )
         self._empty_rooms = empty_rooms
         associated = {"subject": bool(subjects), "raw_er": bool(empty_rooms)}
-        visibility_changed = False
+        folded = []
         for port in self.outputs:
             reason = unavailable.get(port.name, "")
-            if port.name in associated:
-                visible = associated[port.name]
-                visibility_changed |= port.isVisible() != visible
-                port.setVisible(visible)
-                if not visible:
-                    reason = f"No {port.name} data in this dataset."
+            present = associated.get(port.name, True)
+            if not present:
+                reason = f"No {port.name} data in this dataset."
             port.setEnabled(not reason)
             port.setOpacity(0.35 if reason else 1.0)
             port.setToolTip(reason)
-        if visibility_changed and self.scene() is not None:
-            self.draw_node()
+            # Unavailable outputs go behind the "+N" marker unless connected.
+            if not present:
+                port.setVisible(False)
+            elif reason and not port.connected_ports:
+                folded.append(port)
+            else:
+                port.setVisible(True)
+        self.fold_ports(folded)

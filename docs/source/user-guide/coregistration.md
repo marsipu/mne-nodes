@@ -11,10 +11,11 @@ You need digitized head points with fiducials in the BIDS dataset and a
 
 Open **BIDS > Coregistration...**.
 
-![The coregistration dialog with a digitization group and its recordings](../_static/screenshots/linux/coregistration.png)
+![The coregistration dialog with a digitization group](../_static/screenshots/linux/coregistration.png)
 
-1. Select a group. Recordings of one subject and session with identical
-   digitization share a group.
+1. Select a group. Recordings of one subject and session share a group only
+   if their digitization is identical in every point, so one transformation
+   applies to all of them.
 2. Choose the **FreeSurfer subject**. Check that it really is this
    participant, even if it was selected automatically.
 3. Click **Automatic coregistration**, or fit by hand with **Manual
@@ -22,13 +23,22 @@ Open **BIDS > Coregistration...**.
 4. Always inspect the alignment in the manual window, then choose **Save to
    derivatives**.
 
+The transformation is saved for every recording of the group.
+
 !!! warning
     A check mark means that a transformation exists, not that it is correct.
 
-## Reuse a transformation
+## Shared transformations
 
-Select the recording that has a transformation and click **Reuse selected
-transformation for group** to apply it to the other recordings of the group.
+If only some recordings of a group have a transformation, for example one
+from earlier software, the dialog saves it for the others when it opens. If
+the recordings already have different transformations, nothing is saved and
+the dialog asks you to inspect the group and save one transformation for all
+of it.
 
 Transformations are saved per recording in the
 [results folder](derivatives.md). You are asked before a file is replaced.
+
+The transformation between the MEG device and the head, measured with the
+head position coils, is part of each recording and differs between them. The
+forward solution takes it from the recording's own measurement info.
