@@ -4,9 +4,11 @@ import itertools
 from collections import deque
 from dataclasses import dataclass, field
 
-# Long pipes are split into chains of virtual nodes. A higher weight keeps such
-# chains straight, so they pass through the reserved channels between nodes.
-LONG_EDGE_WEIGHT = 4.0
+# Long pipes are split into chains of virtual nodes that reserve a channel
+# between the nodes of the layers they pass. Pipes are drawn as one curve
+# between their ports, so a high weight keeps the chain nearly straight and
+# the curve inside its channel.
+LONG_EDGE_WEIGHT = 50.0
 
 
 @dataclass(eq=False)

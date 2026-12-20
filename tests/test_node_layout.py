@@ -21,13 +21,14 @@ def viewer(ct, qtbot):
     widget_registry().unregister("viewer", viewer)
 
 
-def _node(viewer, name, size=None):
+def _node(viewer, name, size=None, inputs=("raw",), outputs=("raw",)):
     node = BaseNode(
         viewer.ct,
         name=name,
         ports=[
-            {"name": "raw", "port_type": "in", "multi_connection": True},
-            {"name": "raw", "port_type": "out", "multi_connection": True},
+            {"name": port, "port_type": port_type, "multi_connection": True}
+            for port_type, ports in (("in", inputs), ("out", outputs))
+            for port in ports
         ],
     )
     if size is not None:
@@ -37,8 +38,8 @@ def _node(viewer, name, size=None):
     return viewer.add_node(node)
 
 
-def _connect(source, target):
-    source.output(port_name="raw").connect_to(target.input(port_name="raw"))
+def _connect(source, target, output="raw", port_input="raw"):
+    source.output(port_name=output).connect_to(target.input(port_name=port_input))
 
 
 def _pipes(viewer):
@@ -60,23 +61,62 @@ def _obstructions(viewer):
     )
 
 
-def test_auto_layout(viewer):
+GRAPHS = {
+    "sizes": (
+        {"fwd": (350, 240), "src": (90, 40)},
+        {},
+        [
+            ("raw", "filter"),
+            ("filter", "epochs"),
+            ("epochs", "evoked"),
+            ("src", "fwd"),
+            ("bem", "fwd"),
+            ("fwd", "inv"),
+            ("epochs", "inv"),
+            ("inv", "stc"),
+            ("evoked", "stc"),
+        ],
+    ),
+    # A long pipe ending at a lower port of its target passes a middle node.
+    "long pipe": (
+        {
+            "input": (480, 600),
+            "filter": (230, 110),
+            "epochs": (250, 70),
+            "evoked": (270, 70),
+            "cov": (250, 70),
+            "stc": (200, 60),
+        },
+        {
+            "input": ((), ("raw", "info")),
+            "fwd": (("info",), ("fwd",)),
+            "stc": (("evoked", "cov", "fwd"), ("stc",)),
+        },
+        [
+            ("input", "filter"),
+            ("filter", "epochs"),
+            ("epochs", "evoked"),
+            ("epochs", "cov"),
+            ("input", "fwd", "info", "info"),
+            ("evoked", "stc", "raw", "evoked"),
+            ("cov", "stc", "raw", "cov"),
+            ("fwd", "stc", "fwd", "fwd"),
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("graph", GRAPHS)
+def test_auto_layout(viewer, graph):
     """Auto-layout yields a stable, left-to-right, non-overlapping graph."""
-    names = ["raw", "filter", "epochs", "evoked", "fwd", "inv", "stc", "src", "bem"]
-    sizes = {"fwd": (350, 240), "src": (90, 40)}
-    nodes = {name: _node(viewer, name, sizes.get(name)) for name in names}
-    for source, target in [
-        ("raw", "filter"),
-        ("filter", "epochs"),
-        ("epochs", "evoked"),
-        ("src", "fwd"),
-        ("bem", "fwd"),
-        ("fwd", "inv"),
-        ("epochs", "inv"),
-        ("inv", "stc"),
-        ("evoked", "stc"),
-    ]:
-        _connect(nodes[source], nodes[target])
+    sizes, ports, connections = GRAPHS[graph]
+    names = dict.fromkeys(name for pair in connections for name in pair[:2])
+    nodes = {
+        name: _node(viewer, name, sizes.get(name), *ports.get(name, ()))
+        for name in names
+    }
+    for source, target, *port_names in connections:
+        _connect(nodes[source], nodes[target], *port_names)
     for index, node in enumerate(nodes.values()):
         node.setPos(index * 37 % 500, index * 613 % 1700)
     viewer.auto_layout_nodes()
