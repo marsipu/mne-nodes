@@ -74,7 +74,8 @@ saved results as well. Removal cannot be undone.
 folder you choose and selects it. It contains a MEG recording, an MRI, a
 FreeSurfer reconstruction, and a head-to-MRI transformation.
 
-![The BIDS menu with Add Sample BIDS Data](../_static/screenshots/linux/bids-menu.png)
+![The BIDS menu with Add Sample BIDS Data](../_static/screenshots/linux/bids-menu.png#only-light)
+![The BIDS menu with Add Sample BIDS Data](../_static/screenshots/linux/bids-menu-dark.png#only-dark)
 
 ## Use your own dataset
 
@@ -117,13 +118,15 @@ subject or session to check all of its recordings. **Group by** sets the order
 of the levels, and the label button next to it shows the full file names; both
 apply to all lists of recordings.
 
-![The input node with a checked recording](../_static/screenshots/linux/select-recordings.png)
+![The input node with a checked recording](../_static/screenshots/linux/select-recordings.png#only-light)
+![The input node with a checked recording](../_static/screenshots/linux/select-recordings-dark.png#only-dark)
 
 To process recordings together, switch to **Groups** and group them by subject,
 session, run, task, or your own custom groups. To fill a custom group, select its
 recordings the same way, by checking them or by BIDS entities.
 
-![The Groups tab of the input node](../_static/screenshots/linux/groups.png)
+![The Groups tab of the input node](../_static/screenshots/linux/groups.png#only-light)
+![The Groups tab of the input node](../_static/screenshots/linux/groups-dark.png#only-dark)
 
 ## Associated data
 
@@ -156,7 +159,8 @@ with `mne.find_events`, see [Events and conditions](conditions.md).
 Hover over a cell for details, and click **Refresh** after adding files outside
 the application.
 
-![The data overview table](../_static/screenshots/linux/data-overview.png)
+![The data overview table](../_static/screenshots/linux/data-overview.png#only-light)
+![The data overview table](../_static/screenshots/linux/data-overview-dark.png#only-dark)
 
 !!! warning
     A match by file name does not prove that an MRI or a transformation belongs

@@ -11,7 +11,8 @@ You need digitized head points with fiducials in the BIDS dataset and a
 
 Open **BIDS > Coregistration...**.
 
-![The coregistration dialog with a digitization group](../_static/screenshots/linux/coregistration.png)
+![The coregistration dialog with a digitization group](../_static/screenshots/linux/coregistration.png#only-light)
+![The coregistration dialog with a digitization group](../_static/screenshots/linux/coregistration-dark.png#only-dark)
 
 1. Select a group. Recordings of one subject and session share a group only
    if their digitization is identical in every point, so one transformation

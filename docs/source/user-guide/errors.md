@@ -3,7 +3,8 @@
 When something fails, a dialog shows the error. Errors of a running pipeline
 appear in the console.
 
-![The error dialog with a traceback and the report buttons](../_static/screenshots/linux/error-dialog.png)
+![The error dialog with a traceback and the report buttons](../_static/screenshots/linux/error-dialog.png#only-light)
+![The error dialog with a traceback and the report buttons](../_static/screenshots/linux/error-dialog-dark.png#only-dark)
 
 | Button | Effect |
 | --- | --- |

@@ -6,21 +6,21 @@
 [project]
 name = "Documentation demo"
 dataset = "../../tests/tiny_bids"
-theme = "light"
+# Light screenshots are saved as <name>.png, dark ones as <name>-dark.png.
+themes = ["light", "dark"]
 font_size = 12
 window_size = [1800, 900]
 plugins = ["resource:example_plugin_config.json"]
 inputs = { eeg = ["*.vhdr"] }
 connections = [
-    "input.eeg -> prepare_eeg.raw",
-    "prepare_eeg.raw -> example_filter.raw",
+    "input.eeg -> example_filter.raw",
     "example_filter.raw -> create_epochs.raw",
     "create_epochs.epochs -> average_epochs.epochs",
     "create_epochs.epochs -> noise_covariance.epochs",
-    "prepare_eeg.raw -> spherical_forward.raw",
+    "input.info -> create_forward.info",
     "average_epochs.evoked -> estimate_sources.evoked",
     "noise_covariance.cov -> estimate_sources.cov",
-    "spherical_forward.forward -> estimate_sources.forward",
+    "create_forward.forward -> estimate_sources.forward",
 ]
 
 [[project.imports]]
@@ -33,9 +33,6 @@ function = "example_filter"
 parameters = { highpass = 5 }
 
 [[project.nodes]]
-function = "prepare_eeg"
-
-[[project.nodes]]
 function = "create_epochs"
 
 [[project.nodes]]
@@ -45,17 +42,19 @@ function = "average_epochs"
 function = "noise_covariance"
 
 [[project.nodes]]
-function = "spherical_forward"
+function = "create_forward"
 
 [[project.nodes]]
 function = "estimate_sources"
 
 [[screenshots]]
 name = "pipeline"
-size = [1800, 900]
+# The first impression on the README and the start page: large and readable
+size = [1400, 640]
+font_size = 14
 steps = [
     { run = ["input"], timeout = 120 },
-    { resize = "window.console_dock", width = 480 },
+    { call = "window.console_dock.hide" },
     { call = "viewer.zoom_to_nodes" },
 ]
 
@@ -64,18 +63,18 @@ name = "connect-ports"
 capture = "viewer"
 window_size = [1000, 560]
 steps = [
-    { call = "output:prepare_eeg.raw.disconnect_from", args = ["@input:example_filter.raw"] },
-    { call = "viewer.zoom_to_nodes", args = [["@node:prepare_eeg", "@node:example_filter"]] },
-    { drag = "output:prepare_eeg.raw", to = "input:example_filter.raw", offset = [-40, 0], release = false },
+    { call = "output:example_filter.raw.disconnect_from", args = ["@input:create_epochs.raw"] },
+    { call = "viewer.zoom_to_nodes", args = [["@node:example_filter", "@node:create_epochs"]] },
+    { drag = "output:example_filter.raw", to = "input:create_epochs.raw", offset = [-40, 0], release = false },
 ]
 
 [[screenshots.highlights]]
-target = "output:prepare_eeg.raw"
+target = "output:example_filter.raw"
 text = "Drag from an output port"
 position = "top"
 
 [[screenshots.highlights]]
-target = "input:example_filter.raw"
+target = "input:create_epochs.raw"
 text = "Release on a compatible input (marked green)"
 color = "#1e88e5"
 position = "top"
@@ -177,7 +176,7 @@ name = "add-node"
 capture = "viewer"
 window_size = [1000, 560]
 steps = [
-    { call = "viewer.zoom_to_nodes", args = [["@node:input", "@node:prepare_eeg"]] },
+    { call = "viewer.zoom_to_nodes", args = [["@node:input", "@node:example_filter"]] },
     { menu = "viewer", offset = [40, -100], item = "documentation_processing > create_epochs" },
 ]
 
@@ -213,7 +212,7 @@ window_size = [1000, 560]
 steps = [
     { call = "window.console_dock.hide" },
     { call = "viewer.set_compact_nodes", args = [true] },
-    { call = "viewer.zoom_to_nodes", args = [["@node:prepare_eeg", "@node:create_epochs"]] },
+    { call = "viewer.zoom_to_nodes", args = [["@node:example_filter", "@node:create_epochs"]] },
 ]
 
 [[screenshots.highlights]]
@@ -227,12 +226,12 @@ window_size = [1350, 750]
 steps = [
     { call = "node:create_epochs.setChecked", args = [true] },
     { call = "node:average_epochs.setChecked", args = [true] },
-    { call = "node:prepare_eeg.setChecked", args = [true] },
+    { call = "node:example_filter.setChecked", args = [true] },
     { run = ["input"], timeout = 120 },
     { resize = "window.console_dock", width = 460 },
     { set = "node:example_filter.parameter_guis.lowpass.value", value = 40 },
     { wait = 200 },
-    { call = "viewer.zoom_to_nodes", args = [["@node:input", "@node:prepare_eeg"]] },
+    { call = "viewer.zoom_to_nodes", args = [["@node:input", "@node:example_filter"]] },
 ]
 
 [[screenshots.highlights]]

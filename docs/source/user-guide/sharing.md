@@ -6,7 +6,8 @@ Save the pipeline with **File > Save Pipeline** or **Save Pipeline As...**
 as a `.json` file to reopen it in mne-nodes. To run it elsewhere, choose
 **File > Export Pipeline...** (`Ctrl+E`) and the kind of export.
 
-![The export dialog](../_static/screenshots/linux/export-dialog.png)
+![The export dialog](../_static/screenshots/linux/export-dialog.png#only-light)
+![The export dialog](../_static/screenshots/linux/export-dialog-dark.png#only-dark)
 
 | Export as | Creates | Use it to |
 | --- | --- | --- |
@@ -187,7 +188,8 @@ To share it as a Python package, e.g. on PyPI, choose
 **Plugins > Manage Plugins > Make Package...** for the plugin and fill in the
 package details.
 
-![The plugin package dialog](../_static/screenshots/linux/plugin-package.png)
+![The plugin package dialog](../_static/screenshots/linux/plugin-package.png#only-light)
+![The plugin package dialog](../_static/screenshots/linux/plugin-package-dark.png#only-dark)
 
 This copies the plugin into a new project folder with a `pyproject.toml` and
 uses the copy from then on. Other files of the plugin folder, such as helper

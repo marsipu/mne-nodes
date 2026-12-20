@@ -88,7 +88,8 @@ exposed.
 Choose **Plugins > Import Functions...** and click **Load File**. You can also
 drop a `.py` file onto the main window or paste code with `Ctrl+V`.
 
-![The function importer with code on the left and the node definition on the right](../_static/screenshots/linux/function-importer.png)
+![The function importer with code on the left and the node definition on the right](../_static/screenshots/linux/function-importer.png#only-light)
+![The function importer with code on the left and the node definition on the right](../_static/screenshots/linux/function-importer-dark.png#only-dark)
 
 | Control | Purpose |
 | --- | --- |
@@ -112,7 +113,8 @@ definition is lost; you are asked to confirm this when re-analyzing or saving.
 
 The gear button of a parameter selects its widget and default value.
 
-![The parameter configuration dialog](../_static/screenshots/linux/configure-parameter.png)
+![The parameter configuration dialog](../_static/screenshots/linux/configure-parameter.png#only-light)
+![The parameter configuration dialog](../_static/screenshots/linux/configure-parameter-dark.png#only-dark)
 
 The gear button of an input or output sets the accepted connections and the
 BIDS suffix and file extension of [saved results](derivatives.md). MNE data is
