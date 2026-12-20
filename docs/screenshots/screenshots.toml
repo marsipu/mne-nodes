@@ -178,7 +178,7 @@ capture = "viewer"
 window_size = [1000, 560]
 steps = [
     { call = "viewer.zoom_to_nodes", args = [["@node:input", "@node:prepare_eeg"]] },
-    { menu = "viewer", offset = [40, -30], item = "documentation_processing > create_epochs" },
+    { menu = "viewer", offset = [40, -100], item = "documentation_processing > create_epochs" },
 ]
 
 [[screenshots]]
