@@ -1,5 +1,6 @@
 ; Inno Setup script for the Windows installer of MNE-Nodes.
 ; Build it with development/build_installer.py, which passes these defines:
+;   AppGuid         the GUID that identifies MNE-Nodes as installed application
 ;   AppVersion      the version shown to users, e.g. 0.1.2 or 0.1.3.dev2+g1234567
 ;   NumericVersion  the version as four numbers for the file properties
 ;   DistDir         the one-folder application built by PyInstaller
@@ -10,9 +11,6 @@
   #error Build the installer with development/build_installer.py
 #endif
 
-; Never change the AppId: Windows identifies installed versions by it, and a
-; new version only replaces earlier ones that were installed with this AppId.
-#define AppGuid "3B9C290B-AC57-4490-8EB5-F0EA3501B188"
 #define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\{" + AppGuid + "}_is1"
 
 [Setup]
@@ -68,6 +66,7 @@ function UninstallPrevious(RootKey: Integer): String;
 var
   Uninstaller: String;
   ResultCode: Integer;
+  Waited: Integer;
 begin
   Result := '';
   if not RegQueryStringValue(RootKey, '{#UninstallKey}', 'UninstallString',
@@ -82,9 +81,20 @@ begin
   if not ShellExec('', Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '',
                    SW_HIDE, ewWaitUntilTerminated, ResultCode)
      or (ResultCode <> 0) then
+  begin
     Result := 'The installed version of MNE-Nodes could not be uninstalled. '
       + 'Close MNE-Nodes, uninstall it in the Windows settings and run this '
       + 'installer again.';
+    Exit;
+  end;
+  { The uninstaller deletes itself only after it returned. Wait for it, so that
+    it does not remove files of the new version. }
+  Waited := 0;
+  while FileExists(Uninstaller) and (Waited < 30000) do
+  begin
+    Sleep(250);
+    Waited := Waited + 250;
+  end;
 end;
 
 { Remove earlier versions completely before installing, so that no files of

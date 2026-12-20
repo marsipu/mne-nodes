@@ -32,6 +32,10 @@ from run_frozen_smoke import frozen_executable
 ROOT = Path(__file__).resolve().parent.parent
 INSTALLERS = ROOT / "development" / "installers"
 WINDOWS_SETUP = "mne-nodes-windows-setup.exe"
+# Never change the AppId of the Windows installer: Windows identifies installed
+# versions by it, and a new version only replaces those with the same AppId.
+WINDOWS_APP_ID = "3B9C290B-AC57-4490-8EB5-F0EA3501B188"
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 MACOS_DMG = "mne-nodes-macos-arm64.dmg"
 LINUX_DEB = "mne-nodes-linux-amd64.deb"
 LINUX_RPM = "mne-nodes-linux-x86_64.rpm"
@@ -112,6 +116,7 @@ def build_windows(dist_dir: Path, version: str) -> list[Path]:
     run(
         find_iscc(),
         "/Qp",
+        f"/DAppGuid={WINDOWS_APP_ID}",
         f"/DAppVersion={version}",
         f"/DNumericVersion={'.'.join(map(str, release))}",
         f"/DDistDir={dist_dir / 'mne-nodes'}",
@@ -226,10 +231,20 @@ def check_windows(setup: Path, version: str) -> None:
                 "/CURRENTUSER", f"/DIR={target}", f"/LOG={log}")  # fmt: skip
             check_version(target / "mne-nodes.exe", version)
         log_text = log.read_text(errors="replace")
-        if "Uninstalling previous version" not in log_text:
+        uninstallers = sorted(path.name for path in target.glob("unins*.exe"))
+        if "Uninstalling previous version" not in log_text or len(uninstallers) > 1:
             print(log_text, flush=True)
-            sys.exit("The upgrade did not uninstall the previous version first.")
-        run(target / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+            sys.exit(
+                "The upgrade did not uninstall the previous version completely "
+                f"first. Uninstallers: {', '.join(uninstallers)}"
+            )
+        # Uninstall like the Windows settings do.
+        import winreg
+
+        key = rf"{UNINSTALL_KEY}\{{{WINDOWS_APP_ID}}}_is1"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as uninstall_key:
+            uninstaller = winreg.QueryValueEx(uninstall_key, "UninstallString")[0]
+        run(uninstaller.strip('"'), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
         # The uninstaller continues in a copy of itself in the background.
         for _ in range(60):
             if not (target / "mne-nodes.exe").exists():
