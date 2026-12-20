@@ -1003,6 +1003,7 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
     from types import SimpleNamespace
 
     from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.pipeline_utils import open_plot_windows
     from mne_nodes.gui.node.node_viewer import NodeViewer
     from tests._test_utils import run_generated
 
@@ -1157,6 +1158,8 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         graph = viewer.to_dict()
         graph.pop("converging")
         viewer.from_dict(graph)
+        # Widgets of removed nodes are no windows, which runs would wait for.
+        assert not open_plot_windows()
         execute()
         assert results == [["dataset", "second", "first"]]
     else:

@@ -622,6 +622,8 @@ class BaseNode(QGraphicsItem):
                 continue
             widget = proxy.widget()
             if widget is not None:
+                # Detached, it would be a visible window until it is deleted.
+                widget.hide()
                 proxy.setWidget(None)
                 widget.deleteLater()
             proxy.setParentItem(None)
