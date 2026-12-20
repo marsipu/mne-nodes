@@ -20,8 +20,9 @@ from qtpy.QtCore import (
     QTimer,
     Signal,
 )
-from qtpy.QtGui import QAction, QColor, QPainter, QPainterPath
+from qtpy.QtGui import QAction, QColor, QPainter, QPainterPath, QWheelEvent
 from qtpy.QtWidgets import (
+    QAbstractScrollArea,
     QApplication,
     QGraphicsPathItem,
     QGraphicsProxyWidget,
@@ -2363,15 +2364,58 @@ class NodeViewer(QGraphicsView):
         self._previous_pos = event.pos()
         super().mouseMoveEvent(event)
 
+    def _scroll_area_at(self, event):
+        """Return the scrollable area in a node under the wheel and its position.
+
+        Only areas that can scroll in the wheel's direction count, so the
+        viewer still zooms over everything else.
+        """
+        item = self.itemAt(event.position().toPoint())
+        if not isinstance(item, QGraphicsProxyWidget) or item.widget() is None:
+            return None, None
+        top = item.widget()
+        pos = item.mapFromScene(self.mapToScene(event.position().toPoint())).toPoint()
+        delta = event.angleDelta()
+        vertical = abs(delta.y()) >= abs(delta.x())
+        widget = top.childAt(pos) or top
+        while widget is not None:
+            if isinstance(widget, QAbstractScrollArea):
+                bar = (
+                    widget.verticalScrollBar()
+                    if vertical
+                    else widget.horizontalScrollBar()
+                )
+                if bar.maximum() > bar.minimum():
+                    viewport = widget.viewport()
+                    return viewport, QPointF(viewport.mapFrom(top, pos))
+            if widget is top:
+                break
+            widget = widget.parentWidget()
+        return None, None
+
     def wheelEvent(self, event):
-        try:
-            delta = event.delta()
-        except AttributeError:
-            # For PyQt5
-            delta = event.angleDelta().y()
-            if delta == 0:
-                delta = event.angleDelta().x()
-        self._set_viewer_zoom(delta, pos=event.pos())
+        viewport, pos = self._scroll_area_at(event)
+        if viewport is not None:
+            # Scroll the area under the cursor instead of zooming. The event
+            # goes to the area directly, so the viewer never pans at its ends.
+            QApplication.sendEvent(
+                viewport,
+                QWheelEvent(
+                    pos,
+                    event.globalPosition(),
+                    event.pixelDelta(),
+                    event.angleDelta(),
+                    event.buttons(),
+                    event.modifiers(),
+                    event.phase(),
+                    event.inverted(),
+                    event.source(),
+                ),
+            )
+            event.accept()
+            return
+        delta = event.angleDelta().y() or event.angleDelta().x()
+        self._set_viewer_zoom(delta, pos=event.position().toPoint())
 
     def dropEvent(self, event):
         pos = self.mapToScene(event.pos())
