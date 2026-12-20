@@ -16,6 +16,7 @@ with screenshots:
   for pipelines, data, plugins, your own nodes, and sharing
 - [Developer guide](https://marsipu.github.io/mne-nodes/development/contributing.html)
   for architecture and contributor standards
+- [Changelog](CHANGELOG.md) for the changes in each version
 
 The screenshot above is generated from the application whenever the
 documentation is deployed.

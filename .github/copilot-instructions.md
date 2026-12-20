@@ -71,11 +71,13 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 ## Changelog
 
 - Record each change that users or plugin authors notice in
-  `docs/source/changelog.md` under "Unreleased", in the commit that makes it.
+  `CHANGELOG.md` under "Unreleased", in the commit that makes it.
   Internal refactoring, tests, CI and documentation fixes need no entry.
 - Write for users: what changed and what they need to do, not how it was
   implemented. Use one bullet per change, under Compatibility, Added, Changed,
-  Fixed or Removed, and link to the documentation where it helps.
+  Fixed or Removed, and link to the documentation where it helps. Link to the
+  website (`https://marsipu.github.io/mne-nodes/...html`), since the file is
+  also read on GitHub.
 - List each migration or break of pipeline files, plugin configurations, the
   plugin interface or derivative names under Compatibility, with what older
   versions of mne-nodes do with the new files.

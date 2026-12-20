@@ -119,6 +119,7 @@ include = [
     "/zensical.toml",
     "/README.md",
     "/CONTRIBUTING.md",
+    "/CHANGELOG.md",
     "/LICENSE",
 ]
 
