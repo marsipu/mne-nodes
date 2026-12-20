@@ -499,6 +499,7 @@ QAbstractItemView:disabled { color: $text_disabled; }
 QAbstractItemView::item { padding: 2px 4px; }
 QAbstractItemView::item:hover { background: $hover; }
 QAbstractItemView::item:selected { background: $selection; color: $text; }
+QAbstractItemView::item:disabled { color: $text_disabled; }
 QTableView { gridline-color: $border; }
 QTableView QTableCornerButton::section { background: $surface_alt; border: none; }
 QTreeView::branch { background: transparent; }

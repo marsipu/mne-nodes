@@ -30,12 +30,12 @@ event IDs and conditions for a selection of recordings:
 - **Recordings**: [Select](data.md#select-recordings)
 - **Event IDs**: **Show events...** lists the events of the selected
   recordings with their values, names and numbers. The event IDs of the trial
-  types in the dataset are listed first. For recordings without trial types,
-  add names and values below them, or add the unnamed values from the events
-  list and rename them.
+  types in the dataset are listed first and grayed out. For recordings without
+  trial types, add names and values below them, or add the unnamed values from
+  the events list and rename them.
 
-  To rename events of the dataset or change their values, check **Change event
-  IDs of the dataset**. This isn't recommended: the changes only apply when
+  To rename the grayed-out events of the dataset or change their values, check
+  **Change event IDs of the dataset**. This isn't recommended: the changes only apply when
   mne-nodes loads the recordings. The dataset stays unchanged, so other tools
   still see the original event IDs. **Restore** removes the changes.
 - **Conditions**: name a condition and check its events. Event names can be

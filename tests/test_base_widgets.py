@@ -234,10 +234,11 @@ def test_checklist_functionality(qtbot, widget_name, data_type, test_data):
     qtbot.addWidget(widget)
 
 
-def test_edit_models_keep_data():
+def test_edit_models_keep_data(qtbot):
     """Removing, adding and renaming rows changes only the intended entries."""
     from mne_nodes.gui.widget_models.dict_models import EditDictModel
     from mne_nodes.gui.widget_models.list_models import EditListModel
+    from mne_nodes.gui.widgets.dict_widgets import EditDict
 
     items = ["a", "b", "a", "c"]
     EditListModel(items).removeRows(2, 1)
@@ -253,6 +254,17 @@ def test_edit_models_keep_data():
     model.removeRows(0, 2)
     model.insertRows(0, 1)
     assert list(data) == ["", "c"]
+
+    # Fixed rows, e.g. the dataset's event IDs, stay and new rows follow them.
+    data = {"a": 1, "b": 2, "c": 3}
+    widget = EditDict(data, fixed_rows=2)
+    qtbot.addWidget(widget)
+    assert not widget.model.flags(widget.model.index(1, 1))
+    widget.set_fixed_rows(2, editable=True)
+    widget.view.selectRow(0)
+    widget.remove_row()
+    widget.add_row()
+    assert list(data) == ["a", "b", "", "c"]
 
     # Editable trees write edits back in place, also below renamed keys.
     from mne_nodes.gui.widget_models.tree_models import ShallowTreeModel, TreeModel

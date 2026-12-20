@@ -150,9 +150,9 @@ class EditDict(BaseDict):
         Set True to resize the rows to contents.
     resize_columns : bool
         Set True to resize the columns to contents.
-    locked : set | None
-        Keys whose entries are shown disabled and can't be edited or removed,
-        see ``set_locked``.
+    fixed_rows : int
+        The number of first rows that can't be removed, see
+        ``set_fixed_rows``.
     """
 
     def __init__(
@@ -164,13 +164,13 @@ class EditDict(BaseDict):
         title=None,
         resize_rows=False,
         resize_columns=False,
-        locked=None,
+        fixed_rows=0,
     ):
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
 
         super().__init__(
-            model=EditDictModel(data, locked=locked),
+            model=EditDictModel(data, fixed_rows=fixed_rows),
             view=QTableView(),
             parent=parent,
             title=title,
@@ -201,14 +201,24 @@ class EditDict(BaseDict):
             self.view.setCurrentIndex(value)
             self.view.edit(value)
 
-    def set_locked(self, keys):
-        """Lock the entries of these keys, which can't be edited or removed."""
+    def set_fixed_rows(self, count, editable=False):
+        """Fix the first ``count`` rows, e.g. entries coming from elsewhere.
+
+        Fixed rows can't be removed, new rows are added after them, and they are
+        disabled unless ``editable``.
+        """
         self.view.clearSelection()
-        self.model.locked = set(keys)
+        self.model.fixed_rows = count
+        self.model.fixed_editable = editable
         self.model.layoutChanged.emit()
+
+    def insert_position(self):
+        """Return the row after the selected items and the fixed rows."""
+        return max(super().insert_position(), self.model.fixed_rows)
 
     def remove_row(self):
         # From the bottom, since removing a row moves the rows below it.
         rows = {idx.row() for idx in self.view.selectionModel().selectedIndexes()}
         for row in sorted(rows, reverse=True):
-            self.model.removeRow(row)
+            if row >= self.model.fixed_rows:
+                self.model.removeRow(row)
