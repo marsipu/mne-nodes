@@ -88,17 +88,13 @@ class RecordingSelectionWidget(QWidget):
 
     def _entities_page(self):
         entities = self.selection.setdefault("entities", {})
-        # An entity with one value does not distinguish recordings.
-        self.values = {
-            entity: values
-            for entity, values in entity_values(self.recordings).items()
-            if len(values) > 1
-        }
+        # Also entities with one value, which keep out recordings added later.
+        self.values = entity_values(self.recordings)
         page = QWidget()
         form = QFormLayout(page)
         form.setContentsMargins(0, 0, 0, 0)
         if not self.values:
-            form.addRow(QLabel("All recordings have the same entities."))
+            form.addRow(QLabel("The recordings have no BIDS entities."))
         self.entity_cmbx = QComboBox()
         for entity in self.values:
             self.entity_cmbx.addItem(entity, entity)
@@ -184,7 +180,10 @@ class RecordingSelectionWidget(QWidget):
         # Recordings checked by hand are not listed again.
         if self.selection["mode"] != "recordings":
             self.match_list.replace_data(matching)
-        self.count_label.setText(
-            f"{len(matching)} of {len(self.recordings)} recordings selected"
-        )
+        text = f"{len(matching)} of {len(self.recordings)} recordings selected"
+        if self.selection["mode"] == "entities" and not any(
+            self.selection["entities"].values()
+        ):
+            text += ", all since no values are checked"
+        self.count_label.setText(text)
         self.selectionChanged.emit(self.selection)

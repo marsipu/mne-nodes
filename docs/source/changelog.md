@@ -63,6 +63,9 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* Selecting recordings by BIDS entities offers all entities, also those that
+  all recordings share, e.g. the subject of a single recording. Without checked
+  values, all recordings are selected, which the count now says.
 * A node selecting conditions after another such node no longer gets empty
   data.
 * Removed conditions no longer stay checked in a node, e.g. after **Define
