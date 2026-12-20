@@ -129,6 +129,80 @@ def condition_names(sets: list[ConditionSet]) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+# Separates the condition set from the condition in a node's selection
+SET_SEPARATOR = "::"
+
+
+def condition_entry(set_name: str, condition: str) -> str:
+    """Return the entry selecting a condition of one condition set in a node.
+
+    E.g. ``"Auditory task::target"``. A plain condition name, as stored by
+    earlier versions, selects the condition in every set defining it.
+    """
+    return f"{set_name}{SET_SEPARATOR}{condition}"
+
+
+def split_entry(entry: str, set_names) -> tuple[str | None, str]:
+    """Return the condition set and condition of a node's selection entry.
+
+    The set is None for a plain condition name, also if the named set doesn't
+    exist.
+    """
+    set_name, separator, condition = entry.partition(SET_SEPARATOR)
+    if separator and set_name in set_names:
+        return set_name, condition
+    return None, entry
+
+
+def selection_entries(sets: list[ConditionSet]) -> set[str]:
+    """Return the entries nodes can select: conditions per set and by name."""
+    entries = set(condition_names(sets))
+    for condition_set in sets:
+        for name in condition_set.conditions:
+            entries.add(condition_entry(condition_set.name, name))
+    return entries
+
+
+def select_conditions(
+    sets: list[ConditionSet], recording: BIDSPath, entries: list[str]
+) -> tuple[list[Condition], list[str]]:
+    """Return the conditions that a node's selection gives a recording.
+
+    An entry of a condition set applies if the set applies to the recording. A
+    plain condition name takes the first set defining it for the recording. Of
+    several selected sets defining a name, the first applying one counts.
+
+    Returns
+    -------
+    conditions : list of Condition
+        The selected conditions of the recording, one per name.
+    missing : list of str
+        The entries not defined in any condition set, or plain names not
+        defined for the recording.
+    """
+    set_names = {condition_set.name for condition_set in sets}
+    applying = [s.recordings.matches(recording) for s in sets]
+    selected = {}
+    missing = []
+    for entry in entries:
+        set_name, name = split_entry(entry, set_names)
+        indexes = [
+            index
+            for index, condition_set in enumerate(sets)
+            if name in condition_set.conditions
+            and (set_name is None and applying[index] or condition_set.name == set_name)
+        ]
+        if not indexes:
+            missing.append(entry)
+            continue
+        # A selected set may not apply to this recording.
+        indexes = [index for index in indexes if applying[index]]
+        # The first set counts, as in recording_conditions.
+        if indexes and min(indexes) < selected.get(name, (len(sets),))[0]:
+            selected[name] = (min(indexes), sets[min(indexes)].conditions[name])
+    return [condition for _, condition in selected.values()], missing
+
+
 def event_tags(event_id: dict[str, int]) -> list[str]:
     """Return the event names and their tags, e.g. ``"auditory"`` of
     ``"auditory/left"``, by which trials can be selected."""

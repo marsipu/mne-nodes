@@ -22,7 +22,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.backend.conditions import event_tags
+from mne_nodes.backend.conditions import SET_SEPARATOR, condition_entry, event_tags
 from mne_nodes.backend.events import (
     changed_event_id,
     discover_recording_event_ids,
@@ -186,6 +186,13 @@ class ConditionsDialog(QDialog):
         self.sets = deepcopy(ct.get("conditions"))
         # The new names of renamed conditions by old name
         self.renamed = {}
+        # The sets with their names and conditions when the dialog opened, and
+        # the current names of their renamed conditions by original name, to
+        # update what nodes select. The sets are kept, so that ids stay unique.
+        self._original = [
+            (s, s.get("name", ""), list(s.get("conditions", {}))) for s in self.sets
+        ]
+        self._renamed_in_set = {}
         self.recordings = []
         self.dataset_event_ids = {}
         self.event_counts = {}
@@ -264,9 +271,13 @@ class ConditionsDialog(QDialog):
         self._show_set(self.set_bar.combo.currentIndex())
 
     def _add_set(self):
+        names = {condition_set.get("name") for condition_set in self.sets}
+        number = len(self.sets) + 1
+        while f"Condition set {number}" in names:
+            number += 1
         self.sets.append(
             {
-                "name": f"Condition set {len(self.sets) + 1}",
+                "name": f"Condition set {number}",
                 "recordings": {"mode": "entities"},
                 "event_id": {},
                 "conditions": {},
@@ -277,7 +288,14 @@ class ConditionsDialog(QDialog):
     def _rename_set(self):
         index = self.set_bar.combo.currentIndex()
         name = get_user_input("Name of the condition set:", parent=self)
-        if name:
+        if not name or name == self.sets[index].get("name"):
+            return
+        # Nodes select conditions of a set by its name, see condition_entry.
+        if SET_SEPARATOR in name:
+            self.status.setText(f"Set names can't contain {SET_SEPARATOR!r}.")
+        elif any(condition_set.get("name") == name for condition_set in self.sets):
+            self.status.setText(f"A condition set named {name!r} exists already.")
+        else:
             self.sets[index]["name"] = name
             self.set_bar.combo.setItemText(index, name)
 
@@ -508,6 +526,9 @@ class ConditionsDialog(QDialog):
             key: new if value == old else value for key, value in self.renamed.items()
         }
         self.renamed[old] = new
+        renamed = self._renamed_in_set.setdefault(id(self.current_set), {})
+        original = next((key for key, value in renamed.items() if value == old), old)
+        renamed[original] = new
         # Keep the order of the conditions.
         self.current_set["conditions"] = {
             new if name == old else name: condition
@@ -538,6 +559,21 @@ class ConditionsDialog(QDialog):
         if self.current_condition is not None:
             self.current_condition["query"] = text
 
+    def _renamed_entries(self):
+        """Return the new entries of renamed sets and conditions by old entry."""
+        renamed = dict(self.renamed)
+        for condition_set, old_set, old_conditions in self._original:
+            if not any(condition_set is current for current in self.sets):
+                continue
+            new_names = self._renamed_in_set.get(id(condition_set), {})
+            for old in old_conditions:
+                new = new_names.get(old, old)
+                if new in condition_set["conditions"]:
+                    old_entry = condition_entry(old_set, old)
+                    new_entry = condition_entry(condition_set.get("name", ""), new)
+                    renamed[old_entry] = new_entry
+        return renamed
+
     def accept(self):
         try:
             for condition_set in self.sets:
@@ -547,5 +583,5 @@ class ConditionsDialog(QDialog):
             return
         for condition_set in self.sets:
             condition_set["event_id"] = _valid_event_id(condition_set["event_id"])
-        self.ct.set_conditions(self.sets, self.renamed)
+        self.ct.set_conditions(self.sets, self._renamed_entries())
         super().accept()

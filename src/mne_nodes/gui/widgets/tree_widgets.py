@@ -91,6 +91,12 @@ class TreeWidget(BaseTree):
         Edit keys and the values of leaves by double-clicking them.
     icons : dict[str, QIcon] | None
         Icons shown next to cells by their text, e.g. a symbol for a status.
+    checked : list | None
+        Make leaves checkable, see ``TreeModel``.
+    tooltips : dict | None
+        Tooltips of leaves by their value.
+    dimmed : set of tuple | None
+        Key paths of branches shown dimmed, see ``TreeModel``.
 
     Notes
     -----
@@ -98,6 +104,9 @@ class TreeWidget(BaseTree):
     call content_changed to update this widget.
     If you change the reference to data, call the appropriate replace_data.
     """
+
+    # The checked leaf values, after the user checked or unchecked items
+    checkedChanged = Signal(list)
 
     def __init__(
         self,
@@ -108,6 +117,9 @@ class TreeWidget(BaseTree):
         item_counts=True,
         editable=False,
         icons=None,
+        checked=None,
+        tooltips=None,
+        dimmed=None,
     ):
         # Initialize the tree view
         view = QTreeView()
@@ -124,9 +136,14 @@ class TreeWidget(BaseTree):
             item_counts=item_counts,
             editable=editable,
             icons=icons,
+            checked=checked,
+            tooltips=tooltips,
+            dimmed=dimmed,
         )
 
         super().__init__(model=model, view=view, parent=parent, title=title)
+        if model.checkable:
+            self.model.checkedChanged.connect(self.checkedChanged)
 
         # Expand the first level by default
         self.view.expandToDepth(0)

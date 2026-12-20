@@ -2,6 +2,7 @@ from ast import literal_eval
 
 from qtpy.QtCore import QAbstractItemModel, QModelIndex, Qt, Signal
 
+from mne_nodes.gui.gui_theme import theme_color
 from mne_nodes.logger import logger
 
 
@@ -104,6 +105,11 @@ class TreeModel(QAbstractItemModel):
     value_tooltips : bool
         Show the value of a leaf as tooltip of its key, e.g. if only keys are
         shown.
+    tooltips : dict | None
+        Tooltips of leaves by their value.
+    dimmed : set of tuple | None
+        Key paths of branches shown dimmed with their items, which stay usable,
+        e.g. those not applying to the current selection.
     """
 
     # The checked leaf values, after the user checked or unchecked items
@@ -119,9 +125,13 @@ class TreeModel(QAbstractItemModel):
         icons=None,
         checked=None,
         value_tooltips=False,
+        tooltips=None,
+        dimmed=None,
     ):
         super().__init__(parent)
         self.value_tooltips = value_tooltips
+        self.tooltips = tooltips or {}
+        self.dimmed = dimmed or set()
         self.item_counts = item_counts
         self.editable = editable
         self.icons = icons or {}
@@ -279,10 +289,17 @@ class TreeModel(QAbstractItemModel):
             return "" if value is None else str(value)
         if role == Qt.ItemDataRole.DecorationRole and self.icons:
             return self.icons.get(index.internalPointer().data(index.column()))
-        if role == Qt.ItemDataRole.ToolTipRole and self.value_tooltips:
+        if role == Qt.ItemDataRole.ToolTipRole:
             item = index.internalPointer()
             if not item._children and item.path is not None:
-                return item.data(1)
+                if self.tooltips and item.leaves:
+                    return self.tooltips.get(item.leaves[0])
+                if self.value_tooltips:
+                    return item.data(1)
+        if role == Qt.ItemDataRole.ForegroundRole and self.dimmed:
+            path = index.internalPointer().path or ()
+            if any(path[:length] in self.dimmed for length in range(1, len(path) + 1)):
+                return theme_color("text_disabled")
         if role == Qt.ItemDataRole.CheckStateRole and self._is_checkable(index):
             leaves = index.internalPointer().leaves
             checked = set(self._checked)

@@ -16,6 +16,10 @@ authors. Versions up to 0.1.1 are described on the
   it with the dataset it was last used with. Settings already stored with the
   dataset are kept. mne-nodes 0.1.1 and earlier warn about pipeline files of
   version 2 and don't see their selections and conditions.
+* Nodes store the conditions they select per condition set, e.g.
+  `Auditory::target` in `dataset.json`. Plain condition names of earlier
+  pipeline files keep selecting the condition in every set defining it until
+  you change the node's selection.
 * Saved node outputs are named by their node (`desc-<node>`). Results saved by
   earlier versions are reused and renamed when the pipeline runs again.
 
@@ -30,6 +34,11 @@ authors. Versions up to 0.1.1 are described on the
   `events.tsv`. You can change them after opting in, which is not recommended:
   the changes apply only to the data mne-nodes loads, the dataset stays
   unchanged. See [Conditions](user-guide/conditions.md).
+* The conditions of a node are grouped by condition set, with the number of
+  selected recordings each set applies to. A condition checked in a set only
+  applies to the recordings of that set, also if other sets define it too.
+  Tooltips show the events a condition selects, see
+  [Select conditions in a node](user-guide/conditions.md#select-conditions-in-a-node).
 * The run summary lists the outputs to update, new and skipped, per recording
   with **Details**.
 * Each output of a node has its own Save and Overwrite buttons.

@@ -13,7 +13,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter
+from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter, split_entry
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plugin_package import get_plugin_source
@@ -481,6 +481,10 @@ class FunctionNode(BaseNode):
             available = self.available_conditions(memo)
             parameter = condition_parameter(self.ct.get_function_meta(self.name))
             selected = self.ct.parameter(parameter, self.name) if parameter else None
+            if selected:
+                set_names = {s.name for s in self.ct.condition_sets()}
+                names = (split_entry(entry, set_names)[1] for entry in selected)
+                selected = list(dict.fromkeys(names))
             if parameter is None:
                 memo[self.id] = available
             elif available is None:

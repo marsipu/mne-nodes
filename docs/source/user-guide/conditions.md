@@ -44,8 +44,8 @@ event IDs and conditions for a selection of recordings:
   e.g. `response == 'left'`, further narrows down trials of epochs with
   metadata.
 
-If a recording belongs to several condition sets, the first one defining a
-condition counts. So one condition name can stand for different events in
+Each condition set needs its own name. If a recording belongs to several
+condition sets, the first one defining a condition counts. So one condition name can stand for different events in
 different recordings.
 
 ## Select conditions in a node
@@ -54,6 +54,15 @@ A speical parameter for conditions lists the conditions of the pipeline that are
 conditions to use, or click **Define conditions…** to edit them. Without a
 selection, all trials are used as the condition `all`. If you rename or remove a
 condition, the nodes selecting it follow.
+
+The conditions are grouped by condition set, with the number of selected
+recordings each set applies to. Sets applying to none of them are grayed out.
+Point at a condition to see the events it selects. A condition checked in a set
+only applies to the recordings of that set, so you can check `auditory` in one
+set and not in another defining it too. If several checked sets with the same
+condition apply to a recording, the first of them counts. Checked conditions
+that are no longer defined are listed under **Not available**, so that you can
+uncheck them.
 
 A node after another node selecting conditions only offers the conditions
 selected there. Check some of them to run only those, or none to run all of them.

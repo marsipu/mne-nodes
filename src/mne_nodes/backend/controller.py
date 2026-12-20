@@ -47,6 +47,9 @@ from mne_nodes.backend.conditions import (
     recording_conditions,
     recording_event_id,
     recording_event_id_changes,
+    select_conditions,
+    selection_entries,
+    split_entry,
 )
 from mne_nodes.backend.controller_signals import ControllerSignals
 from mne_nodes.backend.coregistration import find_trans
@@ -1890,26 +1893,26 @@ class Controller:
     ) -> None:
         """Store the condition sets and update the conditions nodes select.
 
-        Selected conditions follow ``renamed``, the new names by old name, and
-        are dropped if they were removed.
+        Selected conditions follow ``renamed``, the new entries by old entry,
+        see ``condition_entry``, and are dropped if they were removed.
         """
         renamed = renamed or {}
-        old_names = set(self.condition_names())
+        old_entries = selection_entries(self.condition_sets())
         self.set("conditions", sets)
-        names = set(self.condition_names())
+        entries = selection_entries(self.condition_sets())
         for choices in self._condition_choices().values():
             for parameter, selected in choices.items():
                 if not isinstance(selected, list):
                     continue
                 updated = [
-                    name if name in names else renamed.get(name, name)
-                    for name in selected
+                    entry if entry in entries else renamed.get(entry, entry)
+                    for entry in selected
                 ]
                 # Conditions that were missing before stay selected.
                 choices[parameter] = [
-                    name
-                    for name in dict.fromkeys(updated)
-                    if name in names or name not in old_names
+                    entry
+                    for entry in dict.fromkeys(updated)
+                    if entry in entries or entry not in old_entries
                 ]
         self._profile_dirty = True
         self._delayed_flush()
@@ -1923,33 +1926,42 @@ class Controller:
 
         ``recordings`` is the recording of the item, or the recordings of a
         group, of which the first defines the conditions. Without a selection,
-        all trials form the condition ``"all"``.
+        all trials form the condition ``"all"``. A condition selected in one
+        condition set only applies to the recordings of that set, see
+        ``select_conditions``.
 
         ``available`` are the conditions of the node's inputs, if these are per
         condition, e.g. after a node selecting conditions. Then the node runs
         for the selected ones of them, without a selection for all of them.
         """
-        names = self.func_parameters(function_name).get(parameter) or []
+        entries = self.func_parameters(function_name).get(parameter) or []
         recording = recordings[0] if isinstance(recordings, list) else recordings
-        defined = self.conditions(recording)
-        if available is not None:
-            unavailable = [name for name in names if name not in available]
-            if unavailable:
-                logger.warning(
-                    f"The conditions {unavailable} of {function_name} are not "
-                    "selected by the nodes before it."
-                )
-            names = [name for name in names or available if name in available]
-            defined = {ALL_TRIALS: Condition(ALL_TRIALS), **defined}
-        elif not names:
+        sets = self.condition_sets()
+        if available is not None and not entries:
+            defined = {ALL_TRIALS: Condition(ALL_TRIALS), **self.conditions(recording)}
+            return [defined[name] for name in available if name in defined]
+        if not entries:
             return [Condition(ALL_TRIALS)]
-        missing = [name for name in names if name not in defined]
+        conditions, missing = select_conditions(sets, recording, entries)
         if missing:
             logger.warning(
                 f"The conditions {missing} of {function_name} are not defined for "
                 f"{recording.basename}, see BIDS > Events and conditions."
             )
-        return [defined[name] for name in names if name in defined]
+        if available is not None:
+            set_names = {condition_set.name for condition_set in sets}
+            unavailable = [
+                entry
+                for entry in entries
+                if split_entry(entry, set_names)[1] not in available
+            ]
+            if unavailable:
+                logger.warning(
+                    f"The conditions {unavailable} of {function_name} are not "
+                    "selected by the nodes before it."
+                )
+            conditions = [c for c in conditions if c.name in available]
+        return conditions
 
     # Used by generated pipelines to run nodes per condition, see conditions.py
     all_conditions = staticmethod(all_conditions)

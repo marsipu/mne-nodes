@@ -33,6 +33,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.conditions import split_entry
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.provenance import (
     ParameterConflict,
@@ -1061,6 +1062,7 @@ class NodeViewer(QGraphicsView):
 
     def narrow_conditions(self, node) -> None:
         """Drop the conditions of later nodes that ``node`` no longer passes on."""
+        set_names = {s.name for s in self.ct.condition_sets()}
         for current in self.downstream_nodes([node]):
             if not isinstance(current, FunctionNode):
                 continue
@@ -1070,7 +1072,11 @@ class NodeViewer(QGraphicsView):
             for name, gui in current.parameter_guis.items():
                 if not isinstance(gui, ConditionGui) or not gui.value:
                     continue
-                narrowed = [value for value in gui.value if value in available]
+                narrowed = [
+                    entry
+                    for entry in gui.value
+                    if split_entry(entry, set_names)[1] in available
+                ]
                 if narrowed != gui.value:
                     self.ct.set_parameter(name, narrowed, current.name)
                     current.reload_conditions()

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tomllib
 import zipfile
+from copy import deepcopy
 from pathlib import Path
 
 import mne
@@ -124,11 +125,13 @@ def test_conditions_per_recording(ct):
         "conditions",
         [
             {
+                "name": "Other",
                 "recordings": {"entities": {"task": ["other"]}},
                 "event_id": {"a": 1},
                 "conditions": {"stim": {"events": ["a"]}},
             },
             {
+                "name": "Rest",
                 "recordings": {"mode": "regex", "regex": "task-rest"},
                 "event_id": {"stim/left": 2},
                 "conditions": {
@@ -143,6 +146,25 @@ def test_conditions_per_recording(ct):
     assert ct.event_id(recording) == {"start_experiment": 1, "show_stimulus": 2}
     conditions = ct.conditions(recording)
     assert conditions["stim"].events == ["show_stimulus"]
+    # Nodes select a condition in every set defining it, or in one set only.
+    ct.function_meta["select"] = {
+        "parameters": {"condition": {"gui": "ConditionGui", "default": []}}
+    }
+    for selection, events in [
+        (["stim"], [["show_stimulus"]]),
+        (["Other::stim", "left"], [["left"]]),
+        (["Rest::stim"], [["show_stimulus"]]),
+    ]:
+        ct.set_parameter("condition", selection, "select")
+        selected = ct.selected_conditions(
+            "select", "condition", ct.recording_path(recording)
+        )
+        assert [condition.events for condition in selected] == events
+    # Selections of a set follow its new name.
+    renamed_sets = deepcopy(ct.get("conditions"))
+    renamed_sets[1]["name"] = "Resting"
+    ct.set_conditions(renamed_sets, {"Rest::stim": "Resting::stim"})
+    assert ct.parameter("condition", "select") == ["Resting::stim"]
     # Changes of the dataset's event IDs apply to the loaded data only.
     sets = ct.get("conditions")
     sets[1]["event_id_changes"] = {"show_stimulus": {"name": "stim/show", "value": 5}}
