@@ -4,7 +4,8 @@ By default, results are only passed from node to node in memory. Turn on
 **Save**, the disk button next to an output, to also write it to disk. Each
 output has its own button, so for a node with several outputs you can select which outputs to save and which not.
 
-![A node with Save turned on for its epochs](../_static/screenshots/linux/save-results.png)
+![A node with Save turned on for its epochs](../_static/screenshots/linux/save-results.png#only-light)
+![A node with Save turned on for its epochs](../_static/screenshots/linux/save-results-dark.png#only-dark)
 
 The button appears only for outputs that can be saved. mne-nodes
 saves and loads MNE data, such as epochs, evoked data or ICA solutions, with

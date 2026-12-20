@@ -10,7 +10,8 @@ the folder button (**Set BIDS root**), choose your BIDS dataset, and check the
 recordings to process. The buttons at the top of the input node show their
 names when you hover over them.
 
-![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings.png)
+![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings.png#only-light)
+![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings-dark.png#only-dark)
 
 No data at hand? **BIDS > Add Sample BIDS Data** downloads an example.
 See [Datasets and recordings](data.md) for details.
@@ -20,7 +21,8 @@ See [Datasets and recordings](data.md) for details.
 Right-click the canvas and pick a function. The functions come from
 [plugins](plugins.md).
 
-![The canvas menu listing the functions of each plugin](../_static/screenshots/linux/add-node.png)
+![The canvas menu listing the functions of each plugin](../_static/screenshots/linux/add-node.png#only-light)
+![The canvas menu listing the functions of each plugin](../_static/screenshots/linux/add-node-dark.png#only-dark)
 
 ## 3. Connect nodes
 
@@ -31,7 +33,8 @@ Unconnected required inputs and their nodes are highlighted in red and must
 be connected before their nodes can run or be exported. Optional inputs may
 be left unconnected, in which case the function's default is used.
 
-![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports.png)
+![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports.png#only-light)
+![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports-dark.png#only-dark)
 
 When you drop a node, it snaps to the grid of the canvas. Near the height of a
 connected node, it snaps so that the connection between them is straight. Turn
@@ -40,7 +43,8 @@ this off with **View > Snap Nodes**.
 Faster: right-click a port to add a compatible function that is connected
 right away.
 
-![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu.png)
+![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu.png#only-light)
+![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu-dark.png#only-dark)
 
 Branches keep independent data: a node changes its own copy of the data it
 gets. To process the same data in several steps, connect the nodes one after
@@ -75,7 +79,8 @@ warning.
 Edit parameters directly in the node. A changed parameter gets an orange bar,
 and the node and everything after it are outlined until they have run again.
 
-![A changed parameter with an orange bar](../_static/screenshots/linux/parameters.png)
+![A changed parameter with an orange bar](../_static/screenshots/linux/parameters.png#only-light)
+![A changed parameter with an orange bar](../_static/screenshots/linux/parameters-dark.png#only-dark)
 
 Many functions accept `None` for a parameter, like `l_freq=None` to skip the
 high-pass filter. Such a parameter shows a gray "None" while it is empty:
@@ -97,7 +102,8 @@ For a clearer overview of large pipelines, choose **View > Compact Nodes**
 (`Ctrl+Shift+P`). Nodes then show a gear button instead of their parameters,
 which opens the parameters in a window.
 
-![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes.png)
+![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes.png#only-light)
+![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes-dark.png#only-dark)
 
 Ports and connections are colored by the kind of data, e.g. raw data, epochs or
 source estimates, and the arrow on a connection points in the direction the data
@@ -170,7 +176,8 @@ exactly that selection; it does not include group processing. Recordings outside
 the confirmed selection are unchanged. Cancel closes the dialog without starting
 a run or changing the selection shown before opening it.
 
-![Choose recordings before applying current parameters](../_static/screenshots/linux/apply-parameters.png)
+![Choose recordings before applying current parameters](../_static/screenshots/linux/apply-parameters.png#only-light)
+![Choose recordings before applying current parameters](../_static/screenshots/linux/apply-parameters-dark.png#only-dark)
 
 Use **Conflicts** to see only the settings that differ, grouped by recording,
 with saved and current values and all affected downstream nodes. Matching settings
@@ -180,16 +187,19 @@ unknown; enforcement recomputes them rather than assuming that they match.
 Only recordings with affected results are updated; unchanged saved outputs and
 their provenance sidecars are left untouched, even when needed as dependencies.
 
-![Conflicting parameters and affected nodes](../_static/screenshots/linux/parameter-history.png)
+![Conflicting parameters and affected nodes](../_static/screenshots/linux/parameter-history.png#only-light)
+![Conflicting parameters and affected nodes](../_static/screenshots/linux/parameter-history-dark.png#only-dark)
 
-![The input node's run controls, a pending update and the console](../_static/screenshots/linux/run-pipeline.png)
+![The input node's run controls, a pending update and the console](../_static/screenshots/linux/run-pipeline.png#only-light)
+![The input node's run controls, a pending update and the console](../_static/screenshots/linux/run-pipeline-dark.png#only-dark)
 
 To run only a part, select nodes, right-click the canvas, and choose
 **Start selected nodes**. These nodes and everything after them run. With parameter
 enforcement, earlier dependencies also run if their saved histories do not match.
 In mixed mode, skipped upstream results must have been [saved](derivatives.md).
 
-![The canvas menu with Start selected nodes](../_static/screenshots/linux/start-selected.png)
+![The canvas menu with Start selected nodes](../_static/screenshots/linux/start-selected.png#only-light)
+![The canvas menu with Start selected nodes](../_static/screenshots/linux/start-selected-dark.png#only-dark)
 
 ## 6. Save
 

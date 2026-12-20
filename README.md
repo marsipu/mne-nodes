@@ -19,7 +19,7 @@
 > are very welcome and help make mne-nodes better.
 <!-- --8<-- [end:status] -->
 
-![Overview](https://marsipu.github.io/mne-nodes/_static/screenshots/linux/pipeline.png "Generated example workflow in mne-nodes")
+![Overview](https://marsipu.github.io/mne-nodes/_static/screenshots/linux/pipeline-dark.png "Generated example workflow in mne-nodes")
 
 ## Documentation
 
