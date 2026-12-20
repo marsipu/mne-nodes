@@ -76,6 +76,7 @@ PAN_BUTTONS = Qt.MouseButton.MiddleButton | Qt.MouseButton.RightButton
 WELCOME_CONFIG_PATH = Path(__file__).parents[1] / "resources" / "Welcome_pipeline.json"
 # Device-wide settings the sample dataset replaces during the tour.
 WELCOME_PATH_SETTINGS = (
+    "config_path",
     "bids_root",
     "deriv_root",
     "code_root",

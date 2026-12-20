@@ -97,6 +97,10 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* Running a pipeline no longer changes the folders of the device or the
+  pipeline opened at the next start, and runs also when another pipeline was
+  opened last. Running the welcome tour's pipeline again failed, and closing
+  mne-nodes during the tour made the next start fail.
 * Selecting recordings by BIDS entities offers all entities, also those that
   all recordings share, e.g. the subject of a single recording. Without checked
   values, all recordings are selected, which the count now says.

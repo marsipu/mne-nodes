@@ -161,3 +161,24 @@ class Settings:
     def keys(self) -> list[str]:
         settings = self._load()
         return list(settings.keys())
+
+
+class RunSettings(Settings):
+    """The device settings for a pipeline run, which keeps its changes in memory.
+
+    A run reads the folders of the device, but must not change them, nor the
+    pipeline opened last, e.g. while the GUI shows another pipeline.
+    ``values`` override settings, e.g. the pipeline file of the run.
+    """
+
+    def __init__(self, **values: Any) -> None:
+        super().__init__()
+        self._values = {**self._load(), **values}
+
+    def _load_locked(self) -> dict:
+        if hasattr(self, "_values"):
+            return deepcopy(self._values)
+        return super()._load_locked()
+
+    def _save_locked(self, settings) -> None:
+        self._values = settings

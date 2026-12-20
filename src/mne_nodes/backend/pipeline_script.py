@@ -146,12 +146,16 @@ class Pipeline:
             config_path = Path(config)
             if not config_path.is_file():
                 raise FileNotFoundError(f"Pipeline file not found: {config_path}")
+            if settings is None:
+                from mne_nodes.backend.settings import RunSettings
+
+                # The run is of this pipeline, also if another one is open.
+                settings = RunSettings(config_path=config_path)
             mne_nodes.gui_mode = False
             init_plotting()
-            kwargs = {"config_path": config_path}
-            if settings is not None:
-                kwargs["settings"] = settings
-            self.ct = controller_module.Controller(**kwargs)
+            self.ct = controller_module.Controller(
+                config_path=config_path, settings=settings
+            )
             if project_root is not None:
                 self._project_paths(Path(project_root), settings)
         # Results of subject-level nodes, reused for all recordings of a subject

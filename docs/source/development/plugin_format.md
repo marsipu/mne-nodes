@@ -77,7 +77,7 @@ runs once per selected condition and gets a `Condition` instead of the names:
 ```python
 def compute_evoked(epochs, condition):
     """Average the trials of a condition."""
-    evoked = epochs[condition].average()
+    evoked = condition.select(epochs).average()
     evoked.comment = condition.name
     return evoked
 ```

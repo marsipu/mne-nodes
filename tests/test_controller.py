@@ -2981,7 +2981,14 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
             f"STDERR:\n{completed.stderr}"
         )
 
+    # A run needn't be of the pipeline opened last, e.g. in the welcome tour,
+    # and keeps the device settings.
+    other_pipeline = tmp_path / "other_pipeline.json"
+    ct.settings.set("config_path", other_pipeline)
     run_pipeline()
+    assert ct.settings.get("config_path") == other_pipeline
+    assert ct.settings.get("deriv_root") == derivative_root
+    ct.settings.set("config_path", ct.config_path)
     if storage == "memory":
         # The script shows the analysis, not its bookkeeping.
         script = script_path.read_text(encoding="utf-8")
