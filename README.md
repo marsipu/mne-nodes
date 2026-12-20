@@ -2,8 +2,12 @@
 [![pre-commit.ci status](https://results.pre-commit.ci/badge/github/marsipu/mne-nodes/main.svg)](https://results.pre-commit.ci/latest/github/marsipu/mne-nodes/main)
 
 # mne-nodes
-> **Important notice:** This application is still in early
-> development and is **NOT** production-ready for analysis.
+> **Note:** mne-nodes is still in active development. Analyses should
+> generally work, but some features may still change, so please look over your
+> results before relying on them. Your
+> [bug reports](https://github.com/marsipu/mne-nodes/issues/new?template=bug_report.yml)
+> and [feature requests](https://github.com/marsipu/mne-nodes/issues/new?template=feature_request.yml)
+> are very welcome and help make mne-nodes better.
 
 ![Overview](https://marsipu.github.io/mne-nodes/_static/screenshots/linux/pipeline.png "Generated example workflow in mne-nodes")
 

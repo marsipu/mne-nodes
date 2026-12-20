@@ -159,10 +159,9 @@ set a version in `pyproject.toml`. To publish through GitHub's Releases page:
    `## 0.2.0 (2027-01-15)`, and start a new, empty "Unreleased" section above
    it. Pre-releases keep "Unreleased".
 2. Merge the release changes into `main`, wait for CI to pass for the exact
-   commit you intend to tag, and smoke-test the GUI. Review the readiness notice
-   in the README before entering beta;
-   retain the warning about production analysis until it is appropriate to
-   remove it.
+   commit you intend to tag, and smoke-test the GUI. Review the development
+   notice in the README and on the start page of the documentation, and keep it
+   until mne-nodes is stable.
 3. Create a release with a new tag targeting the intended commit on `main`.
    Use Python version notation, for example `v0.1.0b1` for the first beta,
    `v0.1.0rc1` for a release candidate, or `v0.1.0` for the final release.
