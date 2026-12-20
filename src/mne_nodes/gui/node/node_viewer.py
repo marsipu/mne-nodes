@@ -276,6 +276,7 @@ class NodeViewer(QGraphicsView):
         self._execution_refresh_timer.setInterval(150)
         self._execution_refresh_timer.timeout.connect(self._update_run_controls)
         self._execution_refresh_timer.timeout.connect(self.update_route_badges)
+        self._execution_refresh_timer.timeout.connect(self.update_group_marks)
         self.MovedNodes.connect(self._update_run_controls)
         self.PortConnected.connect(self._queue_run_controls_refresh)
         self.PortDisconnected.connect(self._queue_run_controls_refresh)
@@ -1066,9 +1067,34 @@ class NodeViewer(QGraphicsView):
     def _reload_conditions(self) -> None:
         for node in self.function_nodes.values():
             node.reload_conditions()
+        self._queue_run_controls_refresh()
+
+    def group_conditions(self, nodes=None) -> dict[FunctionNode, list[str]]:
+        """Return the conditions of the group nodes that run per condition.
+
+        Group nodes pair the conditions of their members by name.
+        """
+        memo = {}
+        conditions = {}
+        for node in self.function_nodes.values() if nodes is None else nodes:
+            meta = self.ct.get_function_meta(node.name)
+            if not isinstance(node, FunctionNode) or meta.get("target") != "group":
+                continue
+            names = node.output_conditions(memo)
+            if names is not None:
+                conditions[node] = names
+        return conditions
+
+    def update_group_marks(self) -> None:
+        """Mark recordings of custom groups without the conditions of group nodes."""
+        if self._input_node is None or self._input_node.input_widget is None:
+            return
+        names = {name for names in self.group_conditions().values() for name in names}
+        self._input_node.input_widget.mark_without_conditions(sorted(names))
 
     def narrow_conditions(self, node) -> None:
         """Drop the conditions of later nodes that ``node`` no longer passes on."""
+        self._queue_run_controls_refresh()
         set_names = {s.name for s in self.ct.condition_sets()}
         for current in self.downstream_nodes([node]):
             if not isinstance(current, FunctionNode):
@@ -1744,6 +1770,27 @@ class NodeViewer(QGraphicsView):
                 parent=self,
             )
             return node_sequence
+        groups = self.ct.selected_groups()
+        for node, names in self.group_conditions(executed_nodes).items():
+            for group, members in groups.items():
+                lacking = [
+                    r.basename for r in self.ct.without_conditions(names, members)
+                ]
+                if not lacking:
+                    continue
+                shown = ", ".join(lacking[:3])
+                if len(lacking) > 3:
+                    shown += f" and {len(lacking) - 3} more"
+                raise_user_attention(
+                    f"In the group {group}, {shown} have none of the conditions "
+                    f"{', '.join(names)} of {node.name}. Each member of a group "
+                    "needs at least one of them. Define them for these recordings "
+                    "in BIDS > Events and conditions, or remove the recordings "
+                    "from the group.",
+                    message_type="warning",
+                    parent=self,
+                )
+                return node_sequence
         process = self.run_sequence(node_sequence)
         if process is not None and hasattr(process, "allFinished"):
             process.allFinished.connect(

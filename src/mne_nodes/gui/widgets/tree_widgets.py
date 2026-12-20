@@ -401,6 +401,12 @@ class ShallowTreeWidget(BaseTree):
             toolbar.add_button("check_none", "Uncheck all groups", self.clear_all)
         self.build_layout(toolbar)
 
+    def set_item_notes(self, notes: dict[str, str]) -> None:
+        """Mark items with a note by value, e.g. a problem, shown as tooltip."""
+        if notes != self.model.item_notes:
+            self.model.item_notes = notes
+            self.view.viewport().update()
+
     def _checked_changed(self):
         self.checkedChanged.emit(self.model._checked)
         logger.debug("Changed groups: %s", self.model._checked)

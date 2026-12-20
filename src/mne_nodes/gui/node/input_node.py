@@ -95,6 +95,8 @@ class InputWidget(QWidget):
         # Group Widget
         self.group_widget = QWidget()
         self.group_tree = None
+        # The conditions of the group nodes, see mark_without_conditions
+        self._group_conditions = []
         self.group_layout = QVBoxLayout(self.group_widget)
         self.group_cmbx = QComboBox()
         self.group_cmbx.addItems(self.ct.scopes)
@@ -355,8 +357,40 @@ class InputWidget(QWidget):
                 checked, data_type=group_by
             )
         )
+        if group_by == "custom":
+            self.group_tree.dataChanged.connect(self._mark_members)
+            self._mark_members()
         self.group_layout.addWidget(self.group_tree)
         self.group_widget.update()
+
+    def mark_without_conditions(self, names: list[str]) -> None:
+        """Mark recordings of custom groups defining none of the conditions."""
+        if names != self._group_conditions:
+            self._group_conditions = names
+            self._mark_members()
+
+    def _mark_members(self, *_args) -> None:
+        if not isinstance(self.group_tree, CustomGroupTreeWidget):
+            return
+        names = self._group_conditions
+        items = {
+            item: get_bids_path_from_fname(item)
+            for members in self.group_tree.model._data.values()
+            for item in members
+        }
+        lacking = {
+            id(path) for path in self.ct.without_conditions(names, [*items.values()])
+        }
+        note = (
+            "Defines none of the conditions of the group nodes "
+            f"({', '.join(names)}), so these leave it out. Define them in "
+            "BIDS > Events and conditions."
+        )
+        self.group_tree.set_item_notes(
+            {item: note for item, path in items.items() if id(path) in lacking}
+            if names
+            else {}
+        )
 
     def show_data_overview(self) -> None:
         """Show availability in a native dialog outside the node's graphics proxy."""

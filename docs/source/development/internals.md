@@ -201,7 +201,9 @@ knows this even for nodes that do not run, so code generation also reads
 derivatives saved per condition. A node with such a parameter or such inputs
 is called through `Controller.call_per_condition` (`backend/conditions.py`),
 which returns a `ConditionResults` dict by condition name. Lists of group
-members' results are regrouped per condition. Inputs marked `all_conditions`
+members' results are regrouped per condition, leaving out members without the
+condition, and group members pair their conditions by name in
+`Controller.selected_conditions`. Inputs marked `all_conditions`
 get all conditions through `Controller.all_conditions`. Other nodes keep their
 plain calls. Results per condition append `conditions.condition_label` to the
 node's `desc-` label: the capitalized name if it has only lowercase letters and

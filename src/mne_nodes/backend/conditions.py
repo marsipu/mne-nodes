@@ -37,6 +37,7 @@ from mne_bids import BIDSPath
 
 from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.recording_selection import RecordingSelection
+from mne_nodes.logger import logger
 
 # The condition of all trials, if a node selects no conditions
 ALL_TRIALS = "all"
@@ -251,9 +252,14 @@ def _per_condition(value) -> bool:
 
 
 def _of_condition(value, name):
-    """Return the data of one condition, for group members as a list."""
+    """Return the data of one condition, for group members as a list.
+
+    Group members without the condition, e.g. of a condition set not defining
+    it, are left out.
+    """
     if isinstance(value, list):
-        return [_of_condition(item, name) for item in value]
+        members = (_of_condition(item, name) for item in value)
+        return [data for data in members if data is not None]
     return value.get(name)
 
 
@@ -331,6 +337,12 @@ def call_per_condition(
                 for name, v in per_condition.items()
             }
         )
+        for name, value in per_condition.items():
+            if isinstance(value, list) and len(kwargs[name]) < len(value):
+                logger.warning(
+                    f"{len(kwargs[name])} of {len(value)} group members have the "
+                    f"condition {condition.name}, the others are left out."
+                )
         if condition_parameter is not None:
             kwargs[condition_parameter] = condition
         if receiver is not None:

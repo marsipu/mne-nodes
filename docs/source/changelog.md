@@ -29,6 +29,9 @@ authors. Versions up to 0.1.1 are described on the
   an earlier version connects these nodes one after another, so they compute
   the same results. mne-nodes 0.1.1 and earlier run such connected nodes the
   same way, but chain or reject routes.
+* A function of groups running per condition gets only the members that have
+  the condition. Earlier versions passed `None` for the other members, so
+  functions that skipped `None` now get shorter lists of the members' data.
 
 ### Added
 
@@ -53,6 +56,11 @@ authors. Versions up to 0.1.1 are described on the
   applies to the recordings of that set, also if other sets define it too.
   Tooltips show the events a condition selects, see
   [Select conditions in a node](user-guide/conditions.md#select-conditions-in-a-node).
+* Group members can belong to different condition sets, whose conditions a
+  node of groups pairs by name. It lists the conditions with the number of
+  members having them, and doesn't run if a member has none of them. Members of
+  custom groups without these conditions are marked, see
+  [Conditions of groups](user-guide/conditions.md#conditions-of-groups).
 * The run summary lists the outputs to update, new and skipped, per recording
   with **Details**.
 * Each output of a node has its own Save and Overwrite buttons.

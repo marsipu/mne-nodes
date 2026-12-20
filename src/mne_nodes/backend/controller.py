@@ -1669,6 +1669,45 @@ class Controller:
                     recordings[str(path.fpath)] = path
         return list(recordings.values())
 
+    def selected_groups(self) -> dict[str, list[BIDSPath]]:
+        """Return the recordings of the selected groups by group name."""
+        groups = {}
+        for scope, names in self.get("selected_inputs").items():
+            if names and scope in self.scopes:
+                available = self.get_group_by(scope)
+                groups.update(
+                    {name: available[name] for name in names if name in available}
+                )
+        return groups
+
+    def condition_counts(self, recordings: list[BIDSPath]) -> dict[str, int]:
+        """Return the number of recordings defining each condition, by name.
+
+        Group nodes pair the conditions of their members by name.
+        """
+        sets = self.condition_sets()
+        counts = defaultdict(int)
+        for recording in recordings:
+            for name in recording_conditions(sets, recording):
+                counts[name] += 1
+        return dict(counts)
+
+    def without_conditions(
+        self, names: list[str], recordings: list[BIDSPath]
+    ) -> list[BIDSPath]:
+        """Return the recordings defining none of the conditions ``names``.
+
+        A group node leaves them out of all its conditions.
+        """
+        if ALL_TRIALS in names:
+            return []
+        sets = self.condition_sets()
+        return [
+            recording
+            for recording in recordings
+            if not set(names) & set(recording_conditions(sets, recording))
+        ]
+
     def available_recordings(self) -> list[BIDSPath]:
         """Return selectable raw recordings, excluding auxiliary and noise data."""
         return [
@@ -2007,8 +2046,8 @@ class Controller:
         """Return the conditions a node's ``ConditionGui`` parameter selects.
 
         ``recordings`` is the recording of the item, or the recordings of a
-        group, of which the first defines the conditions. Without a selection,
-        all trials form the condition ``"all"``. A condition selected in one
+        group, whose conditions are paired by name. Without a selection, all
+        trials form the condition ``"all"``. A condition selected in one
         condition set only applies to the recordings of that set, see
         ``select_conditions``.
 
@@ -2017,18 +2056,35 @@ class Controller:
         for the selected ones of them, without a selection for all of them.
         """
         entries = self.func_parameters(function_name).get(parameter) or []
-        recording = recordings[0] if isinstance(recordings, list) else recordings
+        members = recordings if isinstance(recordings, list) else [recordings]
         sets = self.condition_sets()
         if available is not None and not entries:
-            defined = {ALL_TRIALS: Condition(ALL_TRIALS), **self.conditions(recording)}
+            defined = {ALL_TRIALS: Condition(ALL_TRIALS)}
+            for member in members:
+                for name, condition in self.conditions(member).items():
+                    defined.setdefault(name, condition)
             return [defined[name] for name in available if name in defined]
         if not entries:
             return [Condition(ALL_TRIALS)]
-        conditions, missing = select_conditions(sets, recording, entries)
+        selected, missing, differing = {}, list(entries), set()
+        for member in members:
+            conditions, member_missing = select_conditions(sets, member, entries)
+            missing = [entry for entry in missing if entry in member_missing]
+            for condition in conditions:
+                if selected.setdefault(condition.name, condition) != condition:
+                    differing.add(condition.name)
+        conditions = list(selected.values())
         if missing:
+            where = members[0].basename if len(members) == 1 else "the group"
             logger.warning(
                 f"The conditions {missing} of {function_name} are not defined for "
-                f"{recording.basename}, see BIDS > Events and conditions."
+                f"{where}, see BIDS > Events and conditions."
+            )
+        if differing:
+            logger.warning(
+                f"The conditions {sorted(differing)} are defined with other events "
+                f"for some members of the group, {function_name} gets those of the "
+                "first. Select them in a node before it, which runs per recording."
             )
         if available is not None:
             set_names = {condition_set.name for condition_set in sets}

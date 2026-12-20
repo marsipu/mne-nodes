@@ -5,7 +5,7 @@ from typing import Any
 
 from qtpy.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
-from mne_nodes.backend.conditions import condition_entry, split_entry
+from mne_nodes.backend.conditions import condition_entry, condition_names, split_entry
 from mne_nodes.backend.controller import Controller
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList
@@ -44,6 +44,9 @@ class ConditionGui(CheckListGui):
     ``condition_entry``. Plain condition names of earlier versions select a
     condition in every set defining it. Without a selection, all trials are
     used. After nodes selecting conditions, only those can be selected.
+
+    A node of groups selects conditions by name, which pairs those of the
+    condition sets of its members.
     """
 
     def __init__(self, **kwargs: Any):
@@ -61,6 +64,11 @@ class ConditionGui(CheckListGui):
         if self.available_conditions is None:
             return None
         return self.available_conditions()
+
+    def _of_groups(self) -> bool:
+        """Whether the node runs for groups, whose members pair conditions by name."""
+        meta = self.data.get_function_meta(self.function_name)
+        return meta.get("target") == "group"
 
     def _set_names(self):
         return {condition_set.name for condition_set in self.data.condition_sets()}
@@ -103,8 +111,54 @@ class ConditionGui(CheckListGui):
         they can be unchecked.
         """
         available = self._available()
-        recordings = self.data.selected_recordings()
         sets = self.data.condition_sets()
+        if self._of_groups():
+            tree, tooltips, dimmed = self._group_tree(sets, available)
+        else:
+            tree, tooltips, dimmed = self._set_tree(sets, available)
+        set_names = {condition_set.name for condition_set in sets}
+        missing = [entry for entry in self._checked if entry not in tooltips]
+        if missing:
+            tree[UNAVAILABLE] = {
+                self._display(entry, set_names): entry for entry in missing
+            }
+            for entry in missing:
+                tooltips[entry] = (
+                    "Not defined in a condition set, or not selected by the nodes "
+                    "before this one."
+                )
+        return tree, tooltips, dimmed
+
+    def _group_tree(self, sets, available):
+        """Return the conditions by name with the number of group members having
+        them, of the selected groups."""
+        members = {
+            recording.basename: recording
+            for recordings in self.data.selected_groups().values()
+            for recording in recordings
+        }
+        counts = self.data.condition_counts(list(members.values()))
+        branch, tooltips, dimmed = {}, {}, set()
+        label = "Conditions of the group members"
+        for name in condition_names(sets):
+            if available is not None and name not in available:
+                continue
+            shown = name
+            if members:
+                shown += f" ({counts.get(name, 0)} of {len(members)} group members)"
+                if not counts.get(name):
+                    dimmed.add((label, shown))
+            branch[shown] = name
+            tooltips[name] = "\n".join(
+                f"{s.name or 'Condition set'}: {_describe(s.conditions[name])}"
+                for s in sets
+                if name in s.conditions
+            )
+        return ({label: branch} if branch else {}), tooltips, dimmed
+
+    def _set_tree(self, sets, available):
+        """Return the conditions by condition set, see ``_condition_tree``."""
+        recordings = self.data.selected_recordings()
         tree, tooltips, dimmed = {}, {}, set()
         labels = [s.name or f"Condition set {n}" for n, s in enumerate(sets, 1)]
         for number, (condition_set, set_label) in enumerate(zip(sets, labels), 1):
@@ -138,24 +192,18 @@ class ConditionGui(CheckListGui):
                         f"\nAlso defined in: {', '.join(others)}. A recording uses "
                         "the first checked set that applies to it."
                     )
-        set_names = {condition_set.name for condition_set in sets}
-        missing = [entry for entry in self._checked if entry not in tooltips]
-        if missing:
-            tree[UNAVAILABLE] = {
-                self._display(entry, set_names): entry for entry in missing
-            }
-            for entry in missing:
-                tooltips[entry] = (
-                    "Not defined in a condition set, or not selected by the nodes "
-                    "before this one."
-                )
         return tree, tooltips, dimmed
 
     def _start_editing(self):
         """Check the selected conditions per set in the open dialog."""
         if self._value is None:
             self._value = []
-        self._checked = self._expanded(self._value)
+        if self._of_groups():
+            set_names = self._set_names()
+            names = (split_entry(entry, set_names)[1] for entry in self._value)
+            self._checked = list(dict.fromkeys(names))
+        else:
+            self._checked = self._expanded(self._value)
         self._initial = list(self._checked)
 
     def _apply_checked(self):
@@ -178,11 +226,21 @@ class ConditionGui(CheckListGui):
             layout.addWidget(CheckList(data=options, checked=self._value))
             finished = self._update_param
         else:
+            hints = []
+            if self._of_groups():
+                hints.append(
+                    "Conditions of the same name are paired across condition sets: "
+                    "each group member uses the condition of its own set. Members "
+                    "without a condition are left out of it, and each member needs "
+                    "at least one of the conditions."
+                )
             if self._available() is not None:
-                hint = QLabel(
+                hints.append(
                     "Only the conditions selected by the nodes before this one can "
                     "be selected. Without a selection, all of them are used."
                 )
+            for text in hints:
+                hint = QLabel(text)
                 hint.setWordWrap(True)
                 layout.addWidget(hint)
             self._start_editing()

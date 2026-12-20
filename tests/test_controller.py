@@ -25,11 +25,12 @@ def test_condition_group_with_missing_members():
         condition_label,
     )
 
-    grouped = [ConditionResults({"a": 1}), ConditionResults({"b": 2})]
-    assert all_conditions(grouped) == {"a": [1, None], "b": [None, 2]}
+    # Members without a condition are left out of it.
+    grouped = [ConditionResults({"a": 1}), ConditionResults({"a": 3, "b": 2})]
+    assert all_conditions(grouped) == {"a": [1, 3], "b": [2]}
     assert call_per_condition(lambda data: data, {"data": grouped}, {}) == {
-        "a": [1, None],
-        "b": [None, 2],
+        "a": [1, 3],
+        "b": [2],
     }
     # Plain names stay readable; others never share a file, even ignoring case.
     assert condition_label("auditory") == "Auditory"
@@ -160,6 +161,24 @@ def test_conditions_per_recording(ct):
             "select", "condition", ct.recording_path(recording)
         )
         assert [condition.events for condition in selected] == events
+    # Group members pair the conditions of their sets by name.
+    sets = ct.get("conditions")
+    sets.append(
+        {
+            "name": "Audvis",
+            "recordings": {"entities": {"task": ["audvis"]}},
+            "conditions": {"stim": {"events": ["auditory"]}},
+        }
+    )
+    ct.set("conditions", sets)
+    audvis = ct.recording_path(next(ct.bids_root.rglob("*task-audvis_meg.fif")).name)
+    group = [audvis, ct.recording_path(recording)]
+    assert ct.condition_counts(group) == {"stim": 2, "left": 1}
+    assert ct.without_conditions(["left"], group) == [audvis]
+    ct.set_parameter("condition", ["left"], "select")
+    selected = ct.selected_conditions("select", "condition", group)
+    assert [condition.events for condition in selected] == [["left"]]
+    ct.set_parameter("condition", ["Rest::stim"], "select")
     # Selections of a set follow its new name.
     renamed_sets = deepcopy(ct.get("conditions"))
     renamed_sets[1]["name"] = "Resting"

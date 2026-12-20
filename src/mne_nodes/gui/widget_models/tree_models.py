@@ -416,6 +416,8 @@ class ShallowTreeModel(TreeModel):
             self._checked = []
         else:
             self._checked = checked
+        # Notes on items by value, shown as tooltip of marked items
+        self.item_notes = {}
 
         super().__init__(data=data, headers=headers, parent=parent, editable=editable)
 
@@ -580,6 +582,17 @@ class ShallowTreeModel(TreeModel):
             )
 
     def data(self, index, role=None):
+        if self.item_notes and role in (
+            Qt.ItemDataRole.ToolTipRole,
+            Qt.ItemDataRole.ForegroundRole,
+        ):
+            note = self.is_item_index(index) and self.item_notes.get(
+                index.internalPointer().data(0)
+            )
+            if note:
+                if role == Qt.ItemDataRole.ToolTipRole:
+                    return note
+                return theme_color("warning")
         if role == Qt.ItemDataRole.CheckStateRole and self._is_checkable_key(index):
             key = index.internalPointer().data(0)
             return (

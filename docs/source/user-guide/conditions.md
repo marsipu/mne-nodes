@@ -78,6 +78,22 @@ Every node using its results runs once per condition as well, e.g. computing a
 source estimate and saving a plot for each condition. For groups, a node gets
 the data of all members of one condition, e.g. for a grand average.
 
+### Conditions of groups
+
+The members of a group can belong to different condition sets, e.g. if the
+trigger codes changed during a study. A node of groups pairs their conditions
+by name: each member uses the condition of that name in its own set. To pool
+conditions of different names, give them the same name in their sets; the
+recordings and their events stay unchanged.
+
+Such a node lists the conditions by name, with the number of members of the
+selected groups defining each, e.g. `target (20 of 20 group members)`. A
+condition only some members have is averaged over those, with a warning in the
+console. Each member needs at least one of the conditions: otherwise
+mne-nodes doesn't start the run and names the recordings. Recordings of custom
+groups that define none of the conditions of the group nodes are marked in the
+**Groups** tab of the input node.
+
 Some nodes combine all conditions instead, e.g. a plot comparing them. They run
 once and get the data of every condition.
 
