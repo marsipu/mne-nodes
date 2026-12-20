@@ -537,7 +537,8 @@ class NodeViewer(QGraphicsView):
             )
             if self._validate_execution_connection(output, input_, port_from):
                 port_from.connect_to(target_port)
-
+        # Shows whether Run includes the node.
+        self._queue_run_controls_refresh()
         return node
 
     def add_input_node(self, node=None, pos=None, connected=None, **kwargs):
@@ -1084,6 +1085,34 @@ class NodeViewer(QGraphicsView):
             if names is not None:
                 conditions[node] = names
         return conditions
+
+    def update_idle_nodes(self) -> None:
+        """Dim the function nodes Run doesn't include, with the reason."""
+        if self._input_node is None:
+            return
+        connected = set(self.downstream_nodes([self._input_node]))
+        selected = self.ct.get("selected_inputs")
+        groups = any(
+            names for scope, names in selected.items() if scope in self.ct.scopes
+        )
+        # Members of selected groups run per recording, too.
+        recordings = groups or any(
+            names
+            for datatype, names in selected.items()
+            if datatype in self.ct.raw_types
+        )
+        for node in self.function_nodes.values():
+            reason = None
+            if node not in connected:
+                reason = "it isn't connected to the input node."
+            elif self._node_target(node) == "group" and not groups:
+                reason = (
+                    "it runs for groups, but no group is checked in the Groups "
+                    "tab of the input node."
+                )
+            elif not recordings:
+                reason = "no recordings are selected in the input node."
+            node.set_idle_reason(reason)
 
     def update_group_marks(self) -> None:
         """Mark recordings of custom groups without the conditions of group nodes."""

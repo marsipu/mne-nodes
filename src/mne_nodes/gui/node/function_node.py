@@ -186,6 +186,8 @@ class FunctionNode(BaseNode):
         self.route_badge = QLabel()
         self.route_badge.setVisible(False)
         self.header_bar.layout().addWidget(self.route_badge)
+        # Why Run doesn't include the node, see set_idle_reason
+        self.idle_reason = None
         # Set Tooltip
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
@@ -446,6 +448,17 @@ class FunctionNode(BaseNode):
         self.route_badge.setVisible(bool(badges))
         if self.scene() is not None:
             self.draw_node()
+
+    def set_idle_reason(self, reason: str | None) -> None:
+        """Dim the node if Run doesn't include it, with the reason as tooltip."""
+        if reason == self.idle_reason:
+            return
+        self.idle_reason = reason
+        self.setOpacity(0.45 if reason else 1.0)
+        description = self.ct.get_description(self.name)
+        if reason:
+            description = f"Doesn't run: {reason}\n\n{description}".strip()
+        self.setToolTip(description)
 
     def condition_inputs(self, memo=None) -> list[str]:
         """Return the inputs connected to results per condition.

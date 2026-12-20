@@ -483,6 +483,8 @@ class InputNode(BaseNode):
         """Refresh the pending-update indicator without rebuilding the node."""
         if self.input_widget is not None:
             viewer = self.viewer
+            if viewer is not None:
+                viewer.update_idle_nodes()
             plan = viewer.run_plan() if viewer is not None else RunPlan()
             self.input_widget.update_run_controls(self._run_enabled, plan)
 

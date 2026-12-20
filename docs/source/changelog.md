@@ -61,6 +61,9 @@ authors. Versions up to 0.1.1 are described on the
   members having them, and doesn't run if a member has none of them. Members of
   custom groups without these conditions are marked, see
   [Conditions of groups](user-guide/conditions.md#conditions-of-groups).
+* Nodes that **Run** doesn't include are dimmed, with the reason in their
+  tooltip, e.g. a node of groups while no group is checked, see
+  [Run](user-guide/pipelines.md#5-run).
 * The run summary lists the outputs to update, new and skipped, per recording
   with **Details**.
 * Each output of a node has its own Save and Overwrite buttons.

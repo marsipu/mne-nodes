@@ -64,6 +64,30 @@ def test_input_outputs_require_selection(nodeviewer):
         assert node.output(port_name=data_type).accepted_ports == [data_type]
         assert data_type not in tabs
 
+    # Nodes Run doesn't include are dimmed, with the reason.
+    for name, target in (("idle_file", "file"), ("idle_group", "group")):
+        ct.function_meta[name] = {
+            "inputs": {"raw": {"accepted_ports": ["raw"]}},
+            "outputs": {},
+            "parameters": {},
+            "class_name": None,
+            "plugin": "idle_plugin",
+            "target": target,
+        }
+    file_node = nodeviewer.add_function_node("idle_file")
+    group_node = nodeviewer.add_function_node("idle_group")
+    nodeviewer.update_idle_nodes()
+    assert file_node.idle_reason and group_node.idle_reason
+    for function_node in (file_node, group_node):
+        node.output(port_name="eeg").connect_to(function_node.input(port_name="raw"))
+    ct.input_selection_changed([], "eeg")
+    assert file_node.idle_reason and group_node.idle_reason
+    ct.input_selection_changed([eeg.basename], "eeg")
+    assert file_node.idle_reason is None
+    assert group_node.idle_reason and group_node.opacity() < 1
+    ct.input_selection_changed([eeg.subject], "subject")
+    assert group_node.idle_reason is None and group_node.opacity() == 1
+
 
 def test_same_root_refresh_preserves_selections_connections_and_output_settings(
     nodeviewer, monkeypatch
