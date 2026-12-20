@@ -43,7 +43,7 @@ from mne_nodes.backend.provenance import (
 from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
 )
-from mne_nodes.backend.routes import route_names
+from mne_nodes.backend.routes import member_names, route_names
 from mne_nodes.backend.selection_analysis import (
     HistoryNode,
     RunPlan,
@@ -1157,7 +1157,11 @@ class NodeViewer(QGraphicsView):
                 if not sources:
                     continue
                 if len(sources) > 1:
-                    members = [(s.node.name, routes_of(s.node)) for s in sources]
+                    names = member_names([(s.node.name, s.name) for s in sources])
+                    members = [
+                        (name, routes_of(s.node))
+                        for name, s in zip(names, sources, strict=True)
+                    ]
                     port_routes = [name for name, _ in route_names(members)]
                 else:
                     port_routes = routes_of(sources[0].node)

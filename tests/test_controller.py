@@ -1179,6 +1179,24 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
             ["dataset", "first", "second"],
             ["dataset", "first", "second"],
         ]
+        # Two outputs of one node converging are two routes.
+        ct.function_meta["branch_split"] = meta(
+            {"raw": {"accepted_ports": ["raw"]}, "eeg": {"accepted_ports": ["eeg"]}}
+        )
+        ct.plugins["branch_plugin"].branch_split = lambda raw: (
+            [*raw, "raw"],
+            [*raw, "eeg"],
+        )
+        split = viewer.add_function_node("branch_split")
+        split_sink = viewer.add_function_node("branch_sink")
+        source.connect_to(split.input(port_name="raw"))
+        for port in ("raw", "eeg"):
+            split.output(port_name=port).connect_to(split_sink.input(port_name="raw"))
+        routes = viewer.node_routes()[0][split_sink]
+        assert sorted(routes) == [f"{split.name}/eeg", f"{split.name}/raw"]
+        execute()
+        assert ["dataset", "raw"] in results
+        assert ["dataset", "eeg"] in results
     assert all(raw == ["dataset"] for raw in originals)
 
 

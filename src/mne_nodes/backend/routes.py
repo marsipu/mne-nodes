@@ -32,6 +32,19 @@ def route_label(name: str) -> str:
     return label[:1].upper() + label[1:]
 
 
+def member_names(outputs: list[tuple[str, str]]) -> list[str]:
+    """Return the names of outputs converging on an input by their producer.
+
+    ``outputs`` are pairs of producer and output port. Several outputs of one
+    producer are told apart by the port, e.g. ``Input-1/eeg``.
+    """
+    producers = [producer for producer, _ in outputs]
+    return [
+        producer if producers.count(producer) == 1 else f"{producer}/{port}"
+        for producer, port in outputs
+    ]
+
+
 def route_names(members: list[tuple[str, list[str] | None]]) -> list[tuple[str, str]]:
     """Return the names of the routes of converging outputs and where they start.
 
@@ -53,8 +66,8 @@ def route_names(members: list[tuple[str, list[str] | None]]) -> list[tuple[str, 
 def routes(members: dict[str, Any]) -> RouteResults:
     """Return the data of outputs converging on an input by route.
 
-    ``members`` maps the producers of the outputs to their data. Data that
-    already is per route keeps its routes, see ``route_names``.
+    ``members`` maps the names of the outputs, see ``member_names``, to their
+    data. Data that already is per route keeps its routes, see ``route_names``.
     """
     names = route_names(
         [

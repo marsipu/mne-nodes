@@ -15,6 +15,7 @@ from mne_nodes.backend.function_parser import suffix_for_ports
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import match_port
 from mne_nodes.backend.pipeline_script import DATASET, node_identifier
+from mne_nodes.backend.routes import member_names
 from mne_nodes.logger import logger
 
 
@@ -555,9 +556,10 @@ class CodeGenerator:
                     calls.append(f"{parameter}={values[0]}")
                     continue
                 self._uses_routes = True
+                labels = member_names([key for key, _ in members])
                 entries = ", ".join(
-                    f"{key[0]!r}: {value}"
-                    for (key, _), value in zip(members, values, strict=True)
+                    f"{label!r}: {value}"
+                    for label, value in zip(labels, values, strict=True)
                 )
                 calls.append(f"{parameter}=routes({{{entries}}})")
             used = [key for members in node_sources.values() for key, _ in members]
