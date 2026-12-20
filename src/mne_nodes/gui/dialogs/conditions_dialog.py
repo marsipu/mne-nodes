@@ -459,25 +459,33 @@ class ConditionsDialog(QDialog):
         items = list(self.event_ids.items())
         n_dataset = len(self.dataset_ids)
         # Incomplete entries of the dataset keep their original name or value.
-        edited = {}
+        edited = []
         for (name, value), (new_name, new_value) in zip(
             self.dataset_ids.items(), items[:n_dataset], strict=True
         ):
             new_name = str(new_name) if new_name not in (None, "") else name
             try:
-                edited[new_name] = int(new_value)
+                edited.append((new_name, int(new_value)))
             except (TypeError, ValueError):
-                edited[new_name] = value
-        if list(edited.items()) != items[:n_dataset]:
-            self.event_ids.clear()
-            self.event_ids.update(edited)
-            self.event_ids.update(items[n_dataset:])
-            self.event_id_widget.content_changed()
-        changes = event_id_changes(self.dataset_ids, edited)
-        if changes:
-            self.current_set["event_id_changes"] = changes
-        else:
-            self.current_set.pop("event_id_changes", None)
+                edited.append((new_name, value))
+        # The original name of a cleared one can be taken by another event.
+        if len(dict(edited)) == len(edited):
+            if edited != items[:n_dataset]:
+                self.event_ids.clear()
+                self.event_ids.update(edited)
+                self.event_ids.update(items[n_dataset:])
+                self.event_id_widget.content_changed()
+            # Changes of events of recordings not selected now are kept.
+            changes = {
+                name: change
+                for name, change in self.current_set.get("event_id_changes", {}).items()
+                if name not in self.dataset_ids
+            }
+            changes |= event_id_changes(self.dataset_ids, dict(edited))
+            if changes:
+                self.current_set["event_id_changes"] = changes
+            else:
+                self.current_set.pop("event_id_changes", None)
         self.current_set["event_id"] = self.hidden_event_ids | dict(items[n_dataset:])
         self._update_tags()
 

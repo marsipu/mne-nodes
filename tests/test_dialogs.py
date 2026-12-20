@@ -468,3 +468,39 @@ def test_show_error_dialog_without_application(monkeypatch):
         error_dialog, "ErrorDialog", lambda *args, **kwargs: pytest.fail("No GUI")
     )
     error_dialog.show_error_dialog(("ValueError", "Failed", "Traceback"))
+
+
+def test_conditions_dialog_keeps_event_id_changes(ct, qtbot):
+    """Editing event IDs keeps the changes of events not shown and never fails
+    while two events have the same name."""
+    from mne_nodes.backend.events import discover_recording_event_ids
+    from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
+
+    hidden = {"hidden": {"name": "other", "value": 9}}
+    ct.set(
+        "conditions",
+        [
+            {
+                "name": "Set",
+                "recordings": {"mode": "entities"},
+                "event_id": {},
+                "event_id_changes": hidden,
+                "conditions": {},
+            }
+        ],
+    )
+    dialog = ConditionsDialog(ct)
+    qtbot.addWidget(dialog)
+    recordings = [recording for recording, _, _ in discover_recording_event_ids(ct)]
+    dialog._discovered([(recordings[0], {"a": 1, "b": 2}, {})])
+    dialog.change_dataset_check.setChecked(True)
+    # Renamed a to c and b to a, then the name of c is cleared.
+    for event_id in ({"c": 1, "a": 2}, {"": 1, "a": 2}):
+        dialog.event_ids.clear()
+        dialog.event_ids.update(event_id)
+        dialog._event_ids_edited()
+        assert dialog.current_set["event_id_changes"] == {
+            **hidden,
+            "a": {"name": "c", "value": 1},
+            "b": {"name": "a", "value": 2},
+        }
