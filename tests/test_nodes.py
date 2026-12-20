@@ -479,7 +479,7 @@ def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
     assert viewer.get_selected_node_sequence([node])["file"]
 
 
-def test_exec_order(qtbot, ct):
+def test_exec_order(qtbot, ct, monkeypatch):
     """Respect upstream chains, run side-effect branches first, reject cycles."""
     from mne_nodes.gui.node.node_viewer import NodeViewer
 
@@ -542,12 +542,27 @@ def test_exec_order(qtbot, ct):
     filter_out = filter_node.output(port_name="raw")
     loop_node = viewer.add_function_node("test_filter")
     filter_out.connect_to(loop_node.input(port_name="raw"))
-    loop_node.output(port_name="raw").connect_to(filter_node.input(port_name="raw"))
+    loop_out, filter_in = (
+        loop_node.output(port_name="raw"),
+        filter_node.input(port_name="raw"),
+    )
+    # The connection check rejects the cycle, a direct connect_to doesn't.
+    warnings = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.node.node_viewer.raise_user_attention",
+        lambda message, **kwargs: warnings.append(message),
+    )
+    assert not viewer._validate_execution_connection(loop_out, filter_in, loop_out)
+    assert "cycle" in warnings[-1]
+    loop_out.connect_to(filter_in)
     assert loop_node.output(port_name="raw").connected(
         filter_node.input(port_name="raw")
     )
     with pytest.raises(RuntimeError, match="cycle"):
         viewer.get_node_sequence([in_node])
+    # Auto-layout, which also follows widget resizes, still handles cycles.
+    viewer.auto_layout_nodes()
+    assert loop_node.x() != filter_node.x()
 
 
 def test_selected_node_sequence(qtbot, ct):

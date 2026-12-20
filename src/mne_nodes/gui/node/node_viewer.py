@@ -2698,13 +2698,31 @@ class NodeViewer(QGraphicsView):
         start_port.connect_to(self._detached_port)
         self._detached_port = None
 
+    @staticmethod
+    def _closes_cycle(inputs, source, target) -> bool:
+        """Return whether *source* is downstream of *target* in *inputs*."""
+        downstream = {}
+        for input_port, outputs in inputs.items():
+            for output in outputs:
+                downstream.setdefault(output.node, set()).add(input_port.node)
+        seen, pending = set(), [target]
+        while pending:
+            node = pending.pop()
+            if node is source:
+                return True
+            if node not in seen:
+                seen.add(node)
+                pending.extend(downstream.get(node, ()))
+        return False
+
     def _validate_execution_connection(
         self, output_port: Port, input_port: Port, start_port: Port
     ) -> bool:
         """Warn and return False if the connection makes the data flow invalid.
 
-        Outputs converging on an input must have the same data type, and the
-        inputs of a node must not come from different routes.
+        Connections must not form a cycle, outputs converging on an input must
+        have the same data type, and the inputs of a node must not come from
+        different routes.
         """
         inputs = self._connected_inputs()
         if (detached := self._detached_port) is not None:
@@ -2725,7 +2743,12 @@ class NodeViewer(QGraphicsView):
             inputs[input_port].append(output_port)
         datatypes = {self._datatype(port) for port in inputs[input_port]}
         message = None
-        if len(datatypes) > 1:
+        if self._closes_cycle(inputs, output_port.node, input_port.node):
+            message = (
+                f"Connecting {output_port.node.name} to {input_port.node.name} "
+                "would form a cycle, which can't run."
+            )
+        elif len(datatypes) > 1:
             message = (
                 f"Only outputs of the same data type can converge on the input "
                 f"{input_port.name} of {input_port.node.name}, not "

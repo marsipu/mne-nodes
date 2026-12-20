@@ -103,6 +103,9 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* Connections that would form a cycle are rejected with a warning, since such
+  a pipeline can't run. Arranging the nodes of an older pipeline with a cycle
+  no longer fails, also not when a node's widgets resize.
 * Running a pipeline no longer changes the folders of the device or the
   pipeline opened at the next start, and runs also when another pipeline was
   opened last. Running the welcome tour's pipeline again failed, and closing

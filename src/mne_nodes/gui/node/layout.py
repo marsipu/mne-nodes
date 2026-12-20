@@ -39,6 +39,31 @@ class LayoutEdge:
         return self.source, self.target_offset, self.source_offset
 
 
+def _without_cycles(nodes, edges):
+    """Return *edges* without the pipes that close a cycle."""
+    successors = {node: [] for node in nodes}
+    for edge in edges:
+        successors[edge.source].append(edge)
+    state, back = {}, set()
+    for root in nodes:
+        if root in state:
+            continue
+        state[root] = "open"
+        stack = [(root, iter(successors[root]))]
+        while stack:
+            node, pending = stack[-1]
+            edge = next(pending, None)
+            if edge is None:
+                state[node] = "done"
+                stack.pop()
+            elif state.get(edge.target) == "open":
+                back.add(edge)
+            elif edge.target not in state:
+                state[edge.target] = "open"
+                stack.append((edge.target, iter(successors[edge.target])))
+    return [edge for edge in edges if edge not in back]
+
+
 def _topological_ranks(nodes, edges, down_stream=True):
     successors = {node: [] for node in nodes}
     predecessors = {node: [] for node in nodes}
@@ -267,6 +292,8 @@ def layered_layout(nodes, edges, x_gap, y_gap, down_stream=True, iterations=300)
     """
     if not nodes:
         return {}
+    # Pipes closing a cycle can't point left to right; they are left out.
+    edges = _without_cycles(nodes, edges)
     assign_ranks(nodes, edges, down_stream)
     all_nodes, short_edges = _split_long_edges(nodes, edges)
     layer_count = max(node.rank for node in all_nodes) + 1

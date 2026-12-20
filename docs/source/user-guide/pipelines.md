@@ -66,7 +66,9 @@ routes get the route in front, e.g. `compute_evoked-1/auditory`.
 
 The outputs converging on an input must have the same data type, and the
 inputs of a node must come from the same routes, unless an input gets all
-routes at once. Other connections are rejected with a warning.
+routes at once. Connections must not form a cycle, since a node can't
+run before its own results exist. Other connections are rejected with a
+warning.
 
 ## 4. Set parameters
 
