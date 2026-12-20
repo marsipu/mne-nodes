@@ -16,7 +16,8 @@
 #define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\{" + AppGuid + "}_is1"
 
 [Setup]
-AppId={{{#AppGuid}
+; "{{" is a literal "{", and the last "}" closes the GUID after "{#AppGuid}".
+AppId={{{#AppGuid}}
 AppName=MNE-Nodes
 AppVersion={#AppVersion}
 AppVerName=MNE-Nodes {#AppVersion}

@@ -225,7 +225,9 @@ def check_windows(setup: Path, version: str) -> None:
             run(setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
                 "/CURRENTUSER", f"/DIR={target}", f"/LOG={log}")  # fmt: skip
             check_version(target / "mne-nodes.exe", version)
-        if "Uninstalling previous version" not in log.read_text(errors="replace"):
+        log_text = log.read_text(errors="replace")
+        if "Uninstalling previous version" not in log_text:
+            print(log_text, flush=True)
             sys.exit("The upgrade did not uninstall the previous version first.")
         run(target / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
         # The uninstaller continues in a copy of itself in the background.
