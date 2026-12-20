@@ -94,6 +94,7 @@ ICONS = {
     "documentation": "mdi6.book-open-variant",
     "github": "mdi6.github",
     "info": "mdi6.information-outline",
+    "license": "mdi6.license",
 }
 
 

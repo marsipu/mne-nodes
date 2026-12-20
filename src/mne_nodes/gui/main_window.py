@@ -34,6 +34,7 @@ from mne_nodes.gui.background_task import BackgroundTask, UIProgress
 from mne_nodes.gui.colors import refresh_datatype_colors
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
 from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
+from mne_nodes.gui.dialogs.about_dialog import AboutDialog
 from mne_nodes.gui.dialogs.add_plugin_dialog import AddPluginDialog
 from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregDialog
@@ -395,6 +396,15 @@ class MainWindow(QMainWindow):
         )
         documentation_action.triggered.connect(self.open_documentation)
         help_menu.addAction(documentation_action)
+        about_action = QAction(
+            "&About mne-nodes",
+            parent=self,
+            icon=icon("info"),
+            statusTip="Show the version, acknowledgments and licenses of mne-nodes.",
+            menuRole=QAction.MenuRole.AboutRole,
+        )
+        about_action.triggered.connect(self.show_about)
+        help_menu.addAction(about_action)
 
         # Pipeline Menu
         self.menuBar().addAction(exit_action)
@@ -1143,6 +1153,10 @@ class MainWindow(QMainWindow):
         )
         if ans:
             self.restart()
+
+    def show_about(self) -> None:
+        """Open the about dialog of mne-nodes."""
+        AboutDialog(self).open()
 
     def show_sys_info(self):
         SysInfoMsg(self).show()

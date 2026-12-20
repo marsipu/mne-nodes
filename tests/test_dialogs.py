@@ -1,5 +1,6 @@
 """Test error reporting without contacting GitHub or sharing private data."""
 
+from pathlib import Path
 from threading import Event, get_ident
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -10,6 +11,7 @@ from qtpy.QtGui import QFontDatabase
 from qtpy.QtWidgets import QApplication, QTextEdit, QWidget
 
 from mne_nodes.backend import issue_reporting
+from mne_nodes.backend.distribution_info import readme_sections
 from mne_nodes.gui import dialogs
 from mne_nodes.gui.dialogs import (
     ErrorDialog,
@@ -17,6 +19,11 @@ from mne_nodes.gui.dialogs import (
     SysInfoMsg,
     error_dialog,
     issue_report_dialog,
+)
+from mne_nodes.gui.dialogs.about_dialog import (
+    ABOUT_SECTIONS,
+    AboutDialog,
+    LicensesDialog,
 )
 from mne_nodes.gui.dialogs.issue_report_dialog import ISSUE_URL, IssueReportDialog
 
@@ -435,14 +442,22 @@ def test_apply_parameters_discovers_recordings_with_analysis_copy(qtbot, monkeyp
 
 def test_dialog_exports_and_progress(qtbot):
     assert dialogs.ErrorDialog is error_dialog.ErrorDialog
-    assert dialogs.AboutDialog.__module__.endswith(".about_dialog")
     assert dialogs.SysInfoMsg.__module__.endswith(".sys_info_msg")
     assert dialogs.ProgressDialog.__module__.endswith(".progress_dialog")
     assert dialogs.show_error_dialog is error_dialog.show_error_dialog
     parent = QWidget()
     qtbot.addWidget(parent)
-    about = dialogs.AboutDialog(parent)
+    about = AboutDialog(parent)
     qtbot.addWidget(about)
+    # The about dialog shows these README sections, so they must not be renamed.
+    readme = Path(__file__).parents[1] / "README.md"
+    sections = readme_sections(readme.read_text(encoding="utf-8"))
+    assert all(sections.get(heading) for heading in ABOUT_SECTIONS)
+    # Licenses are read from the installed metadata, mne-nodes' own preselected.
+    licenses = LicensesDialog(about)
+    qtbot.waitUntil(lambda: licenses._task is None)
+    assert "mne-nodes" in set(licenses.table.dataframe["Package"])
+    assert "BSD 3-Clause License" in licenses.text.toPlainText()
     progress = ProgressDialog("Loading", maximum=2, parent=parent)
     qtbot.addWidget(progress)
     progress.set_value(2)

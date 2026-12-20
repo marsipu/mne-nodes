@@ -69,6 +69,9 @@ authors. Versions up to 0.1.1 are described on the
 * Groups of data types can have their own colors.
 * The standalone application can be downloaded from the
   [installation page](installation.md).
+* **Help > About mne-nodes** shows the version, links, acknowledgments and the
+  use of AI in development. **Licenses** lists the license of mne-nodes and of
+  each package it uses, **About Qt** the license of Qt.
 
 ### Changed
 
