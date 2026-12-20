@@ -61,37 +61,6 @@ and macOS (Apple silicon) for published releases and when started manually,
 and attaches them to the release. The download links in the documentation
 point to the latest release, so keep the installer names.
 
-## Sign the installers
-
-Operating systems warn about applications that are not signed by a known
-publisher. Signing needs a certificate, which costs money or needs an
-application:
-
-- **macOS:** A membership in the
-  [Apple Developer Program](https://developer.apple.com/programs/) (99 USD a
-  year) provides a "Developer ID Application" certificate. Signed and
-  notarized applications open without a warning. The workflow does this when
-  these repository secrets are set:
-
-  | Secret | Value |
-  | --- | --- |
-  | `MACOS_CERTIFICATE` | The certificate with its private key, exported as `.p12` and Base64-encoded |
-  | `MACOS_CERTIFICATE_PASSWORD` | The password of the `.p12` file |
-  | `MACOS_CODESIGN_IDENTITY` | The name of the certificate, e.g. `Developer ID Application: Name (TEAMID)` |
-  | `APPLE_ID` | The Apple account of the membership |
-  | `APPLE_TEAM_ID` | The team ID of the membership |
-  | `APPLE_APP_PASSWORD` | An [app-specific password](https://support.apple.com/102654) of that account |
-
-  PyInstaller signs the application with the hardened runtime and the
-  exceptions in `development/installers/entitlements.plist`. The build script
-  signs the disk image, has Apple notarize it and staples the ticket to it.
-- **Windows:** SmartScreen warns about installers that are unsigned or whose
-  certificate has no reputation yet. A signature lets the reputation build up
-  with downloads. [SignPath Foundation](https://signpath.org/) signs open
-  source projects for free, from builds of the public repository in GitHub
-  Actions. [Azure Artifact Signing](https://azure.microsoft.com/products/artifact-signing)
-  costs about 10 USD a month and is only available to individual developers
-  in the USA and Canada, and to organizations in some more countries. Sign the
-  application and the installer; this is not set up yet.
-- **Linux:** Package managers do not check the signature of packages that are
-  installed from a file, so the packages are not signed.
+The installers are not signed, so Windows and macOS warn when they are
+opened. The [installation instructions](../installation.md#standalone-application)
+explain how users open them anyway.

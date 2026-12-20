@@ -38,6 +38,18 @@ Python installation is needed.
 | Ubuntu, Debian | [mne-nodes-linux-amd64.deb](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-linux-amd64.deb) |
 | Fedora, openSUSE | [mne-nodes-linux-x86_64.rpm](https://github.com/marsipu/mne-nodes/releases/latest/download/mne-nodes-linux-x86_64.rpm) |
 
+The installers are not signed, so your system warns about them:
+
+- **Windows:** If the browser warns about the download, choose to keep it. If
+  Windows shows "Windows protected your PC", choose **More info > Run anyway**.
+  See [Install MNE-Nodes on Windows](https://marsipu.github.io/mne-nodes/installation.html#install-mne-nodes-on-windows)
+  for details and Smart App Control.
+- **macOS:** Drag `mne-nodes.app` into your Applications folder. macOS blocks
+  it the first time: open it, choose **Done**, then allow it in
+  **System Settings > Privacy & Security > Open Anyway**. See
+  [Open MNE-Nodes on macOS](https://marsipu.github.io/mne-nodes/installation.html#open-mne-nodes-on-macos)
+  for the steps and what to do if macOS reports the application as damaged.
+
 The standalone application cannot install plugins that need additional Python
 packages. See the [installation instructions](https://marsipu.github.io/mne-nodes/installation.html#standalone-application)
 for how to install and update, older releases and development builds.

@@ -13,9 +13,6 @@ installer is written to DIST_DIR (default: ``dist``):
 ``--check`` installs the application, installs it again to test the upgrade,
 runs it and uninstalls it. This replaces an installed MNE-Nodes on Windows and
 Linux, so it is meant for CI.
-
-On macOS, the disk image is signed if ``MACOS_CODESIGN_IDENTITY`` is set, and
-notarized if ``APPLE_ID``, ``APPLE_TEAM_ID`` and ``APPLE_APP_PASSWORD`` are set.
 """
 
 import argparse
@@ -58,12 +55,9 @@ QT_LIBRARIES = {
 }
 
 
-def run(*command: str | Path, shown: str | None = None) -> None:
-    """Print and run a command, stopping on errors.
-
-    ``shown`` replaces the printed command, e.g. to hide passwords.
-    """
-    print(f"$ {shown or ' '.join(map(str, command))}", flush=True)
+def run(*command: str | Path) -> None:
+    """Print and run a command, stopping on errors."""
+    print(f"$ {' '.join(map(str, command))}", flush=True)
     subprocess.run(command, check=True)
 
 
@@ -145,22 +139,6 @@ def build_macos(dist_dir: Path) -> list[Path]:
                 if attempt == 2:
                     raise
                 time.sleep(10)
-    if identity := os.environ.get("MACOS_CODESIGN_IDENTITY"):
-        run("codesign", "--force", "--timestamp", "--sign", identity, dmg)
-    apple_id = os.environ.get("APPLE_ID")
-    team_id = os.environ.get("APPLE_TEAM_ID")
-    password = os.environ.get("APPLE_APP_PASSWORD")
-    if apple_id and team_id and password:
-        notarize = ["xcrun", "notarytool", "submit", dmg, "--wait"]
-        credentials = ["--apple-id", apple_id, "--team-id", team_id]
-        run(
-            *notarize,
-            *credentials,
-            "--password",
-            password,
-            shown=" ".join(map(str, [*notarize, *credentials, "--password", "***"])),
-        )
-        run("xcrun", "stapler", "staple", dmg)
     return [dmg]
 
 
@@ -266,8 +244,6 @@ def check_macos(dmg: Path, version: str) -> None:
             app = Path(mount) / "mne-nodes.app"
             if Path(mount, "Applications").resolve() != Path("/Applications"):
                 sys.exit("The disk image has no link to the Applications folder.")
-            if os.environ.get("MACOS_CODESIGN_IDENTITY"):
-                run("codesign", "--verify", "--deep", "--strict", app)
             check_version(app / "Contents" / "MacOS" / "mne-nodes", version)
         finally:
             run("hdiutil", "detach", mount)

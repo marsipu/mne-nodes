@@ -23,10 +23,6 @@ jobs:
           # Intel Macs are not built: numba and llvmlite no longer provide
           # wheels for them. Install MNE-Nodes into a Python environment there.
     runs-on: ${{ matrix.runner }}
-    env:
-      # Sign and notarize on macOS if the secrets are configured, see
-      # "Sign the installers" in the developer guide.
-      MACOS_SIGNING: ${{ startsWith(matrix.platform, 'macos-') && secrets.MACOS_CERTIFICATE != '' }}
     defaults:
       run:
         shell: bash
@@ -52,28 +48,7 @@ jobs:
           version: "0.13.8"
       - name: Install build dependencies
         run: uv pip install --system --python "${{ steps.python.outputs.python-path }}" . --group freeze
-      - name: Import macOS signing certificate
-        if: env.MACOS_SIGNING == 'true'
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-        run: |
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          keychain_password="$(openssl rand -base64 32)"
-          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security create-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
-            -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12
-          security set-key-partition-list -S apple-tool:,apple: \
-            -k "$keychain_password" "$keychain"
-          security list-keychains -d user -s "$keychain" \
-            $(security list-keychains -d user | tr -d '"')
-          rm "$RUNNER_TEMP/certificate.p12"
       - name: Build one-folder application
-        env:
-          MACOS_CODESIGN_IDENTITY: ${{ env.MACOS_SIGNING == 'true' && secrets.MACOS_CODESIGN_IDENTITY || '' }}
         run: python -m PyInstaller --noconfirm --clean mne-nodes.spec
       - name: Smoke-test frozen runtime
         timeout-minutes: 15
@@ -100,11 +75,6 @@ jobs:
           sudo install nfpm /usr/local/bin/nfpm
       - name: Build and test installer
         timeout-minutes: 45
-        env:
-          MACOS_CODESIGN_IDENTITY: ${{ env.MACOS_SIGNING == 'true' && secrets.MACOS_CODESIGN_IDENTITY || '' }}
-          APPLE_ID: ${{ env.MACOS_SIGNING == 'true' && secrets.APPLE_ID || '' }}
-          APPLE_TEAM_ID: ${{ env.MACOS_SIGNING == 'true' && secrets.APPLE_TEAM_ID || '' }}
-          APPLE_APP_PASSWORD: ${{ env.MACOS_SIGNING == 'true' && secrets.APPLE_APP_PASSWORD || '' }}
         run: python development/build_installer.py dist --check
       - uses: actions/upload-artifact@v7
         with:
