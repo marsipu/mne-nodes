@@ -147,6 +147,12 @@ jobs:
 
             ${{ steps.scope.outputs.scope }}
 
+            A large diff does not fit in one command output. Then list the changed
+            files with git diff --stat and read the diff file by file with
+            git diff <range> -- <path>, source files before tests and documentation.
+            Pipes, redirections and command substitution are not allowed in shell
+            commands; use Grep and Read instead.
+
             ## 3. How to review
 
             For each changed function, read its callers and the related code before
@@ -174,9 +180,12 @@ jobs:
               the failure scenario, how you confirmed it, and a fix only if it is
               small. If fixing it needs new state or a new mechanism, ask instead of
               prescribing one.
-            - Then post one short summary comment with gh pr comment: the findings,
-              the threads that can be resolved, and the tests you ran. If you found
-              nothing, say so in one sentence.
+            - Then write one short summary to review-summary.md with the Write tool:
+              the findings, the threads that can be resolved, and the tests you ran.
+              If you found nothing, say so in one sentence. If you could not review
+              everything, say which files you left out. Post it with
+              gh pr comment ${{ github.event.pull_request.number }} --body-file review-summary.md
+              Always post the summary, also after problems.
             - End the summary with this exact line, so that the next review starts
               from here:
               <!-- claude-review: ${{ github.event.pull_request.head.sha }} -->
@@ -184,3 +193,17 @@ jobs:
             --model claude-opus-5-5
             --max-turns 60
             --allowedTools "Read,Grep,Glob,Write,Edit,Bash(python -m pytest:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),mcp__github_inline_comment__create_inline_comment"
+      # A review that ends without its summary would otherwise pass unnoticed.
+      - name: Check that the review was posted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          posted=$(gh pr view "$PR" --json comments --jq "[.comments[]
+            | select(.author.login == \"claude\") | .body
+            | select(contains(\"<!-- claude-review: $HEAD -->\"))] | length")
+          if [ "$posted" = 0 ]; then
+            echo "::error::The review ended without posting its summary."
+            exit 1
+          fi
