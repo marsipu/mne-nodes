@@ -453,6 +453,7 @@ def test_dialog_exports_and_progress(qtbot):
     readme = Path(__file__).parents[1] / "README.md"
     sections = readme_sections(readme.read_text(encoding="utf-8"))
     assert all(sections.get(heading) for heading in ABOUT_SECTIONS)
+    assert not any(line.lstrip().startswith("<") for line in sections[""].splitlines())
     # Licenses are read from the installed metadata, mne-nodes' own preselected.
     licenses = LicensesDialog(about)
     qtbot.waitUntil(lambda: licenses._task is None)

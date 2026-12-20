@@ -23,7 +23,7 @@ def readme_sections(markdown: str) -> dict[str, str]:
     """Split a README into its second-level sections, by their plain heading.
 
     Links in headings are reduced to their text. The text before the first
-    section is stored under ``""``, without the title, badges and images.
+    section is stored under ``""``, without the title, badges, images and HTML.
     """
     sections: dict[str, list[str]] = {"": []}
     current = ""
@@ -31,7 +31,7 @@ def readme_sections(markdown: str) -> dict[str, str]:
         if line.startswith("## "):
             current = _MARKDOWN_LINK.sub(r"\1", line[3:]).strip()
             sections[current] = []
-        elif current or not line.startswith(("# ", "![", "[![")):
+        elif current or not line.lstrip().startswith(("# ", "![", "[![", "<")):
             sections[current].append(line)
     return {heading: "\n".join(lines).strip() for heading, lines in sections.items()}
 
