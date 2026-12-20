@@ -145,8 +145,8 @@ color = "#1e88e5"
 position = "left"
 
 [[screenshots.highlights]]
-target = "output:input.anat"
-text = "Dimmed: not available"
+target = "node:input.fold_marker"
+text = "Unavailable outputs, click to show"
 color = "#757575"
 position = "right"
 
