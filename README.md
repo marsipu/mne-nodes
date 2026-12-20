@@ -1,9 +1,23 @@
-[![CIs](https://github.com/marsipu/mne-nodes/actions/workflows/run_tests.yml/badge.svg)](https://github.com/marsipu/mne-nodes/actions/workflows/run_tests.yml)
+# mne-nodes
+
+<!-- The start page of the documentation includes this section. Use absolute links. -->
+<!-- --8<-- [start:status] -->
+[![PyPI](https://img.shields.io/pypi/v/mne-nodes)](https://pypi.org/project/mne-nodes/)
+[![Downloads](https://img.shields.io/pypi/dm/mne-nodes)](https://pypistats.org/packages/mne-nodes)
+[![Latest release](https://img.shields.io/github/v/release/marsipu/mne-nodes)](https://github.com/marsipu/mne-nodes/releases/latest)
+[![Python versions](https://img.shields.io/pypi/pyversions/mne-nodes)](https://pypi.org/project/mne-nodes/)
+[![License](https://img.shields.io/github/license/marsipu/mne-nodes)](https://github.com/marsipu/mne-nodes/blob/main/LICENSE)
+[![Tests](https://github.com/marsipu/mne-nodes/actions/workflows/run_tests.yml/badge.svg)](https://github.com/marsipu/mne-nodes/actions/workflows/run_tests.yml)
+[![Documentation](https://github.com/marsipu/mne-nodes/actions/workflows/docs.yml/badge.svg)](https://marsipu.github.io/mne-nodes/)
 [![pre-commit.ci status](https://results.pre-commit.ci/badge/github/marsipu/mne-nodes/main.svg)](https://results.pre-commit.ci/latest/github/marsipu/mne-nodes/main)
 
-# mne-nodes
-> **Important notice:** This application is still in early
-> development and is **NOT** production-ready for analysis.
+> **Note:** mne-nodes is still in active development. Analyses should
+> generally work, but some features may still change, so please look over your
+> results before relying on them. Your
+> [bug reports](https://github.com/marsipu/mne-nodes/issues/new?template=bug_report.yml)
+> and [feature requests](https://github.com/marsipu/mne-nodes/issues/new?template=feature_request.yml)
+> are very welcome and help make mne-nodes better.
+<!-- --8<-- [end:status] -->
 
 ![Overview](https://marsipu.github.io/mne-nodes/_static/screenshots/linux/pipeline.png "Generated example workflow in mne-nodes")
 
@@ -16,6 +30,7 @@ with screenshots:
   for pipelines, data, plugins, your own nodes, and sharing
 - [Developer guide](https://marsipu.github.io/mne-nodes/development/contributing.html)
   for architecture and contributor standards
+- [Changelog](CHANGELOG.md) for the changes in each version
 
 The screenshot above is generated from the application whenever the
 documentation is deployed.

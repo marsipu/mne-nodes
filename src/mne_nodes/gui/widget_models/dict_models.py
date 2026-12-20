@@ -74,6 +74,11 @@ class EditDictModel(BaseDictModel):
 
     only_edit : 'keys' | 'values' | None
         Makes only keys or only values editable. Both are editable if None.
+    fixed_rows : int
+        The number of first rows that are disabled, e.g. entries coming from
+        elsewhere, unless ``fixed_editable``.
+    fixed_editable : bool
+        Whether the fixed rows can be edited.
 
     Notes
     -----
@@ -81,9 +86,13 @@ class EditDictModel(BaseDictModel):
      when inserting a normal dict (or use OrderedDict)
     """
 
-    def __init__(self, data=None, only_edit=None, **kwargs):
+    def __init__(
+        self, data=None, only_edit=None, fixed_rows=0, fixed_editable=False, **kwargs
+    ):
         super().__init__(data, **kwargs)
         self.only_edit = only_edit
+        self.fixed_rows = fixed_rows
+        self.fixed_editable = fixed_editable
 
     def _set_items(self, items):
         """Replace the items in order, keeping the dictionary reference."""
@@ -116,6 +125,8 @@ class EditDictModel(BaseDictModel):
         return False
 
     def flags(self, index):
+        if index.row() < self.fixed_rows and not self.fixed_editable:
+            return Qt.ItemFlag.NoItemFlags
         if (
             not self.only_edit
             or index.column() == 0

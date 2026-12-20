@@ -1,0 +1,84 @@
+name: Add changelog to release notes
+
+# Puts the changelog section of a published release at the top of its notes,
+# above the notes GitHub generated from pull requests. The section is the one
+# headed by the release's version, e.g. "## 0.2.0 (2027-01-15)" for v0.2.0, or
+# "Unreleased" for pre-releases. Running it again, e.g. manually on main after
+# fixing the changelog, replaces the section.
+
+on:
+  release:
+    types: [ published ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release to update, e.g. v0.2.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+    steps:
+      # The changelog of the release, or of the branch a manual run uses, so
+      # that a later change to the changelog can be added to the notes.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+      - name: Add changelog section to release notes
+        run: |
+          gh release view "$TAG" --json body --jq .body > previous_notes.md
+          python3 - <<'EOF'
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["TAG"].removeprefix("v")
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          sections = {}
+          for section in re.split(r"^## ", changelog, flags=re.MULTILINE)[1:]:
+              title, _, body = section.partition("\n")
+              sections[title.split()[0].removeprefix("v")] = body.strip()
+          body = sections.get(version) or sections.get("Unreleased")
+          if not body:
+              print(f"::warning::The changelog has no entries for {version}.")
+              raise SystemExit
+          # Links to documentation pages point to the website.
+          site = "https://marsipu.github.io/mne-nodes/"
+          body = re.sub(
+              r"\]\((?!https?:|#)([^)#]+)\.md(#[^)]*)?\)",
+              lambda match: f"]({site}{match[1]}.html{match[2] or ''})",
+              body,
+          )
+          # GitHub shows line breaks in release notes, so wrapped lines are
+          # joined to the bullet or paragraph they continue.
+          lines = []
+          for line in body.splitlines():
+              previous = lines[-1] if lines else ""
+              if (
+                  line.strip()
+                  and previous.strip()
+                  and not previous.startswith("#")
+                  and not line.lstrip().startswith(("* ", "- ", "#"))
+              ):
+                  lines[-1] = f"{previous} {line.strip()}"
+              else:
+                  lines.append(line)
+          body = "\n".join(lines)
+          start, end = "<!-- changelog -->", "<!-- /changelog -->"
+          previous = Path("previous_notes.md").read_text(encoding="utf-8")
+          previous = re.sub(
+              rf"{start}.*?{end}\s*", "", previous, flags=re.DOTALL
+          )
+          notes = f"{start}\n{body}\n{end}\n\n{previous}".rstrip() + "\n"
+          Path("release_notes.md").write_text(notes, encoding="utf-8")
+          EOF
+          if [ -f release_notes.md ]; then
+            gh release edit "$TAG" --notes-file release_notes.md
+          fi

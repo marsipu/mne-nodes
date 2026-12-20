@@ -6,7 +6,9 @@ through the function nodes you connect to it.
 ## 1. Select recordings
 
 Create a pipeline file with **File > New Pipeline**. On the input node, click
-**Set BIDS Root**, choose your BIDS dataset, and check the recordings to process.
+the folder button (**Set BIDS root**), choose your BIDS dataset, and check the
+recordings to process. The buttons at the top of the input node show their
+names when you hover over them.
 
 ![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings.png)
 
@@ -31,27 +33,79 @@ be left unconnected, in which case the function's default is used.
 
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports.png)
 
+When you drop a node, it snaps to the grid of the canvas. Near the height of a
+connected node, it snaps so that the connection between them is straight. Turn
+this off with **View > Snap Nodes**.
+
 Faster: right-click a port to add a compatible function that is connected
 right away.
 
 ![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu.png)
 
-Branches normally keep independent data objects. There is one implicit chaining
-rule: if same-datatype transforms take the same source output and their outputs
-converge on the same input port, they run sequentially from top to bottom on the
-canvas. For example, average referencing above filtering feeds the referenced raw
-data into the filter, then passes the filtered result to the common epoching
-input. Moving these nodes changes that order. This does not chain branches with
-different sources, output datatypes or destination inputs.
-Overlapping groups of converging transforms are ambiguous and their connections
-are rejected with a warning. Connect the intended sequence explicitly instead.
+Branches keep independent data: a node changes its own copy of the data it
+gets. To process the same data in several steps, connect the nodes one after
+another.
+
+### Compare analysis routes
+
+Connect several outputs of the same data type to one input to compare
+analysis routes, e.g. evoked data of different conditions or epochs filtered
+with different settings. Each output starts a route, named after its node.
+The node runs once per route, from top to bottom on the canvas, and so do the
+nodes after it. Their headers show the number of routes, e.g. **×2**, and
+hovering over it lists them. Results per route are saved to one file per
+route, with the route in the `desc-` label, e.g. `desc-plotEvokedComputeEvoked1`.
+
+A function made to compare data gets all routes at once instead, e.g. a plot
+comparing them in one figure (see `all_routes` in the
+[plugin format](../development/plugin_format.md#conditions)). Its header shows
+the number of routes it gets, e.g. **Σ2**. If such a
+function also compares conditions, it gets the data of all routes and
+conditions in one dict by condition name. Condition names used by several
+routes get the route in front, e.g. `compute_evoked-1/auditory`.
+
+The outputs converging on an input must have the same data type, and the
+inputs of a node must come from the same routes, unless an input gets all
+routes at once. Connections must not form a cycle, since a node can't
+run before its own results exist. Other connections are rejected with a
+warning.
 
 ## 4. Set parameters
 
-Edit parameters directly in the node. A changed parameter gets an orange frame,
+Edit parameters directly in the node. A changed parameter gets an orange bar,
 and the node and everything after it are outlined until they have run again.
 
-![A changed parameter with an orange frame](../_static/screenshots/linux/parameters.png)
+![A changed parameter with an orange bar](../_static/screenshots/linux/parameters.png)
+
+Many functions accept `None` for a parameter, like `l_freq=None` to skip the
+high-pass filter. Such a parameter shows a gray "None" while it is empty:
+
+- To set `None`, click the clear button (a circled ✕) in or next to the field,
+  or delete the number.
+- To set a value again, type one. The arrows of a number field bring back the
+  last value, and the edit button of a list or table starts from it.
+- In a pair of numbers, like `baseline`, each number can be `None` on its own.
+  `(None, 0)`, for example, reaches from the start of the epochs to 0 s.
+
+Some parameters keep a checkbox before their name, which sets the whole
+parameter to `None`. A pair of numbers has one, because `baseline=None` (no
+baseline correction) differs from `(None, None)` (the whole epoch). Text fields
+and on/off switches have one too, because an empty text or an unchecked box is a
+value of its own.
+
+For a clearer overview of large pipelines, choose **View > Compact Nodes**
+(`Ctrl+Shift+P`). Nodes then show a gear button instead of their parameters,
+which opens the parameters in a window.
+
+![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes.png)
+
+Ports and connections are colored by the kind of data, e.g. raw data, epochs or
+source estimates, and the arrow on a connection points in the direction the data
+flows. You can change these colors in the [settings](settings.md). Inside a
+node, the inputs are on the left and the outputs on the right, with the
+parameters below. A line leads from an input to the output it changes, like raw
+data to filtered raw data. A spark marks an output of a new kind, like epochs
+made from raw data, with dotted lines from the inputs it is made from.
 
 ## 5. Run
 
@@ -62,12 +116,18 @@ saved outputs, reusing readable upstream results rather than computing them agai
 Dependencies that cannot be loaded are rerun as needed. Each recording has its
 own plan: a stale result for one recording does not rerun other current recordings.
 
-The label previews saved outputs **to update**, **new** and **skipped**. Counts
-are per recording and distinct saved checkpoint, not per node. Group
+Nodes that **Run** doesn't include are dimmed. Point at one to see why: it
+isn't connected to the input node, no recordings are selected, or it runs for
+groups and no group is checked in the **Groups** tab. Nodes after a node of
+groups run for groups, too.
+
+The line above **Run** counts the saved outputs **to update** (orange arrows),
+**new** (green plus) and **skipped** (gray check). Counts
+are per recording and saved output. **Details** lists them per recording, with
+the node, output and file of each, nested like the
+[recordings of the input node](data.md#select-recordings). Group
 outputs are counted per selected group; a condition or hemisphere collection
-counts as one output. Processing and plotting steps without a checked **Save**
-box save nothing; their planned runs per recording or group appear as
-**unsaved** when there are any. The button is outlined in orange when derivatives need
+counts as one output. The button is outlined in orange when derivatives need
 creating or updating. Use a node's [overwrite box](derivatives.md#when-results-are-overwritten)
 to force its results and affected downstream outputs to update.
 
@@ -81,10 +141,6 @@ appears in the dedicated **UI** area at the right end of the status bar, without
 opening progress dialogs. This is separate from generated pipeline execution:
 the console continues to show progress and errors from processing subprocesses.
 Run checks the plan again before starting.
-
-If several saved steps write the same derivative filename, the last step owns
-that checkpoint. Earlier results are recomputed when needed, rather than loaded
-from the later step's file.
 
 Run requires selected inputs. The console shows progress and errors;
 press `C` to show or hide it. Indicators clear only after a successful run;
@@ -138,7 +194,7 @@ In mixed mode, skipped upstream results must have been [saved](derivatives.md).
 ## 6. Save
 
 **File > Save Pipeline** (`Ctrl+S`) stores the graph and its parameters. It
-does not store data: results are written only for nodes with **Save** checked,
+does not store data: results are written only for nodes with **Save** turned on,
 see [Save results](derivatives.md).
 
 !!! tip

@@ -124,7 +124,9 @@ def collect_diagnostics(controller: "Controller | None" = None) -> str:
                 )
                 plugins.append(f"- {label}: {plugin_version}")
             sections.append("Loaded plugins:\n" + ("\n".join(plugins) or "None"))
-            selected = config.get("selected_inputs", {})
+            # The in-memory dataset profile, without reading files
+            profile = getattr(controller, "_profile", None) or {}
+            selected = profile.get("selected_inputs", {})
             counts = [
                 f"- {datatype}: {len(selected[datatype])}"
                 for datatype in controller.raw_datatypes

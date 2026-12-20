@@ -197,11 +197,19 @@ def test_conditional_associated_ports_preserve_connections(nodeviewer, monkeypat
     empty_room.connect_to(target)
     available = True
     ct.refresh_input_outputs()
+    # Unavailable outputs are folded behind "+N", unless they are connected
+    assert not subject.isEnabled()
+    assert subject in node.folded_ports
+    assert not subject.isVisible()
+    node.ports_unfolded = True
+    node.fold_ports(node.folded_ports)
     assert subject.isVisible()
     assert empty_room.isVisible()
+    assert empty_room not in node.folded_ports
     assert not empty_room.isEnabled()  # Dataset presence is not a recording selection.
     available = False
     ct.refresh_input_outputs()
+    assert subject not in node.folded_ports
     assert not subject.isVisible()
     assert not empty_room.isVisible()
     assert empty_room.connected(target)

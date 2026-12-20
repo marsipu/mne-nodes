@@ -16,6 +16,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.gui.gui_utils import set_ratio_geometry
+from mne_nodes.gui.icons import icon
 
 ISSUE_URL = "https://github.com/marsipu/mne-nodes/issues/new"
 
@@ -44,7 +45,7 @@ class IssueReportDialog(QDialog):
         self.report_edit.setAcceptRichText(False)
         self.report_edit.setPlainText(report)
         layout.addWidget(self.report_edit)
-        self.open_bt = QPushButton("Copy report and open GitHub")
+        self.open_bt = QPushButton(icon("github"), "Copy report and open GitHub")
         self.open_bt.clicked.connect(self.open_issue)
         layout.addWidget(self.open_bt)
         cancel_bt = QPushButton("Cancel")

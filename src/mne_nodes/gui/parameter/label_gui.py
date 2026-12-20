@@ -9,17 +9,17 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.gui.gui_utils import center
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList, SimpleList
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
-from .param import Param
+from .param import Param, icon_button, show_preview, value_preview
 from .utils import convert_list_to_string
 
 
@@ -248,11 +248,11 @@ class LabelDialog(SimpleDialog):
         )
         layout.addWidget(self.extra_label_list)
 
-        self.choose_parc_bt = QPushButton("Choose Parcellation Labels")
+        self.choose_parc_bt = QPushButton(icon("brain"), "Choose Parcellation Labels")
         self.choose_parc_bt.clicked.connect(self._open_parc_picker)
         layout.addWidget(self.choose_parc_bt)
 
-        self.choose_extra_bt = QPushButton("Choose Extra Labels")
+        self.choose_extra_bt = QPushButton(icon("checklist"), "Choose Extra Labels")
         self.choose_extra_bt.clicked.connect(self._open_extra_picker)
         layout.addWidget(self.choose_extra_bt)
 
@@ -366,6 +366,7 @@ class LabelDialog(SimpleDialog):
 
 class LabelGui(Param):
     data_type = list
+    inline_none = True
 
     def __init__(self, value_string_length: int | None = 30, **kwargs: Any):
         super().__init__(**kwargs)
@@ -377,17 +378,15 @@ class LabelGui(Param):
         self._dialog = None
         self.cached_value = None
         check_list_layout = QHBoxLayout()
-        self.value_label = QLabel()
+        self.value_label = value_preview()
         check_list_layout.addWidget(self.value_label)
-        self.param_widget = QPushButton("Edit")
-        self.param_widget.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-        )
-        self.param_widget.clicked.connect(self.show_dialog)
+        self.param_widget = icon_button("brain", "Choose labels", self.show_dialog)
         check_list_layout.addWidget(self.param_widget)
+        check_list_layout.addWidget(self.clear_button())
         self.init_ui(check_list_layout)
 
     def show_dialog(self):
+        self.restore_value()
         if self._dialog is None:
             self._dialog = LabelDialog(self)
             self._dialog.open()
@@ -397,9 +396,13 @@ class LabelGui(Param):
     def _set_widget_value(self, value):
         if value is not None:
             self.cached_value = value
-        self.value_label.setText(
-            convert_list_to_string(value, self.unit, self.value_string_length)
+        show_preview(
+            self.value_label,
+            convert_list_to_string(value, self.unit, self.value_string_length),
         )
+
+    def _set_widget_none(self):
+        show_preview(self.value_label, None)
 
     def _get_widget_value(self):
         if self.value is None:
@@ -407,7 +410,6 @@ class LabelGui(Param):
                 value = self.cached_value
             else:
                 value = []
-            self.value_label.clear()
         else:
             value = self.value
 

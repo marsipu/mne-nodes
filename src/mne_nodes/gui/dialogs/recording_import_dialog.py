@@ -45,6 +45,7 @@ from mne_nodes.gui.gui_utils import (
     fit_to_window,
     recording_mime_paths,
 )
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent, get_widget
 from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
 
@@ -80,23 +81,23 @@ class RecordingImportDialog(QDialog):
         self.destination = QLineEdit(str(controller.bids_root or ""))
         self.destination.setPlaceholderText("Choose an empty folder or BIDS dataset")
         destination.addWidget(self.destination)
-        browse = QPushButton("Browse...")
+        browse = QPushButton(icon("browse"), "Browse...")
         browse.clicked.connect(self._choose_destination)
         destination.addWidget(browse)
         layout.addLayout(destination)
 
         buttons = QHBoxLayout()
-        files = QPushButton("Add recordings...")
+        files = QPushButton(icon("file"), "Add recordings...")
         files.clicked.connect(self._choose_files)
         buttons.addWidget(files)
-        folder = QPushButton("Add folder...")
+        folder = QPushButton(icon("folder"), "Add folder...")
         folder.setToolTip(
             "Add the readable recordings in a folder and its subfolders, or a "
             "directory-based recording such as a CTF .ds folder."
         )
         folder.clicked.connect(self._choose_folder)
         buttons.addWidget(folder)
-        remove = QPushButton("Remove selected")
+        remove = QPushButton(icon("delete"), "Remove selected")
         remove.clicked.connect(self._remove_selected)
         buttons.addWidget(remove)
         buttons.addStretch()
@@ -136,10 +137,10 @@ class RecordingImportDialog(QDialog):
         self.pattern = QLineEdit()
         self.pattern.setPlaceholderText("Filename pattern")
         pattern_row.addWidget(self.pattern)
-        apply_pattern = QPushButton("Apply pattern")
+        apply_pattern = QPushButton(icon("apply"), "Apply pattern")
         apply_pattern.clicked.connect(self._apply_pattern)
         pattern_row.addWidget(apply_pattern)
-        infer = QPushButton("Infer sessions")
+        infer = QPushButton(icon("auto"), "Infer sessions")
         infer.clicked.connect(self._infer_sessions)
         pattern_row.addWidget(infer)
         assist_layout.addLayout(pattern_row)

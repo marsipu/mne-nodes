@@ -16,6 +16,7 @@ from mne_nodes.backend import freesurfer
 from mne_nodes.backend._freesurfer_worker import PathPickler
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.execution import build_command
+from mne_nodes.backend.pipeline_script import Pipeline
 
 
 @pytest.fixture
@@ -279,8 +280,11 @@ def test_command_nodes_pipeline_and_roundtrip(qtbot, ct, monkeypatch, external_p
     description, _ = viewer.function_nodes["recon-all"].get_description()
     description["inputs"] = {"subject": ["Input"]}
     code = CodeGenerator(ct, {"file": [description]}).code
-    assert "recon_all = pipeline.function('recon-all')" in code
+    assert "    nodes.recon_all(subject=subject)\n" in code
     compile(code, "<command-pipeline>", "exec")
+    # Node names that are no Python names are spelled with underscores.
+    nodes = Pipeline(ct).nodes
+    assert (nodes.recon_all.name, nodes.recon_all_1.name) == (node.name, duplicate.name)
 
 
 def test_controller_routes_commands_and_python(ct, monkeypatch, external_plugin):

@@ -20,6 +20,8 @@ class ControllerSignals(QObject):
     selection_replaced = Signal()
     # Whether any recording is selected, which enables the start buttons.
     selection_changed = Signal(bool)
+    # The condition sets changed, so nodes reload the conditions they select.
+    conditions_changed = Signal()
     # The availability of input outputs changed (True: only the selection).
     outputs_changed = Signal(bool)
     # Functions were reloaded; carries their previous metadata by name.

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tomllib
 import zipfile
+from copy import deepcopy
 from pathlib import Path
 
 import mne
@@ -24,14 +25,18 @@ def test_condition_group_with_missing_members():
         condition_label,
     )
 
-    grouped = [ConditionResults({"a": 1}), ConditionResults({"b": 2})]
-    assert all_conditions(grouped) == {"a": [1, None], "b": [None, 2]}
+    # Members without a condition are left out of it.
+    grouped = [ConditionResults({"a": 1}), ConditionResults({"a": 3, "b": 2})]
+    assert all_conditions(grouped) == {"a": [1, 3], "b": [2]}
     assert call_per_condition(lambda data: data, {"data": grouped}, {}) == {
-        "a": [1, None],
-        "b": [None, 2],
+        "a": [1, 3],
+        "b": [2],
     }
-    assert condition_label("left-right") != condition_label("left_right")
-    assert condition_label("") != ""
+    # Plain names stay readable; others never share a file, even ignoring case.
+    assert condition_label("auditory") == "Auditory"
+    names = ["left", "Left", "left-right", "left_right", "leftRight", "", "Ö"]
+    labels = [condition_label(name).casefold() for name in names]
+    assert len(set(labels)) == len(names) and all(labels)
 
 
 def test_recording_selection_rejects_invalid_regex():
@@ -121,11 +126,13 @@ def test_conditions_per_recording(ct):
         "conditions",
         [
             {
+                "name": "Other",
                 "recordings": {"entities": {"task": ["other"]}},
                 "event_id": {"a": 1},
                 "conditions": {"stim": {"events": ["a"]}},
             },
             {
+                "name": "Rest",
                 "recordings": {"mode": "regex", "regex": "task-rest"},
                 "event_id": {"stim/left": 2},
                 "conditions": {
@@ -140,7 +147,54 @@ def test_conditions_per_recording(ct):
     assert ct.event_id(recording) == {"start_experiment": 1, "show_stimulus": 2}
     conditions = ct.conditions(recording)
     assert conditions["stim"].events == ["show_stimulus"]
+    # Nodes select a condition in every set defining it, or in one set only.
+    ct.function_meta["select"] = {
+        "parameters": {"condition": {"gui": "ConditionGui", "default": []}}
+    }
+    for selection, events in [
+        (["stim"], [["show_stimulus"]]),
+        (["Other::stim", "left"], [["left"]]),
+        (["Rest::stim"], [["show_stimulus"]]),
+    ]:
+        ct.set_parameter("condition", selection, "select")
+        selected = ct.selected_conditions(
+            "select", "condition", ct.recording_path(recording)
+        )
+        assert [condition.events for condition in selected] == events
+    # Group members pair the conditions of their sets by name.
+    sets = ct.get("conditions")
+    sets.append(
+        {
+            "name": "Audvis",
+            "recordings": {"entities": {"task": ["audvis"]}},
+            "conditions": {"stim": {"events": ["auditory"]}},
+        }
+    )
+    ct.set("conditions", sets)
+    audvis = ct.recording_path(next(ct.bids_root.rglob("*task-audvis_meg.fif")).name)
+    group = [audvis, ct.recording_path(recording)]
+    assert ct.condition_counts(group) == {"stim": 2, "left": 1}
+    assert ct.without_conditions(["left"], group) == [audvis]
+    ct.set_parameter("condition", ["left"], "select")
+    selected = ct.selected_conditions("select", "condition", group)
+    assert [condition.events for condition in selected] == [["left"]]
+    ct.set_parameter("condition", ["Rest::stim"], "select")
+    # Selections of a set follow its new name.
+    renamed_sets = deepcopy(ct.get("conditions"))
+    renamed_sets[1]["name"] = "Resting"
+    ct.set_conditions(renamed_sets, {"Rest::stim": "Resting::stim"})
+    assert ct.parameter("condition", "select") == ["Resting::stim"]
+    # Changes of the dataset's event IDs apply to the loaded data only.
+    sets = ct.get("conditions")
+    sets[1]["event_id_changes"] = {"show_stimulus": {"name": "stim/show", "value": 5}}
+    ct.set("conditions", sets)
     events_path = events_tsv_path(ct.recording_path(recording))
+    original = events_path.read_bytes()
+    raw, event_id = ct.load_raw(ct.recording_path(recording))
+    assert event_id == {"start_experiment": 1, "stim/show": 5}
+    assert "stim/show" in raw.annotations.description
+    assert 5 in ct.load_events(raw, event_id)[:, 2]
+    assert events_path.read_bytes() == original
     events_path.write_text("onset\tduration\tvalue\n0\t0\t1\n", encoding="utf-8")
     assert ct.event_id(recording) == {"stim/left": 2}
     # Recordings without events.tsv, e.g. empty-room recordings, load too.
@@ -157,11 +211,15 @@ def test_conditions_per_recording(ct):
 
 
 def test_codegen_conditions(ct, monkeypatch):
-    """Nodes after a node selecting conditions run and save per condition."""
+    """Nodes after a node selecting conditions run and save per condition.
+
+    Later nodes selecting conditions narrow those of the nodes before.
+    """
     from types import SimpleNamespace
     from unittest.mock import Mock
 
     from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.dataset_profile import profile_path
     from tests._test_utils import run_generated
 
     source = next(ct.bids_root.rglob("*_eeg.vhdr"))
@@ -196,6 +254,7 @@ def test_codegen_conditions(ct, monkeypatch):
             ),
             "process": meta(
                 inputs={"evoked": {"accepted_ports": ["evoked"], "read": "load"}},
+                parameters={"condition": {"gui": "ConditionGui", "default": []}},
                 outputs={"stc": {"accepted_ports": ["stc"]}},
             ),
             "compare": meta(
@@ -205,14 +264,26 @@ def test_codegen_conditions(ct, monkeypatch):
             "load": meta(),
         }
     )
+    # Widgets checking conditions in place must not change the default.
+    ct.parameter("condition", "make_evokeds").append("a")
+    assert ct.parameter("condition", "make_evokeds") == []
     ct.set_parameter("condition", ["a", "b"], "make_evokeds")
+    # Conditions and the choices of nodes are stored with the dataset.
+    ct.flush()
+    profile = json.loads(profile_path(ct.bids_root).read_text(encoding="utf-8"))
+    choices = profile["condition_choices"]
+    assert choices["make_evokeds"] == {"condition": ["a", "b"]}
+    assert profile["conditions"] == ct.get("conditions")
+    pipeline_file = json.loads(ct.config_path.read_text(encoding="utf-8"))
+    assert "conditions" not in pipeline_file
+    assert "condition" not in pipeline_file["parameters"].get("make_evokeds", {})
     compare = Mock()
     monkeypatch.setitem(
         ct.plugins,
         "cond_plugin",
         SimpleNamespace(
             make_evokeds=lambda condition: f"{condition.name}: {condition.events}",
-            process=lambda evoked: f"{evoked}!",
+            process=lambda evoked, condition: f"{evoked}!",
             compare=compare,
             save=lambda path, data: Path(path).write_text(data),
             load=lambda path: Path(path).read_text(),
@@ -251,17 +322,65 @@ def test_codegen_conditions(ct, monkeypatch):
 
     expected = {"a": "a: ['show_stimulus']!", "b": "b: ['start_experiment']!"}
     assert run(nodes) == expected
-    saved = sorted(deriv_root.rglob("*_desc-*"))
-    assert [path.name.split("_desc-")[1][0] for path in saved] == ["a", "a", "b", "b"]
+    saved = sorted(deriv_root.rglob("*_desc-makeEvokeds[AB]_*"))
+    assert [path.name.split("_desc-makeEvokeds")[1][0] for path in saved] == [
+        "A",
+        "A",
+        "B",
+        "B",
+    ]
     sidecars = [path for path in saved if path.suffix == ".json"]
     assert {
         json.loads(path.read_text())["MNENodes"]["Condition"] for path in sidecars
     } == {"a", "b"}
     # Started from a later node, the data per condition is read again.
     assert run(nodes[1:]) == expected
+    ct.set_parameter("condition", ["b"], "process")
+    assert run(nodes) == {"b": expected["b"]}
     ct.set_parameter("condition", ["a"], "make_evokeds")
     run(nodes)
+    assert run(nodes[1:]) == {}
+    ct.set_parameter("condition", [], "process")
     assert run(nodes[1:]) == {"a": expected["a"]}
+
+    # Converging routes run once per route and are saved per route and
+    # condition. An input combining routes and conditions gets all of them.
+    ct.set_parameter("condition", ["a"], "make_evokeds")
+    ct.set_parameter("condition", ["b"], "make_evokeds-1")
+    ct.function_meta["process"]["outputs"]["stc"]["write"] = "save"
+    ct.function_meta["compare"]["inputs"]["stc"].update(read="load", all_routes=True)
+    routes = [
+        nodes[0],
+        {**nodes[0], "name": "make_evokeds-1"},
+        {
+            **nodes[1],
+            "inputs": {"evoked": ["make_evokeds", "make_evokeds-1"]},
+            "input_ports": {"evoked": ["evoked", "evoked"]},
+            "checked": True,
+        },
+        nodes[2],
+    ]
+    assert run(routes) == expected
+    saved = [path.name for path in deriv_root.rglob("*_desc-process*.json")]
+    assert {name.split("desc-")[1].split("_")[0] for name in saved} == {
+        "process",
+        "processMakeEvokeds1B",
+        "processMakeEvokedsA",
+    }
+    # Started from a later node, the data per route is read again.
+    assert run(routes[-1:]) == expected
+    ct.set_parameter("condition", ["a", "b"], "make_evokeds-1")
+    assert run(routes) == {
+        "make_evokeds/a": expected["a"],
+        "make_evokeds-1/a": expected["a"],
+        "make_evokeds-1/b": expected["b"],
+    }
+
+    # Selections follow renamed conditions and drop removed ones.
+    ct.set_parameter("condition", ["b"], "process")
+    ct.set_conditions([{"conditions": {"c": {"events": ["x"]}}}], {"a": "c"})
+    assert ct.parameter("condition", "make_evokeds") == ["c"]
+    assert ct.parameter("condition", "process") == []
 
 
 def test_provenance_io_configuration_and_source_estimate_artifacts(tmp_path):
@@ -616,10 +735,17 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     def finish():
         processes[-1].allFinished.emit(0, QProcess.ExitStatus.NormalExit)
 
-    def output(recording, suffix):
+    def output(recording, suffix, node=None):
+        node = node or {"epo": "historySource", "ave": "historyStep"}[suffix]
         return (
             recording.copy()
-            .update(root=ct.deriv_root, suffix=suffix, extension=".txt", check=False)
+            .update(
+                root=ct.deriv_root,
+                suffix=suffix,
+                description=node,
+                extension=".txt",
+                check=False,
+            )
             .fpath
         )
 
@@ -742,6 +868,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
             root=ct.deriv_root,
             subject="cohort",
             suffix="summary",
+            description="historyGroup",
             extension=".txt",
             check=False,
         )
@@ -785,23 +912,38 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
         unchanged.read_bytes(),
         sidecar_path(unchanged).read_bytes(),
     ) == unchanged_bytes
+    # A result saved before outputs were named by their node is reused, and
+    # renamed by the run.
+    legacy = unchanged.with_name(unchanged.name.replace("_desc-historySource", ""))
+    unchanged.rename(legacy)
+    fields = json.loads(sidecar_path(unchanged).read_text())
+    fields["MNENodes"]["Artifacts"] = [legacy.name]
+    sidecar_path(legacy).write_text(json.dumps(fields))
+    sidecar_path(unchanged).unlink()
     plan = viewer.run_plan()
     assert (plan.updated, plan.created, plan.skipped) == (0, 0, 4)
     started = len(processes)
     assert not any(viewer.run_pipeline().values())
     assert len(processes) == started
+    assert not legacy.exists()
+    assert (
+        unchanged.read_bytes(),
+        sidecar_path(unchanged).read_bytes(),
+    ) == unchanged_bytes
     assert source_calls == [recordings[0].basename]
 
     # Forced writes also invalidate dependent group results. Notebook execution
     # observes the same per-item plan as generated scripts.
     ct.set("selected_inputs", {"custom": ["cohort"]})
-    source.overwrite_widget.setChecked(True)
+    for button in source.overwrite_buttons.values():
+        button.setChecked(True)
     plan = viewer.run_plan()
     assert (plan.updated, plan.created, plan.skipped) == (5, 0, 0)
     notebook_mode = True
     viewer.run_pipeline()
     finish()
-    source.overwrite_widget.setChecked(False)
+    for button in source.overwrite_buttons.values():
+        button.setChecked(False)
     assert summary.read_text() == "8"
     plan = viewer.run_plan()
     assert (plan.updated, plan.created, plan.skipped) == (0, 0, 5)
@@ -818,7 +960,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     source.setChecked(False)
     step.parameter_guis["gain"].value = 2
     plan = viewer.run_plan()
-    assert (plan.updated, plan.created, plan.skipped, plan.unsaved) == (2, 0, 0, 2)
+    assert (plan.updated, plan.created, plan.skipped) == (2, 0, 0)
     assert set(plan.runs[source.name]) == {
         recording.basename for recording in recordings[:2]
     }
@@ -837,7 +979,8 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
         sidecar_path(untouched).read_bytes(),
     ) == untouched_bytes
 
-    # Sequential saves to the same derivative leave only the final checkpoint.
+    # Nodes saving the same suffix keep separate derivatives, so a later node
+    # does not overwrite the result an earlier one reuses.
     ct.set("selected_inputs", {"eeg": [recording.basename for recording in recordings]})
     source.setChecked(True)
     ct.function_meta["history_step"]["outputs"]["evoked"]["suffix"] = "epo"
@@ -846,17 +989,15 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     finish()
     assert not viewer.parameter_conflicts()
     plan = viewer.run_plan()
-    assert (plan.updated, plan.created, plan.skipped) == (0, 0, 3)
+    assert (plan.updated, plan.created, plan.skipped) == (0, 0, 6)
     source_calls.clear()
     step.parameter_guis["gain"].value = 4
     viewer.run_pipeline()
     finish()
-    assert source_calls == [recording.basename for recording in recordings]
-    assert [output(recording, "epo").read_text() for recording in recordings] == [
-        "7",
-        "7",
-        "7",
-    ]
+    assert source_calls == []
+    assert [
+        output(recording, "epo", "historyStep").read_text() for recording in recordings
+    ] == ["7", "7", "7"]
     assert not viewer.parameter_conflicts()
     started = len(processes)
     assert not any(viewer.run_pipeline().values())
@@ -867,25 +1008,21 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     source_calls.clear()
     step.parameter_guis["gain"].value = 5
     sequence = viewer.update_changed_nodes()
-    assert [node["name"] for node in sequence["file"]] == [
-        "history_source",
-        "history_step",
-    ]
+    assert [node["name"] for node in sequence["file"]] == ["history_step"]
     finish()
-    assert source_calls == [recording.basename for recording in recordings]
-    assert [output(recording, "epo").read_text() for recording in recordings] == [
-        "8",
-        "8",
-        "8",
-    ]
+    assert source_calls == []
+    assert [
+        output(recording, "epo", "historyStep").read_text() for recording in recordings
+    ] == ["8", "8", "8"]
 
 
 @pytest.mark.parametrize("converged", [False, True])
 def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
-    """Only converging same-source transforms chain; other branches stay isolated."""
+    """Branches stay isolated; converging outputs are routes run one by one."""
     from types import SimpleNamespace
 
     from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.pipeline_utils import open_plot_windows
     from mne_nodes.gui.node.node_viewer import NodeViewer
     from tests._test_utils import run_generated
 
@@ -918,7 +1055,7 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         return [*raw, "second"]
 
     def sink(raw):
-        results.append(list(raw))
+        results.append(dict(raw) if isinstance(raw, dict) else list(raw))
         return raw
 
     def load(_path):
@@ -946,6 +1083,7 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         node.output(port_name="raw").connect_to(target.input(port_name="raw"))
 
     def execute(*, notebook=False):
+        results.clear()
         generator = CodeGenerator(ct, viewer.get_node_sequence([viewer.input_node]))
         namespace = run_generated(ct, generator, notebook=notebook)
         return namespace["recording"].provenance
@@ -953,16 +1091,15 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
     provenance = execute()
     assert originals == [["dataset"]]
     if converged:
-        assert results == [["dataset", "first", "second"]]
-        history = provenance.histories[f"{first_sink.name}:epochs"]
-        assert {entry["Node"] for entry in history} == {
-            first_node.name,
-            second_node.name,
-            first_sink.name,
-        }
-        results.clear()
+        # The sink runs once per route, from top to bottom on the canvas.
+        routes = [first_node.name, second_node.name]
+        assert viewer.node_routes()[0][first_sink] == routes
+        assert results == [["dataset", "first"], ["dataset", "second"]]
+        for route in routes:
+            history = provenance.histories[f"{first_sink.name}:epochs@{route}"]
+            assert {entry["Node"] for entry in history} == {route, first_sink.name}
         execute(notebook=True)
-        assert results == [["dataset", "first", "second"]]
+        assert results == [["dataset", "first"], ["dataset", "second"]]
         viewer._mark_sequence_clean(
             {
                 node: viewer._dirty_revisions.get(node, 0)
@@ -971,55 +1108,83 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         )
         ct.set("allow_mixed_parameters", True)
         second_node.xy_pos = [300, -1000]
-        results.clear()
         execute()
-        assert results == [["dataset", "second", "first"]]
-        assert {first_node, second_node} <= set(viewer.changed_nodes())
-        from qtpy.QtCore import QSignalBlocker
+        assert results == [["dataset", "second"], ["dataset", "first"]]
+        assert not viewer.changed_nodes()
+        # An input combining routes gets them at once.
+        ct.function_meta["branch_sink"]["inputs"]["raw"]["all_routes"] = True
+        assert viewer.node_routes()[2][first_sink] == routes[::-1]
+        provenance = execute()
+        assert results == [
+            {
+                second_node.name: ["dataset", "second"],
+                first_node.name: ["dataset", "first"],
+            }
+        ]
+        history = provenance.histories[f"{first_sink.name}:epochs"]
+        assert {entry["Node"] for entry in history} == {*routes, first_sink.name}
+        ct.function_meta["branch_sink"]["inputs"]["raw"].pop("all_routes")
 
-        third_node = viewer.add_function_node("branch_second")
-        other_sink = viewer.add_function_node("branch_sink")
-        source.connect_to(third_node.input(port_name="raw"))
-        second_node.output(port_name="raw").connect_to(
-            other_sink.input(port_name="raw")
-        )
-        output = third_node.output(port_name="raw")
-        target = other_sink.input(port_name="raw")
+        # Converging outputs need the same data type and the inputs of a node
+        # the same routes.
         warnings = []
         monkeypatch.setattr(
             "mne_nodes.gui.node.node_viewer.raise_user_attention",
             lambda message, **kwargs: warnings.append(message),
         )
-        assert not viewer._validate_execution_connection(output, target, output)
-        assert "Overlapping convergence" in warnings[0]
-        assert not output.connected(target)
-        with QSignalBlocker(viewer):
-            output.connect_to(target)
-            viewer.invalidate_execution_connections()
-            with pytest.raises(ValueError, match="Overlapping convergence"):
-                viewer.get_node_sequence([viewer.input_node])
-            output.disconnect_from(target)
-            viewer.invalidate_execution_connections()
         ct.function_meta["branch_convert"] = {
             **ct.function_meta["branch_first"],
             "outputs": {"epochs": {"accepted_ports": ["epochs"]}},
         }
-        converters = [
-            viewer.add_function_node("branch_convert"),
-            viewer.add_function_node("branch_convert"),
-        ]
+        converter = viewer.add_function_node("branch_convert")
+        source.connect_to(converter.input(port_name="inst"))
+        epochs = converter.output(port_name="epochs")
         collector = viewer.add_function_node("branch_first")
-        for node in converters:
-            source.connect_to(node.input(port_name="inst"))
-            node.output(port_name="epochs").connect_to(
-                collector.input(port_name="inst")
-            )
-        assert all(
-            node.input(port_name="inst").execution_connected_ports == [source]
-            for node in converters
+        inst = collector.input(port_name="inst")
+        assert viewer._validate_execution_connection(epochs, inst, epochs)
+        epochs.connect_to(inst)
+        raw = second_node.output(port_name="raw")
+        assert not viewer._validate_execution_connection(raw, inst, raw)
+        added = viewer.add_function_node(
+            "branch_second", connected={"inst": {"type": "out", "port_to": inst}}
         )
+        assert inst.connected_ports == [epochs]
+        viewer.remove_node(added, force=True)
+        ct.function_meta["branch_pair"] = {
+            **ct.function_meta["branch_second"],
+            "inputs": {
+                "raw": {"accepted_ports": ["raw"]},
+                "other": {"accepted_ports": ["raw", "epochs"]},
+            },
+        }
+        pair = viewer.add_function_node("branch_pair")
+        for output in (raw, first_node.output(port_name="raw")):
+            output.connect_to(pair.input(port_name="raw"))
+        sink_output = first_sink.output(port_name="epochs")
+        other = pair.input(port_name="other")
+        assert viewer._validate_execution_connection(sink_output, other, sink_output)
+        # Data without routes is used by each route.
+        epochs.connect_to(other)
+        assert not viewer._validate_execution_connection(
+            sink_output, other, sink_output
+        )
+        assert len(warnings) == 3
+        assert "same data type" in warnings[0]
+        assert "different routes" in warnings[2]
+
+        # Older pipelines ran converging transforms one after another.
+        for node in (converter, collector, pair):
+            viewer.remove_node(node, force=True)
+        graph = viewer.to_dict()
+        graph.pop("converging")
+        viewer.from_dict(graph)
+        # Widgets of removed nodes are no windows, which runs would wait for.
+        assert not open_plot_windows()
+        execute()
+        assert results == [["dataset", "second", "first"]]
     else:
         assert sorted(results) == [["dataset", "first"], ["dataset", "second"]]
+        # Data before and after a node can be routes, too.
         source.disconnect_from(second_node.input(port_name="raw"))
         first_node.output(port_name="raw").connect_to(
             second_node.input(port_name="raw")
@@ -1027,8 +1192,30 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         second_node.output(port_name="raw").connect_to(
             first_sink.input(port_name="raw")
         )
-        with pytest.raises(ValueError, match="multiple producers"):
-            execute()
+        execute()
+        assert sorted(results) == [
+            ["dataset", "first"],
+            ["dataset", "first", "second"],
+            ["dataset", "first", "second"],
+        ]
+        # Two outputs of one node converging are two routes.
+        ct.function_meta["branch_split"] = meta(
+            {"raw": {"accepted_ports": ["raw"]}, "eeg": {"accepted_ports": ["eeg"]}}
+        )
+        ct.plugins["branch_plugin"].branch_split = lambda raw: (
+            [*raw, "raw"],
+            [*raw, "eeg"],
+        )
+        split = viewer.add_function_node("branch_split")
+        split_sink = viewer.add_function_node("branch_sink")
+        source.connect_to(split.input(port_name="raw"))
+        for port in ("raw", "eeg"):
+            split.output(port_name=port).connect_to(split_sink.input(port_name="raw"))
+        routes = viewer.node_routes()[0][split_sink]
+        assert sorted(routes) == [f"{split.name}/eeg", f"{split.name}/raw"]
+        execute()
+        assert ["dataset", "raw"] in results
+        assert ["dataset", "eeg"] in results
     assert all(raw == ["dataset"] for raw in originals)
 
 
@@ -1902,7 +2089,7 @@ def test_config_persistence_and_switch(tmp_path, ct, monkeypatch):
 
     # Pipeline files are saved with their format version. An unreadable file is
     # never saved over, and a file of a newer version keeps its version.
-    assert json.loads(new_config_path.read_text())["format_version"] == 1
+    assert json.loads(new_config_path.read_text())["format_version"] == 2
     warnings = []
     monkeypatch.setattr(
         "mne_nodes.backend.controller.raise_user_attention",
@@ -1916,12 +2103,12 @@ def test_config_persistence_and_switch(tmp_path, ct, monkeypatch):
     assert broken.read_text(encoding="utf-8") == '{"name": "broken",'
     assert len(warnings) == 2
     newer = tmp_path / "newer.json"
-    newer.write_text('{"name": "newer", "format_version": 2}', encoding="utf-8")
+    newer.write_text('{"name": "newer", "format_version": 3}', encoding="utf-8")
     ct.config_path = newer
     ct.load()
     assert len(warnings) == 3 and "newer version" in warnings[-1]
     assert ct.save_config() == newer
-    assert json.loads(newer.read_text())["format_version"] == 2
+    assert json.loads(newer.read_text())["format_version"] == 3
 
 
 def test_fresh_controller_prompts(settings, tmp_path, monkeypatch):
@@ -2036,15 +2223,20 @@ def test_startup_config_switch_defers_confirmation(ct, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("trigger", ["reselect", "config", "root"])
-def test_dataset_mismatch_clears_dataset_selections(ct, tmp_path, monkeypatch, trigger):
-    """A different BIDS dataset never keeps dataset-local selections."""
+def test_dataset_settings_stay_with_their_dataset(ct, tmp_path, monkeypatch, trigger):
+    """Selections and groups are stored with each dataset and come back with it.
+
+    They are shared by all pipelines using the dataset. Those of older pipeline
+    files move to the profile of their own dataset only, without overwriting it.
+    """
+    from mne_nodes.backend.dataset_profile import profile_path
+
     old_name = ct.get_dataset_name()
     old_root = ct.bids_root
-    for folder in ("mri", "surf", "label"):
-        (ct.ensure_subjects_dir() / "old-subject" / folder).mkdir(parents=True)
-    ct.set("selected_inputs", {"subject": ["old-subject"], "eeg": ["old_file.vhdr"]})
+    ct.set("selected_inputs", {"eeg": ["old_file.vhdr"]})
     ct.set("custom_groups", {"old-group": ["old_file.vhdr"]})
     ct.flush()
+    assert profile_path(old_root).is_file()
     new_root = tmp_path / "new_bids"
     new_root.mkdir()
     (new_root / "dataset_description.json").write_text(
@@ -2087,24 +2279,101 @@ def test_dataset_mismatch_clears_dataset_selections(ct, tmp_path, monkeypatch, t
         ct.load_config(new_config)
 
     assert len(confirmations if trigger == "reselect" else warnings) == 1
+    if trigger == "config":
+        assert "different dataset" in warnings[0]
+        assert ct.bids_root == old_root
+        assert ct.get("bids_dataset_name") == old_name
+        # The settings of the current dataset are used, those of the file stay.
+        assert ct.get("selected_inputs") == {"eeg": ["old_file.vhdr"]}
+        assert ct.get("custom_groups") == {"old-group": ["old_file.vhdr"]}
+        ct.flush()
+        saved = json.loads(new_config.read_text(encoding="utf-8"))
+        assert saved["selected_inputs"] == {"subject": ["01"]}
+        assert saved["legacy_dataset_name"] == "different dataset"
+        return
+    assert ct.bids_root == new_root
+    assert ct.get("bids_dataset_name") == "New dataset"
     assert ct.get("selected_inputs") == {}
     assert ct.get("custom_groups") == {}
-    if trigger == "config":
-        assert ct.bids_root == old_root
-        assert "different dataset" in warnings[0]
-        assert ct.get("bids_dataset_name") == old_name
-    else:
-        assert ct.bids_root == new_root
-        assert ct.get("bids_dataset_name") == "New dataset"
     if trigger == "root":
         assert old_name in warnings[0]
         assert "New dataset" in warnings[0]
         assert ct.subjects_dir is None
         assert ct.get_datatype_items("subject") == []
-    ct.flush()
+    # Back with the old dataset, its settings are used again.
+    ct.settings.set("bids_root", old_root)
     ct.load()
-    ct.settings.remove("bids_root")
-    assert ct.get_dataset_name() == ct.get("bids_dataset_name")
+    assert ct.get("custom_groups") == {"old-group": ["old_file.vhdr"]}
+    assert ct.get("selected_inputs") == {"eeg": ["old_file.vhdr"]}
+    if trigger != "root":
+        # The older file's settings were moved without overwriting the profile.
+        ct.flush()
+        saved = json.loads(new_config.read_text(encoding="utf-8"))
+        assert "selected_inputs" not in saved
+        assert "legacy_dataset_name" not in saved
+
+
+def test_unwritable_dataset_asks_for_other_folders(ct, tmp_path, monkeypatch):
+    """Settings of an older pipeline file stay in it while the dataset can't be
+    written. A run asks for writable folders and saves the settings there."""
+    from types import SimpleNamespace
+
+    from mne_nodes.backend import dataset_profile
+    from mne_nodes.backend.dataset_profile import profile_path
+
+    read_only = [profile_path(ct.bids_root).parent, ct.ensure_deriv_root(False)]
+
+    def write_profile(folder, profile):
+        if Path(folder) in read_only:
+            raise OSError("Read-only dataset")
+        dataset_profile.write_profile(folder, profile)
+
+    monkeypatch.setattr("mne_nodes.backend.controller.write_profile", write_profile)
+    monkeypatch.setattr(
+        Controller, "_writable", staticmethod(lambda folder: folder not in read_only)
+    )
+    warnings = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.raise_user_attention", warnings.append
+    )
+    old_config = tmp_path / "old_pipeline.json"
+    old_config.write_text(
+        json.dumps(
+            {
+                "name": "old",
+                "bids_dataset_name": ct.get_dataset_name(),
+                "selected_inputs": {"eeg": ["old_file.vhdr"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    ct.load_config(old_config)
+    assert ct.get("selected_inputs") == {"eeg": ["old_file.vhdr"]}
+    ct.flush()
+    saved = json.loads(old_config.read_text(encoding="utf-8"))
+    assert saved["selected_inputs"] == {"eeg": ["old_file.vhdr"]}
+    assert warnings
+
+    code_root, deriv_root = tmp_path / "code", tmp_path / "derivatives"
+    code_root.mkdir()
+    deriv_root.mkdir()
+    chosen = [None, code_root, deriv_root]
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.get_user_input",
+        lambda *args, **kwargs: chosen.pop(0),
+    )
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.CodeGenerator",
+        lambda *args: SimpleNamespace(code="# pipeline"),
+    )
+    # Canceled, the pipeline doesn't run.
+    assert ct.prepare_run({}) is None
+    arguments = ct.prepare_run({})
+    assert Path(arguments[0]).parent == code_root
+    assert ct.deriv_root == deriv_root
+    # The run reads the settings from the new folder.
+    profile, _ = dataset_profile.read_profile(code_root)
+    assert profile["selected_inputs"] == {"eeg": ["old_file.vhdr"]}
 
 
 def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
@@ -2547,7 +2816,9 @@ def test_codegen_submodule_function_executes(ct, monkeypatch):
     headings = [
         "".join(c["source"]) for c in notebook["cells"] if c["cell_type"] == "markdown"
     ]
-    assert headings.count("#### `make_watershed_bem`\n") == len(selected_items)
+    # With the summary of the function's docstring
+    node_heading = "#### `make_watershed_bem`\n\nCreate BEM surfaces using the"
+    assert sum(h.startswith(node_heading) for h in headings) == len(selected_items)
     assert sum(heading.startswith("### Item ") for heading in headings) == len(
         selected_items
     )
@@ -2647,6 +2918,16 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
     viewer = NodeViewer(ct)
     qtbot.addWidget(viewer)
     _add_complex_nodes(viewer)
+    if storage != "memory":
+        # A second node of the same function saves its own result.
+        second = viewer.add_function_node("test_filter")
+        viewer.node(node_name="test_filter").output(port_name="raw").connect_to(
+            second.input(port_name="raw")
+        )
+        epochs = viewer.node(node_name="test_epochs").input(port_name="raw")
+        first = viewer.node(node_name="test_filter").output(port_name="raw")
+        epochs.disconnect_from(first)
+        second.output(port_name="raw").connect_to(epochs)
 
     eeg_files = []
     for extension in (".vhdr", ".edf", ".bdf", ".set"):
@@ -2667,6 +2948,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
     for sequence in node_sequence.values():
         for node in sequence:
             node["checked"] = storage != "memory"
+            node["save_outputs"] = list(node["outputs"]) * node["checked"]
 
     validation_config_path = Path(__file__).parent / "validation_functions_config.json"
     script_path = tmp_path / "generated_pipeline.py"
@@ -2701,7 +2983,14 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
             f"STDERR:\n{completed.stderr}"
         )
 
+    # A run needn't be of the pipeline opened last, e.g. in the welcome tour,
+    # and keeps the device settings.
+    other_pipeline = tmp_path / "other_pipeline.json"
+    ct.settings.set("config_path", other_pipeline)
     run_pipeline()
+    assert ct.settings.get("config_path") == other_pipeline
+    assert ct.settings.get("deriv_root") == derivative_root
+    ct.settings.set("config_path", ct.config_path)
     if storage == "memory":
         # The script shows the analysis, not its bookkeeping.
         script = script_path.read_text(encoding="utf-8")
@@ -2728,6 +3017,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
         for sequence in node_sequence.values():
             for node in sequence:
                 node["checked"] = True
+                node["save_outputs"] = list(node["outputs"])
         environment = {
             "python": platform.python_version(),
             "system": platform.system(),
@@ -2780,8 +3070,12 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
         source = get_bids_path_from_fname(eeg_files[0]).update(
             root=derivative_root, extension=".fif", check=False
         )
-        epochs_path = source.copy().update(suffix="epo").fpath
-        evoked_path = source.copy().update(suffix="ave").fpath
+        epochs_path = source.copy().update(suffix="epo", description="testEpochs")
+        epochs_path = epochs_path.fpath
+        evoked_path = source.copy().update(suffix="ave", description="testEvokeds")
+        evoked_path = evoked_path.fpath
+        for label in ("testFilter", "testFilter1"):
+            assert source.copy().update(suffix="raw", description=label).fpath.is_file()
         assert epochs_path.is_file()
         assert evoked_path.is_file()
         assert len(mne.read_epochs(epochs_path)) > 0
@@ -2806,7 +3100,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
         run_pipeline()
         assert epochs_path.stat().st_mtime_ns != saved
         saved = epochs_path.stat().st_mtime_ns
-        viewer.node(node_name="test_epochs").checkbox_widget.setChecked(True)
+        viewer.node(node_name="test_epochs").setChecked(True)
         evokeds = viewer.node(node_name="test_evokeds")
         evokeds.parameter_guis["conditions"].value = [
             next(iter(mne.read_epochs(epochs_path).event_id))
@@ -2990,8 +3284,8 @@ def test_codegen_multi_type_read_write(ct, caplog, tmp_path, monkeypatch):
     # Loading and saving resolve the I/O functions when the script runs.
     assert (
         "    evoked = group.load('grand_average', 'all_inst', 'test_evokeds:evoked')\n"
-        "    grand_average_result = grand_average(all_inst=evoked)\n"
-        "    group.save(grand_average_result)\n"
+        "    grand_average = nodes.grand_average(all_inst=evoked)\n"
+        "    group.save(grand_average)\n"
     ) in code
     assert "import mne" not in code and "read_kwargs" not in code
     read, fields, write, out_fields = resolved()

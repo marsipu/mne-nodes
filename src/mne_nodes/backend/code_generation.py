@@ -9,10 +9,13 @@ from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
+from mne_nodes.backend.bids_mapping import bids_label
+from mne_nodes.backend.dataset_profile import profile_path, profile_text
 from mne_nodes.backend.function_parser import suffix_for_ports
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import match_port
 from mne_nodes.backend.pipeline_script import DATASET, node_identifier
+from mne_nodes.backend.routes import member_names
 from mne_nodes.logger import logger
 
 
@@ -32,13 +35,19 @@ class CodeGenerator:
     The script loops over the selected recordings or groups, loads their data,
     calls the nodes and saves their results. The functions of
     ``pipeline_script`` do the rest, e.g. parameters, progress output,
-    provenance and data per condition.
+    provenance and data per condition. With ``comments``, a comment with the
+    node's name and the summary of its function starts the code of each node.
     """
 
-    def __init__(self, controller, node_sequence, portable=False):
+    # Whether a variable of data of the dataset may hold another value while the
+    # data is still needed; it is loaded again then.
+    reload_dataset = True
+
+    def __init__(self, controller, node_sequence, portable=False, comments=True):
         self.ct = controller
         self.node_sequence = node_sequence
         self.portable = portable
+        self.comments = comments
         # Delete data after its last use, which keeps less of it in memory.
         self.free_memory = bool(controller.settings.get("free_memory_early"))
 
@@ -168,7 +177,34 @@ class CodeGenerator:
         fields = {"suffix": re.sub(r"[^a-zA-Z0-9]", "", suffix)}
         if extension or match.extension:
             fields["extension"] = extension or match.extension
+        fields["description"] = CodeGenerator.output_label(
+            controller, func_name, output_name, fields["suffix"]
+        )
         return match, fields
+
+    @staticmethod
+    def saved_fields(controller, fields, producer, output):
+        """Return the read ``fields`` of an input for the saved output of a node."""
+        label = CodeGenerator.output_label(
+            controller, producer, output, fields["suffix"]
+        )
+        return {**fields, "description": label}
+
+    @staticmethod
+    def output_label(controller, func_name, output_name, suffix):
+        """Return the ``desc-`` label of the saved files of a node output.
+
+        It is the node name in camel case, e.g. ``testFilter1`` for the node
+        ``test_filter-1``, so outputs of different nodes never share a file.
+        Of a node with several outputs, it adds the output name, unless the
+        suffix is the output name, which tells the outputs apart already.
+        """
+        label = bids_label(func_name, "node")
+        outputs = controller.get_function_meta(func_name).get("outputs", {})
+        output = bids_label(output_name)
+        if len(outputs) > 1 and output.lower() != suffix.lower():
+            label += output[:1].upper() + output[1:]
+        return label
 
     def _build_header(self, *_args) -> str:
         """Return the code loading the pipeline."""
@@ -215,33 +251,18 @@ class CodeGenerator:
                         {
                             **nodes[index],
                             "save_outputs": list(outputs),
+                            "overwrite_outputs": list(outputs),
                             "force_overwrite": bool(outputs),
                         }
                         for index, outputs in signature
                     ]
                     yield target, planned_nodes, {scope: selected}
 
-    def _input_source(self, node, parameter, descriptions):
-        sources = node["inputs"][parameter]
-        if len(sources) != 1:
-            raise ValueError(
-                f"Input {node['name']}/{parameter} has multiple producers. "
-                "Connect a same-type shared-source chain or an explicit merge step."
-            )
-        producer = sources[0]
-        dataset = parameter in node.get("dataset_inputs", []) or producer.startswith(
-            "Input-"
-        )
-        upstream = descriptions.get(producer)
-        if upstream is None:
-            base = self.base_func_name(producer)
-            if base in self.ct.function_meta:
-                outputs = self.ct.get_function_meta(producer).get("outputs", {})
-            else:
-                outputs = {}
-                dataset = True
-        else:
-            outputs = upstream["outputs"]
+    def _input_sources(self, node, parameter, descriptions):
+        """Return the producer, port and whether it is dataset of each source.
+
+        Several sources of an input are converging routes, see ``routes``.
+        """
         ports = node.get("input_ports", {}).get(parameter, [])
         candidates = [
             parameter,
@@ -250,15 +271,31 @@ class CodeGenerator:
                 or []
             ),
         ]
-        port = (
-            ports[0]
-            if ports
-            else next(
-                (candidate for candidate in candidates if candidate in outputs),
-                parameter,
+        sources = []
+        for index, producer in enumerate(node["inputs"][parameter]):
+            dataset = parameter in node.get(
+                "dataset_inputs", []
+            ) or producer.startswith("Input-")
+            upstream = descriptions.get(producer)
+            if upstream is None:
+                base = self.base_func_name(producer)
+                if base in self.ct.function_meta:
+                    outputs = self.ct.get_function_meta(producer).get("outputs", {})
+                else:
+                    outputs = {}
+                    dataset = True
+            else:
+                outputs = upstream["outputs"]
+            port = (
+                ports[index]
+                if index < len(ports)
+                else next(
+                    (candidate for candidate in candidates if candidate in outputs),
+                    parameter,
+                )
             )
-        )
-        return (producer, port), dataset
+            sources.append(((producer, port), dataset))
+        return sources
 
     def generate_code(self):
         """Convert the node sequence to the code of a pipeline script."""
@@ -274,6 +311,8 @@ class CodeGenerator:
             if descriptions[name].get("function_meta") is not None
         }
         self._uses_copy = False
+        self._uses_routes = False
+        self._summaries: dict[str, str] = {}
         loops = []
         self._notebook_items = []
         for target, nodes, planned_inputs in self._execution_batches():
@@ -293,39 +332,72 @@ class CodeGenerator:
                 ):
                     continue
                 item_var = "group" if target == "group" else "recording"
+                self._begin_loop(target, selection_type, list(items))
                 statements = self._item_statements(
                     target, nodes, descriptions, selection_type, item_var
                 )
                 if self.free_memory:
                     statements = self._free_memory(statements)
-                iterate = "groups" if target == "group" else "recordings"
-                selection = repr(selection_type)
-                if planned_inputs is not None:
-                    selection += f", {list(items)!r}"
-                body = "".join(statement.code for statement in statements)
+                body = self._loop_body(statements)
+                heading = (
+                    f"# Process each selected {item_var} of {selection_type!r}.\n"
+                    if self.comments
+                    else ""
+                )
+                header = self._loop_header(
+                    target, selection_type, items, planned_inputs is not None
+                )
                 loops.append(
-                    f"for {item_var} in pipeline.{iterate}({selection}):\n"
-                    + textwrap.indent(body or "pass\n", "    ")
+                    heading + header + textwrap.indent(body or "pass\n", "    ")
                 )
                 self._notebook_items.append(
                     (target, selection_type, list(items), item_var, statements)
                 )
+        setup = self._setup()
+        footer = self._footer()
+        self._notebook_cells = self._build_notebook(setup, footer)
+        return setup + "".join(f"\n{loop}" for loop in loops) + "\n" + footer
 
-        imports = "Pipeline, copy" if self._uses_copy else "Pipeline"
+    def _begin_loop(self, target: str, selection_type: str, items: list) -> None:
+        """Prepare the code of a loop over ``items``, see the standalone export."""
+
+    def _loop_header(self, target, selection_type, items, planned: bool) -> str:
+        """Return the line starting the loop over the items of a selection type."""
+        item_var = "group" if target == "group" else "recording"
+        iterate = "groups" if target == "group" else "recordings"
+        selection = repr(selection_type)
+        if planned:
+            selection += f", {list(items)!r}"
+        return f"for {item_var} in pipeline.{iterate}({selection}):\n"
+
+    def _footer(self) -> str:
+        """Return the code after the loops."""
+        return "pipeline.finish()\n"
+
+    def _setup(self) -> str:
+        """Return the code before the loops, which loads the pipeline."""
+        imports = ", ".join(
+            name
+            for name, used in (
+                ("Pipeline", True),
+                ("copy", self._uses_copy),
+                ("routes", self._uses_routes),
+            )
+            if used
+        )
         intro = (
             f"# This code was generated by mne-nodes from the pipeline {self.ct.name!r}.\n"
             "# Node parameters are read from the pipeline file when the script runs.\n"
-            f"from mne_nodes.backend.pipeline_script import {imports}\n\n"
         )
+        if self.comments and self._functions:
+            intro += (
+                "# The functions of the pipeline's nodes, in 'nodes', add their\n"
+                "# parameters, progress output and provenance.\n"
+            )
+        intro += f"from mne_nodes.backend.pipeline_script import {imports}\n\n"
         header = self._build_header()
-        functions = "".join(
-            f"{identifier} = pipeline.function({name!r})\n"
-            for name, identifier in self._functions.items()
-        )
-        setup = intro + header + ("\n" + functions if functions else "")
-        footer = "pipeline.finish()\n"
-        self._notebook_cells = self._build_notebook(setup, footer)
-        return setup + "".join(f"\n{loop}" for loop in loops) + "\n" + footer
+        nodes = "nodes = pipeline.nodes\n" if self._functions else ""
+        return intro + header + nodes
 
     def _build_notebook(self, setup: str, footer: str) -> list[dict]:
         """Return notebook cells, one per node and item, and their headings."""
@@ -356,7 +428,9 @@ class CodeGenerator:
                 nodes = dict.fromkeys(statement.node for statement in statements)
                 for node in nodes:
                     code = "".join(s.code for s in statements if s.node == node)
-                    cells.append(("markdown", f"#### `{node}`\n"))
+                    summary = self._summary(node) if self.comments else ""
+                    heading = f"#### `{node}`\n" + (f"\n{summary}\n" if summary else "")
+                    cells.append(("markdown", heading))
                     cells.append(("code", code))
         cells.append(("code", footer))
         return [
@@ -369,6 +443,29 @@ class CodeGenerator:
             }
             for index, (kind, source) in enumerate(cells)
         ]
+
+    def _summary(self, node: str) -> str:
+        """Return the summary of a node's function, if it has one."""
+        if node not in self._summaries:
+            try:
+                self._summaries[node] = self.ct.get_summary(node)
+            except KeyError:
+                self._summaries[node] = ""
+        return self._summaries[node]
+
+    def _loop_body(self, statements: list[_Statement]) -> str:
+        """Return the code of an item loop, with a comment starting each node."""
+        if not self.comments:
+            return "".join(statement.code for statement in statements)
+        sections = []
+        for statement in statements:
+            if not sections or sections[-1][0] != statement.node:
+                summary = self._summary(statement.node)
+                comment = f"{statement.node}: {summary}" if summary else statement.node
+                lines = textwrap.wrap(comment, 80, break_on_hyphens=False)
+                sections.append((statement.node, [f"# {line}\n" for line in lines]))
+            sections[-1][1].append(statement.code)
+        return "\n".join("".join(lines) for _, lines in sections)
 
     def _item_statements(self, target, nodes, descriptions, selection_type, item):
         """Return the statements processing one item with the given nodes."""
@@ -383,7 +480,7 @@ class CodeGenerator:
         )
         sources = {
             node["name"]: {
-                parameter: self._input_source(node, parameter, descriptions)
+                parameter: self._input_sources(node, parameter, descriptions)
                 for parameter, connected in node["inputs"].items()
                 if connected
             }
@@ -391,20 +488,24 @@ class CodeGenerator:
         }
         # Later uses of each result or dataset value, which keep its variable
         pending = Counter(
-            key for node_sources in sources.values() for key, _ in node_sources.values()
+            key
+            for node_sources in sources.values()
+            for members in node_sources.values()
+            for key, _ in members
         )
         variables: dict[str, tuple] = {}  # variable name -> key of its value
         holders: dict[tuple, str] = {}  # key -> variable name holding its value
-        reserved = {
-            "pipeline",
-            "Pipeline",
-            "copy",
-            "Path",
-            "project_root",
-            item,
-            *self._functions.values(),
-        }
+        # Data of the dataset -> the sources of the inputs it was loaded for
+        dataset_sources: dict[tuple, set] = {}
+        reserved = self._reserved_names(item)
         statements: list[_Statement] = []
+
+        def needed(held):
+            """Whether a later node uses a value."""
+            if held[0] != DATASET:
+                return pending[held] > 0
+            sources = dataset_sources.get(held, ())
+            return not self.reload_dataset and any(pending[s] > 0 for s in sources)
 
         def assign(key, preferred):
             """Return a variable for a value that keeps values still needed."""
@@ -417,13 +518,7 @@ class CodeGenerator:
             candidates += [f"{preferred}_{index}" for index in range(2, 100)]
             for name in candidates:
                 held = variables.get(name)
-                if (
-                    name in reserved
-                    or held is not None
-                    and held != key
-                    and pending[held] > 0
-                    and held[0] != DATASET
-                ):
+                if name in reserved or held not in (None, key) and needed(held):
                     continue
                 if held is not None:
                     holders.pop(held, None)
@@ -432,109 +527,78 @@ class CodeGenerator:
                 return name
             raise ValueError(f"No variable name is free for {preferred}.")
 
-        def load(node, statement, key, preferred):
+        def load(node, kind, key, port=None):
+            """Return the variable of data of the dataset, loading it if needed."""
             name = holders.get(key)
             if name is None:
-                name = assign(key, preferred)
-                code = f"{name} = {item}.{statement}\n"
+                name = assign(key, kind)
+                code = f"{name} = {self._dataset_code(kind, port, target, item)}\n"
                 statements.append(_Statement(code, node, assigns=(name,)))
             return name
+
+        def argument(n, parameter, key, dataset):
+            """Return the variable of a source of node ``n``, loading it if needed."""
+            name = n["name"]
+            live = holders.get(key)
+            if live is not None and not dataset:
+                return live
+            if not dataset:
+                return self._derivative_load(
+                    n, parameter, key, item, assign, statements
+                )
+            # The port of the input node, e.g. "eeg"
+            port = key[1]
+            if "raw_er" in (parameter, port):
+                return load(name, "raw_er", (DATASET, "raw_er"))
+            if port == "events":
+                return load(name, "events", (DATASET, "events"))
+            if parameter == "event_id":
+                return load(name, "event_id", (DATASET, "event_id"))
+            if parameter == "raw" or port in self.ct.raw_types:
+                default = target == "file" and port == selection_type
+                return load(
+                    name, "raw", (DATASET, f"raw:{port}"), None if default else port
+                )
+            if "anat" in (parameter, port):
+                return load(name, "anat", (DATASET, "anat"))
+            if parameter in ("info", "subject", "trans"):
+                return load(name, parameter, (DATASET, parameter))
+            return self._derivative_load(n, parameter, key, item, assign, statements)
 
         for n in nodes:
             name = n["name"]
             node_sources = sources[name]
-            dataset_inputs = {p for p, (_, dataset) in node_sources.items() if dataset}
-            ports = n.get("input_ports", {})
 
-            # Ports of the input node connected to inputs from the dataset
-            dataset_ports = {p: set(ports.get(p, [])) for p in dataset_inputs}
-
-            arguments: dict[str, str] = {}
+            arguments: dict[str, list[str]] = {}
             input_types: dict[str, str] = {}
-            for parameter, (key, dataset) in list(node_sources.items()):
-                input_types[parameter] = (
-                    "raw" if key[1] in self.ct.raw_types else key[1]
-                )
-                live = holders.get(key)
-                if live is not None and not dataset:
-                    arguments[parameter] = live
+            for parameter, members in list(node_sources.items()):
+                kept = []
+                for key, dataset in members:
+                    variable = argument(n, parameter, key, dataset)
+                    if variable is not None:
+                        kept.append((key, dataset, variable))
+                        if dataset:
+                            dataset_sources.setdefault(variables[variable], set()).add(
+                                key
+                            )
+                if not kept:
+                    node_sources.pop(parameter)
                     continue
-                static_port = (ports.get(parameter) or [parameter])[0]
-                if not dataset:
-                    variable = self._derivative_load(
-                        n, parameter, key, item, assign, statements
-                    )
-                    if variable is None:
-                        node_sources.pop(parameter)
-                        input_types.pop(parameter)
-                        continue
-                    arguments[parameter] = variable
-                    continue
-                if (parameter == "raw_er") or "raw_er" in dataset_ports.get(
-                    parameter, ()
-                ):
-                    variable = load(
-                        name, "load_raw_er()", (DATASET, "raw_er"), "raw_er"
-                    )
-                elif "events" in dataset_ports.get(parameter, ()):
-                    variable = load(
-                        name, "load_events()", (DATASET, "events"), "events"
-                    )
-                elif parameter == "event_id":
-                    variable = load(
-                        name, "load_event_id()", (DATASET, "event_id"), "event_id"
-                    )
-                elif parameter == "raw" or any(
-                    port in self.ct.raw_types for port in ports.get(parameter, [])
-                ):
-                    # The connected port of the input node, e.g. "eeg"
-                    default = target == "file" and static_port == selection_type
-                    argument = "" if default else repr(static_port)
-                    variable = load(
-                        name,
-                        f"load_raw({argument})",
-                        (DATASET, f"raw:{static_port}"),
-                        "raw",
-                    )
-                elif parameter == "anat" or "anat" in dataset_ports.get(parameter, ()):
-                    variable = load(name, "load_anat()", (DATASET, "anat"), "anat")
-                elif parameter == "info":
-                    variable = load(name, "load_info()", (DATASET, "info"), "info")
-                elif parameter == "subject":
-                    variable = load(
-                        name, "load_subject()", (DATASET, "subject"), "subject"
-                    )
-                elif parameter == "trans":
-                    variable = load(name, "load_trans()", (DATASET, "trans"), "trans")
-                else:
-                    variable = self._derivative_load(
-                        n, parameter, key, item, assign, statements
-                    )
-                    if variable is None:
-                        node_sources.pop(parameter)
-                        input_types.pop(parameter)
-                        continue
-                arguments[parameter] = variable
-            # Results used by later nodes are passed as copies. Data of the
-            # dataset is copied by the pipeline function.
-            calls = []
-            for parameter, variable in arguments.items():
-                key, dataset = node_sources[parameter]
-                if not dataset_inputs and remaining[key[0]] > 1:
-                    self._uses_copy = True
-                    calls.append(f"{parameter}=copy({variable})")
-                else:
-                    calls.append(f"{parameter}={variable}")
-            for key, _ in node_sources.values():
+                node_sources[parameter] = [(key, dataset) for key, dataset, _ in kept]
+                port = kept[0][0][1]
+                input_types[parameter] = "raw" if port in self.ct.raw_types else port
+                arguments[parameter] = [variable for *_, variable in kept]
+            used = [key for members in node_sources.values() for key, _ in members]
+            for key in used:
                 pending[key] -= 1
-            for producer in {key[0] for key, _ in node_sources.values()}:
+            for producer in {key[0] for key in used}:
                 remaining[producer] -= 1
             outputs = [assign((name, output), output) for output in n["outputs"]]
-            call = f"{self._functions[name]}({', '.join(calls)})"
-            code = f"{', '.join(outputs)} = {call}\n" if outputs else f"{call}\n"
-            statements.append(
-                _Statement(code, name, tuple(arguments.values()), tuple(outputs))
+            code = self._call_code(
+                n, node_sources, arguments, outputs, remaining, pending, target
             )
+            uses = tuple(v for names in arguments.values() for v in names)
+            statements.append(_Statement(code, name, uses, tuple(outputs)))
             if n["checked"]:
                 for output in n.get("save_outputs", n["outputs"]):
                     save = self._save_statement(n, output, outputs, input_types, item)
@@ -542,6 +606,54 @@ class CodeGenerator:
                         variable = outputs[list(n["outputs"]).index(output)]
                         statements.append(_Statement(save, name, (variable,)))
         return statements
+
+    def _reserved_names(self, item: str) -> set[str]:
+        """Return the names in the script that variables of data must not use."""
+        names = ("pipeline", "Pipeline", "copy", "routes", "Path", "project_root")
+        return {*names, "nodes", item}
+
+    @staticmethod
+    def _dataset_code(kind: str, port: str | None, target: str, item: str) -> str:
+        """Return the expression loading data of the dataset, e.g. ``raw``.
+
+        ``port`` is the data type of a recording other than the item's own.
+        """
+        return f"{item}.load_{kind}({'' if port is None else repr(port)})"
+
+    def _call_code(
+        self, n, node_sources, arguments, outputs, remaining, pending, target
+    ):
+        """Return the code calling a node with the variables of its inputs.
+
+        ``remaining`` counts the later nodes using the results of a node,
+        ``pending`` the later uses of each value.
+        """
+        # Results used by later nodes are passed as copies. The pipeline
+        # function copies data of the dataset, and all inputs with it.
+        copied = any(
+            all(dataset for _, dataset in members) for members in node_sources.values()
+        )
+        calls = []
+        for parameter, names in arguments.items():
+            members = node_sources[parameter]
+            values = []
+            for (key, dataset), variable in zip(members, names, strict=True):
+                if not dataset and not copied and remaining[key[0]] > 0:
+                    self._uses_copy = True
+                    variable = f"copy({variable})"
+                values.append(variable)
+            if len(values) == 1:
+                calls.append(f"{parameter}={values[0]}")
+                continue
+            self._uses_routes = True
+            labels = member_names([key for key, _ in members])
+            entries = ", ".join(
+                f"{label!r}: {value}"
+                for label, value in zip(labels, values, strict=True)
+            )
+            calls.append(f"{parameter}=routes({{{entries}}})")
+        call = f"nodes.{self._functions[n['name']]}({', '.join(calls)})"
+        return f"{', '.join(outputs)} = {call}\n" if outputs else f"{call}\n"
 
     def _derivative_load(self, node, parameter, key, item, assign, statements):
         """Return the variable of a saved result loaded for an input, if any."""
@@ -595,7 +707,9 @@ class CodeGenerator:
         ):
             ports = node.get("output_ports", {}).get(output) or []
             arguments.append(f"ports={ports!r}")
-        if node.get("force_overwrite"):
+        # Pipelines before per-output saving overwrite all outputs or none.
+        overwrite = node.get("overwrite_outputs", node["outputs"])
+        if node.get("force_overwrite") and output in overwrite:
             arguments.append("force=True")
         return f"{item}.save({', '.join(arguments)})\n"
 
@@ -687,12 +801,19 @@ def project_problems(controller) -> list[str]:
 
 
 def export_project(
-    controller, node_sequence, archive_path, node_config, *, environment_lock=None
+    controller,
+    node_sequence,
+    archive_path,
+    node_config,
+    *,
+    environment_lock=None,
+    comments=True,
 ):
     """Write a portable project with its pipeline, script and local plugins.
 
     With ``environment_lock``, the locked requirements and the environment the
-    script checks before running replace the ``pyproject.toml``.
+    script checks before running replace the ``pyproject.toml``. ``comments``
+    starts the code of each node in the script with a comment.
     """
     archive_path = Path(archive_path)
     project_config = deepcopy(controller._config)
@@ -734,7 +855,9 @@ def export_project(
                 pinned_requirement(distribution, metadata.get("plugin_github"))
             )
 
-    script = CodeGenerator(controller, node_sequence, portable=True).code
+    script = CodeGenerator(
+        controller, node_sequence, portable=True, comments=comments
+    ).code
     if environment_lock is not None:
         script = (
             "from pathlib import Path\n"
@@ -762,6 +885,10 @@ package = false
     with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("pipeline.py", script)
         archive.writestr("pipeline.json", config_json)
+        # The settings of the dataset, for a copy of it in the data folder
+        archive.writestr(
+            profile_path("data").as_posix(), profile_text(controller.dataset_profile())
+        )
         if environment_lock is None:
             archive.writestr("pyproject.toml", pyproject)
         else:

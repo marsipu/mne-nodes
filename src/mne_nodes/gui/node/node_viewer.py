@@ -20,8 +20,9 @@ from qtpy.QtCore import (
     QTimer,
     Signal,
 )
-from qtpy.QtGui import QAction, QColor, QPainter, QPainterPath
+from qtpy.QtGui import QAction, QColor, QPainter, QPainterPath, QWheelEvent
 from qtpy.QtWidgets import (
+    QAbstractScrollArea,
     QApplication,
     QGraphicsPathItem,
     QGraphicsProxyWidget,
@@ -33,11 +34,17 @@ from qtpy.QtWidgets import (
 
 from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.conditions import split_entry
 from mne_nodes.backend.exception_handling import get_exception_tuple
-from mne_nodes.backend.provenance import ParameterConflict, SavedParameterHistory
+from mne_nodes.backend.provenance import (
+    ParameterConflict,
+    SavedParameterHistory,
+    adopt_legacy_result,
+)
 from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
 )
+from mne_nodes.backend.routes import member_names, route_names
 from mne_nodes.backend.selection_analysis import (
     HistoryNode,
     RunPlan,
@@ -48,20 +55,24 @@ from mne_nodes.backend.selection_analysis import (
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
-from mne_nodes.gui.gui_utils import (
-    invert_rgb_color,
-    is_function_import_mime,
-    recording_mime_paths,
-)
+from mne_nodes.gui.gui_theme import theme_color
+from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.node.function_node import CommandNode, FunctionNode
 from mne_nodes.gui.node.input_node import InputNode
-from mne_nodes.gui.node.layout import LayoutEdge, LayoutNode, layered_layout
+from mne_nodes.gui.node.layout import (
+    LayoutEdge,
+    LayoutNode,
+    layered_layout,
+    snap_offset,
+)
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.node_scene import NodeScene
 from mne_nodes.gui.node.pipes import LivePipeItem, Pipe, SlicerPipeItem
-from mne_nodes.gui.node.ports import Port
+from mne_nodes.gui.node.ports import Port, route_key, route_order
 from mne_nodes.gui.node.routing import separate_overlaps
+from mne_nodes.gui.parameter.condition_gui import ConditionGui
 from mne_nodes.gui.widget_registry import dialog_parent, get_widget, widget_registry
 from mne_nodes.logger import logger
 
@@ -93,6 +104,11 @@ class GraphState(Enum):
     LOADED = "loaded"
     # Loading raised, so the saved graph is kept unchanged and not shown.
     FAILED = "failed"
+
+
+def _port_height(port) -> float:
+    """Height of the center of *port*, where its pipes start, in the scene."""
+    return port.scenePos().y() + port.boundingRect().height() / 2
 
 
 class NodeViewer(QGraphicsView):
@@ -136,9 +152,6 @@ class NodeViewer(QGraphicsView):
         # New names of functions whose plugin is about to be reloaded
         self._renamed_functions: dict[str, str] = {}
         self._dirty_revisions: dict[FunctionNode, int] = {}
-        self._execution_connections_cache = None
-        self._previous_execution_connections = None
-        self._canvas_order_changed = False
         # Names of nodes dropped by the last load, e.g. from a missing plugin.
         self._removed_nodes: list[str] = []
         # Saving an unloaded or partly loaded graph would overwrite the pipeline.
@@ -146,11 +159,14 @@ class NodeViewer(QGraphicsView):
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
+        # Dropped nodes snap to the grid and to straight pipes.
+        self.snap_nodes = True
         settings = getattr(ct, "settings", None)
         if settings is not None:
             layout = settings.get("pipe_layout", self._pipe_layout)
             if layout in PIPE_LAYOUTS:
                 self._pipe_layout = layout
+            self.snap_nodes = bool(settings.get("snap_nodes", True))
         self._last_size = self.size()
         self._detached_port: Port | None = None
         self._start_port: Port | None = None
@@ -220,8 +236,7 @@ class NodeViewer(QGraphicsView):
         # initialize rubberband
         self._rubber_band = QRubberBand(QRubberBand.Shape.Rectangle, self)
         # initialize cursor text
-        text_color = QColor(*invert_rgb_color(defaults["viewer"]["background_color"]))
-        text_color.setAlpha(50)
+        text_color = theme_color("text_muted", 0.5)
         self._cursor_text = QGraphicsTextItem()
         self._cursor_text.setFlag(
             self._cursor_text.GraphicsItemFlag.ItemIsSelectable, False
@@ -261,8 +276,8 @@ class NodeViewer(QGraphicsView):
         self._execution_refresh_timer.setSingleShot(True)
         self._execution_refresh_timer.setInterval(150)
         self._execution_refresh_timer.timeout.connect(self._update_run_controls)
-        self.PortConnected.connect(self.invalidate_execution_connections)
-        self.PortDisconnected.connect(self.invalidate_execution_connections)
+        self._execution_refresh_timer.timeout.connect(self.update_route_badges)
+        self._execution_refresh_timer.timeout.connect(self.update_group_marks)
         self.MovedNodes.connect(self._update_run_controls)
         self.PortConnected.connect(self._queue_run_controls_refresh)
         self.PortDisconnected.connect(self._queue_run_controls_refresh)
@@ -351,6 +366,29 @@ class NodeViewer(QGraphicsView):
     def nodes_moving(self):
         """Return True while nodes are dragged with the mouse."""
         return self._nodes_moving
+
+    def apply_theme(self):
+        """Repaint the canvas, nodes and pipes in the current theme colors."""
+        self.scene().apply_theme()
+        self.resetCachedContent()
+        for node in self.nodes.values():
+            node.draw_node()
+            for port in node.ports:
+                port.update()
+        for pipe in self.all_pipes():
+            if pipe.isSelected() or pipe.highlighted():
+                pipe.highlight()
+            else:
+                pipe.reset()
+        self.viewport().update()
+
+    def set_compact_nodes(self, compact: bool):
+        """Show parameters in the function nodes, or only a button to open them."""
+        nodes = [n for n in self.nodes.values() if isinstance(n, FunctionNode)]
+        for node in nodes:
+            node.set_compact(compact)
+        if nodes:
+            self.auto_layout_nodes()
 
     def redraw_pipes(self):
         """Redraw completed connections, excluding the cursor-driven live pipe.
@@ -493,8 +531,15 @@ class NodeViewer(QGraphicsView):
         # Adjust position to avoid overlapping with other nodes
         self._adjust_node(node, direction="y")
         for port_from, target_port in connections:
-            port_from.connect_to(target_port)
-
+            output, input_ = (
+                (port_from, target_port)
+                if port_from.port_type == "out"
+                else (target_port, port_from)
+            )
+            if self._validate_execution_connection(output, input_, port_from):
+                port_from.connect_to(target_port)
+        # Shows whether Run includes the node.
+        self._queue_run_controls_refresh()
         return node
 
     def add_input_node(self, node=None, pos=None, connected=None, **kwargs):
@@ -576,10 +621,8 @@ class NodeViewer(QGraphicsView):
             raise ValueError("Function node name cannot be None.")
         self.function_nodes[function_name] = node
         self.add_node(node, pos=pos, connected=connected)
-        if node.checkbox_widget is not None:
-            node.checkbox_widget.toggled.connect(self._update_run_controls)
-        if node.overwrite_widget is not None:
-            node.overwrite_widget.toggled.connect(self._update_run_controls)
+        for button in (*node.save_buttons.values(), *node.overwrite_buttons.values()):
+            button.toggled.connect(self._update_run_controls)
 
         return node
 
@@ -728,18 +771,18 @@ class NodeViewer(QGraphicsView):
             new_node = node_class(
                 self.ct,
                 name=new_name,
-                force_overwrite=getattr(node, "force_overwrite", False),
+                save_outputs=node.saved_outputs(),
+                overwrite_outputs=node.overwritten_outputs(),
             )
             connections = [
                 (port.port_type, port.name, connected_port)
                 for port in node.ports
                 for connected_port in port.connected_ports
             ]
-            pos, checked = node.pos(), node.isChecked()
+            pos = node.pos()
             self.remove_node(node, force=True, refresh=False)
             self.add_function_node(node=new_node, pos=pos)
             new_node.setPos(pos)
-            new_node.setChecked(checked)
             for port_type, port_name, connected_port in connections:
                 port = new_node.port(
                     port_type=port_type, port_name=port_name, ignore_warnings=True
@@ -824,7 +867,8 @@ class NodeViewer(QGraphicsView):
                     connections[node.id][port.id][connected_port.node.id] = (
                         connected_port.id
                     )
-
+        # Outputs converging on an input are routes, see _migrate_implicit_chains.
+        viewer_dict["converging"] = "routes"
         return viewer_dict
 
     def from_dict(self, viewer_dict):
@@ -878,6 +922,9 @@ class NodeViewer(QGraphicsView):
             connected_port = connected_node.port(old_id=con_port_id)
             if port is not None and isinstance(connected_port, Port):
                 port.connect_to(connected_port)
+        if viewer_dict.get("converging") != "routes":
+            self._migrate_implicit_chains()
+        self.update_route_badges()
 
         # Check if an input node exists
         if self.input_node is None:
@@ -915,6 +962,7 @@ class NodeViewer(QGraphicsView):
             "pipeline_switched": self._pipeline_switched,
             "saving": self.store_graph,
             "dataset_changed": self._dataset_changed,
+            "conditions_changed": self._reload_conditions,
             "selection_replaced": self._selection_replaced,
             "selection_changed": self.enable_start_buttons,
             "outputs_changed": self._outputs_changed,
@@ -1015,6 +1063,88 @@ class NodeViewer(QGraphicsView):
     def _dataset_changed(self) -> None:
         if self._input_node is not None:
             self._input_node.update_widgets()
+        # The conditions nodes select are stored with each dataset.
+        self._reload_conditions()
+
+    def _reload_conditions(self) -> None:
+        for node in self.function_nodes.values():
+            node.reload_conditions()
+        self._queue_run_controls_refresh()
+
+    def group_conditions(self, nodes=None) -> dict[FunctionNode, list[str]]:
+        """Return the conditions of the group nodes that run per condition.
+
+        Group nodes pair the conditions of their members by name.
+        """
+        memo = {}
+        conditions = {}
+        for node in self.function_nodes.values() if nodes is None else nodes:
+            meta = self.ct.get_function_meta(node.name)
+            if not isinstance(node, FunctionNode) or meta.get("target") != "group":
+                continue
+            names = node.output_conditions(memo)
+            if names is not None:
+                conditions[node] = names
+        return conditions
+
+    def update_idle_nodes(self) -> None:
+        """Dim the function nodes Run doesn't include, with the reason."""
+        if self._input_node is None:
+            return
+        connected = set(self.downstream_nodes([self._input_node]))
+        selected = self.ct.get("selected_inputs")
+        groups = any(
+            names for scope, names in selected.items() if scope in self.ct.scopes
+        )
+        # Members of selected groups run per recording, too.
+        recordings = groups or any(
+            names
+            for datatype, names in selected.items()
+            if datatype in self.ct.raw_types
+        )
+        for node in self.function_nodes.values():
+            reason = None
+            if node not in connected:
+                reason = "it isn't connected to the input node."
+            elif self._node_target(node) == "group" and not groups:
+                reason = (
+                    "it runs for groups, but no group is checked in the Groups "
+                    "tab of the input node."
+                )
+            elif not recordings:
+                reason = "no recordings are selected in the input node."
+            node.set_idle_reason(reason)
+
+    def update_group_marks(self) -> None:
+        """Mark recordings of custom groups without the conditions of group nodes."""
+        if self._input_node is None or self._input_node.input_widget is None:
+            return
+        names = {name for names in self.group_conditions().values() for name in names}
+        self._input_node.input_widget.mark_without_conditions(sorted(names))
+
+    def narrow_conditions(self, node) -> None:
+        """Drop the conditions of later nodes that ``node`` no longer passes on."""
+        self._queue_run_controls_refresh()
+        set_names = {s.name for s in self.ct.condition_sets()}
+        for current in self.downstream_nodes([node]):
+            if not isinstance(current, FunctionNode):
+                continue
+            available = current.available_conditions()
+            if available is None:
+                continue
+            for name, gui in current.parameter_guis.items():
+                if not isinstance(gui, ConditionGui) or not gui.value:
+                    continue
+                narrowed = [
+                    entry
+                    for entry in gui.value
+                    if split_entry(entry, set_names)[1] in available
+                ]
+                if narrowed != gui.value:
+                    self.ct.set_parameter(name, narrowed, current.name)
+                    current.reload_conditions()
+                    # Also narrows the nodes after it.
+                    current._parameter_changed(name)
 
     def _selection_replaced(self) -> None:
         if self._input_node is not None:
@@ -1038,17 +1168,12 @@ class NodeViewer(QGraphicsView):
     def run_sequence(self, node_sequence):
         """Generate the pipeline code and run it in the main window's console."""
         arguments = self.ct.prepare_run(node_sequence)
+        if arguments is None:
+            return None
         main_window = get_widget("main_window")
         if main_window is None:
             raise RuntimeError("Pipelines run in the console of the main window.")
         return main_window.console_dock.start_process(sys.executable, arguments)
-
-    def invalidate_execution_connections(self, *_args, canvas_change=False):
-        """Invalidate derived data flow after connection or canvas-order changes."""
-        if self._execution_connections_cache is not None:
-            self._previous_execution_connections = self._execution_connections_cache
-        self._execution_connections_cache = None
-        self._canvas_order_changed |= canvas_change
 
     def _connected_inputs(self) -> dict[Port, list[Port]]:
         """Return the outputs connected to each input port, as drawn."""
@@ -1058,32 +1183,77 @@ class NodeViewer(QGraphicsView):
             for port in node.inputs
         }
 
-    def execution_connections(self):
-        """Resolve direct same-type fan-out/fan-in as top-to-bottom transforms."""
-        if self._execution_connections_cache is not None:
-            return self._execution_connections_cache
-        inputs = self._connected_inputs()
-        connections = self._resolve_execution_connections(inputs)
-        self._execution_connections_cache = connections
-        previous, self._previous_execution_connections = (
-            self._previous_execution_connections,
-            None,
-        )
-        check_order, self._canvas_order_changed = self._canvas_order_changed, False
-        if check_order and previous is not None:
-            changed = {
-                port.node
-                for port in inputs
-                if port in previous and previous[port] != connections[port]
-            }
-            for node in changed:
-                self.mark_dirty(node, refresh=False)
-        return connections
+    def _datatype(self, port: Port) -> str:
+        """Return the data type of an output, ``raw`` for raw data of the dataset."""
+        return "raw" if port.name in self.ct.raw_types else port.name
 
-    def _resolve_execution_connections(self, inputs):
-        """Chain converging transforms; raise ValueError if groups overlap."""
-        resolved = {port: list(sources) for port, sources in inputs.items()}
-        chains = {}
+    def node_routes(self, inputs=None):
+        """Return the routes of the results of each node, None if not per route.
+
+        Outputs of the same data type converging on an input are routes, see
+        ``mne_nodes.backend.routes``. ``inputs`` maps input ports to their
+        connected outputs, by default as drawn. Also returns the nodes whose
+        inputs come from different routes, which cannot run, and the routes each
+        node gets at once through inputs marked ``all_routes``.
+        """
+        inputs = self._connected_inputs() if inputs is None else inputs
+        routes: dict[BaseNode, list[str] | None] = {}
+        conflicts = []
+        combined: dict[BaseNode, list[str]] = {}
+
+        def routes_of(node):
+            if node in routes:
+                return routes[node]
+            # Guards against cycles while the node is evaluated.
+            routes[node] = None
+            if not isinstance(node, FunctionNode):
+                return None
+            meta = self.ct.get_function_meta(node.name)["inputs"]
+            found = None
+            for port in node.inputs:
+                sources = route_order(inputs.get(port, []))
+                if not sources:
+                    continue
+                if len(sources) > 1:
+                    names = member_names([(s.node.name, s.name) for s in sources])
+                    members = [
+                        (name, routes_of(s.node))
+                        for name, s in zip(names, sources, strict=True)
+                    ]
+                    port_routes = [name for name, _ in route_names(members)]
+                else:
+                    port_routes = routes_of(sources[0].node)
+                if port_routes is None:
+                    continue
+                if meta.get(port.name, {}).get("all_routes"):
+                    combined.setdefault(node, []).extend(port_routes)
+                    continue
+                if found is not None and port_routes != found:
+                    conflicts.append(node)
+                found = found or port_routes
+            routes[node] = found
+            return found
+
+        for node in self.nodes.values():
+            routes_of(node)
+        return routes, conflicts, combined
+
+    def update_route_badges(self) -> None:
+        """Show on each function node the routes it runs for or gets at once."""
+        routes, _, combined = self.node_routes()
+        for node in self.function_nodes.values():
+            node.set_routes(routes.get(node), combined.get(node))
+
+    def _migrate_implicit_chains(self) -> None:
+        """Connect transforms that older versions chained implicitly in sequence.
+
+        Before converging outputs were routes, same-type transforms of the same
+        source converging on one input ran one after another, from top to
+        bottom on the canvas. Overlapping groups, which could not run, are left.
+        """
+        inputs = self._connected_inputs()
+        groups_by_sink = {}
+        members = {}
         for sink, sources in inputs.items():
             groups = {}
             for output in sources:
@@ -1108,32 +1278,27 @@ class NodeViewer(QGraphicsView):
                     groups.setdefault((inputs[port][0], output.name), []).append(
                         (port, output)
                     )
-            for group in groups.values():
-                if len(group) < 2:
-                    continue
-                group.sort(
-                    key=lambda pair: (*reversed(pair[0].node.xy_pos), pair[0].node.name)
-                )
-                signature = tuple(output for _, output in group)
+            groups = [group for group in groups.values() if len(group) > 1]
+            for group in groups:
                 for port, _ in group:
-                    if port in chains and chains[port] != signature:
-                        raise ValueError(
-                            "Overlapping convergence groups are ambiguous. "
-                            "Connect these transforms sequentially explicitly."
-                        )
-                    chains[port] = signature
+                    members.setdefault(port, []).append(sink)
+            groups_by_sink[sink] = groups
+        for sink, groups in groups_by_sink.items():
+            for group in groups:
+                if any(len(members[port]) > 1 for port, _ in group):
+                    continue
+                group.sort(key=lambda pair: route_key(pair[1]))
+                source = inputs[group[0][0]][0]
                 for (_, previous), (port, _) in pairwise(group):
-                    resolved[port] = [previous]
-                outputs = {output for _, output in group}
-                resolved[sink] = [
-                    source for source in resolved[sink] if source not in outputs
-                ] + [group[-1][1]]
-        connections = {port: [] for node in self.nodes.values() for port in node.ports}
-        for port, sources in resolved.items():
-            connections[port] = sources
-            for source in sources:
-                connections[source].append(port)
-        return connections
+                    source.disconnect_from(port)
+                    previous.connect_to(port)
+                for _, output in group[:-1]:
+                    output.disconnect_from(sink)
+                logger.info(
+                    "Connected the converging transforms "
+                    f"{', '.join(port.node.name for port, _ in group)} one after "
+                    "another, as earlier versions ran them."
+                )
 
     @staticmethod
     def _neighbor_nodes(node, direction):
@@ -1383,6 +1548,7 @@ class NodeViewer(QGraphicsView):
     def _history_nodes(self) -> list[HistoryNode]:
         nodes = []
         connected = self.downstream_nodes([self._input_node])
+        routes = self.node_routes()[0]
         for node in self.resolve_execution_order([self._input_node]):
             if not isinstance(node, FunctionNode):
                 continue
@@ -1398,8 +1564,9 @@ class NodeViewer(QGraphicsView):
                         for ancestor in self.upstream_nodes([node], include_start=True)
                         if isinstance(ancestor, FunctionNode)
                     ],
-                    [port.name for port in node.outputs],
-                    node.produces_conditions(),
+                    node.saved_outputs(),
+                    # Results per route are saved to one file per route, too.
+                    node.produces_conditions() or routes.get(node) is not None,
                     node in connected and node.isChecked(),
                     node in connected,
                 )
@@ -1421,6 +1588,12 @@ class NodeViewer(QGraphicsView):
     def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list]:
         """Create missing derivatives and update changed results, reusing the rest."""
         plan = self.run_plan()
+        # Results saved before desc-<node> get their new names, also when reused.
+        for output in plan.outputs:
+            if output.legacy is not None:
+                adopt_legacy_result(
+                    output.legacy, output.path, output.node, output.per_condition
+                )
         sequence = self.get_node_sequence([self.input_node])
         for target, descriptions in sequence.items():
             sequence[target] = [
@@ -1505,7 +1678,10 @@ class NodeViewer(QGraphicsView):
             or len(port.execution_connected_ports) != 1
             or upstream.dirty
             or self.ct.deriv_root is None
-            or not upstream.isChecked()
+            or not any(
+                cp.node is upstream and cp.name in upstream.saved_outputs()
+                for cp in port.execution_connected_ports
+            )
             or upstream.get_description()[1] != "file"
             or any(
                 ancestor.get_description()[1] == "group"
@@ -1519,6 +1695,10 @@ class NodeViewer(QGraphicsView):
         )
         if match is None or fields is None or not recordings:
             return False
+        output = next(
+            cp.name for cp in port.execution_connected_ports if cp.node is upstream
+        )
+        fields = CodeGenerator.saved_fields(self.ct, fields, upstream.name, output)
         for recording in recordings:
             path = (
                 recording.copy()
@@ -1610,6 +1790,37 @@ class NodeViewer(QGraphicsView):
         node_revisions = {
             node: self._dirty_revisions.get(node, 0) for node in executed_nodes
         }
+        conflicts = executed_nodes & set(self.node_routes()[1])
+        if conflicts:
+            raise_user_attention(
+                f"The inputs of {', '.join(sorted(n.name for n in conflicts))} come "
+                "from different routes. Connect inputs of a node to the same "
+                "routes, or combine routes in a node first.",
+                message_type="warning",
+                parent=self,
+            )
+            return node_sequence
+        groups = self.ct.selected_groups()
+        for node, names in self.group_conditions(executed_nodes).items():
+            for group, members in groups.items():
+                lacking = [
+                    r.basename for r in self.ct.without_conditions(names, members)
+                ]
+                if not lacking:
+                    continue
+                shown = ", ".join(lacking[:3])
+                if len(lacking) > 3:
+                    shown += f" and {len(lacking) - 3} more"
+                raise_user_attention(
+                    f"In the group {group}, {shown} have none of the conditions "
+                    f"{', '.join(names)} of {node.name}. Each member of a group "
+                    "needs at least one of them. Define them for these recordings "
+                    "in BIDS > Events and conditions, or remove the recordings "
+                    "from the group.",
+                    message_type="warning",
+                    parent=self,
+                )
+                return node_sequence
         process = self.run_sequence(node_sequence)
         if process is not None and hasattr(process, "allFinished"):
             process.allFinished.connect(
@@ -1808,7 +2019,7 @@ class NodeViewer(QGraphicsView):
         menu = QMenu(self)
         if self.selected_nodes():
             menu.addSeparator()
-            start_action = QAction("Start selected nodes", menu)
+            start_action = QAction(icon("start"), "Start selected nodes", menu)
             start_action.setEnabled(
                 any(
                     values
@@ -1841,6 +2052,7 @@ class NodeViewer(QGraphicsView):
         autolayout_action = QAction(
             "&Auto-Layout Nodes",
             parent=menu,
+            icon=icon("auto_layout"),
             statusTip="Automatically arrange all nodes in the viewer.",
         )
         autolayout_action.triggered.connect(self.auto_layout_nodes)
@@ -1979,8 +2191,31 @@ class NodeViewer(QGraphicsView):
             return
         self._nodes_moving = False
         positions, self._press_node_positions = self._press_node_positions, {}
-        if any(node.pos() != pos for node, pos in positions.items()):
+        moved = [node for node, pos in positions.items() if node.pos() != pos]
+        if moved:
+            if self.snap_nodes:
+                self._snap(moved)
             self.schedule_pipe_redraw()
+
+    def _snap(self, nodes) -> None:
+        """Move dropped *nodes* together onto the grid or to straight pipes."""
+        moved = set(nodes)
+        heights = []
+        for node in moved:
+            for port in node.inputs + node.outputs:
+                if not port.isVisible():
+                    continue
+                for other in port.connected_ports:
+                    if other.node not in moved and other.isVisible():
+                        heights.append((_port_height(port), _port_height(other)))
+        anchor = min(nodes, key=lambda node: (node.pos().x(), node.pos().y()))
+        grid = self.scene().grid_size
+        dx, dy = snap_offset(
+            (anchor.pos().x(), anchor.pos().y()), heights, grid, grid / 2
+        )
+        if dx or dy:
+            for node in moved:
+                node.moveBy(dx, dy)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -2129,15 +2364,58 @@ class NodeViewer(QGraphicsView):
         self._previous_pos = event.pos()
         super().mouseMoveEvent(event)
 
+    def _scroll_area_at(self, event):
+        """Return the scrollable area in a node under the wheel and its position.
+
+        Only areas that can scroll in the wheel's direction count, so the
+        viewer still zooms over everything else.
+        """
+        item = self.itemAt(event.position().toPoint())
+        if not isinstance(item, QGraphicsProxyWidget) or item.widget() is None:
+            return None, None
+        top = item.widget()
+        pos = item.mapFromScene(self.mapToScene(event.position().toPoint())).toPoint()
+        delta = event.angleDelta()
+        vertical = abs(delta.y()) >= abs(delta.x())
+        widget = top.childAt(pos) or top
+        while widget is not None:
+            if isinstance(widget, QAbstractScrollArea):
+                bar = (
+                    widget.verticalScrollBar()
+                    if vertical
+                    else widget.horizontalScrollBar()
+                )
+                if bar.maximum() > bar.minimum():
+                    viewport = widget.viewport()
+                    return viewport, QPointF(viewport.mapFrom(top, pos))
+            if widget is top:
+                break
+            widget = widget.parentWidget()
+        return None, None
+
     def wheelEvent(self, event):
-        try:
-            delta = event.delta()
-        except AttributeError:
-            # For PyQt5
-            delta = event.angleDelta().y()
-            if delta == 0:
-                delta = event.angleDelta().x()
-        self._set_viewer_zoom(delta, pos=event.pos())
+        viewport, pos = self._scroll_area_at(event)
+        if viewport is not None:
+            # Scroll the area under the cursor instead of zooming. The event
+            # goes to the area directly, so the viewer never pans at its ends.
+            QApplication.sendEvent(
+                viewport,
+                QWheelEvent(
+                    pos,
+                    event.globalPosition(),
+                    event.pixelDelta(),
+                    event.angleDelta(),
+                    event.buttons(),
+                    event.modifiers(),
+                    event.phase(),
+                    event.inverted(),
+                    event.source(),
+                ),
+            )
+            event.accept()
+            return
+        delta = event.angleDelta().y() or event.angleDelta().x()
+        self._set_viewer_zoom(delta, pos=event.position().toPoint())
 
     def dropEvent(self, event):
         pos = self.mapToScene(event.pos())
@@ -2270,9 +2548,9 @@ class NodeViewer(QGraphicsView):
             if item == self._start_port:
                 break
             if self._ports_can_connect(self._start_port, item):
-                pointer_color = defaults["pipes"]["highlight_color"]
+                pointer_color = theme_color("success")
             else:
-                pointer_color = defaults["pipes"]["disabled_color"]
+                pointer_color = theme_color("danger")
             break
 
         self._LIVE_PIPE.draw_path(self._start_port, cursor_pos=pos, color=pointer_color)
@@ -2464,10 +2742,32 @@ class NodeViewer(QGraphicsView):
         start_port.connect_to(self._detached_port)
         self._detached_port = None
 
+    @staticmethod
+    def _closes_cycle(inputs, source, target) -> bool:
+        """Return whether *source* is downstream of *target* in *inputs*."""
+        downstream = {}
+        for input_port, outputs in inputs.items():
+            for output in outputs:
+                downstream.setdefault(output.node, set()).add(input_port.node)
+        seen, pending = set(), [target]
+        while pending:
+            node = pending.pop()
+            if node is source:
+                return True
+            if node not in seen:
+                seen.add(node)
+                pending.extend(downstream.get(node, ()))
+        return False
+
     def _validate_execution_connection(
         self, output_port: Port, input_port: Port, start_port: Port
     ) -> bool:
-        """Warn and return False if the connection makes the data flow ambiguous."""
+        """Warn and return False if the connection makes the data flow invalid.
+
+        Connections must not form a cycle, outputs converging on an input must
+        have the same data type, and the inputs of a node must not come from
+        different routes.
+        """
         inputs = self._connected_inputs()
         if (detached := self._detached_port) is not None:
             old_output, old_input = (
@@ -2485,10 +2785,30 @@ class NodeViewer(QGraphicsView):
                     sources.remove(output_port)
         if output_port not in inputs[input_port]:
             inputs[input_port].append(output_port)
-        try:
-            self._resolve_execution_connections(inputs)
-        except ValueError as error:
-            raise_user_attention(str(error), message_type="warning", parent=self)
+        datatypes = {self._datatype(port) for port in inputs[input_port]}
+        message = None
+        if self._closes_cycle(inputs, output_port.node, input_port.node):
+            message = (
+                f"Connecting {output_port.node.name} to {input_port.node.name} "
+                "would form a cycle, which can't run."
+            )
+        elif len(datatypes) > 1:
+            message = (
+                f"Only outputs of the same data type can converge on the input "
+                f"{input_port.name} of {input_port.node.name}, not "
+                f"{', '.join(sorted(datatypes))}."
+            )
+        else:
+            conflicts = set(self.node_routes(inputs)[1])
+            new = conflicts - set(self.node_routes()[1])
+            if new:
+                message = (
+                    f"The inputs of {', '.join(sorted(n.name for n in new))} would "
+                    "come from different routes. Connect inputs of a node to the "
+                    "same routes, or combine routes in a node first."
+                )
+        if message is not None:
+            raise_user_attention(message, message_type="warning", parent=self)
             return False
         return True
 

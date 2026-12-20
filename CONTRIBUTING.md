@@ -117,23 +117,93 @@ remain unchanged.
 See the [Docker GUI development guide](https://marsipu.github.io/mne-nodes/development/docker_gui.html)
 for the cross-platform container launcher and X server requirements.
 
+## Build the standalone application
+
+Build the one-folder application on the operating system where it will run;
+PyInstaller does not cross-compile. Install uv and run:
+
+```console
+python development/build_standalone.py
+```
+
+The script builds in a separate environment, `build/freeze-venv`, with only
+mne-nodes and the `freeze` group installed. PyInstaller bundles the installed
+versions, so your development environment would otherwise end up in the
+build. The script then runs the smoke test (skip it with `--skip-smoke`).
+
+Two dependency groups in `pyproject.toml` define the build:
+
+- `bundle` lists the packages shipped in addition to mne-nodes and its
+  dependencies, for example MNE extensions or plugins. Each of them and
+  everything they depend on is collected completely, including package metadata,
+  so plugins that only need bundled packages work in the standalone application.
+  Bundled plugins are discovered like installed plugins.
+- `freeze` adds PyInstaller to the `bundle` group.
+
+The output is `dist/mne-nodes` on Windows and Linux and `dist/mne-nodes.app` on
+macOS. It contains the executable and runtime files.
+The smoke test checks that the executable starts, that process pools work and
+that every bundled package can be imported; scientific pipelines still need platform-specific validation.
+To update the build toolchain, change the dependency groups and run the
+executable-build workflow on all supported platforms before merging.
+
+## Build the installers
+
+Build the installer for your platform from the application in `dist`:
+
+```console
+python development/build_installer.py
+```
+
+| Platform | Installer | Tool |
+| --- | --- | --- |
+| Windows | `mne-nodes-windows-setup.exe` | [Inno Setup 6](https://jrsoftware.org/isinfo.php) |
+| macOS | `mne-nodes-macos-arm64.dmg` | `hdiutil`, part of macOS |
+| Linux | `mne-nodes-linux-amd64.deb`, `mne-nodes-linux-x86_64.rpm` | [nfpm](https://nfpm.goreleaser.com/install/) |
+
+Their configuration is in `development/installers`. The Windows installer
+uninstalls an earlier version before it installs, so no files of the old
+version remain. Never change its `AppId`, which identifies installed versions.
+The Linux packages install to `/opt/mne-nodes`, and the package manager
+removes the old version on updates. The disk image on macOS contains the
+application and a link to the Applications folder.
+
+`--check` tests the installer: it installs the application, installs it again
+as an update, runs it and uninstalls it. On Windows and Linux, this replaces an
+installed MNE-Nodes, so it is meant for CI.
+
+The GitHub Actions workflow builds and checks the installers for Windows, Linux
+and macOS (Apple silicon) for published releases and when started manually,
+and attaches them to the release. The download links in the documentation
+point to the latest release, so keep the installer names.
+
+The installers are not signed, so Windows and macOS warn when they are
+opened. The [installation instructions](https://marsipu.github.io/mne-nodes/installation.html#standalone-application)
+explain how users open them anyway.
+
 ## Publishing releases
 
 Package versions are derived from Git tags by `hatch-vcs`; do not manually
 set a version in `pyproject.toml`. To publish through GitHub's Releases page:
 
-1. Merge the release changes into `main`, wait for CI to pass for the exact
-   commit you intend to tag, and smoke-test the GUI. Review the readiness notice
-   in the README before entering beta;
-   retain the warning about production analysis until it is appropriate to
-   remove it.
-2. Create a release with a new tag targeting the intended commit on `main`.
+1. For a final release, rename the "Unreleased" section of
+   `CHANGELOG.md` to the version and date, e.g.
+   `## 0.2.0 (2027-01-15)`, and start a new, empty "Unreleased" section above
+   it. Pre-releases keep "Unreleased".
+2. Merge the release changes into `main`, wait for CI to pass for the exact
+   commit you intend to tag, and smoke-test the GUI. Review the development
+   notice in the README, which the start page of the documentation includes,
+   and keep it until mne-nodes is stable.
+3. Create a release with a new tag targeting the intended commit on `main`.
    Use Python version notation, for example `v0.1.0b1` for the first beta,
    `v0.1.0rc1` for a release candidate, or `v0.1.0` for the final release.
-3. Generate and review release notes, including known limitations and
-   installation instructions. Check **Set as a pre-release** for alpha, beta
-   and release-candidate versions; leave it unchecked for final releases.
-4. Publish the release. The **Upload to PyPi** workflow uses
+4. Generate the release notes from the pull requests and add known
+   limitations if needed. Check **Set as a pre-release** for alpha, beta and
+   release-candidate versions; leave it unchecked for final releases.
+5. Publish the release. The **Add changelog to release notes** workflow puts
+   the changelog section of the version, or "Unreleased" for a pre-release,
+   at the top of the release notes. To update them after fixing the
+   changelog on `main`, run it manually with the tag. The **Upload to PyPi** workflow uses
    `hynek/build-and-inspect-python-package` to build the wheel and source
    distribution and validate wheel contents and PyPI metadata, then uploads
    them using PyPI trusted publishing. Versions come from the release tag.
@@ -144,7 +214,7 @@ set a version in `pyproject.toml`. To publish through GitHub's Releases page:
    `@marsipu` if building or publishing fails or is skipped. Enable GitHub
    notifications for mentions to receive the alert. A published GitHub release
    alone does not mean the package is available on PyPI.
-5. Confirm the workflow succeeded and the version appears on PyPI. Install
+6. Confirm the workflow succeeded and the version appears on PyPI. Install
    that exact published version in a clean environment, for example
    `uv pip install --python python mne-nodes==0.1.0b1`, and smoke-test the GUI
    before announcing it.

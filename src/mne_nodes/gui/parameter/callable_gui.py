@@ -96,10 +96,7 @@ class CallableGui(Param):
             "Code entered here is executed as Python when the value is applied. "
             "Never paste or run code you do not trust."
         )
-        self.warning_label.setStyleSheet(
-            "background-color: #f5c518; color: #000000; padding: 2px 4px; "
-            "border-radius: 3px;"
-        )
+        self.warning_label.setObjectName("warningBanner")
 
         self.editor = CodeEditor()
         self.editor.setMinimumHeight(150)
@@ -112,7 +109,7 @@ class CallableGui(Param):
 
         self.problem_label = QLabel()
         self.problem_label.setWordWrap(True)
-        self.problem_label.setStyleSheet("color: #b00000;")
+        self.problem_label.setObjectName("errorLabel")
         self.problem_label.hide()
 
         code_layout = QVBoxLayout()

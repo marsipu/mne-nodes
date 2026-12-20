@@ -1,17 +1,8 @@
 from qtpy.QtCore import QItemSelectionModel, Qt
-from qtpy.QtGui import QFont
-from qtpy.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QSizePolicy,
-    QTableView,
-    QVBoxLayout,
-)
+from qtpy.QtWidgets import QTableView
 
-from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.widget_models.dict_models import BaseDictModel, EditDictModel
-from mne_nodes.gui.widgets.base import Base
+from mne_nodes.gui.widgets.base import Base, ItemToolBar
 from mne_nodes.logger import logger
 
 
@@ -159,6 +150,9 @@ class EditDict(BaseDict):
         Set True to resize the rows to contents.
     resize_columns : bool
         Set True to resize the columns to contents.
+    fixed_rows : int
+        The number of first rows that can't be removed, see
+        ``set_fixed_rows``.
     """
 
     def __init__(
@@ -170,12 +164,13 @@ class EditDict(BaseDict):
         title=None,
         resize_rows=False,
         resize_columns=False,
+        fixed_rows=0,
     ):
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
 
         super().__init__(
-            model=EditDictModel(data),
+            model=EditDictModel(data, fixed_rows=fixed_rows),
             view=QTableView(),
             parent=parent,
             title=title,
@@ -184,44 +179,12 @@ class EditDict(BaseDict):
         )
 
     def init_ui(self):
-        if self.ui_button_pos in ["top", "bottom"]:
-            layout = QVBoxLayout()
-            bt_layout = QHBoxLayout()
-        else:
-            layout = QHBoxLayout()
-            bt_layout = QVBoxLayout()
-
+        toolbar = None
         if self.ui_buttons:
-            addrow_bt = QPushButton("Add")
-            addrow_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            addrow_bt.clicked.connect(self.add_row)
-            bt_layout.addWidget(addrow_bt)
-
-            rmrow_bt = QPushButton("Remove")
-            rmrow_bt.setSizePolicy(
-                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
-            )
-            rmrow_bt.clicked.connect(self.remove_row)
-            bt_layout.addWidget(rmrow_bt)
-
-            layout.addLayout(bt_layout)
-
-        if self.ui_button_pos in ["top", "left"]:
-            layout.addWidget(self.view)
-        else:
-            layout.insertWidget(0, self.view)
-
-        if self.title:
-            super_layout = QVBoxLayout()
-            title_label = QLabel(self.title)
-            title_label.setFont(QFont(Settings().get("app_font"), 14))
-            super_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-            super_layout.addLayout(layout)
-            self.setLayout(super_layout)
-        else:
-            self.setLayout(layout)
+            toolbar = ItemToolBar(self.ui_button_pos)
+            toolbar.add_button("add", "Add an entry", self.add_row)
+            toolbar.add_button("remove", "Remove the selected entries", self.remove_row)
+        self.build_layout(toolbar)
 
     def add_row(self):
         """Add an item after the selected ones or at the end, and edit its key."""
@@ -238,8 +201,24 @@ class EditDict(BaseDict):
             self.view.setCurrentIndex(value)
             self.view.edit(value)
 
+    def set_fixed_rows(self, count, editable=False):
+        """Fix the first ``count`` rows, e.g. entries coming from elsewhere.
+
+        Fixed rows can't be removed, new rows are added after them, and they are
+        disabled unless ``editable``.
+        """
+        self.view.clearSelection()
+        self.model.fixed_rows = count
+        self.model.fixed_editable = editable
+        self.model.layoutChanged.emit()
+
+    def insert_position(self):
+        """Return the row after the selected items and the fixed rows."""
+        return max(super().insert_position(), self.model.fixed_rows)
+
     def remove_row(self):
         # From the bottom, since removing a row moves the rows below it.
         rows = {idx.row() for idx in self.view.selectionModel().selectedIndexes()}
         for row in sorted(rows, reverse=True):
-            self.model.removeRow(row)
+            if row >= self.model.fixed_rows:
+                self.model.removeRow(row)

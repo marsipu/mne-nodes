@@ -1,6 +1,8 @@
 """Backend-only snapshots and analysis for responsive recording selections."""
 
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
 
 from mne_bids import BIDSPath
 
@@ -8,6 +10,7 @@ from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.provenance import (
     SavedParameterHistory,
     inspect_parameter_history,
+    legacy_moves,
 )
 
 
@@ -20,6 +23,7 @@ class HistoryNode:
     target: str
     ancestors: list[str]
     outputs: list[str]
+    # Whether results are saved per condition or route, to several files
     per_condition: bool
     inspect_output: bool
     connected: bool = True
@@ -122,6 +126,15 @@ def inspect_selection_history(
                     path = (
                         sources[0].copy().update(**fields, root=root, check=False).fpath
                     )
+                    # Results saved before desc-<node> are renamed by the run.
+                    legacy_fields = {**fields, "description": None}
+                    legacy = (
+                        sources[0]
+                        .copy()
+                        .update(**legacy_fields, root=root, check=False)
+                        .fpath
+                    )
+                    adopt = legacy_moves(legacy, path, node.name, node.per_condition)
                     if isinstance(item_key, tuple):
                         owner = report_owners.get(path)
                         if owner is not None and owner != item_key:
@@ -131,12 +144,14 @@ def inspect_selection_history(
                             )
                         report_owners[path] = item_key
                     report = inspect_parameter_history(
-                        path,
+                        legacy if adopt else path,
                         expected,
                         item=item,
                         node=node.name,
                         per_condition=node.per_condition,
                     )
+                    report.path = path
+                    report.legacy = legacy if adopt else None
                     report.output = output
                     report.scope = item_key[0] if isinstance(item_key, tuple) else None
                     # A later save replaces this checkpoint, not a second file.
@@ -148,6 +163,21 @@ def inspect_selection_history(
 
 
 @dataclass
+class PlannedOutput:
+    """A saved output of a node for an item and what the run does with it."""
+
+    item: str
+    scope: str | None
+    node: str
+    output: str
+    status: Literal["created", "updated", "skipped"]
+    path: Path
+    # Where it was saved before outputs were named by their node, if there
+    legacy: Path | None = None
+    per_condition: bool = False
+
+
+@dataclass
 class RunPlan:
     """Per-item execution and derivative writes shared by preview and Run."""
 
@@ -155,18 +185,21 @@ class RunPlan:
     writes: dict[str, dict[str | tuple[str, str], list[str]]] = field(
         default_factory=dict
     )
+    outputs: list[PlannedOutput] = field(default_factory=list)
     updated: int = 0
     created: int = 0
     skipped: int = 0
 
-    @property
-    def unsaved(self) -> int:
-        """Count planned runs of a node and item that save no outputs."""
-        return sum(
-            item not in self.writes.get(name, {})
-            for name, items in self.runs.items()
-            for item in items
-        )
+
+def _overwrites(description: dict, output: str | None = None) -> bool:
+    """Whether a node saves *output*, or any output, on every run."""
+    if not (description["checked"] and description.get("force_overwrite")):
+        return False
+    # Pipelines before per-output saving overwrite all outputs.
+    overwrite = description.get("overwrite_outputs")
+    if overwrite is None:
+        return True
+    return output in overwrite if output is not None else bool(overwrite)
 
 
 def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPlan:
@@ -204,8 +237,10 @@ def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPl
             "skipped"
             if reusable
             and not any(
-                by_name[name].description.get("force_overwrite")
-                and by_name[name].description["checked"]
+                _overwrites(
+                    by_name[name].description,
+                    report.output if name == node.name else None,
+                )
                 for name in node.ancestors
             )
             else "updated"
@@ -235,6 +270,8 @@ def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPl
             return False
         if root is None:
             return False
+        output = (node.description["input_ports"].get(port) or [port])[0]
+        fields = CodeGenerator.saved_fields(controller, fields, upstream.name, output)
         path = source[0].copy().update(**fields, root=root, check=False).fpath
         scope, name = item if isinstance(item, tuple) else (None, item)
         return any(
@@ -303,6 +340,19 @@ def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPl
             plan.writes.setdefault(name, {}).setdefault(
                 (scope, item) if scope is not None else item, []
             ).append(output)
+    plan.outputs = [
+        PlannedOutput(
+            report.item,
+            report.scope,
+            report.node,
+            report.output,
+            statuses[(report.scope, report.item, report.node, report.output)],
+            report.path,
+            report.legacy,
+            by_name[report.node].per_condition,
+        )
+        for report in reports
+    ]
     plan.updated = sum(status == "updated" for status in statuses.values())
     plan.created = sum(status == "created" for status in statuses.values())
     plan.skipped = sum(status == "skipped" for status in statuses.values())

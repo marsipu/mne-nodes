@@ -1,42 +1,174 @@
 from copy import deepcopy
 
-import qtawesome as qta
-from qtpy.QtCore import Qt
+from qtpy.QtCore import QPointF, Qt
+from qtpy.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from qtpy.QtWidgets import (
-    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QFrame,
-    QGroupBox,
+    QHBoxLayout,
+    QLabel,
     QScrollArea,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from mne_nodes.backend.conditions import condition_parameter
+from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter, split_entry
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plugin_package import get_plugin_source
+from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
-from mne_nodes.gui.node.base_node import BaseNode
+from mne_nodes.gui.gui_theme import set_style_property, theme_color
+from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.icons import icon, icon_size
+from mne_nodes.gui.node.base_node import BaseNode, NodeProxyWidget, icon_toggle
+from mne_nodes.gui.node.node_defaults import defaults
+from mne_nodes.gui.parameter.condition_gui import ConditionGui
 from mne_nodes.gui.widget_registry import dialog_parent
+
+# Nodes with more parameters scroll them, at most this high.
+_SCROLL_PARAMETERS = 8
+_MAX_PANEL_HEIGHT = 320
+
+
+def _set_changed(frame: QFrame, changed: bool) -> None:
+    """Mark a parameter row as changed since its node last ran."""
+    set_style_property(frame, "changed", changed)
+
+
+def create_parameter_panel(
+    ct, node_name, on_changed, scroll=True, available_conditions=None
+):
+    """Create the parameter widgets of a function node.
+
+    Parameters
+    ----------
+    ct : Controller
+        The controller holding the parameter values.
+    node_name : str
+        Name of the node, including its suffix for duplicate nodes.
+    on_changed : callable
+        Called with the parameter name when a parameter changes.
+    scroll : bool
+        Scroll many parameters inside a panel of limited height.
+    available_conditions : callable | None
+        Returns the conditions a ``ConditionGui`` can select, see
+        ``FunctionNode.available_conditions``.
+
+    Returns
+    -------
+    panel : QWidget
+        The panel with one row per parameter.
+    guis : dict
+        The parameter widgets by name.
+    frames : dict
+        The rows of the parameters by name, marked when changed.
+    """
+    from mne_nodes.gui import parameter
+
+    func_meta = ct.get_function_meta(node_name)
+    content = QWidget()
+    content.setObjectName("parameterPanel")
+    layout = QVBoxLayout(content)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(2)
+    guis, frames = {}, {}
+    for param_name, param_kwargs in func_meta["parameters"].items():
+        param_kwargs = deepcopy(param_kwargs)
+        param_kwargs["groupbox_layout"] = False
+        param_kwargs["description"] = ct.get_description(node_name, param_name)
+        gui = getattr(parameter, param_kwargs.pop("gui"))
+        # Importantly use the node name here to include the index suffix
+        parameter_gui = gui(
+            data=ct, name=param_name, function_name=node_name, **param_kwargs
+        )
+        if isinstance(parameter_gui, parameter.ConditionGui):
+            parameter_gui.available_conditions = available_conditions
+        frame = QFrame()
+        frame.setObjectName("parameterRow")
+        frame_layout = QVBoxLayout(frame)
+        frame_layout.setContentsMargins(6, 2, 2, 2)
+        frame_layout.setSpacing(0)
+        frame_layout.addWidget(parameter_gui)
+        layout.addWidget(frame)
+        guis[param_name] = parameter_gui
+        frames[param_name] = frame
+        parameter_gui.paramChanged.connect(
+            lambda _value, name=param_name: on_changed(name)
+        )
+    parameter.align_titles(guis.values())
+    if not scroll or len(guis) <= _SCROLL_PARAMETERS:
+        return content, guis, frames
+    panel = QScrollArea()
+    panel.setObjectName("parameterPanel")
+    panel.setWidgetResizable(True)
+    panel.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    panel.setWidget(content)
+    hint = content.sizeHint()
+    scrollbar = panel.verticalScrollBar().sizeHint().width()
+    panel.setFixedSize(hint.width() + scrollbar, min(hint.height(), _MAX_PANEL_HEIGHT))
+    return panel, guis, frames
+
+
+class ParameterDialog(QDialog):
+    """Edit the parameters of a node in a window, e.g. for compact nodes."""
+
+    def __init__(self, node):
+        super().__init__(dialog_parent())
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle(f"Parameters of {node.name}")
+        self.node = node
+        content, self.guis, self.frames = create_parameter_panel(
+            node.ct,
+            node.name,
+            self._parameter_changed,
+            scroll=False,
+            available_conditions=node.available_conditions,
+        )
+        for name, frame in self.frames.items():
+            _set_changed(frame, bool(node.parameter_frames[name].property("changed")))
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setWidget(content)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.close)
+        layout = QVBoxLayout(self)
+        layout.addWidget(scroll_area)
+        layout.addWidget(buttons)
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        content = self.findChild(QScrollArea).widget().sizeHint()
+        hint.setWidth(max(hint.width(), content.width() + 48))
+        hint.setHeight(max(hint.height(), content.height() + 80))
+        return hint
+
+    def showEvent(self, event):
+        """Open at the size of the parameters, at most as large as allowed."""
+        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        super().showEvent(event)
+
+    def _parameter_changed(self, name):
+        # Show the new value also in the node, which marks it to rerun.
+        node_gui = self.node.parameter_guis[name]
+        node_gui.read_param()
+        node_gui._update_gui()
+        self.node._parameter_changed(name)
 
 
 class FunctionNode(BaseNode):
     """Node for functions with inputs, outputs and parameters."""
 
     def __init__(self, ct, **kwargs):
-        from mne_nodes.gui import parameter
-
         func_meta = ct.get_function_meta(kwargs["name"])
-        if any(
-            ct.find_io("write", [name, *meta["accepted_ports"]], meta.get("write"))
-            for name, meta in func_meta["outputs"].items()
-        ):
-            checkbox = "Save"
-        else:
-            checkbox = None
+        # Pipelines before per-output saving overwrite all outputs or none.
         force_overwrite = kwargs.pop("force_overwrite", False)
+        save_outputs = kwargs.pop("save_outputs", None)
+        overwrite_outputs = kwargs.pop("overwrite_outputs", None)
         # Ports follow the configuration. Saved ports only provide their ids,
         # which restore connections, so ports removed since then are dropped.
         saved_ports = kwargs.pop("ports", None) or []
@@ -46,10 +178,16 @@ class FunctionNode(BaseNode):
             (port["port_type"], port["name"]): port.get("old_id")
             for port in saved_ports
         }
-        super().__init__(ct, checkbox=checkbox, startable=False, **kwargs)
-        self.overwrite_widget = None
-        if self.checkbox_widget is not None:
-            self._add_overwrite_checkbox(force_overwrite)
+        super().__init__(ct, startable=False, **kwargs)
+        # Buttons to save and overwrite outputs which can be saved, by name
+        self.save_buttons = {}
+        self.overwrite_buttons = {}
+        # The number of routes the node runs for or gets at once, see set_routes
+        self.route_badge = QLabel()
+        self.route_badge.setVisible(False)
+        self.header_bar.layout().addWidget(self.route_badge)
+        # Why Run doesn't include the node, see set_idle_reason
+        self.idle_reason = None
         # Set Tooltip
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
@@ -79,67 +217,248 @@ class FunctionNode(BaseNode):
                 old_id=old_ids.get(("out", output_name)),
             )
             port.optional = optional
+            if ct.find_io(
+                "write",
+                [output_name, *output_kwargs["accepted_ports"]],
+                output_kwargs.get("write"),
+            ):
+                self._add_output_bar(output_name)
+        if overwrite_outputs is None:
+            overwrite_outputs = list(self.overwrite_buttons) * bool(force_overwrite)
+        for name, button in self.overwrite_buttons.items():
+            button.setChecked(name in overwrite_outputs)
+        if save_outputs is not None:
+            self.set_saved_outputs(save_outputs)
         # Initialize the parameters
-        self.parameter_guis = {}
-        self.parameter_frames = {}
-        self.param_box = QGroupBox("Parameters")
-        if len(func_meta["parameters"]) > 5:
-            box_layout = QVBoxLayout(self.param_box)
-            scroll_area = QScrollArea()
-            scroll_area.setWidgetResizable(True)
-            box_layout.addWidget(scroll_area)
-            scroll_widget = QWidget()
-            scroll_area.setWidget(scroll_widget)
-            layout = QVBoxLayout(scroll_widget)
-        else:
-            layout = QVBoxLayout(self.param_box)
-        for param_name, param_kwargs in func_meta["parameters"].items():
-            param_kwargs = deepcopy(param_kwargs)
-            param_kwargs["groupbox_layout"] = False
-            param_kwargs["description"] = ct.get_description(kwargs["name"], param_name)
-            gui_name = param_kwargs.pop("gui")
-            gui = getattr(parameter, gui_name)
-            # Importantly use self.name here to include the index suffix
-            parameter_gui = gui(
-                data=self.ct, name=param_name, function_name=self.name, **param_kwargs
+        self.param_box, self.parameter_guis, self.parameter_frames = (
+            create_parameter_panel(
+                ct,
+                self.name,
+                self._parameter_changed,
+                available_conditions=self.available_conditions,
             )
-            parameter_frame = QFrame()
-            parameter_layout = QVBoxLayout(parameter_frame)
-            parameter_layout.setContentsMargins(2, 2, 2, 2)
-            parameter_layout.setSpacing(0)
-            parameter_layout.addWidget(parameter_gui)
-            layout.addWidget(parameter_frame)
-            self.parameter_guis[param_name] = parameter_gui
-            self.parameter_frames[param_name] = parameter_frame
-            parameter_gui.paramChanged.connect(
-                lambda _value, name=param_name: self._parameter_changed(name)
-            )
-        self.add_widget(self.param_box)
-
-    def _add_overwrite_checkbox(self, checked):
-        """Add a checkbox next to Save to always overwrite saved results."""
-        # An icon instead of a label keeps the node title visible.
-        self.overwrite_widget = QCheckBox()
-        self.overwrite_widget.setIcon(qta.icon("mdi6.file-replace-outline"))
-        self.overwrite_widget.setToolTip(
-            "Overwrite: Save results on every run. Otherwise, saved results are "
-            "only overwritten if parameters of this or a previous node changed."
         )
-        self.overwrite_widget.setChecked(checked)
-        self.overwrite_widget.setEnabled(self.checkbox_widget.isChecked())
-        self.checkbox_widget.toggled.connect(self.overwrite_widget.setEnabled)
-        self.checkbox_bar.layout().insertWidget(0, self.overwrite_widget)
+        self._parameter_dialog = None
+        self.param_proxy = self.add_widget(self.param_box)
+        # In compact nodes, this button replaces the parameters in the node and
+        # opens them in a window.
+        self.parameter_button = QToolButton()
+        self.parameter_button.setIcon(icon("parameters"))
+        self.parameter_button.setIconSize(icon_size(1.5))
+        self.parameter_button.setToolTip("Edit parameters")
+        self.parameter_button.clicked.connect(self.open_parameter_dialog)
+        self.parameter_button_proxy = self.add_widget(self.parameter_button)
+        settings = getattr(ct, "settings", None)
+        self.set_compact(bool(settings and settings.get("compact_nodes")))
+
+    def _add_output_bar(self, name: str) -> None:
+        """Add buttons to save and overwrite an output next to its label."""
+        overwrite = icon_toggle(
+            "overwrite",
+            f"Overwrite {name}: Save it on every run. Otherwise, a saved {name} is "
+            "only overwritten if parameters of this or a previous node changed.",
+        )
+        save = icon_toggle(
+            "save_results",
+            f"Save {name}: Store it as a derivative. Otherwise, it is only passed "
+            "on to the next nodes.",
+        )
+        overwrite.setEnabled(False)
+        save.toggled.connect(overwrite.setEnabled)
+        bar = QWidget()
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        for button in (overwrite, save):
+            layout.addWidget(button)
+            # Shown buttons count for the size of the bar before it is shown.
+            button.show()
+        bar.adjustSize()
+        proxy = NodeProxyWidget(self, self)
+        proxy.setWidget(bar)
+        self.output_bars[name] = proxy
+        self.save_buttons[name] = save
+        self.overwrite_buttons[name] = overwrite
+
+    def saved_outputs(self) -> list[str]:
+        """Names of the outputs which are saved."""
+        return [name for name, bt in self.save_buttons.items() if bt.isChecked()]
+
+    def overwritten_outputs(self) -> list[str]:
+        """Names of the saved outputs which are saved on every run."""
+        saved = self.saved_outputs()
+        return [
+            name
+            for name, button in self.overwrite_buttons.items()
+            if button.isChecked() and name in saved
+        ]
+
+    def set_saved_outputs(self, names) -> None:
+        """Save exactly the outputs in *names*."""
+        for name, button in self.save_buttons.items():
+            button.setChecked(name in names)
+
+    def isChecked(self):
+        """Whether any output of this node is saved."""
+        return bool(self.saved_outputs())
+
+    def setChecked(self, checked):
+        """Save all outputs which can be saved, or none."""
+        for button in self.save_buttons.values():
+            button.setChecked(checked)
+
+    def _lane_width(self, inputs, outputs):
+        """Room for the lines from inputs to the outputs they lead to."""
+        if not outputs:
+            return 0.0
+        return 3.0 * defaults["ports"]["spacing"] if inputs else 24.0
+
+    def paint_lane(self, painter):
+        """Show which input an output transforms, or that it is new.
+
+        A line leads from an input to the output of the same type, like raw to
+        raw. Outputs of a new type get a spark, with dotted lines from all
+        inputs.
+        """
+        inputs = [p for p in self.inputs if p.isVisible()]
+        outputs = [p for p in self.outputs if p.isVisible()]
+        if not outputs:
+            return
+        inset = defaults["nodes"]["label_inset"]
+        left = inset + 2 + self._label_width(inputs) if inputs else inset
+        right = self._width - self._label_width(outputs) - inset - 8
+        right -= self._bar_width(outputs)
+
+        def center(port):
+            return port.pos().y() + port.boundingRect().height() / 2
+
+        def type_color(port, alpha=1.0):
+            color = datatype_color(port.name, port.accepted_ports)
+            color = QColor(color) if color else theme_color("text_muted")
+            color.setAlphaF(alpha)
+            return color
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        by_name = {port.name: port for port in inputs}
+        size = 5.0
+        for output in outputs:
+            y = center(output)
+            source = by_name.get(output.name)
+            end = QPointF(right - size, y)
+            if source is not None:
+                path = QPainterPath(QPointF(left, center(source)))
+                middle = (left + end.x()) / 2
+                path.cubicTo(QPointF(middle, center(source)), QPointF(middle, y), end)
+                pen = QPen(type_color(output, 0.8), 1.6)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+                arrow = QPolygonF(
+                    [
+                        QPointF(right, y),
+                        QPointF(right - size - 1, y - size * 0.7),
+                        QPointF(right - size - 1, y + size * 0.7),
+                    ]
+                )
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(type_color(output, 0.8))
+                painter.drawPolygon(arrow)
+                continue
+            spark = QPointF(right - size, y)
+            for port in inputs:
+                pen = QPen(type_color(port, 0.45), 1.2, Qt.PenStyle.DotLine)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                path = QPainterPath(QPointF(left, center(port)))
+                middle = (left + spark.x()) / 2
+                path.cubicTo(
+                    QPointF(middle, center(port)),
+                    QPointF(middle, y),
+                    spark - QPointF(size + 2, 0),
+                )
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+            side = int(3.2 * size)
+            pixmap = icon("created", color=type_color(output)).pixmap(side, side)
+            painter.drawPixmap(QPointF(spark.x() - side / 2, y - side / 2), pixmap)
+        painter.restore()
+
+    def set_compact(self, compact: bool) -> None:
+        """Hide the parameters in the node and edit them in a window instead."""
+        has_parameters = bool(self.parameter_guis)
+        self.param_proxy.setVisible(has_parameters and not compact)
+        self.parameter_button_proxy.setVisible(has_parameters and compact)
+        if self.scene() is not None:
+            self.draw_node()
+
+    def open_parameter_dialog(self) -> None:
+        """Show the parameters of this node in a separate window."""
+        if self._parameter_dialog is None:
+            self._parameter_dialog = ParameterDialog(self)
+            self._parameter_dialog.destroyed.connect(self._parameter_dialog_closed)
+            self._parameter_dialog.show()
+        else:
+            self._parameter_dialog.raise_()
+            self._parameter_dialog.activateWindow()
+
+    def _parameter_dialog_closed(self) -> None:
+        self._parameter_dialog = None
+
+    def delete(self):
+        if self._parameter_dialog is not None:
+            self._parameter_dialog.close()
+        super().delete()
 
     @property
     def force_overwrite(self):
-        """Whether saved results are overwritten even if nothing changed."""
-        return self.overwrite_widget is not None and self.overwrite_widget.isChecked()
+        """Whether any output is overwritten even if nothing changed."""
+        return any(button.isChecked() for button in self.overwrite_buttons.values())
 
     def get_description(self):
         description, target = super().get_description()
         description["force_overwrite"] = self.force_overwrite
+        description["save_outputs"] = self.saved_outputs()
+        description["overwrite_outputs"] = self.overwritten_outputs()
         description["condition_inputs"] = self.condition_inputs()
         return description, target
+
+    def set_routes(
+        self, routes: list[str] | None, combined: list[str] | None = None
+    ) -> None:
+        """Show the routes the node runs for and those it gets at once.
+
+        ``routes`` are shown as e.g. "×2", ``combined`` as e.g. "Σ2". Nothing is
+        shown for a node that runs once with data of one route.
+        """
+        badges = []
+        tips = []
+        if routes:
+            badges.append(f"\u00d7{len(routes)}")
+            tips.append(f"Runs once per route: {', '.join(routes)}")
+        if combined and len(combined) > 1:
+            badges.append(f"\u03a3{len(combined)}")
+            tips.append(f"Gets all routes at once: {', '.join(combined)}")
+        text, tip = " ".join(badges), "\n".join(tips)
+        if (text, tip) == (self.route_badge.text(), self.route_badge.toolTip()):
+            return
+        self.route_badge.setText(text)
+        self.route_badge.setToolTip(tip)
+        self.route_badge.setVisible(bool(badges))
+        if self.scene() is not None:
+            self.draw_node()
+
+    def set_idle_reason(self, reason: str | None) -> None:
+        """Dim the node if Run doesn't include it, with the reason as tooltip."""
+        if reason == self.idle_reason:
+            return
+        self.idle_reason = reason
+        self.setOpacity(0.45 if reason else 1.0)
+        description = self.ct.get_description(self.name)
+        if reason:
+            description = f"Doesn't run: {reason}\n\n{description}".strip()
+        self.setToolTip(description)
 
     def condition_inputs(self, memo=None) -> list[str]:
         """Return the inputs connected to results per condition.
@@ -173,16 +492,91 @@ class FunctionNode(BaseNode):
             )
         return memo[self.id]
 
+    def available_conditions(self, memo=None) -> list[str] | None:
+        """Return the conditions of the inputs, None without inputs per condition.
+
+        Inputs combining all conditions are left out. ``memo`` caches the
+        conditions of nodes already visited.
+        """
+        memo = {} if memo is None else memo
+        inputs = self.ct.get_function_meta(self.name)["inputs"]
+        names = None
+        for port in self.inputs:
+            if inputs.get(port.name, {}).get("all_conditions"):
+                continue
+            for cp in port.execution_connected_ports:
+                output_conditions = getattr(cp.node, "output_conditions", None)
+                conditions = output_conditions(memo) if output_conditions else None
+                if conditions is not None:
+                    names = [*(names or []), *conditions]
+        return None if names is None else list(dict.fromkeys(names))
+
+    def output_conditions(self, memo=None) -> list[str] | None:
+        """Return the conditions of the results, None if they aren't per condition.
+
+        A node selecting conditions narrows those of its inputs, see
+        ``Controller.selected_conditions``.
+        """
+        memo = {} if memo is None else memo
+        if self.id not in memo:
+            # Guards against cycles while this node is evaluated.
+            memo[self.id] = None
+            available = self.available_conditions(memo)
+            parameter = condition_parameter(self.ct.get_function_meta(self.name))
+            selected = self.ct.parameter(parameter, self.name) if parameter else None
+            if selected:
+                set_names = {s.name for s in self.ct.condition_sets()}
+                names = (split_entry(entry, set_names)[1] for entry in selected)
+                selected = list(dict.fromkeys(names))
+            if parameter is None:
+                memo[self.id] = available
+            elif available is None:
+                memo[self.id] = list(selected or [ALL_TRIALS])
+            else:
+                memo[self.id] = [
+                    name for name in selected or available if name in available
+                ]
+        return memo[self.id]
+
+    def reload_conditions(self) -> None:
+        """Show the conditions selected in the controller, e.g. after changes."""
+        guis = list(self.parameter_guis.values())
+        if self._parameter_dialog is not None:
+            guis += self._parameter_dialog.guis.values()
+        for gui in guis:
+            if isinstance(gui, ConditionGui):
+                gui.reload_param()
+
     def to_dict(self):
+        # "checked" and "force_overwrite" keep pipelines readable for versions
+        # before per-output saving, which save all outputs or none.
         node_dict = super().to_dict()
         node_dict["force_overwrite"] = self.force_overwrite
+        node_dict["save_outputs"] = self.saved_outputs()
+        node_dict["overwrite_outputs"] = self.overwritten_outputs()
         return node_dict
+
+    @classmethod
+    def from_dict(cls, ct, node_dict):
+        """Restore a node, with the saved outputs of newer pipelines."""
+        if "save_outputs" not in node_dict:
+            return super().from_dict(ct, node_dict)
+        kwargs = {
+            key: value
+            for key, value in node_dict.items()
+            if key not in ("class", "pos", "checked")
+        }
+        node = cls(ct=ct, **kwargs)
+        node.xy_pos = node_dict["pos"]
+        return node
 
     def _parameter_changed(self, parameter_name):
         """Mark this parameter and its dependent nodes for rerun."""
         self.set_parameter_dirty(parameter_name, True)
         if self.viewer is not None:
             self.viewer.mark_dirty(self)
+            if isinstance(self.parameter_guis.get(parameter_name), ConditionGui):
+                self.viewer.narrow_conditions(self)
         else:
             self.dirty = True
 
@@ -191,10 +585,9 @@ class FunctionNode(BaseNode):
         frame = self.parameter_frames.get(parameter_name)
         if frame is None:
             return
-        frame.setObjectName("changedParameter" if dirty else "")
-        frame.setStyleSheet(
-            "QFrame#changedParameter { border: 2px solid #ff7828; }" if dirty else ""
-        )
+        _set_changed(frame, dirty)
+        if self._parameter_dialog is not None:
+            _set_changed(self._parameter_dialog.frames[parameter_name], dirty)
 
     def mouseDoubleClickEvent(self, event):
         """Open the function in its plugin, editable for local plugin sources."""

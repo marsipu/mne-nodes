@@ -27,6 +27,7 @@ from mne_nodes.backend.freesurfer import (
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, warning_message
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList
 
 
@@ -88,7 +89,7 @@ class FreeSurferSetupDialog(QDialog):
         self.status.setReadOnly(True)
         self.status.setPlainText("Click Discover to check the installation.")
         layout.addWidget(self.status)
-        self.discover_button = QPushButton("Discover")
+        self.discover_button = QPushButton(icon("search"), "Discover")
         self.discover_button.clicked.connect(self.discover)
         layout.addWidget(self.discover_button)
         plugin_hint = QLabel(
@@ -151,10 +152,12 @@ class FreeSurferImportDialog(QDialog):
         description.setWordWrap(True)
         layout.addWidget(description)
         choices = QHBoxLayout()
-        self.single_button = QPushButton("Choose subject folder...")
+        self.single_button = QPushButton(icon("folder"), "Choose subject folder...")
         self.single_button.clicked.connect(self._choose_subject)
         choices.addWidget(self.single_button)
-        self.directory_button = QPushButton("Choose subjects directory...")
+        self.directory_button = QPushButton(
+            icon("browse"), "Choose subjects directory..."
+        )
         self.directory_button.clicked.connect(self._choose_directory)
         choices.addWidget(self.directory_button)
         layout.addLayout(choices)
@@ -164,7 +167,7 @@ class FreeSurferImportDialog(QDialog):
         self.status = QLabel("Choose an existing subject or a directory of subjects.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.import_button = QPushButton("Import selected subjects")
+        self.import_button = QPushButton(icon("import"), "Import selected subjects")
         self.import_button.clicked.connect(self._import)
         self.import_button.setEnabled(False)
         layout.addWidget(self.import_button)

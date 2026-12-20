@@ -3,9 +3,8 @@
 Build MEG and EEG pipelines visually with [MNE-Python](https://mne.tools/stable/).
 Connect processing nodes, set their parameters, and run them on your recordings.
 
-!!! warning "Early development"
-    mne-nodes is **not production-ready for analysis**. Validate your workflow
-    and results before using them scientifically.
+<!-- Badges and development notice from the README; edit them there. -->
+--8<-- "README.md:status"
 
 [![An EEG pipeline ending in a source estimate, with the console open](_static/screenshots/linux/pipeline.png)](_static/screenshots/linux/pipeline.png)
 
