@@ -6,6 +6,17 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Changed
+
+* The standalone application is installed with an installer instead of being
+  extracted from a zip archive: a setup program on Windows, a disk image on
+  macOS and Debian and RPM packages on Linux. Installing a new version replaces
+  the previous one and keeps your settings. If you extracted an earlier version,
+  delete its folder after installing. See
+  [Installation](https://marsipu.github.io/mne-nodes/installation.html#standalone-application),
+  also for the warnings Windows and macOS show because the installers are not
+  signed.
+
 ## 0.2.0 (2026-12-20)
 
 ### Compatibility
