@@ -102,6 +102,20 @@ condition name, for groups with a list of the members' data per condition:
 }
 ```
 
+Outputs of the same data type converging on one input are routes, see
+[Compare analysis routes](../user-guide/pipelines.md#compare-analysis-routes).
+Functions need nothing special for them either: they run once per route. To
+get all routes at once, set `"all_routes": true` on the input. It then gets a
+dict of the data by route name, the name of the node starting the route. With
+`all_conditions` as well, it gets one dict by condition name, with the route in
+front of names used by several routes, e.g. `compute_evoked-1/auditory`:
+
+```json
+"plot_comparison": {
+    "inputs": {"evoked": {"all_conditions": true, "all_routes": true}}
+}
+```
+
 ## Installed packages
 
 Expose configuration from the plugin's importable module, typically

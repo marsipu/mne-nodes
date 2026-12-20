@@ -11,6 +11,20 @@ from mne_nodes.gui.node.pipes import Pipe
 from mne_nodes.logger import logger
 
 
+def route_key(port) -> tuple:
+    """Return the sort key of a converging route: its node from top to bottom."""
+    x, y = port.node.xy_pos
+    return y, x, port.node.name
+
+
+def route_order(ports: list) -> list:
+    """Return outputs converging on an input in their order on the canvas.
+
+    The routes they start reach a node in this order, from top to bottom.
+    """
+    return sorted(ports, key=route_key)
+
+
 class PortText(QGraphicsTextItem):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
@@ -424,11 +438,13 @@ class Port(QGraphicsItem):
 
     @property
     def execution_connected_ports(self):
-        """Return effective execution edges without changing the displayed pipes."""
-        viewer = self.node.viewer
-        if viewer is None:
-            return self.connected_ports
-        return viewer.execution_connections().get(self, self.connected_ports)
+        """Return the connected ports, outputs converging on an input in route order.
+
+        See ``route_order``.
+        """
+        if self.port_type == "in" and len(self.connected_ports) > 1:
+            return route_order(self.connected_ports)
+        return self.connected_ports
 
     def disconnect_from(self, target_port=None):
         """Disconnect from the specified port.

@@ -7,6 +7,7 @@ from qtpy.QtWidgets import (
     QDialogButtonBox,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QScrollArea,
     QToolButton,
     QVBoxLayout,
@@ -181,6 +182,10 @@ class FunctionNode(BaseNode):
         # Buttons to save and overwrite outputs which can be saved, by name
         self.save_buttons = {}
         self.overwrite_buttons = {}
+        # The number of routes the node runs for, see set_routes
+        self.route_badge = QLabel()
+        self.route_badge.setVisible(False)
+        self.header_bar.layout().addWidget(self.route_badge)
         # Set Tooltip
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
@@ -416,6 +421,19 @@ class FunctionNode(BaseNode):
         description["overwrite_outputs"] = self.overwritten_outputs()
         description["condition_inputs"] = self.condition_inputs()
         return description, target
+
+    def set_routes(self, routes: list[str] | None) -> None:
+        """Show how many routes the node runs for, nothing if it runs once."""
+        text = f"\u00d7{len(routes)}" if routes else ""
+        if text == self.route_badge.text():
+            return
+        self.route_badge.setText(text)
+        self.route_badge.setToolTip(
+            f"Runs once per route: {', '.join(routes)}" if routes else ""
+        )
+        self.route_badge.setVisible(bool(routes))
+        if self.scene() is not None:
+            self.draw_node()
 
     def condition_inputs(self, memo=None) -> list[str]:
         """Return the inputs connected to results per condition.

@@ -946,6 +946,7 @@ class Controller:
             "read_kwargs",
             "write_kwargs",
             "all_conditions",
+            "all_routes",
         )
         sets = self.condition_sets()
         context = {
@@ -961,11 +962,15 @@ class Controller:
                 )
             },
             "Parameters": parameters,
+            # Sorted, as moving converging routes on the canvas changes nothing.
             "Inputs": {
-                port: ["dataset"] if port in dataset_inputs else sources
+                port: ["dataset"] if port in dataset_inputs else sorted(sources)
                 for port, sources in node_info.get("inputs", {}).items()
             },
-            "InputPorts": node_info.get("input_ports", {}),
+            "InputPorts": {
+                port: sorted(ports)
+                for port, ports in node_info.get("input_ports", {}).items()
+            },
             "IO": {
                 direction: {
                     port: {key: value for key, value in info.items() if key in io_keys}

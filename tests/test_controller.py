@@ -324,6 +324,39 @@ def test_codegen_conditions(ct, monkeypatch):
     ct.set_parameter("condition", [], "process")
     assert run(nodes[1:]) == {"a": expected["a"]}
 
+    # Converging routes run once per route and are saved per route and
+    # condition. An input combining routes and conditions gets all of them.
+    ct.set_parameter("condition", ["a"], "make_evokeds")
+    ct.set_parameter("condition", ["b"], "make_evokeds-1")
+    ct.function_meta["process"]["outputs"]["stc"]["write"] = "save"
+    ct.function_meta["compare"]["inputs"]["stc"].update(read="load", all_routes=True)
+    routes = [
+        nodes[0],
+        {**nodes[0], "name": "make_evokeds-1"},
+        {
+            **nodes[1],
+            "inputs": {"evoked": ["make_evokeds", "make_evokeds-1"]},
+            "input_ports": {"evoked": ["evoked", "evoked"]},
+            "checked": True,
+        },
+        nodes[2],
+    ]
+    assert run(routes) == expected
+    saved = [path.name for path in deriv_root.rglob("*_desc-process*.json")]
+    assert {name.split("desc-")[1].split("_")[0] for name in saved} == {
+        "process",
+        "processMakeEvokeds1B",
+        "processMakeEvokedsA",
+    }
+    # Started from a later node, the data per route is read again.
+    assert run(routes[-1:]) == expected
+    ct.set_parameter("condition", ["a", "b"], "make_evokeds-1")
+    assert run(routes) == {
+        "make_evokeds/a": expected["a"],
+        "make_evokeds-1/a": expected["a"],
+        "make_evokeds-1/b": expected["b"],
+    }
+
     # Selections follow renamed conditions and drop removed ones.
     ct.set_parameter("condition", ["b"], "process")
     ct.set_conditions([{"conditions": {"c": {"events": ["x"]}}}], {"a": "c"})
@@ -966,7 +999,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
 
 @pytest.mark.parametrize("converged", [False, True])
 def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
-    """Only converging same-source transforms chain; other branches stay isolated."""
+    """Branches stay isolated; converging outputs are routes run one by one."""
     from types import SimpleNamespace
 
     from mne_nodes.backend.code_generation import CodeGenerator
@@ -1002,7 +1035,7 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         return [*raw, "second"]
 
     def sink(raw):
-        results.append(list(raw))
+        results.append(dict(raw) if isinstance(raw, dict) else list(raw))
         return raw
 
     def load(_path):
@@ -1030,6 +1063,7 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         node.output(port_name="raw").connect_to(target.input(port_name="raw"))
 
     def execute(*, notebook=False):
+        results.clear()
         generator = CodeGenerator(ct, viewer.get_node_sequence([viewer.input_node]))
         namespace = run_generated(ct, generator, notebook=notebook)
         return namespace["recording"].provenance
@@ -1037,16 +1071,15 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
     provenance = execute()
     assert originals == [["dataset"]]
     if converged:
-        assert results == [["dataset", "first", "second"]]
-        history = provenance.histories[f"{first_sink.name}:epochs"]
-        assert {entry["Node"] for entry in history} == {
-            first_node.name,
-            second_node.name,
-            first_sink.name,
-        }
-        results.clear()
+        # The sink runs once per route, from top to bottom on the canvas.
+        routes = [first_node.name, second_node.name]
+        assert viewer.node_routes()[0][first_sink] == routes
+        assert results == [["dataset", "first"], ["dataset", "second"]]
+        for route in routes:
+            history = provenance.histories[f"{first_sink.name}:epochs@{route}"]
+            assert {entry["Node"] for entry in history} == {route, first_sink.name}
         execute(notebook=True)
-        assert results == [["dataset", "first", "second"]]
+        assert results == [["dataset", "first"], ["dataset", "second"]]
         viewer._mark_sequence_clean(
             {
                 node: viewer._dirty_revisions.get(node, 0)
@@ -1055,55 +1088,80 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         )
         ct.set("allow_mixed_parameters", True)
         second_node.xy_pos = [300, -1000]
-        results.clear()
         execute()
-        assert results == [["dataset", "second", "first"]]
-        assert {first_node, second_node} <= set(viewer.changed_nodes())
-        from qtpy.QtCore import QSignalBlocker
+        assert results == [["dataset", "second"], ["dataset", "first"]]
+        assert not viewer.changed_nodes()
+        # An input combining routes gets them at once.
+        ct.function_meta["branch_sink"]["inputs"]["raw"]["all_routes"] = True
+        provenance = execute()
+        assert results == [
+            {
+                second_node.name: ["dataset", "second"],
+                first_node.name: ["dataset", "first"],
+            }
+        ]
+        history = provenance.histories[f"{first_sink.name}:epochs"]
+        assert {entry["Node"] for entry in history} == {*routes, first_sink.name}
+        ct.function_meta["branch_sink"]["inputs"]["raw"].pop("all_routes")
 
-        third_node = viewer.add_function_node("branch_second")
-        other_sink = viewer.add_function_node("branch_sink")
-        source.connect_to(third_node.input(port_name="raw"))
-        second_node.output(port_name="raw").connect_to(
-            other_sink.input(port_name="raw")
-        )
-        output = third_node.output(port_name="raw")
-        target = other_sink.input(port_name="raw")
+        # Converging outputs need the same data type and the inputs of a node
+        # the same routes.
         warnings = []
         monkeypatch.setattr(
             "mne_nodes.gui.node.node_viewer.raise_user_attention",
             lambda message, **kwargs: warnings.append(message),
         )
-        assert not viewer._validate_execution_connection(output, target, output)
-        assert "Overlapping convergence" in warnings[0]
-        assert not output.connected(target)
-        with QSignalBlocker(viewer):
-            output.connect_to(target)
-            viewer.invalidate_execution_connections()
-            with pytest.raises(ValueError, match="Overlapping convergence"):
-                viewer.get_node_sequence([viewer.input_node])
-            output.disconnect_from(target)
-            viewer.invalidate_execution_connections()
         ct.function_meta["branch_convert"] = {
             **ct.function_meta["branch_first"],
             "outputs": {"epochs": {"accepted_ports": ["epochs"]}},
         }
-        converters = [
-            viewer.add_function_node("branch_convert"),
-            viewer.add_function_node("branch_convert"),
-        ]
+        converter = viewer.add_function_node("branch_convert")
+        source.connect_to(converter.input(port_name="inst"))
+        epochs = converter.output(port_name="epochs")
         collector = viewer.add_function_node("branch_first")
-        for node in converters:
-            source.connect_to(node.input(port_name="inst"))
-            node.output(port_name="epochs").connect_to(
-                collector.input(port_name="inst")
-            )
-        assert all(
-            node.input(port_name="inst").execution_connected_ports == [source]
-            for node in converters
+        inst = collector.input(port_name="inst")
+        assert viewer._validate_execution_connection(epochs, inst, epochs)
+        epochs.connect_to(inst)
+        raw = second_node.output(port_name="raw")
+        assert not viewer._validate_execution_connection(raw, inst, raw)
+        added = viewer.add_function_node(
+            "branch_second", connected={"inst": {"type": "out", "port_to": inst}}
         )
+        assert inst.connected_ports == [epochs]
+        viewer.remove_node(added, force=True)
+        ct.function_meta["branch_pair"] = {
+            **ct.function_meta["branch_second"],
+            "inputs": {
+                "raw": {"accepted_ports": ["raw"]},
+                "other": {"accepted_ports": ["raw", "epochs"]},
+            },
+        }
+        pair = viewer.add_function_node("branch_pair")
+        for output in (raw, first_node.output(port_name="raw")):
+            output.connect_to(pair.input(port_name="raw"))
+        sink_output = first_sink.output(port_name="epochs")
+        other = pair.input(port_name="other")
+        assert viewer._validate_execution_connection(sink_output, other, sink_output)
+        # Data without routes is used by each route.
+        epochs.connect_to(other)
+        assert not viewer._validate_execution_connection(
+            sink_output, other, sink_output
+        )
+        assert len(warnings) == 3
+        assert "same data type" in warnings[0]
+        assert "different routes" in warnings[2]
+
+        # Older pipelines ran converging transforms one after another.
+        for node in (converter, collector, pair):
+            viewer.remove_node(node, force=True)
+        graph = viewer.to_dict()
+        graph.pop("converging")
+        viewer.from_dict(graph)
+        execute()
+        assert results == [["dataset", "second", "first"]]
     else:
         assert sorted(results) == [["dataset", "first"], ["dataset", "second"]]
+        # Data before and after a node can be routes, too.
         source.disconnect_from(second_node.input(port_name="raw"))
         first_node.output(port_name="raw").connect_to(
             second_node.input(port_name="raw")
@@ -1111,8 +1169,12 @@ def test_codegen_branch_data_flow(ct, qtbot, monkeypatch, converged):
         second_node.output(port_name="raw").connect_to(
             first_sink.input(port_name="raw")
         )
-        with pytest.raises(ValueError, match="multiple producers"):
-            execute()
+        execute()
+        assert sorted(results) == [
+            ["dataset", "first"],
+            ["dataset", "first", "second"],
+            ["dataset", "first", "second"],
+        ]
     assert all(raw == ["dataset"] for raw in originals)
 
 

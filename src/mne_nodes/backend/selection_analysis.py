@@ -23,6 +23,7 @@ class HistoryNode:
     target: str
     ancestors: list[str]
     outputs: list[str]
+    # Whether results are saved per condition or route, to several files
     per_condition: bool
     inspect_output: bool
     connected: bool = True

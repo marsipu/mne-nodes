@@ -42,15 +42,30 @@ right away.
 
 ![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu.png)
 
-Branches normally keep independent data objects. There is one implicit chaining
-rule: if same-datatype transforms take the same source output and their outputs
-converge on the same input port, they run sequentially from top to bottom on the
-canvas. For example, average referencing above filtering feeds the referenced raw
-data into the filter, then passes the filtered result to the common epoching
-input. Moving these nodes changes that order. This does not chain branches with
-different sources, output datatypes or destination inputs.
-Overlapping groups of converging transforms are ambiguous and their connections
-are rejected with a warning. Connect the intended sequence explicitly instead.
+Branches keep independent data: a node changes its own copy of the data it
+gets. To process the same data in several steps, connect the nodes one after
+another.
+
+### Compare analysis routes
+
+Connect several outputs of the same data type to one input to compare
+analysis routes, e.g. evoked data of different conditions or epochs filtered
+with different settings. Each output starts a route, named after its node.
+The node runs once per route, from top to bottom on the canvas, and so do the
+nodes after it. Their headers show the number of routes, e.g. **×2**, and
+hovering over it lists them. Results per route are saved to one file per
+route, with the route in the `desc-` label, e.g. `desc-plotEvokedComputeEvoked1`.
+
+A function made to compare data gets all routes at once instead, e.g. a plot
+comparing them in one figure (see `all_routes` in the
+[plugin format](../development/plugin_format.md#conditions)). If such a
+function also compares conditions, it gets the data of all routes and
+conditions in one dict by condition name. Condition names used by several
+routes get the route in front, e.g. `compute_evoked-1/auditory`.
+
+The outputs converging on an input must have the same data type, and the
+inputs of a node must come from the same routes, unless an input gets all
+routes at once. Other connections are rejected with a warning.
 
 ## 4. Set parameters
 

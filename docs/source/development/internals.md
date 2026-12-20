@@ -108,11 +108,13 @@ inputs. Loading derivatives propagates their stored histories, not snapshots of
 the current graph; missing histories propagate through `UnverifiedSources`.
 History changes also invalidate a saved output's metadata.
 
-Execution connections resolve direct same-source, same-datatype transforms that
-converge on one input into a top-to-bottom chain without changing the displayed
-pipes. Graph traversal, condition propagation, planning and processing contexts
-use these effective connections. Canvas-order changes invalidate this graph and
-mark affected chains for rerun, including when mixed parameters are allowed.
+Outputs converging on one input are routes (`backend/routes.py`).
+`Port.execution_connected_ports` orders them from top to bottom on the canvas,
+which is the order of the routes. `NodeViewer.node_routes` derives the routes of each
+node's results from the graph, for connection checks, the route badges and the
+planner. Graphs saved before routes lack `"converging": "routes"` and are
+migrated on load: transforms that earlier versions chained implicitly, which
+ran in canvas order, are connected one after another.
 Generated scripts retain values and provenance by producer and output port,
 rather than treating a reused variable name as a dependency. Dataset inputs stay
 pristine; shared producer arguments are copied before branching, while the last
@@ -209,6 +211,25 @@ tracks the conditions from the latest save, so stale condition files are not
 loaded by `Controller.read_conditions`. The definitions of the selected
 conditions are part of the fingerprint, so changing a condition rewrites its
 results.
+
+## Execution per route
+
+Generated scripts pass converging outputs to an input as `routes({...})`, a
+`RouteResults` dict by producer. Producers whose data is per route already
+contribute their routes, qualified by the producer if a name is used twice.
+`PipelineItem.call` runs a node once per route and returns `RouteResults`, so
+the nodes after it run per route, too. Inputs marked `all_routes` get the dict
+through `combine_routes`, which passes data per condition once per condition,
+or with `all_conditions` flattens routes and conditions into one dict. Data
+shared by all routes is copied for each route but the last. Provenance names
+results per route `node:output@route`. Each route's history follows its own
+inputs, while the processing context, which the planner compares, lists all
+producers in sorted order, so moving nodes changes nothing. Results per route
+append `routes.route_label` to the node's `desc-` label, before a condition's
+label, and a `Routes` manifest at the result's path lists their files.
+`PipelineItem.load` reads such results back as `RouteResults`. The planner
+inspects the files per route like those per condition: together, their
+histories must match the expected history.
 
 ## Semantic colors
 

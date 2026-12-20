@@ -22,9 +22,22 @@ authors. Versions up to 0.1.1 are described on the
   you change the node's selection.
 * Saved node outputs are named by their node (`desc-<node>`). Results saved by
   earlier versions are reused and renamed when the pipeline runs again.
+* Outputs of the same data type connected to one input are routes, which the
+  node runs once each, see [Compare analysis routes](user-guide/pipelines.md#compare-analysis-routes).
+  Earlier versions ran transforms of the same source converging on an input
+  one after another, in their order on the canvas. Opening a pipeline file of
+  an earlier version connects these nodes one after another, so they compute
+  the same results. mne-nodes 0.1.1 and earlier run such connected nodes the
+  same way, but chain or reject routes.
 
 ### Added
 
+* Connect several outputs of the same data type to one input to compare
+  analysis routes, e.g. evoked data of different conditions. Nodes after them
+  run once per route and show the number of routes, see
+  [Compare analysis routes](user-guide/pipelines.md#compare-analysis-routes).
+  Plugin functions get all routes at once with `"all_routes": true` on an
+  input, see the [plugin format](development/plugin_format.md#conditions).
 * The recordings of the input node are shown in a tree of their BIDS entities,
   e.g. subject and then run, with short labels such as `run-1`. Checking a
   branch checks all its recordings. **Group by** sets the order of the levels,

@@ -771,11 +771,6 @@ class BaseNode(QGraphicsItem):
         value : Any
             New value.
         """
-        if change == self.GraphicsItemChange.ItemPositionHasChanged and self.scene():
-            viewer = self.viewer
-            viewer.invalidate_execution_connections(canvas_change=True)
-            if not viewer._nodes_moving:
-                viewer._execution_refresh_timer.start()
         if change == self.GraphicsItemChange.ItemSelectedChange and self.scene():
             self.reset_pipes()
             if value:

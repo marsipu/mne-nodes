@@ -3,7 +3,7 @@
 Generated scripts only contain the analysis: a loop over the recordings or
 groups, loading data, calling the nodes and saving their results. This module
 keeps everything else out of them: parameters, progress output, provenance,
-data per condition and the reuse of subject-level results.
+data per condition or route and the reuse of subject-level results.
 
 Provenance follows the values the script passes. Each value loaded or computed
 for an item is registered with the node output (or dataset port) it came from,
@@ -34,7 +34,14 @@ from mne_nodes.backend.conditions import (
     condition_parameter,
     input_conditions,
 )
-from mne_nodes.backend.provenance import adopt_legacy_result
+from mne_nodes.backend.provenance import adopt_legacy_result, route_paths
+from mne_nodes.backend.routes import (
+    RouteResults,
+    combine_routes,
+    regroup_members,
+    route_label,
+    routes,
+)
 
 DATASET = "dataset"
 # The item whose data the pipeline functions process, see Pipeline.recordings.
@@ -50,7 +57,13 @@ def copy(value):
     result = deepcopy(value)
     if _active is not None:
         _active.registry.alias(result, value)
+        if isinstance(value, RouteResults):
+            for route, data in value.items():
+                _active.registry.alias(result[route], data)
     return result
+
+
+__all__ = ["Pipeline", "copy", "routes"]
 
 
 def node_identifier(name: str) -> str:
@@ -70,10 +83,17 @@ class _Origin:
     subject: bool = False
     # Data types of the inputs of the producing call, which select its writer.
     input_types: dict[str, str] = field(default_factory=dict)
+    # The route of data computed once per route
+    route: str | None = None
 
     @property
     def name(self) -> str:
-        return f"{self.node}:{self.port}"
+        return _result_name(self.node, self.port, self.route)
+
+
+def _result_name(node: str, port: str, route: str | None = None) -> str:
+    """Return the name of a node result in the provenance, e.g. ``filter:raw``."""
+    return f"{node}:{port}" + (f"@{route}" if route is not None else "")
 
 
 class _Registry:
@@ -359,8 +379,19 @@ class PipelineItem:
         return self._dataset("anat", anat, subject=True)
 
     # Derivatives ######################################################################
-    def _path(self, fields: dict, condition: str | None = None):
+    def _path(self, fields: dict, condition=None, route=None):
         raise NotImplementedError
+
+    def _description(self, fields: dict, condition=None, route=None) -> dict:
+        """Return ``fields`` with the labels of a route and condition, if any."""
+        if condition is None and route is None:
+            return dict(fields)
+        description = fields.get("description", "")
+        if route is not None:
+            description += route_label(route)
+        if condition is not None:
+            description += self.ct.condition_label(condition)
+        return {**fields, "description": description}
 
     def _paths(self, fields: dict) -> list:
         raise NotImplementedError
@@ -405,6 +436,11 @@ class PipelineItem:
             return reader(path, **kwargs)
 
         paths = self._paths(fields)
+        manifests = [route_paths(path) for path in paths]
+        if any(manifests):
+            return self._load_routes(
+                producer, port, manifests, reader, match.function, kwargs, name
+            )
         with process_log.loading(name, paths):
             value = (
                 [read(path) for path in paths]
@@ -417,12 +453,43 @@ class PipelineItem:
         self.registry.add(value, origin)
         return value
 
+    def _load_routes(self, producer, port, manifests, reader, function, kwargs, name):
+        """Load a result saved per route, see ``Provenance.write_route_manifest``."""
+
+        def read(entry):
+            if isinstance(entry, dict):
+                return ConditionResults(
+                    {cond: reader(path, **kwargs) for cond, path in entry.items()}
+                )
+            return reader(entry, **kwargs)
+
+        files = {}
+        members = []
+        for manifest in manifests:
+            manifest = manifest or {}
+            paths = []
+            for route, entry in manifest.items():
+                entries = [*entry.values()] if isinstance(entry, dict) else [entry]
+                files.setdefault(route, []).extend(entries)
+                paths.extend(entries)
+            with process_log.loading(name, paths):
+                members.append(
+                    RouteResults({route: read(e) for route, e in manifest.items()})
+                )
+        value = regroup_members(members) if self.target == "group" else members[0]
+        for route, data in value.items():
+            origin = _Origin(producer, port, route=route)
+            self.provenance.load(origin.name, files[route], function, kwargs)
+            self.registry.add(data, origin)
+        return value
+
     def save(self, value, output: str | None = None, *, ports=None, force=False):
         """Save a node result, unless its saved file is up to date.
 
         ``output`` names the result of a node with several outputs. ``ports``
         are the data types connected to it, which can select its file format.
-        Results per condition are saved to one file per condition.
+        Results per route or condition are saved to one file per route and
+        condition, listed in a manifest at the path of the result.
         """
         from mne_nodes.backend.code_generation import CodeGenerator
 
@@ -446,10 +513,9 @@ class PipelineItem:
         if method is None:
             writer = self.pipeline.resolve(match.function, builtin=match.builtin)
         overwrite = "overwrite" in write_meta.get("parameters", {})
-        name = f"{node}:{output}"
 
-        def save_one(data, condition=None):
-            path = self._path(fields, condition)
+        def save_one(data, condition=None, route=origin.route):
+            path = self._path(fields, condition, route)
             kwargs = self.ct.get_output_meta(node, output).get("write_kwargs") or {}
             if overwrite:
                 kwargs = {"overwrite": True, **kwargs}
@@ -461,7 +527,7 @@ class PipelineItem:
                     writer(path, data, **kwargs)
 
             self.provenance.save(
-                name,
+                _result_name(node, output, route),
                 path,
                 data,
                 match.function,
@@ -471,31 +537,106 @@ class PipelineItem:
                 lambda: self.ct.func_parameters(node),
                 force=force,
                 condition=condition,
+                route=route,
             )
             return path
 
+        def save_conditions(data, route=origin.route):
+            if isinstance(data, ConditionResults):
+                return {cond: save_one(d, cond, route) for cond, d in data.items()}
+            return save_one(data, route=route)
+
         per_condition = isinstance(value, ConditionResults)
         self._adopt_legacy(node, fields, lambda f: [self._path(f)], per_condition)
-        if per_condition:
-            paths = {cond: save_one(data, cond) for cond, data in value.items()}
-            self.provenance.write_condition_manifest(self._path(fields), paths)
+        if isinstance(value, RouteResults):
+            paths = {
+                route: save_conditions(data, route) for route, data in value.items()
+            }
+            self.provenance.write_route_manifest(self._path(fields), paths)
+        elif per_condition:
+            self.provenance.write_condition_manifest(
+                self._path(fields), save_conditions(value)
+            )
         else:
             save_one(value)
 
     # Node calls #######################################################################
     def call(self, name: str, inputs: dict[str, Any]):
-        """Run a node function with the given data and record its results."""
-        ct = self.ct
-        meta = ct.get_function_meta(name)
+        """Run a node function with the given data and record its results.
+
+        Data of several routes, see ``mne_nodes.backend.routes``, runs the node
+        once per route, unless its input is marked ``all_routes``.
+        """
+        meta = self.ct.get_function_meta(name)
+        input_meta = meta["inputs"]
+        # The origins of all data of an input describe the context of the node.
+        context = {param: self._origins(value) for param, value in inputs.items()}
+        routed = {}
+        args = dict(inputs)
+        for param, value in inputs.items():
+            if not isinstance(value, RouteResults):
+                continue
+            port = input_meta.get(param, {})
+            if port.get("all_routes"):
+                args[param] = combine_routes(value, bool(port.get("all_conditions")))
+            else:
+                routed[param] = value
+        if not routed:
+            return self._call(name, meta, args, context, context)
+        names = list(next(iter(routed.values())))
+        if any(list(value) != names for value in routed.values()):
+            raise ValueError(
+                f"The inputs of {name} come from different routes: "
+                + "; ".join(f"{param}: {list(v)}" for param, v in routed.items())
+            )
         outputs = list(meta["outputs"])
-        origins = {param: self.registry.get(value) for param, value in inputs.items()}
+        results = [RouteResults() for _ in outputs]
+        for route in names:
+            route_args = {}
+            origins = {}
+            for param, value in args.items():
+                if param in routed:
+                    route_args[param] = value[route]
+                    origins[param] = self._origins(value[route])
+                    continue
+                # Data shared by the routes is kept unchanged for the next route.
+                route_args[param] = deepcopy(value) if route != names[-1] else value
+                origins[param] = context[param]
+            result = self._call(name, meta, route_args, origins, context, route=route)
+            values = result if len(outputs) > 1 else (result,)
+            for output, value in zip(results, values, strict=False):
+                output[route] = value
+        if not outputs:
+            return None
+        for output, value in zip(outputs, results, strict=True):
+            first = self.registry.get(value[names[0]])
+            types = first.input_types if first is not None else {}
+            self.registry.add(value, _Origin(name, output, input_types=types))
+        return tuple(results) if len(outputs) > 1 else results[0]
+
+    def _origins(self, value) -> list[_Origin]:
+        """Return the origins of data, of each route for data per route."""
+        values = value.values() if isinstance(value, RouteResults) else [value]
+        return [
+            origin for data in values if (origin := self.registry.get(data)) is not None
+        ]
+
+    def _call(self, name, meta, inputs, origins, context, route=None):
+        """Run a node function once and record its results.
+
+        ``origins`` are those of the data in ``inputs``, ``context`` those of
+        all routes of the node's inputs.
+        """
+        ct = self.ct
+        outputs = list(meta["outputs"])
         # Data of the dataset is kept for later nodes, so nodes change a copy.
         # Copying it together keeps shared parts shared, e.g. raw and raw.info.
-        copied = any(origin and origin.dataset for origin in origins.values())
+        copied = any(origin.dataset for param in origins.values() for origin in param)
         args = deepcopy(inputs) if copied else dict(inputs)
         parameters = ct.func_parameters(name)
         fingerprint_parameters = parameters
         per_condition = False
+        label = name if route is None else f"{name} ({route})"
         if "command" in meta or meta.get("uses_freesurfer"):
             external = True
 
@@ -567,18 +708,22 @@ class PipelineItem:
             and (bool(outputs) or external)
             and not meta.get("class_name")
             and bool(args)
-            and all(origin and origin.subject for origin in origins.values())
+            and all(
+                param and all(origin.subject for origin in param)
+                for param in origins.values()
+            )
         )
         if subject_level:
-            result = self._cached(name, run, keep_result=bool(outputs))
+            result = self._cached(name, run, keep_result=bool(outputs), route=route)
         else:
-            with process_log.function(name):
+            with process_log.function(label):
                 result = run()
             if not copied:
                 # The call may have changed subject-level inputs for this recording.
-                for origin in origins.values():
-                    if origin and origin.subject and origin.port != "subject":
-                        origin.subject = False
+                for param in origins.values():
+                    for origin in param:
+                        if origin.subject and origin.port != "subject":
+                            origin.subject = False
         if outputs:
             self._record(
                 name,
@@ -586,53 +731,80 @@ class PipelineItem:
                 outputs,
                 result,
                 origins,
+                context,
                 fingerprint_parameters,
                 subject_level,
+                route,
             )
         return result if outputs else None
 
-    def _cached(self, name: str, run, *, keep_result: bool):
+    def _cached(self, name: str, run, *, keep_result: bool, route=None):
         """Run a subject-level node once per subject and reuse its result."""
-        key = (self.target, name, *self._subject_key.values())
+        key = (self.target, name, route, *self._subject_key.values())
         cache = self.pipeline.subject_cache
+        label = name if route is None else f"{name} ({route})"
         if key in cache:
-            process_log.function_cached(name)
+            process_log.function_cached(label)
             return deepcopy(cache[key])
-        with process_log.function(name):
+        with process_log.function(label):
             result = run()
         # Results that are not outputs, e.g. of commands, are not kept.
         cache[key] = deepcopy(result) if keep_result else None
         return result
 
-    def _record(self, name, meta, outputs, result, origins, parameters, subject_level):
-        """Record the provenance of a node's results and register them."""
-        known = {param: origin for param, origin in origins.items() if origin}
+    def _record(
+        self,
+        name,
+        meta,
+        outputs,
+        result,
+        origins,
+        context,
+        parameters,
+        subject_level,
+        route=None,
+    ):
+        """Record the provenance of a node's results and register them.
+
+        The history of the results follows ``origins``, the data of their
+        route, while the processing context describes all routes of the inputs.
+        """
         node_info = {
             "inputs": {param: [] for param in meta["inputs"]},
             "input_ports": {param: [] for param in meta["inputs"]},
             "dataset_inputs": [
-                param for param, origin in known.items() if origin.dataset
+                param
+                for param, known in context.items()
+                if known and all(origin.dataset for origin in known)
             ],
         }
-        for param, origin in known.items():
-            node_info["inputs"][param] = [origin.node]
-            node_info["input_ports"][param] = [origin.port]
+        for param, known in context.items():
+            pairs = dict.fromkeys((origin.node, origin.port) for origin in known)
+            node_info["inputs"][param] = [node for node, _ in pairs]
+            node_info["input_ports"][param] = [port for _, port in pairs]
         self.provenance.compute(
-            [f"{name}:{output}" for output in outputs],
+            [_result_name(name, output, route) for output in outputs],
             name,
             parameters,
-            sorted(origin.name for origin in known.values()),
+            sorted(origin.name for known in origins.values() for origin in known),
             context=self.ct.processing_context(name, node_info, self.source),
         )
         input_types = {
-            param: "raw" if origin.port in self.ct.raw_types else origin.port
-            for param, origin in known.items()
+            param: "raw" if known[0].port in self.ct.raw_types else known[0].port
+            for param, known in origins.items()
+            if known
         }
         values = result if len(outputs) > 1 else (result,)
         for output, value in zip(outputs, values, strict=False):
             self.registry.add(
                 value,
-                _Origin(name, output, subject=subject_level, input_types=input_types),
+                _Origin(
+                    name,
+                    output,
+                    subject=subject_level,
+                    input_types=input_types,
+                    route=route,
+                ),
             )
 
 
@@ -646,13 +818,14 @@ class Recording(PipelineItem):
         source = get_bids_path_from_fname(item) if is_datatype else None
         super().__init__(pipeline, selection_type, item, source)
 
-    def _path(self, fields, condition=None):
+    def _path(self, fields, condition=None, route=None):
         if self.source is None:
             raise ValueError(f"No recording is known to save results of {self.name}.")
-        updates = {**fields, "root": self.ct.deriv_root, "check": False}
-        if condition is not None:
-            label = self.ct.condition_label(condition)
-            updates["description"] = fields.get("description", "") + label
+        updates = {
+            **self._description(fields, condition, route),
+            "root": self.ct.deriv_root,
+            "check": False,
+        }
         path = self.source.copy().update(**updates).fpath
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
@@ -674,11 +847,12 @@ class Group(PipelineItem):
         datatypes = {member.datatype for member in self.source}
         return datatypes.pop() if len(datatypes) == 1 else self.selection_type
 
-    def _path(self, fields, condition=None):
-        updates = {**fields, "subject": self.name, "root": self.ct.deriv_root}
-        if condition is not None:
-            label = self.ct.condition_label(condition)
-            updates["description"] = fields.get("description", "") + label
+    def _path(self, fields, condition=None, route=None):
+        updates = {
+            **self._description(fields, condition, route),
+            "subject": self.name,
+            "root": self.ct.deriv_root,
+        }
         path = self.source[0].copy().update(**updates, check=False)
         path.mkdir(exist_ok=True)
         return path

@@ -43,6 +43,7 @@ from mne_nodes.backend.provenance import (
 from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
 )
+from mne_nodes.backend.routes import route_names
 from mne_nodes.backend.selection_analysis import (
     HistoryNode,
     RunPlan,
@@ -68,7 +69,7 @@ from mne_nodes.gui.node.layout import (
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.node_scene import NodeScene
 from mne_nodes.gui.node.pipes import LivePipeItem, Pipe, SlicerPipeItem
-from mne_nodes.gui.node.ports import Port
+from mne_nodes.gui.node.ports import Port, route_key, route_order
 from mne_nodes.gui.node.routing import separate_overlaps
 from mne_nodes.gui.parameter.condition_gui import ConditionGui
 from mne_nodes.gui.widget_registry import dialog_parent, get_widget, widget_registry
@@ -150,9 +151,6 @@ class NodeViewer(QGraphicsView):
         # New names of functions whose plugin is about to be reloaded
         self._renamed_functions: dict[str, str] = {}
         self._dirty_revisions: dict[FunctionNode, int] = {}
-        self._execution_connections_cache = None
-        self._previous_execution_connections = None
-        self._canvas_order_changed = False
         # Names of nodes dropped by the last load, e.g. from a missing plugin.
         self._removed_nodes: list[str] = []
         # Saving an unloaded or partly loaded graph would overwrite the pipeline.
@@ -277,8 +275,7 @@ class NodeViewer(QGraphicsView):
         self._execution_refresh_timer.setSingleShot(True)
         self._execution_refresh_timer.setInterval(150)
         self._execution_refresh_timer.timeout.connect(self._update_run_controls)
-        self.PortConnected.connect(self.invalidate_execution_connections)
-        self.PortDisconnected.connect(self.invalidate_execution_connections)
+        self._execution_refresh_timer.timeout.connect(self.update_route_badges)
         self.MovedNodes.connect(self._update_run_controls)
         self.PortConnected.connect(self._queue_run_controls_refresh)
         self.PortDisconnected.connect(self._queue_run_controls_refresh)
@@ -532,7 +529,13 @@ class NodeViewer(QGraphicsView):
         # Adjust position to avoid overlapping with other nodes
         self._adjust_node(node, direction="y")
         for port_from, target_port in connections:
-            port_from.connect_to(target_port)
+            output, input_ = (
+                (port_from, target_port)
+                if port_from.port_type == "out"
+                else (target_port, port_from)
+            )
+            if self._validate_execution_connection(output, input_, port_from):
+                port_from.connect_to(target_port)
 
         return node
 
@@ -861,7 +864,8 @@ class NodeViewer(QGraphicsView):
                     connections[node.id][port.id][connected_port.node.id] = (
                         connected_port.id
                     )
-
+        # Outputs converging on an input are routes, see _migrate_implicit_chains.
+        viewer_dict["converging"] = "routes"
         return viewer_dict
 
     def from_dict(self, viewer_dict):
@@ -915,6 +919,9 @@ class NodeViewer(QGraphicsView):
             connected_port = connected_node.port(old_id=con_port_id)
             if port is not None and isinstance(connected_port, Port):
                 port.connect_to(connected_port)
+        if viewer_dict.get("converging") != "routes":
+            self._migrate_implicit_chains()
+        self.update_route_badges()
 
         # Check if an input node exists
         if self.input_node is None:
@@ -1110,13 +1117,6 @@ class NodeViewer(QGraphicsView):
             raise RuntimeError("Pipelines run in the console of the main window.")
         return main_window.console_dock.start_process(sys.executable, arguments)
 
-    def invalidate_execution_connections(self, *_args, canvas_change=False):
-        """Invalidate derived data flow after connection or canvas-order changes."""
-        if self._execution_connections_cache is not None:
-            self._previous_execution_connections = self._execution_connections_cache
-        self._execution_connections_cache = None
-        self._canvas_order_changed |= canvas_change
-
     def _connected_inputs(self) -> dict[Port, list[Port]]:
         """Return the outputs connected to each input port, as drawn."""
         return {
@@ -1125,32 +1125,68 @@ class NodeViewer(QGraphicsView):
             for port in node.inputs
         }
 
-    def execution_connections(self):
-        """Resolve direct same-type fan-out/fan-in as top-to-bottom transforms."""
-        if self._execution_connections_cache is not None:
-            return self._execution_connections_cache
-        inputs = self._connected_inputs()
-        connections = self._resolve_execution_connections(inputs)
-        self._execution_connections_cache = connections
-        previous, self._previous_execution_connections = (
-            self._previous_execution_connections,
-            None,
-        )
-        check_order, self._canvas_order_changed = self._canvas_order_changed, False
-        if check_order and previous is not None:
-            changed = {
-                port.node
-                for port in inputs
-                if port in previous and previous[port] != connections[port]
-            }
-            for node in changed:
-                self.mark_dirty(node, refresh=False)
-        return connections
+    def _datatype(self, port: Port) -> str:
+        """Return the data type of an output, ``raw`` for raw data of the dataset."""
+        return "raw" if port.name in self.ct.raw_types else port.name
 
-    def _resolve_execution_connections(self, inputs):
-        """Chain converging transforms; raise ValueError if groups overlap."""
-        resolved = {port: list(sources) for port, sources in inputs.items()}
-        chains = {}
+    def node_routes(self, inputs=None):
+        """Return the routes of the results of each node, None if not per route.
+
+        Outputs of the same data type converging on an input are routes, see
+        ``mne_nodes.backend.routes``. ``inputs`` maps input ports to their
+        connected outputs, by default as drawn. Also returns the nodes whose
+        inputs come from different routes, which cannot run.
+        """
+        inputs = self._connected_inputs() if inputs is None else inputs
+        routes: dict[BaseNode, list[str] | None] = {}
+        conflicts = []
+
+        def routes_of(node):
+            if node in routes:
+                return routes[node]
+            # Guards against cycles while the node is evaluated.
+            routes[node] = None
+            if not isinstance(node, FunctionNode):
+                return None
+            meta = self.ct.get_function_meta(node.name)["inputs"]
+            found = None
+            for port in node.inputs:
+                sources = route_order(inputs.get(port, []))
+                if not sources or meta.get(port.name, {}).get("all_routes"):
+                    continue
+                if len(sources) > 1:
+                    members = [(s.node.name, routes_of(s.node)) for s in sources]
+                    port_routes = [name for name, _ in route_names(members)]
+                else:
+                    port_routes = routes_of(sources[0].node)
+                if port_routes is None:
+                    continue
+                if found is not None and port_routes != found:
+                    conflicts.append(node)
+                found = found or port_routes
+            routes[node] = found
+            return found
+
+        for node in self.nodes.values():
+            routes_of(node)
+        return routes, conflicts
+
+    def update_route_badges(self) -> None:
+        """Show on each function node how many routes it runs for."""
+        routes = self.node_routes()[0]
+        for node in self.function_nodes.values():
+            node.set_routes(routes.get(node))
+
+    def _migrate_implicit_chains(self) -> None:
+        """Connect transforms that older versions chained implicitly in sequence.
+
+        Before converging outputs were routes, same-type transforms of the same
+        source converging on one input ran one after another, from top to
+        bottom on the canvas. Overlapping groups, which could not run, are left.
+        """
+        inputs = self._connected_inputs()
+        groups_by_sink = {}
+        members = {}
         for sink, sources in inputs.items():
             groups = {}
             for output in sources:
@@ -1175,32 +1211,27 @@ class NodeViewer(QGraphicsView):
                     groups.setdefault((inputs[port][0], output.name), []).append(
                         (port, output)
                     )
-            for group in groups.values():
-                if len(group) < 2:
-                    continue
-                group.sort(
-                    key=lambda pair: (*reversed(pair[0].node.xy_pos), pair[0].node.name)
-                )
-                signature = tuple(output for _, output in group)
+            groups = [group for group in groups.values() if len(group) > 1]
+            for group in groups:
                 for port, _ in group:
-                    if port in chains and chains[port] != signature:
-                        raise ValueError(
-                            "Overlapping convergence groups are ambiguous. "
-                            "Connect these transforms sequentially explicitly."
-                        )
-                    chains[port] = signature
+                    members.setdefault(port, []).append(sink)
+            groups_by_sink[sink] = groups
+        for sink, groups in groups_by_sink.items():
+            for group in groups:
+                if any(len(members[port]) > 1 for port, _ in group):
+                    continue
+                group.sort(key=lambda pair: route_key(pair[1]))
+                source = inputs[group[0][0]][0]
                 for (_, previous), (port, _) in pairwise(group):
-                    resolved[port] = [previous]
-                outputs = {output for _, output in group}
-                resolved[sink] = [
-                    source for source in resolved[sink] if source not in outputs
-                ] + [group[-1][1]]
-        connections = {port: [] for node in self.nodes.values() for port in node.ports}
-        for port, sources in resolved.items():
-            connections[port] = sources
-            for source in sources:
-                connections[source].append(port)
-        return connections
+                    source.disconnect_from(port)
+                    previous.connect_to(port)
+                for _, output in group[:-1]:
+                    output.disconnect_from(sink)
+                logger.info(
+                    "Connected the converging transforms "
+                    f"{', '.join(port.node.name for port, _ in group)} one after "
+                    "another, as earlier versions ran them."
+                )
 
     @staticmethod
     def _neighbor_nodes(node, direction):
@@ -1450,6 +1481,7 @@ class NodeViewer(QGraphicsView):
     def _history_nodes(self) -> list[HistoryNode]:
         nodes = []
         connected = self.downstream_nodes([self._input_node])
+        routes = self.node_routes()[0]
         for node in self.resolve_execution_order([self._input_node]):
             if not isinstance(node, FunctionNode):
                 continue
@@ -1466,7 +1498,8 @@ class NodeViewer(QGraphicsView):
                         if isinstance(ancestor, FunctionNode)
                     ],
                     node.saved_outputs(),
-                    node.produces_conditions(),
+                    # Results per route are saved to one file per route, too.
+                    node.produces_conditions() or routes.get(node) is not None,
                     node in connected and node.isChecked(),
                     node in connected,
                 )
@@ -1690,6 +1723,16 @@ class NodeViewer(QGraphicsView):
         node_revisions = {
             node: self._dirty_revisions.get(node, 0) for node in executed_nodes
         }
+        conflicts = executed_nodes & set(self.node_routes()[1])
+        if conflicts:
+            raise_user_attention(
+                f"The inputs of {', '.join(sorted(n.name for n in conflicts))} come "
+                "from different routes. Connect inputs of a node to the same "
+                "routes, or combine routes in a node first.",
+                message_type="warning",
+                parent=self,
+            )
+            return node_sequence
         process = self.run_sequence(node_sequence)
         if process is not None and hasattr(process, "allFinished"):
             process.allFinished.connect(
@@ -2571,7 +2614,11 @@ class NodeViewer(QGraphicsView):
     def _validate_execution_connection(
         self, output_port: Port, input_port: Port, start_port: Port
     ) -> bool:
-        """Warn and return False if the connection makes the data flow ambiguous."""
+        """Warn and return False if the connection makes the data flow invalid.
+
+        Outputs converging on an input must have the same data type, and the
+        inputs of a node must not come from different routes.
+        """
         inputs = self._connected_inputs()
         if (detached := self._detached_port) is not None:
             old_output, old_input = (
@@ -2589,10 +2636,25 @@ class NodeViewer(QGraphicsView):
                     sources.remove(output_port)
         if output_port not in inputs[input_port]:
             inputs[input_port].append(output_port)
-        try:
-            self._resolve_execution_connections(inputs)
-        except ValueError as error:
-            raise_user_attention(str(error), message_type="warning", parent=self)
+        datatypes = {self._datatype(port) for port in inputs[input_port]}
+        message = None
+        if len(datatypes) > 1:
+            message = (
+                f"Only outputs of the same data type can converge on the input "
+                f"{input_port.name} of {input_port.node.name}, not "
+                f"{', '.join(sorted(datatypes))}."
+            )
+        else:
+            conflicts = set(self.node_routes(inputs)[1])
+            new = conflicts - set(self.node_routes()[1])
+            if new:
+                message = (
+                    f"The inputs of {', '.join(sorted(n.name for n in new))} would "
+                    "come from different routes. Connect inputs of a node to the "
+                    "same routes, or combine routes in a node first."
+                )
+        if message is not None:
+            raise_user_attention(message, message_type="warning", parent=self)
             return False
         return True
 

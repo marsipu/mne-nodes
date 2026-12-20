@@ -239,6 +239,19 @@ class DataConfiguration(QDialog):
                     "for a comparison plot, instead of running once per condition.",
                 )
             )
+            layout.addWidget(
+                BoolGui(
+                    data=configuration,
+                    name="all_routes",
+                    alias="Get all routes at once",
+                    default=False,
+                    none_select=False,
+                    groupbox_layout=False,
+                    description="Get the data of all routes converging on this "
+                    "input together, e.g. to compare them, instead of running once "
+                    "per route.",
+                )
+            )
         layout.addWidget(
             StringGui(
                 data=configuration,
