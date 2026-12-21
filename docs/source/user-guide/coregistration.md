@@ -21,7 +21,7 @@ Open **BIDS > Coregistration...**.
    participant, even if it was selected automatically.
 3. Click **Automatic coregistration**, or fit by hand with **Manual
    coregistration / inspect**.
-4. Always inspect the alignment in the manual window, then choose **Save to
+4. You can inspect the alignment in the manual window. Usually to enable the GUI, you have to set "Lock Fiducials" to enable the coregistration. Then choose **Save to
    derivatives**.
 
 The transformation is saved for every recording of the group.
