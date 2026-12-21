@@ -6,6 +6,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+## 0.2.1 (2026-12-21)
+
 ### Changed
 
 * The standalone application is installed with an installer instead of being
@@ -20,6 +22,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* mne-nodes is on PyPI again. Version 0.2.0 could not be uploaded, so
+  its changes, listed below, reach PyPI with this version.
 * Auto-layout no longer lets pipes that span several columns pass behind the
   nodes between their ends.
 * After switching the theme in the settings, newly opened windows and nodes
