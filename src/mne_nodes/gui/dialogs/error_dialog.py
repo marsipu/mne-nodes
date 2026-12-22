@@ -20,6 +20,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.issue_reporting import anonymize_report, collect_diagnostics
 from mne_nodes.gui.dialogs.issue_report_dialog import IssueReportDialog
+from mne_nodes.gui.gui_theme import theme_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.logger import logger
@@ -30,6 +31,8 @@ class ErrorDialog(QDialog):
 
     def __init__(self, exception_tuple, parent=None, title=None):
         super().__init__(parent)
+        if parent is None:
+            theme_window(self)
         self.err = exception_tuple
         self.title = title
         self.setWindowTitle(title or "An Error occurred!")

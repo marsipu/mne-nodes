@@ -91,7 +91,7 @@ def test_documentation_action_opens_online_docs(main_window, monkeypatch):
 def test_settings_dialog(main_window, qtbot):
     """Editing TOML-defined preferences persists without changing other settings."""
     from qtpy.QtGui import QPalette
-    from qtpy.QtWidgets import QApplication
+    from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 
     from mne_nodes.backend.settings import Settings, settings_config
     from mne_nodes.gui.code_editor import HIGHLIGHT_COLORS, CodeEditor
@@ -123,12 +123,22 @@ def test_settings_dialog(main_window, qtbot):
     for name, value in values.items():
         dialog.widgets[name].value = value
     app = QApplication.instance()
-    assert app.styleSheet() == build_stylesheet(current_theme())
+    assert main_window.styleSheet() == build_stylesheet(current_theme())
     assert app.font().families()[0] == "DejaVu Sans"
     assert app.font().pointSize() == 16
     assert app.palette().color(QPalette.ColorRole.Window) == get_palette("dark").color(
         QPalette.ColorRole.Window
     )
+    # Windows of other packages, e.g. MNE, keep their own style and font.
+    foreign = QMainWindow()
+    qtbot.addWidget(foreign)
+    foreign.setCentralWidget(QPushButton("Fit"))
+    foreign.show()
+    assert not app.styleSheet()
+    assert foreign.centralWidget().font().pointSize() != 16
+    own = QDialog(main_window)
+    own.show()
+    assert own.font().pointSize() == 16
     assert editor.highlighter.colors == HIGHLIGHT_COLORS["dark"]
     assert main_window.viewer.pipe_layout == "straight"
     dialog.close()

@@ -6,6 +6,19 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Compatibility
+
+* Windows that plugins open without a parent no longer get the stylesheet and
+  font of mne-nodes, only its light or dark palette. To style a plugin window
+  like mne-nodes, give it a parent, see
+  [Styling](https://marsipu.github.io/mne-nodes/development/widgets.html#styling).
+
+### Fixed
+
+* Windows of other packages opened from mne-nodes, such as the coregistration of
+  MNE-Python, keep their own layout and font size. Their fields and buttons were
+  cut off before.
+
 ## 0.2.1 (2026-12-21)
 
 ### Changed

@@ -15,6 +15,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.execution import Process
 from mne_nodes.gui.console import ConsoleWidget, MainConsoleWidget
 from mne_nodes.gui.dialogs.user_interaction import warning_message
+from mne_nodes.gui.gui_theme import theme_window
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 
 
@@ -23,6 +24,8 @@ class _RunDialog(QDialog):
 
     def __init__(self, parent, title, *, show_cancel, show_close, close_directly):
         super().__init__(parent)
+        if parent is None:
+            theme_window(self)
         self.close_directly = close_directly
         self.is_finished = False
 

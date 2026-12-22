@@ -58,7 +58,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
     raise_user_attention,
 )
 from mne_nodes.gui.function_widgets import ApiAnalysisCancelled, FunctionImporter
-from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
+from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme, theme_window
 from mne_nodes.gui.gui_utils import (
     center,
     is_function_import_mime,
@@ -98,6 +98,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, controller):
         super().__init__()
+        theme_window(self)
         widget_registry().register("main_window", self, retain=True)
         self._controller = controller
         self.settings = controller.settings

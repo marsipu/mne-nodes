@@ -6,6 +6,11 @@ items like nodes, ports and pipes read them with :func:`theme_color`. The
 Fusion style is the base on every platform, so the application looks the same
 on Windows, macOS and Linux.
 
+The stylesheet is set on the windows of mne-nodes with :func:`theme_window`, not
+on the application, where it would also restyle windows of other packages, e.g.
+the coregistration of MNE-Python. These windows only follow the light or dark
+palette and keep the font of the system.
+
 Users can override single tokens of the active theme with the ``theme_colors``
 setting, e.g. ``{"accent": "#8a63d2"}``.
 """
@@ -22,6 +27,7 @@ from qtpy.QtCore import QPointF, Qt
 from qtpy.QtGui import (
     QColor,
     QFont,
+    QFontDatabase,
     QFontMetrics,
     QIcon,
     QImage,
@@ -143,6 +149,7 @@ THEMES: dict[str, dict[str, str]] = {
 
 _current: dict[str, str] = {}
 _current_name = ""
+_stylesheet = ""
 
 
 def _get_auto_theme() -> str:
@@ -202,6 +209,48 @@ def set_style_property(widget: QWidget, name: str, value) -> None:
     widget.style().polish(widget)
 
 
+def theme_window(widget: QWidget) -> None:
+    """Style a window of mne-nodes and all its child widgets and dialogs.
+
+    Needed for windows without a parent and for widgets embedded in the node
+    graph. Others inherit the stylesheet from their parent.
+    """
+    if widget.property("themedWindow"):
+        return
+    widget.setProperty("themedWindow", True)
+    widget.setStyleSheet(_stylesheet)
+
+
+def _use_system_font(widget: QWidget) -> None:
+    """Give *widget* the system font if its window is not one of mne-nodes.
+
+    Every widget needs it, since fonts are not inherited past a widget with its
+    own stylesheet. Font properties the other package has set are kept.
+    """
+    root = widget
+    while (parent := root.parentWidget()) is not None:
+        root = parent
+    # Before their window exists, widgets of mne-nodes can be without a parent.
+    if root.property("themedWindow") or not root.testAttribute(
+        Qt.WidgetAttribute.WA_WState_Created
+    ):
+        return
+    widgets = [widget]
+    if not root.property("systemFont"):
+        root.setProperty("systemFont", True)
+        widgets = [root, *root.findChildren(QWidget)]
+    system_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont)
+    for item in widgets:
+        font = item.font().resolve(system_font)
+        # Only properties set explicitly replace those of the application font.
+        font.setFamilies(font.families())
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF())
+        else:
+            font.setPixelSize(font.pixelSize())
+        item.setFont(font)
+
+
 def get_palette(theme: str) -> QPalette:
     """Return a palette for a theme, used by widgets the stylesheet leaves out."""
     tokens = _current if theme == _current_name else theme_tokens(theme)
@@ -214,7 +263,7 @@ def get_palette(theme: str) -> QPalette:
         "button": ["Button"],
         "accent": ["Highlight"],
         "accent_text": ["HighlightedText"],
-        "text_disabled": ["PlaceholderText"],
+        "text_muted": ["PlaceholderText"],
         "border_strong": ["Light", "Midlight"],
         "border": ["Mid", "Dark"],
         "canvas": ["Shadow"],
@@ -595,6 +644,12 @@ class AppStyle(QProxyStyle):
     def __init__(self):
         super().__init__("Fusion")
 
+    def polish(self, target):
+        """Keep the application font off windows of other packages."""
+        if isinstance(target, QWidget):
+            _use_system_font(target)
+        return super().polish(target)
+
     def pixelMetric(self, metric, option=None, widget=None):
         """Grow the icon sizes with the font of the widget."""
         size = super().pixelMetric(metric, option, widget)
@@ -616,7 +671,7 @@ _app_style = None
 
 def set_app_theme() -> None:
     """Apply the theme from the settings to the application."""
-    global _current_name, _app_style
+    global _current_name, _app_style, _stylesheet
     app = QApplication.instance()
     # Fusion draws the same on every platform; the stylesheet builds on it.
     _app_style = AppStyle()
@@ -625,7 +680,10 @@ def set_app_theme() -> None:
     _current.clear()
     _current.update(theme_tokens(_current_name))
     app.setPalette(get_palette(_current_name))
-    app.setStyleSheet(build_stylesheet(_current))
+    _stylesheet = build_stylesheet(_current)
+    for widget in app.topLevelWidgets():
+        if widget.property("themedWindow"):
+            widget.setStyleSheet(_stylesheet)
     # Cached icons keep the color of the theme they were first drawn in.
     qta.reset_cache()
     qta.set_defaults(color=_current["text"], color_disabled=_current["text_disabled"])

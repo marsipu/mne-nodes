@@ -13,7 +13,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.gui.colors import datatype_color
-from mne_nodes.gui.gui_theme import theme_color
+from mne_nodes.gui.gui_theme import theme_color, theme_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.ports import Port, PortText
@@ -53,6 +53,8 @@ class NodeProxyWidget(QGraphicsProxyWidget):
 
     def setWidget(self, widget):
         if widget is not None:
+            # Widgets in the graph don't inherit the style of the main window.
+            theme_window(widget)
             # Show the node body behind the widget instead of a window color.
             widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         super().setWidget(widget)

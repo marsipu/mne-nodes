@@ -22,7 +22,7 @@ from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
-from mne_nodes.gui.gui_theme import set_style_property, theme_color
+from mne_nodes.gui.gui_theme import set_style_property, theme_color, theme_window
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import BaseNode, NodeProxyWidget, icon_toggle
@@ -266,6 +266,7 @@ class FunctionNode(BaseNode):
         overwrite.setEnabled(False)
         save.toggled.connect(overwrite.setEnabled)
         bar = QWidget()
+        theme_window(bar)
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
