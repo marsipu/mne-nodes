@@ -1,9 +1,13 @@
 """Check the installed package's entry point, modules and bundled assets."""
 
+import ast
 from importlib import import_module
 from importlib.metadata import distribution
 from importlib.resources import files
 from importlib.util import find_spec
+from pathlib import Path
+
+import mne_nodes
 
 MODULES = (
     "mne_nodes.__main__",
@@ -32,6 +36,23 @@ def test_package_contents():
         assert (files("mne_nodes.resources") / name).is_file(), name
     for name in EXCLUDED:
         assert find_spec(f"mne_nodes.{name}") is None, name
+
+
+def test_dialogs_can_be_closed():
+    """Dialogs have a button to close them, since macOS may show no title bar."""
+    closing = ("QDialogButtonBox", "(self.close)", "(self.reject)", "(self.accept)")
+    missing = []
+    for path in Path(mne_nodes.__file__).parent.rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(source)):
+            if (
+                isinstance(node, ast.ClassDef)
+                and node.name != "BaseDialog"
+                and any(ast.unparse(b).endswith("QDialog") for b in node.bases)
+                and not any(c in ast.get_source_segment(source, node) for c in closing)
+            ):
+                missing.append(f"{path.name}: {node.name}")
+    assert not missing, f"Derive these from BaseDialog: {missing}"
 
 
 def test_gui_entry_point():

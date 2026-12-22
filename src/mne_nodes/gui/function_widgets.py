@@ -20,7 +20,6 @@ from qtpy.QtGui import QFont, QTextCursor
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDialog,
     QFormLayout,
     QGridLayout,
     QHBoxLayout,
@@ -70,6 +69,7 @@ from mne_nodes.backend.plugin_package import (
 )
 from mne_nodes.gui import parameter
 from mne_nodes.gui.background_task import BackgroundTask
+from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.code_editor import CodeEditor
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import (
@@ -155,7 +155,7 @@ class TitleLabel(QLabel):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
 
-class DescriptionEditor(QDialog):
+class DescriptionEditor(BaseDialog):
     def __init__(self, function_config, parent):
         super().__init__(parent)
         self.function_config = function_config
@@ -191,7 +191,7 @@ class Editor(CodeEditor):
         self.setMinimumSize(600, 400)
 
 
-class DataConfiguration(QDialog):
+class DataConfiguration(BaseDialog):
     def __init__(self, data_name, configuration, is_input=True, parent=None):
         super().__init__(parent)
         if is_input:
@@ -301,7 +301,7 @@ class DataConfiguration(QDialog):
         ).open()
 
 
-class IOParameters(QDialog):
+class IOParameters(BaseDialog):
     """Edit the extra arguments passed to the read/write function of a port.
 
     For a built-in mne function, its parameters can be added one by one with
@@ -377,7 +377,7 @@ class IOParameters(QDialog):
         )
 
 
-class ParameterConfiguration(QDialog):
+class ParameterConfiguration(BaseDialog):
     def __init__(self, param_name, configuration, parent=None):
         super().__init__(parent)
         self.config = configuration
@@ -409,6 +409,8 @@ class ParameterConfiguration(QDialog):
         self.specific_label.hide()
         self.specific_gui_config_layout = QVBoxLayout()
         layout.addLayout(self.specific_gui_config_layout)
+        # Included in the sizes update_gui_config sets
+        self.add_close_button(layout)
         # Initialize with appropriate gui
         gui_name = configuration.get("gui") or (
             default_type_guis.get(
@@ -471,7 +473,7 @@ class ParameterConfiguration(QDialog):
 
 
 # ToDo: Function Categories
-class FunctionImporter(QDialog):
+class FunctionImporter(BaseDialog):
     """Analyze Python functions and save them as a plugin folder.
 
     ``on_saved`` receives the saved configuration path, allowing the application
@@ -605,6 +607,7 @@ class FunctionImporter(QDialog):
         save_bt.setEnabled(not self.read_only)
         save_bt.clicked.connect(self.save)
         bt_layout.addWidget(save_bt)
+        self.add_close_button(bt_layout)
         tab_layout.addLayout(bt_layout)
         # Init configuration
         config_layout = QFormLayout()

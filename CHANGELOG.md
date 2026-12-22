@@ -11,6 +11,9 @@ authors. Versions up to 0.1.1 are described on the
 * macOS no longer reports the downloaded standalone application as damaged. It
   still has to be allowed once with **Open Anyway**. See
   [Open MNE-Nodes on macOS](https://marsipu.github.io/mne-nodes/installation.html#open-mne-nodes-on-macos).
+* The coregistration dialog, the function importer and the dialogs to configure
+  functions have a **Close** button. On macOS, they could only be closed with
+  the Escape key.
 
 ## 0.2.1 (2026-12-21)
 
