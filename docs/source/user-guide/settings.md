@@ -8,7 +8,7 @@ only the window size needs a restart.
 
 | Tab | Options |
 | --- | --- |
-| **Appearance** | Theme, font, font size, colors of the kinds of data, and window size at startup |
+| **Appearance** | Theme, font size, colors of the kinds of data, and window size at startup |
 | **Node Editor** | Style of the connections between nodes, compact nodes and snapping of dropped nodes |
 | **Console** | Word wrap |
 | **Plots** | Keep plot windows open or close them immediately |

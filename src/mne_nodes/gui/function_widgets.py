@@ -16,7 +16,7 @@ from typing import get_type_hints
 
 import docstring_parser
 from qtpy.QtCore import Qt, QTimer
-from qtpy.QtGui import QFont, QTextCursor
+from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -78,7 +78,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
     get_user_input,
     raise_user_attention,
 )
-from mne_nodes.gui.gui_utils import edit_font
+from mne_nodes.gui.gui_theme import app_font, code_font
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.parameter import (
     BoolGui,
@@ -150,7 +150,7 @@ def _lines(text: str) -> list[str]:
 class TitleLabel(QLabel):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
-        edit_font(self, 13, True)
+        self.setFont(app_font(13, bold=True))
         self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
@@ -185,7 +185,7 @@ class Editor(CodeEditor):
 
     def __init__(self, parent=None):
         super().__init__(parent, line_numbers=True)
-        self.setFont(QFont("Consolas", 10))
+        self.setFont(code_font(10))
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
         self.setMinimumSize(600, 400)

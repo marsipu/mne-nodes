@@ -3,7 +3,6 @@
 from functools import partial
 
 from qtpy.QtCore import Qt, QTimer
-from qtpy.QtGui import QFontDatabase
 from qtpy.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -20,7 +19,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.issue_reporting import anonymize_report, collect_diagnostics
 from mne_nodes.gui.dialogs.issue_report_dialog import IssueReportDialog
-from mne_nodes.gui.gui_theme import theme_window
+from mne_nodes.gui.gui_theme import code_font, theme_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.logger import logger
@@ -83,9 +82,7 @@ class ErrorDialog(QDialog):
         self.display = QTextEdit()
         self.display.setAccessibleName("Error traceback")
         self.display.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
-        self.display.setFont(
-            QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-        )
+        self.display.setFont(code_font(10))
         self.display.setReadOnly(True)
         self.display.setPlainText(self.traceback_text)
         layout.addWidget(self.display, stretch=1)

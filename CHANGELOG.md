@@ -13,11 +13,23 @@ authors. Versions up to 0.1.1 are described on the
   like mne-nodes, give it a parent, see
   [Styling](https://marsipu.github.io/mne-nodes/development/widgets.html#styling).
 
+### Changed
+
+* mne-nodes comes with its own fonts, Source Sans 3 and, for code and the console,
+  Source Code Pro. It looks the same on Windows, macOS and Linux. On macOS,
+  text is as large as on the other systems.
+
+### Removed
+
+* The setting for the application font. The font size can still be changed.
+
 ### Fixed
 
 * Windows of other packages opened from mne-nodes, such as the coregistration of
   MNE-Python, keep their own layout and font size. Their fields and buttons were
   cut off before.
+* Changes of the font size in the settings apply to all windows and nodes at once.
+  Before, most of them kept the old size until the next start.
 
 ## 0.2.1 (2026-12-21)
 

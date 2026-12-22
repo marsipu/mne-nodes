@@ -66,6 +66,10 @@ stylesheet and the font are only for windows of mne-nodes:
   in the node graph get it from `NodeProxyWidget`.
 - Open windows of other packages without a parent. They then keep their own
   stylesheet and get the font of the system.
+- The fonts, Source Sans 3 and Source Code Pro, are shipped in `resources/fonts`,
+  so mne-nodes looks the same on every platform. For other sizes than that of the settings, use
+  `app_font(size, bold)`, or `code_font(size)` for code, instead of `QFont`. They
+  also even out that macOS draws the same point size smaller.
 
 - Do not set stylesheets on single widgets. Give the widget an object name the
   stylesheet already styles, e.g. `sectionTitle`, `mutedLabel`, `errorLabel`,

@@ -229,10 +229,3 @@ def mouseDragBetween(
     mouseMove(widget=widget_to, pos=pos_to, button=button, modifier=modifier)
     QTest.qWait(10)
     mouseRelease(widget=widget_to, pos=pos_to, button=button, modifier=modifier)
-
-
-def edit_font(widget: QWidget, font_size: int, bold: bool = False) -> None:
-    font = widget.font()
-    font.setPointSize(font_size)
-    font.setBold(bold)
-    widget.setFont(font)

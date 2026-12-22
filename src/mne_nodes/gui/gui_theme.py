@@ -4,7 +4,8 @@ All colors of the application come from the tokens of one theme. Qt widgets
 get them through a palette and a stylesheet generated from the tokens. Painted
 items like nodes, ports and pipes read them with :func:`theme_color`. The
 Fusion style is the base on every platform, so the application looks the same
-on Windows, macOS and Linux.
+on Windows, macOS and Linux. For the same reason, its fonts are shipped with
+mne-nodes (see :func:`app_font` and :func:`code_font`).
 
 The stylesheet is set on the windows of mne-nodes with :func:`theme_window`, not
 on the application, where it would also restyle windows of other packages, e.g.
@@ -38,7 +39,7 @@ from qtpy.QtGui import (
 )
 from qtpy.QtWidgets import QApplication, QProxyStyle, QStyle, QWidget
 
-from mne_nodes import resources
+from mne_nodes import ismac, resources
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui import icons
 from mne_nodes.logger import logger
@@ -146,6 +147,10 @@ THEMES: dict[str, dict[str, str]] = {
         "pipe": "#c8c8c8",
     },
 }
+
+# Shipped in resources/fonts
+FONT_FAMILY = "Source Sans 3"
+CODE_FONT_FAMILY = "Source Code Pro"
 
 _current: dict[str, str] = {}
 _current_name = ""
@@ -678,6 +683,13 @@ class AppStyle(QProxyStyle):
 _app_style = None
 
 
+def _restyle_windows() -> None:
+    """Set the stylesheet again on all windows using it."""
+    for widget in QApplication.topLevelWidgets():
+        if widget.property("themedWindow"):
+            widget.setStyleSheet(_stylesheet)
+
+
 def set_app_theme() -> None:
     """Apply the theme from the settings to the application."""
     global _current_name, _app_style, _stylesheet
@@ -690,9 +702,7 @@ def set_app_theme() -> None:
     _current.update(theme_tokens(_current_name))
     app.setPalette(get_palette(_current_name))
     _stylesheet = build_stylesheet(_current)
-    for widget in app.topLevelWidgets():
-        if widget.property("themedWindow"):
-            widget.setStyleSheet(_stylesheet)
+    _restyle_windows()
     # Cached icons keep the color of the theme they were first drawn in.
     qta.reset_cache()
     qta.set_defaults(color=_current["text"], color_disabled=_current["text_disabled"])
@@ -705,20 +715,48 @@ def set_app_theme() -> None:
     app.setWindowIcon(QIcon(str(icon_path)))
 
 
+@cache
+def _load_fonts() -> None:
+    """Make the font files shipped with mne-nodes available to Qt."""
+    for file in (files(resources) / "fonts").iterdir():
+        if file.name.endswith(".ttf"):
+            QFontDatabase.addApplicationFontFromData(file.read_bytes())
+
+
+def font_points(size: float) -> float:
+    """Return the points which look as large as *size* on Windows and Linux.
+
+    macOS draws a point as one pixel instead of 4/3 pixels.
+    """
+    return size * 96 / 72 if ismac else size
+
+
+def app_font(size: float, bold: bool = False) -> QFont:
+    """Return the font of mne-nodes, the same one on every platform."""
+    _load_fonts()
+    font = QFont(FONT_FAMILY)
+    font.setPointSizeF(font_points(size))
+    if bold:
+        font.setWeight(QFont.Weight.DemiBold)
+    return font
+
+
+def code_font(size: float) -> QFont:
+    """Return the font with fixed width for code and console output."""
+    _load_fonts()
+    font = QFont(CODE_FONT_FAMILY)
+    font.setStyleHint(QFont.StyleHint.Monospace)
+    font.setPointSizeF(font_points(size))
+    return font
+
+
 def set_app_font_size(font_size=None):
+    """Apply the font in the size from the settings to the application."""
     app = QApplication.instance()
-    font = QFont()
-    font.setFamilies(
-        [
-            Settings().get("app_font"),
-            "Segoe UI",
-            "Noto Sans",
-            "Open Sans",
-            "DejaVu Sans",
-        ]
-    )
-    font.setPointSize(font_size or Settings().get("app_font_size"))
+    font = app_font(font_size or Settings().get("app_font_size"))
     app.setFont(font)
+    # Widgets with a stylesheet only take a new font when they are styled again.
+    _restyle_windows()
 
 
 WELCOME_TOUR_STYLE = """

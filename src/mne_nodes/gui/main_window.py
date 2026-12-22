@@ -720,8 +720,9 @@ class MainWindow(QMainWindow):
             self.viewer.snap_nodes = bool(value)
             with QSignalBlocker(self.snap_nodes_action):
                 self.snap_nodes_action.setChecked(bool(value))
-        elif name in ("app_font", "app_font_size"):
+        elif name == "app_font_size":
             set_app_font_size()
+            self.viewer.apply_font()
         elif name == "pipe_layout":
             self.viewer.pipe_layout = value
             for action in self.pipe_style_group.actions():

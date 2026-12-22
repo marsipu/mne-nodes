@@ -28,10 +28,14 @@ def route_order(ports: list) -> list:
 class PortText(QGraphicsTextItem):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
+        self.apply_font()
+        self.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
+
+    def apply_font(self):
+        """Use the application font, slightly smaller."""
         font = QApplication.font()
         font.setPointSizeF(max(font.pointSizeF() - 1, 6))
         self.setFont(font)
-        self.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
 
 
 class Port(QGraphicsItem):
