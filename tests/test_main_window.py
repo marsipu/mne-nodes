@@ -91,7 +91,13 @@ def test_documentation_action_opens_online_docs(main_window, monkeypatch):
 def test_settings_dialog(main_window, qtbot):
     """Editing TOML-defined preferences persists without changing other settings."""
     from qtpy.QtGui import QPalette
-    from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
+    from qtpy.QtWidgets import (
+        QApplication,
+        QDialog,
+        QFileDialog,
+        QMainWindow,
+        QPushButton,
+    )
 
     from mne_nodes.backend.settings import Settings, settings_config
     from mne_nodes.gui.code_editor import HIGHLIGHT_COLORS, CodeEditor
@@ -130,12 +136,21 @@ def test_settings_dialog(main_window, qtbot):
         QPalette.ColorRole.Window
     )
     # Windows of other packages, e.g. MNE, keep their own style and font.
-    foreign = QMainWindow()
-    qtbot.addWidget(foreign)
-    foreign.setCentralWidget(QPushButton("Fit"))
-    foreign.show()
     assert not app.styleSheet()
-    assert foreign.centralWidget().font().pointSize() != 16
+    for polish_early in (False, True):
+        foreign = QMainWindow()
+        qtbot.addWidget(foreign)
+        foreign.setCentralWidget(QPushButton("Fit"))
+        if polish_early:
+            foreign.adjustSize()
+        foreign.show()
+        assert foreign.centralWidget().font().pointSize() != 16
+    file_dialog = QFileDialog()
+    qtbot.addWidget(file_dialog)
+    file_dialog.setOption(QFileDialog.Option.DontUseNativeDialog)
+    file_dialog.show()
+    button = file_dialog.findChild(QPushButton)
+    assert button.font().pointSize() != 16
     own = QDialog(main_window)
     own.show()
     assert own.font().pointSize() == 16

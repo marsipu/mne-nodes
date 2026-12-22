@@ -23,7 +23,7 @@ from string import Template
 
 import darkdetect
 import qtawesome as qta
-from qtpy.QtCore import QPointF, Qt
+from qtpy.QtCore import QEvent, QPointF, Qt
 from qtpy.QtGui import (
     QColor,
     QFont,
@@ -221,7 +221,7 @@ def theme_window(widget: QWidget) -> None:
     widget.setStyleSheet(_stylesheet)
 
 
-def _use_system_font(widget: QWidget) -> None:
+def _use_system_font(widget: QWidget, style: QStyle) -> None:
     """Give *widget* the system font if its window is not one of mne-nodes.
 
     Every widget needs it, since fonts are not inherited past a widget with its
@@ -230,10 +230,11 @@ def _use_system_font(widget: QWidget) -> None:
     root = widget
     while (parent := root.parentWidget()) is not None:
         root = parent
-    # Before their window exists, widgets of mne-nodes can be without a parent.
-    if root.property("themedWindow") or not root.testAttribute(
-        Qt.WidgetAttribute.WA_WState_Created
-    ):
+    if root.property("themedWindow"):
+        return
+    if not root.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
+        # This can still be a widget of mne-nodes, which gets its parent later.
+        root.installEventFilter(style)
         return
     widgets = [widget]
     if not root.property("systemFont"):
@@ -647,8 +648,16 @@ class AppStyle(QProxyStyle):
     def polish(self, target):
         """Keep the application font off windows of other packages."""
         if isinstance(target, QWidget):
-            _use_system_font(target)
+            _use_system_font(target, self)
         return super().polish(target)
+
+    def eventFilter(self, watched, event):
+        """Set the font of windows polished before they were shown."""
+        if event.type() == QEvent.Type.Show:
+            watched.removeEventFilter(self)
+            if watched.isWindow():
+                _use_system_font(watched, self)
+        return super().eventFilter(watched, event)
 
     def pixelMetric(self, metric, option=None, widget=None):
         """Grow the icon sizes with the font of the widget."""
