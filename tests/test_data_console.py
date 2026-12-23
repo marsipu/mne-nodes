@@ -3,7 +3,13 @@
 import pytest
 
 from mne_nodes.backend.code_generation import CodeGenerator
-from mne_nodes.backend.console_data import load_data, loading_code, set_plan
+from mne_nodes.backend.console_data import (
+    load_data,
+    loading_code,
+    plan_console_data,
+    saved_outputs,
+    set_plan,
+)
 from mne_nodes.backend.pipeline_script import Pipeline
 from mne_nodes.gui.data_console import DataConsole, DataSidebar
 from mne_nodes.gui.gui_theme import AppStyle
@@ -110,6 +116,21 @@ def test_console_data(viewer, ct, console, qtbot, capsys):
     viewer.load_console_data()
     assert "epochs" not in console.sidebar.outputs
     assert not isinstance(data["test_filter_raw"], dict)
+
+    # Groups without recordings are listed, too, but there is nothing to load.
+    ct.set("custom_groups", {"empty": []})
+    selection = {"custom": ["empty"]}
+    nodes = viewer._history_nodes()
+    assert not saved_outputs(ct.analysis_copy(), nodes, selection)
+    plan = plan_console_data(
+        ct.analysis_copy(),
+        nodes,
+        list(console.sidebar.outputs.values()),
+        selection,
+        ct.config_path,
+    )
+    assert not plan["saved"] and not plan["computed"]
+    assert plan["problems"].keys() == console.sidebar.outputs.keys()
 
 
 def test_data_console(viewer, qtbot):

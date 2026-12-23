@@ -194,13 +194,13 @@ def _find_saved(controller, nodes, outputs, selection, worker_signals):
     controller.set("selected_inputs", selection)
     # By selection type and name, the path that saved results are named after
     recordings = {(r.datatype, r.basename): r for r in controller.selected_recordings()}
+    # Groups can be empty, e.g. subjects with anatomical data only.
     groups = {
-        (scope, name): controller.get_group_by(scope)[name][0]
-        .copy()
-        .update(subject=name, check=False)
+        (scope, name): members[0].copy().update(subject=name, check=False)
         for scope, names in selection.items()
         if scope in controller.scopes
-        for name in names
+        for name, members in controller.get_group_by(scope).items()
+        if name in names and members
     }
     reports = {
         (report.scope, report.item, report.node, report.output): report
@@ -320,9 +320,11 @@ def plan_console_data(
     for source in outputs:
         node = None if source.dataset else by_name[source.node]
         for_groups = node is not None and node.target == "group"
-        if for_groups and not items[source.variable]:
+        if not items[source.variable]:
             plan["problems"][source.variable] = (
-                f"{source.node} computes its results for groups. Choose groups "
+                "The checked groups contain no recordings."
+                if selection.keys() & controller.scopes
+                else f"{source.node} computes its results for groups. Choose groups "
                 "instead of recordings."
             )
             continue
