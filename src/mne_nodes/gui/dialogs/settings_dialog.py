@@ -5,6 +5,7 @@ from functools import partial
 from qtpy.QtCore import Signal
 from qtpy.QtWidgets import QDialog, QLabel, QTabWidget, QVBoxLayout, QWidget
 
+from mne_nodes.backend.parallel_run import available_cores
 from mne_nodes.backend.settings import Settings, settings_config
 from mne_nodes.gui.colors import DEFAULT_DATATYPE_COLORS
 from mne_nodes.gui.gui_utils import add_close_button
@@ -57,6 +58,8 @@ class SettingsDlg(QDialog):
             if source == "datatype_groups":
                 kwargs["keys"] = list(DEFAULT_DATATYPE_COLORS)
                 kwargs["fallback_colors"] = DEFAULT_DATATYPE_COLORS
+            elif source == "cpu_cores":
+                kwargs["special_value_text"] = f"Automatic ({available_cores()})"
             elif source is not None:
                 raise ValueError(f"Unknown settings options source: {source}")
             description = details["description"]

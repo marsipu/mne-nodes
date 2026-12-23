@@ -165,7 +165,8 @@ the same time, set **Recordings in parallel** in the **Pipeline** tab of the
 [settings](settings.md). Each recording then runs through all its nodes in a
 process of its own. **CPU cores** limits the cores of the whole run, which are
 divided among these processes: with 16 cores and 4 recordings in parallel, each
-gets 4. A single recording gets all of them.
+gets 4. A single recording gets all of them. **Automatic** uses the physical
+cores detected on your device, shown in parentheses.
 
 * Nodes for groups wait for all recordings and then run one after another with
   all cores.

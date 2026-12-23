@@ -50,6 +50,18 @@ _cores: int | None = None
 
 
 # CPU cores ############################################################################
+def available_cores() -> int:
+    """Return the number of physical CPU cores this process may use.
+
+    Hyper-threading adds logical cores, which hardly speed up computations.
+    """
+    logical = os.cpu_count() or 1
+    if hasattr(psutil.Process, "cpu_affinity"):
+        # Fewer e.g. in jobs of a computing cluster
+        logical = len(psutil.Process().cpu_affinity())
+    return min(psutil.cpu_count(logical=False) or logical, logical)
+
+
 def limit_cores(cores: int) -> None:
     """Limit joblib and, if possible, numerical libraries to a number of cores.
 
@@ -386,7 +398,7 @@ def create_run(script: str | None, settings) -> ParallelRun | RunWorker | None:
     cores = int(settings.get("run_cores") or 0)
     if workers <= 1 and cores <= 0:
         return None
-    cores = cores if cores > 0 else os.cpu_count() or 1
+    cores = cores if cores > 0 else available_cores()
     limit_cores(cores)
     if script is None or min(workers, cores) <= 1:
         return None
