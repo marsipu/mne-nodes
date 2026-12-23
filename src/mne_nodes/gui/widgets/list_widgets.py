@@ -156,6 +156,9 @@ class CheckList(BaseList):
     movable : bool
         Add buttons moving the current item up or down, which reorder data in
         place, e.g. to choose an order.
+    keep_hidden : bool
+        Keep checked items that are not in data when unchecking all, e.g. if
+        data only shows a part of the items.
 
     Notes
     -----
@@ -178,7 +181,9 @@ class CheckList(BaseList):
         title=None,
         model=None,
         movable=False,
+        keep_hidden=False,
     ):
+        self.keep_hidden = keep_hidden
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
         self.movable = movable
@@ -246,7 +251,9 @@ class CheckList(BaseList):
     def clear_all(self):
         """Deselect all Items while leaving reference to model._checked
         intact."""
-        self.model._checked.clear()
+        checked = self.model._checked
+        shown = self.model._data if self.keep_hidden else checked
+        checked[:] = [item for item in checked if item not in shown]
         # Inform Model about changes
         self.content_changed()
         self._checked_changed()

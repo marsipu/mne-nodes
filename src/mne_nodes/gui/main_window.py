@@ -58,7 +58,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
     raise_user_attention,
 )
 from mne_nodes.gui.function_widgets import ApiAnalysisCancelled, FunctionImporter
-from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
+from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme, theme_window
 from mne_nodes.gui.gui_utils import (
     center,
     is_function_import_mime,
@@ -98,6 +98,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, controller):
         super().__init__()
+        theme_window(self)
         widget_registry().register("main_window", self, retain=True)
         self._controller = controller
         self.settings = controller.settings
@@ -724,8 +725,9 @@ class MainWindow(QMainWindow):
             self.viewer.snap_nodes = bool(value)
             with QSignalBlocker(self.snap_nodes_action):
                 self.snap_nodes_action.setChecked(bool(value))
-        elif name in ("app_font", "app_font_size"):
+        elif name == "app_font_size":
             set_app_font_size()
+            self.viewer.apply_font()
         elif name == "pipe_layout":
             self.viewer.pipe_layout = value
             for action in self.pipe_style_group.actions():

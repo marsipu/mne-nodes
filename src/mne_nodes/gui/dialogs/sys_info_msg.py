@@ -1,8 +1,8 @@
 import sys
 
-from qtpy.QtWidgets import QDialog, QPushButton, QTextEdit, QVBoxLayout
+from qtpy.QtWidgets import QDialog, QTextEdit, QVBoxLayout
 
-from mne_nodes.gui.gui_utils import set_ratio_geometry
+from mne_nodes.gui.gui_utils import add_close_button, set_ratio_geometry
 
 
 class SysInfoMsg(QDialog):
@@ -13,9 +13,7 @@ class SysInfoMsg(QDialog):
         self.show_widget = QTextEdit()
         self.show_widget.setReadOnly(True)
         layout.addWidget(self.show_widget)
-        close_bt = QPushButton("Close")
-        close_bt.clicked.connect(self.close)
-        layout.addWidget(close_bt)
+        add_close_button(self, layout)
         self.setLayout(layout)
         # Connect to stdout
         stdout_stream = sys.stdout

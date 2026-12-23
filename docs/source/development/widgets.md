@@ -57,6 +57,20 @@ tokens per theme (`window`, `surface`, `border`, `accent`, `node`, `port`, ...).
 `set_app_theme()` builds the palette and the application stylesheet from them.
 Users can override single tokens with the `theme_colors` setting.
 
+The palette applies to the whole application, so windows of other packages, such
+as the coregistration of MNE-Python, also follow the light or dark theme. The
+stylesheet and the font are only for windows of mne-nodes:
+
+- Give dialogs a parent. They inherit the stylesheet from it, also in plugins.
+- Call `theme_window(widget)` for a window that has no parent. Widgets embedded
+  in the node graph get it from `NodeProxyWidget`.
+- Open windows of other packages without a parent. They then keep their own
+  stylesheet and get the font of the system.
+- The fonts, Source Sans 3 and Source Code Pro, are shipped in `resources/fonts`,
+  so mne-nodes looks the same on every platform. For other sizes than that of the settings, use
+  `app_font(size, bold)`, or `code_font(size)` for code, instead of `QFont`. They
+  also even out that macOS draws the same point size smaller.
+
 - Do not set stylesheets on single widgets. Give the widget an object name the
   stylesheet already styles, e.g. `sectionTitle`, `mutedLabel`, `errorLabel`,
   `warningBanner` or `countBadge`, or add a rule to `_STYLESHEET`.
@@ -71,7 +85,7 @@ Users can override single tokens with the `theme_colors` setting.
   `"delete"`. Add new meanings to `ICONS` there, from the Material Design Icons
   (`mdi6.*`) of qtawesome, so all icons come from one set. Prefer icon buttons
   with a tooltip to text buttons in toolbars and node headers; keep text for
-  dialog buttons such as **Close**, and do not add icons to checkable menu
+  dialog buttons such as **Cancel**, and do not add icons to checkable menu
   entries, where they would replace the check mark. Icons are as high as a line
   of text, also with larger fonts; use `icon_size(scale, font)` for larger ones,
   e.g. in node headers.
@@ -79,8 +93,8 @@ Users can override single tokens with the `theme_colors` setting.
   `number_row()` instead of stretching them to the width of the node.
 
 Derive dialogs from `BaseDialog`, which adds a **Close** button below the
-contents. macOS shows dialogs opened with `open()` without a title bar, so they
-need a button to close them. Call `add_close_button(layout)` to place it
+contents on macOS only. macOS shows dialogs opened with `open()` without a title
+bar, so they need a button to close them. Call `add_close_button(layout)` to place it
 elsewhere, or set `close_button = False` if the dialog has its own buttons that
 close it, such as **OK** and **Cancel**.
 

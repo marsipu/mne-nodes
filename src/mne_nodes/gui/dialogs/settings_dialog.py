@@ -3,18 +3,11 @@
 from functools import partial
 
 from qtpy.QtCore import Signal
-from qtpy.QtGui import QFontDatabase
-from qtpy.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
-    QLabel,
-    QTabWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from qtpy.QtWidgets import QDialog, QLabel, QTabWidget, QVBoxLayout, QWidget
 
 from mne_nodes.backend.settings import Settings, settings_config
 from mne_nodes.gui.colors import DEFAULT_DATATYPE_COLORS
+from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.parameter import (
     BoolGui,
     ColorDictGui,
@@ -61,9 +54,7 @@ class SettingsDlg(QDialog):
             content_layout = tab_layouts[tab]
             kwargs = details.get("gui_kwargs", {}).copy()
             source = details.get("options_source")
-            if source == "fonts":
-                kwargs["options"] = QFontDatabase.families()
-            elif source == "datatype_groups":
+            if source == "datatype_groups":
                 kwargs["keys"] = list(DEFAULT_DATATYPE_COLORS)
                 kwargs["fallback_colors"] = DEFAULT_DATATYPE_COLORS
             elif source is not None:
@@ -90,9 +81,7 @@ class SettingsDlg(QDialog):
                 content_layout.itemAt(index).widget()
                 for index in range(content_layout.count() - 1)
             )
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.close)
-        layout.addWidget(buttons)
+        add_close_button(self, layout)
         self.resize(550, 650)
 
     def read_settings(self) -> None:

@@ -1,44 +1,34 @@
-"""Base class of dialogs, which provides the button to close them."""
+"""Base class of dialogs, which provides the button to close them on macOS."""
 
-from qtpy.QtWidgets import (
-    QBoxLayout,
-    QDialog,
-    QDialogButtonBox,
-    QGridLayout,
-    QVBoxLayout,
-)
+from qtpy.QtWidgets import QBoxLayout, QDialog, QGridLayout, QVBoxLayout
+
+from mne_nodes.gui.gui_utils import add_close_button
 
 
 class BaseDialog(QDialog):
-    """Dialog with a **Close** button below its contents.
+    """Dialog with a **Close** button below its contents on macOS.
 
     On macOS, dialogs opened with ``open()`` are sheets without a title bar, so
-    they can only be closed with a button of their own (or Escape).
+    they can only be closed with a button of their own (or Escape). Elsewhere,
+    the title bar closes them and no button is added, see
+    ``gui_utils.add_close_button``.
 
     The button is added when the dialog is first shown. Call
     ``add_close_button`` before to place it elsewhere. Set ``close_button`` to
-    False only if the dialog has other buttons that close it, or closes itself.
+    False only if the dialog has a Cancel button, or closes itself.
     """
 
     close_button = True
-    _close_box: QDialogButtonBox | None = None
+    _close_button_placed = False
 
     def add_close_button(self, layout: QBoxLayout | QGridLayout) -> None:
-        """Add the button at the end of a layout, or below a grid."""
-        self._close_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        # Enter in an input field should not close the dialog.
-        button = self._close_box.button(QDialogButtonBox.StandardButton.Close)
-        button.setAutoDefault(False)
-        # Unlike reject(), close() runs the checks in closeEvent().
-        self._close_box.rejected.connect(self.close)
-        if isinstance(layout, QGridLayout):
-            layout.addWidget(self._close_box, layout.rowCount(), 0, 1, -1)
-        else:
-            layout.addWidget(self._close_box)
+        """Add the button at the end of a layout, or below a grid, on macOS."""
+        self._close_button_placed = True
+        add_close_button(self, layout)
 
     def setVisible(self, visible: bool) -> None:
         """Add the missing button before the size of the dialog is determined."""
-        if visible and self.close_button and self._close_box is None:
+        if visible and self.close_button and not self._close_button_placed:
             layout = self.layout()
             if not isinstance(layout, QVBoxLayout | QGridLayout):
                 raise TypeError(

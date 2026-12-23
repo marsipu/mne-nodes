@@ -3,7 +3,6 @@
 from functools import partial
 
 from qtpy.QtCore import Qt, QTimer
-from qtpy.QtGui import QFontDatabase
 from qtpy.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -20,6 +19,8 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.issue_reporting import anonymize_report, collect_diagnostics
 from mne_nodes.gui.dialogs.issue_report_dialog import IssueReportDialog
+from mne_nodes.gui.gui_theme import code_font, theme_window
+from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.logger import logger
@@ -30,6 +31,8 @@ class ErrorDialog(QDialog):
 
     def __init__(self, exception_tuple, parent=None, title=None):
         super().__init__(parent)
+        if parent is None:
+            theme_window(self)
         self.err = exception_tuple
         self.title = title
         self.setWindowTitle(title or "An Error occurred!")
@@ -80,9 +83,7 @@ class ErrorDialog(QDialog):
         self.display = QTextEdit()
         self.display.setAccessibleName("Error traceback")
         self.display.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
-        self.display.setFont(
-            QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-        )
+        self.display.setFont(code_font(10))
         self.display.setReadOnly(True)
         self.display.setPlainText(self.traceback_text)
         layout.addWidget(self.display, stretch=1)
@@ -110,10 +111,7 @@ class ErrorDialog(QDialog):
         self.issue_bt = QPushButton(icon("github"), "Open GitHub issue…")
         self.issue_bt.clicked.connect(self.open_issue)
         actions.addWidget(self.issue_bt)
-        self.close_bt = QPushButton("Close")
-        self.close_bt.clicked.connect(self.close)
-        self.close_bt.setDefault(True)
-        actions.addWidget(self.close_bt)
+        add_close_button(self, actions)
         layout.addLayout(actions)
 
     def copy_traceback(self) -> None:

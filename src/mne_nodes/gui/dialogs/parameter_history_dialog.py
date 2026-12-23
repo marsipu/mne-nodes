@@ -1,19 +1,13 @@
 """Explain parameter conflicts and apply current settings to chosen recordings."""
 
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
-    QHeaderView,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-)
+from qtpy.QtWidgets import QDialog, QDialogButtonBox, QHeaderView, QLabel, QVBoxLayout
 
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.backend.provenance import ParameterConflict
 from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.gui.background_task import BackgroundTask
+from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.recording_selection_widget import RecordingSelectionWidget
 from mne_nodes.gui.widgets.tree_widgets import TreeWidget
@@ -74,9 +68,7 @@ class ParameterHistoryDialog(QDialog):
                     "Only results from nodes with Save enabled can be compared."
                 )
             )
-        close = QPushButton("Close")
-        close.clicked.connect(self.close)
-        layout.addWidget(close)
+        add_close_button(self, layout)
 
 
 class ApplyParametersDialog(QDialog):

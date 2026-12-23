@@ -21,6 +21,7 @@ from mne_nodes.backend.data_overview import (
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
+from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
 
@@ -121,9 +122,7 @@ class DataOverviewDialog(QDialog):
         self.refresh_button = QPushButton(icon("refresh"), "Refresh")
         self.refresh_button.clicked.connect(self.update_widgets)
         buttons.addWidget(self.refresh_button)
-        close = QPushButton("Close")
-        close.clicked.connect(self.close)
-        buttons.addWidget(close)
+        add_close_button(self, buttons)
         layout.addLayout(buttons)
 
     def update_widgets(self) -> None:

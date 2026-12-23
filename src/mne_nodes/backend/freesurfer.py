@@ -19,6 +19,7 @@ from typing import Any
 from mne_nodes import iswin
 from mne_nodes.backend.execution import WorkerSignals
 from mne_nodes.backend.plugin_package import plugin_source_is_installed
+from mne_nodes.logger import logger
 
 
 def is_freesurfer_subject(path: Path) -> bool:
@@ -36,6 +37,31 @@ def find_freesurfer_subjects(source: Path) -> list[Path]:
         (path for path in source.iterdir() if is_freesurfer_subject(path)),
         key=lambda path: path.name,
     )
+
+
+def read_freesurfer_labels(subject: str, subjects_dir: Path) -> dict[str, list]:
+    """Read the labels of a subject by parcellation.
+
+    Labels of single ``.label`` files are listed under ``"Other"``. Files that
+    cannot be read are left out with a warning.
+    """
+    import mne
+
+    label_dir = subjects_dir / subject / "label"
+    labels = {"Other": []}
+    for path in sorted(label_dir.glob("?h.*.label")):
+        try:
+            labels["Other"].append(mne.read_label(path, subject))
+        except (ValueError, OSError) as error:
+            logger.warning(f"Label {path.name} could not be read: {error}")
+    for parcellation in sorted({p.name[3:-6] for p in label_dir.glob("?h.*.annot")}):
+        try:
+            labels[parcellation] = mne.read_labels_from_annot(
+                subject, parcellation, subjects_dir=subjects_dir, verbose="warning"
+            )
+        except (ValueError, RuntimeError, OSError) as error:
+            logger.warning(f"Parcellation {parcellation} could not be read: {error}")
+    return labels
 
 
 def import_freesurfer_subjects(

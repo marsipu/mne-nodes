@@ -159,10 +159,15 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 - Do not open dialogs with a parent inside the node graph, where they would be
   drawn into the canvas. Use `dialog_parent(widget)`, `SimpleDialog` or the
   helpers in `gui/dialogs/user_interaction.py`, which choose a suitable parent.
+- Open dialogs with `open()` if they must be finished before continuing, e.g.
+  settings, imports and errors, and with `show()` if the main window stays
+  usable next to them, e.g. the parameters of a compact node. Use `exec()` only
+  if the code needs the answer right away.
 - Derive new dialogs from `BaseDialog` (`gui/base_dialog.py`) or
-  `SimpleDialog`, not from `QDialog`. It adds a **Close** button, without which a
-  dialog cannot be closed with the mouse on macOS. Set `close_button = False`
-  only if the dialog has its own button to close it, e.g. **OK**/**Cancel**.
+  `SimpleDialog`, not from `QDialog`. It adds a **Close** button on macOS, where
+  dialogs opened with `open()` have no title bar, and none elsewhere. Set
+  `close_button = False` only if the dialog has a **Cancel** button. Never create
+  Close buttons in another way than with `add_close_button`.
 - Size docks and dialogs to their contents with `fit_to_window` from
   `gui/gui_utils.py`. It caps them, so on small displays they never open, or
   have a minimum, larger than their share of the main window or screen. Declare

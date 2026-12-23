@@ -145,6 +145,7 @@ class InputWidget(QWidget):
         # Keep each symbol close to its count, so the line fits narrow nodes.
         summary_layout.setSpacing(2)
         self.status_labels = {}
+        self.status_symbols = {}
         for index, status in enumerate(OUTPUT_STATUS):
             if index:
                 summary_layout.addSpacing(6)
@@ -152,7 +153,7 @@ class InputWidget(QWidget):
             for label in (symbol := QLabel(), count := QLabel()):
                 label.setToolTip(f"Saved outputs {OUTPUT_STATUS[status][1]}")
                 summary_layout.addWidget(label)
-            symbol.setPixmap(output_status_icon(status).pixmap(icon_size()))
+            self.status_symbols[status] = symbol
             self.status_labels[status] = count
         summary_layout.addStretch()
         summary_layout.addSpacing(6)
@@ -180,13 +181,20 @@ class InputWidget(QWidget):
         run_layout.addWidget(self.run_button)
         layout.addWidget(run_box)
 
+        self.apply_font()
         self.update_widgets()
+
+    def apply_font(self) -> None:
+        """Size the icons to a changed application font."""
+        for button in (self.root_bt, self.import_bt, self.manage_bt, self.overview_bt):
+            button.setIconSize(icon_size(1.3))
+        for status, symbol in self.status_symbols.items():
+            symbol.setPixmap(output_status_icon(status).pixmap(icon_size()))
 
     @staticmethod
     def _tool_button(icon_name: str, tooltip: str, slot) -> QToolButton:
         button = QToolButton()
         button.setIcon(icon(icon_name))
-        button.setIconSize(icon_size(1.3))
         button.setToolTip(tooltip)
         button.clicked.connect(slot)
         return button
@@ -469,6 +477,11 @@ class InputNode(BaseNode):
         self.update_output_availability()
         if self.scene() is not None:
             self.draw_node()
+
+    def apply_font(self):
+        """Take over a changed application font."""
+        self.input_widget.apply_font()
+        super().apply_font()
 
     def accent_color(self) -> QColor:
         """The dataset is the start of every pipeline, marked in the accent."""

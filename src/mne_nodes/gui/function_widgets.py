@@ -16,7 +16,7 @@ from typing import get_type_hints
 
 import docstring_parser
 from qtpy.QtCore import Qt, QTimer
-from qtpy.QtGui import QFont, QTextCursor
+from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -78,7 +78,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
     get_user_input,
     raise_user_attention,
 )
-from mne_nodes.gui.gui_utils import edit_font
+from mne_nodes.gui.gui_theme import app_font, code_font
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.parameter import (
     BoolGui,
@@ -150,7 +150,7 @@ def _lines(text: str) -> list[str]:
 class TitleLabel(QLabel):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
-        edit_font(self, 13, True)
+        self.setFont(app_font(13, bold=True))
         self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
@@ -169,6 +169,10 @@ class DescriptionEditor(BaseDialog):
         self.viewer = QTextEdit()
         self.viewer.setReadOnly(True)
         layout.addWidget(self.viewer, 1, 1)
+        footer = QHBoxLayout()
+        footer.addStretch()
+        self.add_close_button(footer)
+        layout.addLayout(footer, 2, 0, 1, 2)
         # Initialize text if existing
         if "description" in function_config:
             self.editor.setPlainText(function_config["description"])
@@ -185,7 +189,7 @@ class Editor(CodeEditor):
 
     def __init__(self, parent=None):
         super().__init__(parent, line_numbers=True)
-        self.setFont(QFont("Consolas", 10))
+        self.setFont(code_font(10))
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
         self.setMinimumSize(600, 400)
@@ -282,6 +286,7 @@ class DataConfiguration(BaseDialog):
         parameters_bt.clicked.connect(self._open_io_parameters)
         io_layout.addWidget(parameters_bt, alignment=Qt.AlignmentFlag.AlignBottom)
         layout.addLayout(io_layout)
+        self.add_close_button(layout)
 
     def _open_io_parameters(self):
         candidates = [self.data_name, *self.configuration.get("accepted_ports", [])]
@@ -324,6 +329,7 @@ class IOParameters(BaseDialog):
         layout = QVBoxLayout(self)
         if not self.parameters:
             layout.addWidget(DictGui(data=configuration, name=key, alias="Arguments"))
+            self.add_close_button(layout)
             return
         add_layout = QHBoxLayout()
         self.parameter_cmbx = QComboBox()
@@ -335,6 +341,7 @@ class IOParameters(BaseDialog):
         self.param_layout = QVBoxLayout()
         layout.addLayout(self.param_layout)
         layout.addStretch()
+        self.add_close_button(layout)
         for name in list(self.kwargs):
             self._add(name)
         self._update_options()

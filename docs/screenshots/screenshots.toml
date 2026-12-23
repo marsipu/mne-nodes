@@ -218,7 +218,7 @@ steps = [
 [[screenshots.highlights]]
 target = "node:example_filter.parameter_button"
 text = "Open the parameters"
-position = "bottom"
+position = "top"
 
 [[screenshots]]
 name = "run-pipeline"

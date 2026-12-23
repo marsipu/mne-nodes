@@ -99,8 +99,8 @@ and on/off switches have one too, because an empty text or an unchecked box is a
 value of its own.
 
 For a clearer overview of large pipelines, choose **View > Compact Nodes**
-(`Ctrl+Shift+P`). Nodes then show a gear button instead of their parameters,
-which opens the parameters in a window.
+(`Ctrl+Shift+P`). Nodes then show a gear button in their upper-right
+corner instead of their parameters, which opens the parameters in a window.
 
 ![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes.png#only-light)
 ![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes-dark.png#only-dark)

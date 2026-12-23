@@ -5,144 +5,132 @@ import numpy as np
 
 
 class LabelPicker(mne.viz.Brain):
-    def __init__(
-        self, paramdlg, parcellation, surface, selected, list_changed_slot, title
-    ):
+    """Show the labels of a subject on the brain and report clicks on them.
+
+    Parameters
+    ----------
+    subject : str
+        The FreeSurfer subject.
+    subjects_dir : Path
+        The FreeSurfer subjects directory.
+    surface : str
+        The surface to show, e.g. "inflated".
+    clicked : callable
+        Called with the name of a clicked label.
+    """
+
+    def __init__(self, subject, subjects_dir, surface, clicked):
         super().__init__(
-            paramdlg._fsmri.name,
+            subject,
             surf=surface,
-            title=title,
-            subjects_dir=paramdlg.ct.subjects_dir,
+            title="Pick labels",
+            subjects_dir=subjects_dir,
             background=(0, 0, 0),
         )
         self._renderer.plotter.show()
-        self.paramdlg = paramdlg
-        self.paramw = paramdlg.paramw
-
-        self.parcellation = parcellation
-        self.selected = selected
-        self.list_changed_slot = list_changed_slot
-
-        self._shown_labels = []
-
+        self.subject = subject
+        self.clicked = clicked
+        # Labels which can be picked and those shown as selected, by name
+        self._pickable = {}
+        self._shown = set()
         self.add_text(0, 0.9, "", color="w", font_size=14, name="title")
-
-        self._set_annotations(parcellation)
         self._init_picking()
 
-        for label_name in selected:
-            hemi = label_name[-2:]
-            self._add_label_name(label_name, hemi)
-
-    def _set_annotations(self, parcellation):
-        fsmri = self.paramdlg._fsmri
-        self.parcellation = parcellation
-        self.clear_glyphs()
+    def set_labels(self, title, labels):
+        """Show the borders of *labels*, none of them selected."""
         self.remove_labels()
-        self.remove_annotations()
-        labels = fsmri.get_labels(parcellation=parcellation)
-        if parcellation == "Other":
-            for label in labels:
-                self.add_label(label, borders=True, color="k", alpha=0.75)
-        else:
-            self.add_annotation(
-                parcellation, borders=True, color="k", alpha=0.75, remove_existing=True
-            )
-
+        self._shown.clear()
+        self._pickable = {label.name: label for label in labels}
         for hemi in self._hemis:
-            hemi_labels = [lb for lb in labels if lb.hemi == hemi]
-            self._vertex_to_label_id[hemi] = np.full(self.geo[hemi].coords.shape[0], -1)
+            # A click picks the smallest of overlapping labels.
+            hemi_labels = sorted(
+                (label for label in labels if label.hemi == hemi),
+                key=lambda label: len(label.vertices),
+                reverse=True,
+            )
+            self._vertex_to_label_id[hemi] = np.full(len(self.geo[hemi].coords), -1)
             self._annotation_labels[hemi] = hemi_labels
-            for idx, hemi_label in enumerate(hemi_labels):
-                self._vertex_to_label_id[hemi][hemi_label.vertices] = idx
-
+            for idx, label in enumerate(hemi_labels):
+                self._vertex_to_label_id[hemi][label.vertices] = idx
+            self._add_borders(hemi, hemi_labels)
         self._actors["text"]["title"].SetInput(
-            f"Subject={self.paramdlg._fsmri.name}, Parcellation={parcellation}\n"
-            f"Select labels by clicking on them"
+            f"Subject={self.subject}, {title}\nClick on labels to select them"
         )
+        self._renderer._update()
+
+    def _add_borders(self, hemi, labels):
+        """Draw all borders as one overlay, since each overlay slows down others."""
+        faces = self.geo[hemi].faces
+        is_border = np.zeros(len(self.geo[hemi].coords), dtype=bool)
+        for label in labels:
+            inside = np.zeros(len(is_border), dtype=bool)
+            inside[label.vertices] = True
+            corners = inside[faces].sum(axis=1)
+            is_border[faces[(corners > 0) & (corners < 3)]] = True
+        vertices = np.flatnonzero(is_border)
+        if len(vertices):
+            borders = mne.Label(vertices, hemi=hemi, name=f"borders-{hemi}")
+            self.add_label(borders, color="k", alpha=0.75)
+
+    def show_selected(self, names):
+        """Fill the labels in *names* and no others."""
+        names = self._pickable.keys() & set(names)
+        # Private before MNE 1.13
+        meshes = getattr(self, "layered_meshes", None) or self._layered_meshes
+        for name in self._shown - names:
+            meshes[self._pickable[name].hemi].remove_overlay(name)
+        for name in names - self._shown:
+            self.add_label(self._pickable[name], borders=False)
+        self._shown = names
+        self._renderer._update()
 
     def _init_picking(self):
         from vtkmodules.vtkCommonCore import vtkCommand
         from vtkmodules.vtkRenderingCore import vtkCellPicker
 
-        self._mouse_no_mvt = -1
+        self._label_picker = vtkCellPicker()
+        self._press_position = None
         add_obs = self._renderer.plotter.iren.add_observer
-        add_obs(vtkCommand.RenderEvent, self._on_mouse_move)
-        add_obs(vtkCommand.LeftButtonPressEvent, self._on_button_press)
-        add_obs(vtkCommand.EndInteractionEvent, self._on_button_release)
-        self._renderer.plotter.picker = vtkCellPicker()
-        self._renderer.plotter.picker.AddObserver(
-            vtkCommand.EndPickEvent, self._label_picked
-        )
+        add_obs(vtkCommand.LeftButtonPressEvent, self._mouse_pressed)
+        add_obs(vtkCommand.EndInteractionEvent, self._mouse_released)
 
-    def _label_picked(self, vtk_picker, _):
-        cell_id = vtk_picker.GetCellId()
-        mesh = vtk_picker.GetDataSet()
-        if mesh is not None:
-            hemi = mesh._hemi
-            if mesh is None or cell_id == -1 or not self._mouse_no_mvt:
-                return
-            pos = np.array(vtk_picker.GetPickPosition())
-            vtk_cell = mesh.GetCell(cell_id)
-            cell = [
-                vtk_cell.GetPointId(point_id)
-                for point_id in range(vtk_cell.GetNumberOfPoints())
-            ]
-            vertices = mesh.points[cell]
-            idx = np.argmin(abs(vertices - pos), axis=0)
-            vertex_id = cell[idx[0]]
+    def _mouse_pressed(self, interactor, _event):
+        self._press_position = interactor.GetEventPosition()
 
-            label_id = self._vertex_to_label_id[hemi][vertex_id]
-            label = self._annotation_labels[hemi][label_id]
+    def _mouse_released(self, interactor, _event):
+        """Pick a label by a click, but not by rotating the brain."""
+        position = interactor.GetEventPosition()
+        if position != self._press_position:
+            return
+        renderer = self.plotter.iren.interactor.FindPokedRenderer(*position)
+        if self._label_picker.Pick(*position, 0, renderer):
+            self._pick_label(np.array(self._label_picker.GetPickPosition()))
 
-            if label.name in self.selected:
-                self._remove_label_name(label.name, hemi)
-                self.selected.remove(label.name)
-            else:
-                self._add_label_name(label.name, hemi, label)
-                self.selected.append(label.name)
-            self.list_changed_slot()
-            self.paramdlg.update_selected_display()
+    def _pick_label(self, position):
+        """Report the label at a position on the surface and show its name."""
+        distances = {
+            hemi: np.linalg.norm(self.geo[hemi].coords - position, axis=1)
+            for hemi in self._hemis
+        }
+        hemi = min(distances, key=lambda name: distances[name].min())
+        label_id = self._vertex_to_label_id[hemi][distances[hemi].argmin()]
+        if label_id == -1:
+            return
+        label = self._annotation_labels[hemi][label_id]
+        self.clicked(label.name)
 
-            if "label" in self._actors["text"]:
-                self.remove_text("label")
-            if label.color is not None:
-                color = label.color[:3]
-                opacity = label.color[-1]
-            else:
-                color = "w"
-                opacity = 1
-            self.add_text(
-                0,
-                0.05,
-                label.name,
-                color=color,
-                opacity=opacity,
-                font_size=12,
-                name="label",
-            )
-
-    def _add_label_name(self, label_name, hemi, label=None):
-        if label is None:
-            for lb in self._annotation_labels[hemi]:
-                if lb.name == label_name:
-                    label = lb
-                    break
-        if label is not None:
-            self.add_label(label, borders=False)
-            self._shown_labels.append(label_name)
-
-    def _remove_label_name(self, label_name, hemi):
-        self._layered_meshes[hemi].remove_overlay(label_name)
-        self._shown_labels.remove(label_name)
-        self._renderer._update()
+        if "label" in self._actors["text"]:
+            self.remove_text("label")
+        self.add_text(0, 0.05, label.name, color="w", font_size=12, name="label")
 
     def isclosed(self):
+        """Whether the window was closed, also by the user."""
         if self.plotter is None:
             self._closed = True
         return self._closed
 
     def close(self):
+        """Close the window, if it is still open."""
         if self.plotter is not None:
             super().close()
         self._closed = True

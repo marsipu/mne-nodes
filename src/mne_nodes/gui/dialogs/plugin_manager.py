@@ -27,6 +27,8 @@ from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.plugin_package_dialog import request_package_metadata
 from mne_nodes.gui.dialogs.user_interaction import ask_user, get_user_input
 from mne_nodes.gui.function_widgets import FunctionImporter
+from mne_nodes.gui.gui_theme import font_points
+from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.icons import icon
 from mne_nodes.logger import logger
 
@@ -104,12 +106,7 @@ class PluginManagerDlg(QDialog):
 
         self._discover_plugins()
 
-        footer = QHBoxLayout()
-        footer.addStretch()
-        close_bt = QPushButton("Close")
-        close_bt.clicked.connect(self.close)
-        footer.addWidget(close_bt)
-        outer_layout.addLayout(footer)
+        add_close_button(self, outer_layout)
 
     def _refresh_rows(self):
         """Clear and rebuild the plugin rows from the current controller state."""
@@ -184,7 +181,7 @@ class PluginManagerDlg(QDialog):
         header = QHBoxLayout()
         name = QLabel(title)
         name.setObjectName("plugin_title")
-        name.setStyleSheet("font-size: 11pt; font-weight: 600;")
+        name.setStyleSheet(f"font-size: {font_points(11):g}pt; font-weight: 600;")
         header.addWidget(name)
         header.addWidget(self._pill(status, color, "plugin_status"))
         header.addStretch()

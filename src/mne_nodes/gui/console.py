@@ -12,7 +12,7 @@ from threading import Event, Lock
 
 from ansi2html import Ansi2HTMLConverter
 from qtpy.QtCore import QObject, QProcess, QRunnable, QSize, Qt, QThreadPool, Signal
-from qtpy.QtGui import QFont, QTextCursor
+from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import (
     QDockWidget,
     QHBoxLayout,
@@ -30,6 +30,7 @@ from mne_nodes.backend.execution import Process
 from mne_nodes.backend.settings import Settings
 from mne_nodes.backend.streams import init_streams
 from mne_nodes.gui.dialogs.user_interaction import ask_user
+from mne_nodes.gui.gui_theme import code_font
 from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.logger import logger
 
@@ -273,7 +274,7 @@ class ConsoleWidget(QPlainTextEdit):
         super().__init__()
         self.setReadOnly(True)
         self.set_word_wrap(Settings().get("console_word_wrap"))
-        self.setFont(QFont("Consolas", 12))
+        self.setFont(code_font(12))
         self._progress_line: str | None = None
         self.autoscroll = True
         self.stream_worker = StreamWorker()

@@ -27,6 +27,7 @@ from mne_nodes.backend.freesurfer import (
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, warning_message
+from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList
 
@@ -99,9 +100,7 @@ class FreeSurferSetupDialog(QDialog):
         )
         plugin_hint.setWordWrap(True)
         layout.addWidget(plugin_hint)
-        close = QPushButton("Close")
-        close.clicked.connect(self.close)
-        layout.addWidget(close)
+        add_close_button(self, layout)
 
     def discover(self) -> None:
         """Check installations in a worker so WSL startup cannot block Qt."""
@@ -171,9 +170,7 @@ class FreeSurferImportDialog(QDialog):
         self.import_button.clicked.connect(self._import)
         self.import_button.setEnabled(False)
         layout.addWidget(self.import_button)
-        close = QPushButton("Close")
-        close.clicked.connect(self.reject)
-        layout.addWidget(close)
+        add_close_button(self, layout)
 
     def _choose_subject(self) -> None:
         self._choose_source(single=True)
