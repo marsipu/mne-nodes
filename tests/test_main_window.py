@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -6,6 +7,7 @@ import pytest
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QDialog, QMenu
 
+from mne_nodes.backend.example_datasets import EXAMPLE_DATASETS
 from mne_nodes.backend.io import type_json_hook
 from mne_nodes.gui.main_window import DOCUMENTATION_URL, MainWindow
 from mne_nodes.gui.node.node_viewer import GraphState
@@ -18,9 +20,9 @@ def welcome_sample_loader(monkeypatch):
     """Keep GUI tour tests on tiny BIDS data; expose the real loader to its tests."""
     from mne_nodes.gui import welcome_tour
 
-    loader = welcome_tour._ensure_welcome_sample
+    loader = welcome_tour._ensure_welcome_dataset
     monkeypatch.setattr(
-        welcome_tour, "_ensure_welcome_sample", lambda *args, **kwargs: None
+        welcome_tour, "_ensure_welcome_dataset", lambda *args, **kwargs: None
     )
     return loader
 
@@ -503,13 +505,12 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
     previous_selection = ct.get("selected_inputs")
     previous_root = ct.bids_root
     monkeypatch.setattr(
-        "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
+        "mne_nodes.gui.welcome_tour.choose_example_dataset",
+        lambda *args, **kwargs: "sample",
     )
     sample_root = tmp_path / "selected-sample"
     conversions = []
     if relocate_sample:
-        from types import SimpleNamespace
-
         from mne_nodes.gui import welcome_tour
 
         def write_sample(bids_root):
@@ -528,16 +529,9 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
         sample_root.mkdir()
         ct.settings.set("sample_bids_root", cached_root)
         monkeypatch.setattr(
-            welcome_tour, "_ensure_welcome_sample", welcome_sample_loader
+            welcome_tour, "_ensure_welcome_dataset", welcome_sample_loader
         )
-        monkeypatch.setattr(welcome_tour, "load_sample_bids", write_sample)
-        monkeypatch.setattr(
-            welcome_tour,
-            "BackgroundTask",
-            lambda parent, function, *, bids_root, **kwargs: SimpleNamespace(
-                wait=lambda: function(bids_root=bids_root)
-            ),
-        )
+        _replace_sample_loader(monkeypatch, write_sample)
         monkeypatch.setattr(
             "mne_nodes.backend.controller.ask_user", lambda *args, **kwargs: False
         )
@@ -641,7 +635,7 @@ def test_bids_root_switch_replaces_input_dataset_information(
     if tour:
         _write_sample_anatomy(root)
         ct.settings.set("sample_bids_root", root)
-        welcome_sample_loader(ct, main_window)
+        welcome_sample_loader(ct, main_window, "sample")
     else:
         monkeypatch.setattr(
             "mne_nodes.backend.controller.ask_user", lambda *args, **kwargs: True
@@ -701,7 +695,8 @@ def test_welcome_tour_finish_selects_user_pipeline(
             encoding="utf-8",
         )
     monkeypatch.setattr(
-        "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
+        "mne_nodes.gui.welcome_tour.choose_example_dataset",
+        lambda *args, **kwargs: "sample",
     )
     main_window.initialize_welcome_tour()
     tour = main_window.welcome_tour
@@ -774,7 +769,8 @@ def test_welcome_tour_creation_and_connection_tasks(
 ):
     """The real tour waits for node creation and a compatible port connection."""
     monkeypatch.setattr(
-        "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
+        "mne_nodes.gui.welcome_tour.choose_example_dataset",
+        lambda *args, **kwargs: "sample",
     )
     main_window.initialize_welcome_tour()
     tour = main_window.welcome_tour
@@ -838,7 +834,8 @@ def test_closing_welcome_tour_does_not_save_packaged_pipeline(
     packaged_bytes = packaged_config.read_bytes()
     previous_config = ct.config_path
     monkeypatch.setattr(
-        "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
+        "mne_nodes.gui.welcome_tour.choose_example_dataset",
+        lambda *args, **kwargs: "sample",
     )
     main_window.initialize_welcome_tour()
     assert "example_filter" in ct.function_meta
@@ -887,7 +884,8 @@ def test_welcome_tour_decline_or_failure_keeps_session(
 ):
     """Declining or failing to start the tour keeps the user's pipeline."""
     monkeypatch.setattr(
-        "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: failure
+        "mne_nodes.gui.welcome_tour.choose_example_dataset",
+        lambda *args, **kwargs: "sample" if failure else None,
     )
     previous_plugins = ct.plugins.copy()
     previous_functions = ct.function_meta.copy()
@@ -931,6 +929,12 @@ def test_welcome_tour_decline_or_failure_keeps_session(
         assert "Path None does not exist" in str(errors[-1])
 
 
+def _replace_sample_loader(monkeypatch, load):
+    """Write the sample dataset with ``load`` instead of downloading it."""
+    sample = replace(EXAMPLE_DATASETS["sample"], load=load)
+    monkeypatch.setitem(EXAMPLE_DATASETS, "sample", sample)
+
+
 def _write_sample_anatomy(root):
     """Add the auxiliary layout expected in a complete converted sample."""
     subject = root / "derivatives" / "freesurfer" / "sub-01"
@@ -951,10 +955,6 @@ def test_welcome_sample_reuses_or_loads_data(
     ct, monkeypatch, tmp_path, welcome_sample_loader, available
 ):
     """Only a complete converted dataset should skip the sample-data worker."""
-    from types import SimpleNamespace
-
-    from mne_nodes.gui import welcome_tour
-
     sample_root = tmp_path / "sample-bids"
     ct.settings.set("sample_bids_root", sample_root)
     ct.settings.set("deriv_root", tmp_path / "old-derivatives")
@@ -964,6 +964,7 @@ def test_welcome_sample_reuses_or_loads_data(
     calls = []
 
     def write_sample(bids_root):
+        calls.append(bids_root)
         meg_dir = bids_root / "sub-01" / "ses-01" / "meg"
         meg_dir.mkdir(parents=True, exist_ok=True)
         (bids_root / "dataset_description.json").write_text(
@@ -974,6 +975,7 @@ def test_welcome_sample_reuses_or_loads_data(
 
     if available in ("current", "cached", "raw-only"):
         write_sample(sample_root)
+        calls.clear()
         if available == "raw-only":
             (
                 sample_root / "sub-01" / "ses-01" / "anat" / "sub-01_ses-01_T1w.nii.gz"
@@ -986,14 +988,8 @@ def test_welcome_sample_reuses_or_loads_data(
     if available == "current":
         ct.settings.set("bids_root", sample_root)
 
-    def run_worker(parent, function, *, bids_root, **kwargs):
-        calls.append((parent, bids_root, kwargs))
-        return SimpleNamespace(wait=lambda: function(bids_root=bids_root))
-
-    monkeypatch.setattr(welcome_tour, "load_sample_bids", write_sample)
-    monkeypatch.setattr(welcome_tour, "BackgroundTask", run_worker)
-    parent = object()
-    welcome_sample_loader(ct, parent)
+    _replace_sample_loader(monkeypatch, write_sample)
+    welcome_sample_loader(ct, None, "sample")
     assert ct.bids_root == sample_root
     assert ct.settings.get("sample_bids_root") == sample_root
     if available != "current":
@@ -1005,29 +1001,27 @@ def test_welcome_sample_reuses_or_loads_data(
     assert len(calls) == (
         1 if available in ("missing", "incomplete", "raw-only") else 0
     )
-    if calls:
-        assert calls[0][0] is parent
 
 
-@pytest.mark.parametrize("worker_error", [False, True])
-def test_welcome_sample_failure_preserves_dataset(
-    ct, monkeypatch, tmp_path, welcome_sample_loader, worker_error
+@pytest.mark.parametrize("failure", ["error", "incomplete", "other-files"])
+def test_example_dataset_failure_preserves_datasets(
+    ct, monkeypatch, tmp_path, welcome_sample_loader, failure
 ):
-    """Worker errors and incomplete conversion must not select a broken dataset."""
-    from types import SimpleNamespace
-
-    from mne_nodes.backend.exception_handling import ExceptionTuple
-    from mne_nodes.gui import welcome_tour
-
+    """Failed loading selects no broken dataset, and other data is not replaced."""
     previous_root = ct.bids_root
-    ct.settings.set("sample_bids_root", tmp_path / "missing-sample")
-    error = RuntimeError("Sample conversion failed")
-    result = ExceptionTuple(RuntimeError, error, "traceback") if worker_error else None
-    monkeypatch.setattr(
-        welcome_tour,
-        "BackgroundTask",
-        lambda *args, **kwargs: SimpleNamespace(wait=lambda: result),
-    )
-    with pytest.raises(RuntimeError):
-        welcome_sample_loader(ct, None)
+    root = tmp_path / "sample"
+    ct.settings.set("sample_bids_root", root)
+    calls = []
+
+    def load(bids_root):
+        calls.append(bids_root)
+        if failure == "error":
+            raise RuntimeError("Sample conversion failed")
+
+    _replace_sample_loader(monkeypatch, load)
+    if failure == "other-files":
+        copy_tiny_bids(root)
+    with pytest.raises(FileExistsError if failure == "other-files" else RuntimeError):
+        welcome_sample_loader(ct, None, "sample")
+    assert len(calls) == (failure != "other-files")
     assert ct.bids_root == previous_root

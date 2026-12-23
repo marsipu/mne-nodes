@@ -68,14 +68,23 @@ Removing deletes the recording's files and its rows in the scans and, for the
 last recording of a participant, participants tables. You can delete its
 saved results as well. Removal cannot be undone.
 
-## Try the sample dataset
+## Example datasets
 
-**BIDS > Add Sample BIDS Data** downloads the MNE sample data (large) into a
-folder you choose and selects it. It contains a MEG recording, an MRI, a
-FreeSurfer reconstruction, and a head-to-MRI transformation.
+**BIDS > Add Example Dataset...** offers public datasets to try mne-nodes with. It
+writes the dataset you choose to an empty folder in BIDS format and selects it.
 
-![The BIDS menu with Add Sample BIDS Data](../_static/screenshots/linux/bids-menu.png#only-light)
-![The BIDS menu with Add Sample BIDS Data](../_static/screenshots/linux/bids-menu-dark.png#only-dark)
+| Dataset | Contents | Download |
+| --- | --- | --- |
+| MNE sample data | MEG and EEG of one participant, an MRI, a FreeSurfer reconstruction and a head-to-MRI transformation | More than 1 GB |
+| EEG motor data | EEG of three participants moving their left or right fist, three runs each, from [EEGBCI](https://physionet.org/content/eegmmidb/1.0.0/) | About 25 MB |
+| Tiny BIDS data | Seconds of EEG and MEG of two participants, too short for meaningful results | None |
+
+Datasets you prepared before, e.g. for the welcome tour, are marked **Ready to
+use** and are selected where they are. Data that MNE-Python already downloaded are
+only converted to BIDS.
+
+![The BIDS menu with Add Example Dataset](../_static/screenshots/linux/bids-menu.png#only-light)
+![The BIDS menu with Add Example Dataset](../_static/screenshots/linux/bids-menu-dark.png#only-dark)
 
 ## Use your own dataset
 

@@ -1,4 +1,4 @@
-import shutil
+import json
 import sys
 from collections.abc import Callable
 from copy import deepcopy
@@ -43,10 +43,11 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.backend.data_import import load_sample_bids, sample_bids_has_anatomy
-from mne_nodes.backend.exception_handling import ExceptionTuple
-from mne_nodes.gui.background_task import BackgroundTask
-from mne_nodes.gui.dialogs.user_interaction import ask_user
+from mne_nodes.backend.example_datasets import EXAMPLE_DATASETS, example_dataset_root
+from mne_nodes.gui.dialogs.example_dataset_dialog import (
+    choose_example_dataset,
+    prepare_example_dataset,
+)
 from mne_nodes.gui.gui_theme import WELCOME_TOUR_STYLE
 from mne_nodes.gui.node.node_viewer import ARROW_KEY_DIRECTIONS
 from mne_nodes.gui.widget_registry import get_widget
@@ -74,7 +75,7 @@ VIEW_INPUT_EVENTS = (
 )
 PAN_BUTTONS = Qt.MouseButton.MiddleButton | Qt.MouseButton.RightButton
 WELCOME_CONFIG_PATH = Path(__file__).parents[1] / "resources" / "Welcome_pipeline.json"
-# Device-wide settings the sample dataset replaces during the tour.
+# Device-wide settings the example dataset replaces during the tour.
 WELCOME_PATH_SETTINGS = (
     "config_path",
     "bids_root",
@@ -87,7 +88,7 @@ WELCOME_CROP_CODE = (
     "def crop_raw(raw, tmin=0.0, tmax=10.0):\n"
     '    """Crop a copy; times are in seconds."""\n'
     "    raw = raw.copy()\n"
-    "    raw.crop(tmin=tmin, tmax=tmax)\n"
+    "    raw.crop(tmin=tmin, tmax=min(tmax, raw.times[-1]))\n"
     "    return raw\n"
 )
 
@@ -1039,15 +1040,26 @@ class WelcomeTour(QObject):
 
 
 def build_welcome_steps(
-    ct: "Controller", main_window: "MainWindow", *, plugin_directory: Path | None = None
+    ct: "Controller",
+    main_window: "MainWindow",
+    *,
+    plugin_directory: Path | None = None,
+    dataset: str = "sample",
 ) -> list[WelcomeTourStep]:
-    """Return the built-in tour steps for the demo pipeline.
+    """Return the built-in tour steps for the demo pipeline and example dataset.
 
     Targets and allowlists are callables where the referenced object only exists
     after a user action, so they are resolved from the live viewer state.
     """
     viewer = main_window.viewer
     from mne_nodes.gui.function_widgets import FunctionImporter
+
+    anatomy_text = (
+        "This dataset includes a FreeSurfer subject and a head-to-MRI transformation."
+        if EXAMPLE_DATASETS[dataset].has_anatomy
+        else "This dataset has none, but the MNE sample data include a FreeSurfer "
+        "subject and a head-to-MRI transformation."
+    )
 
     importer: FunctionImporter | None = None
     plugin_name = (
@@ -1222,12 +1234,12 @@ def build_welcome_steps(
         {
             "widget": lambda: viewer.input_node,
             "text": "This is the input-node. It is where you see your "
-            "bids-dataset, if it is loaded. The mne-sample dataset is loaded "
-            "here as an example.",
+            f"bids-dataset, if it is loaded. The {EXAMPLE_DATASETS[dataset].title} "
+            "are loaded here as an example.",
         },
         {
             "widget": input_widget,
-            "text": "Select the sample recording by checking it in the input "
+            "text": "Select a recording by checking it in the input "
             "node's file list. Selected recordings enable the matching output "
             "ports of the input node.",
             "is_complete": input_files_selected,
@@ -1295,8 +1307,7 @@ def build_welcome_steps(
         },
         {
             "widget": lambda: input_output("trans"),
-            "text": "Source-space analysis needs anatomy. The sample dataset "
-            "includes a FreeSurfer subject and a head-to-MRI transformation. "
+            "text": f"Source-space analysis needs anatomy. {anatomy_text} "
             "The input node provides them through its subject and trans outputs, "
             "which become available for recordings with matching anatomy.",
         },
@@ -1403,51 +1414,21 @@ def _load_welcome_plugin(ct: "Controller") -> Callable[[], None]:
     return cleanup
 
 
-def _ensure_welcome_sample(
+def _ensure_welcome_dataset(
     ct: "Controller",
     main_window: "MainWindow",
+    key: str,
     *,
     root: Path | None = None,
     activate: bool = True,
 ) -> None:
-    """Reuse sample data or prepare it at an explicitly selected destination.
+    """Reuse an example dataset or prepare it at an explicitly selected destination.
 
     With ``activate=False``, only the device-wide BIDS root is switched, leaving
     the input selections of the active pipeline untouched.
     """
-
-    def is_sample(root: Path | None) -> bool:
-        return (
-            root is not None
-            and ct._read_bids_dataset_name(root) == "sample-dataset"
-            and any(
-                (root / "sub-01" / "ses-01" / "meg").glob(
-                    "*task-audiovisual_run-1*_meg.fif"
-                )
-            )
-        )
-
-    selected_root = root
-    root = root or ct.bids_root
-    if root is None or (selected_root is None and not is_sample(root)):
-        root = Path(
-            ct.settings.get(
-                "sample_bids_root", Path.home() / "mne_data" / "mne-nodes-sample-bids"
-            )
-        )
-    if not is_sample(root) or not sample_bids_has_anatomy(root):
-        result = BackgroundTask(
-            main_window,
-            load_sample_bids,
-            title="Loading Sample BIDS Data",
-            console=True,
-            bids_root=root,
-        ).wait()
-        if isinstance(result, ExceptionTuple):
-            raise result[1]
-        if not is_sample(root) or not sample_bids_has_anatomy(root):
-            raise RuntimeError("Sample BIDS data was not successfully written.")
-    ct.settings.set("sample_bids_root", root)
+    root = root or example_dataset_root(ct.settings, key)
+    prepare_example_dataset(ct.settings, main_window, key, root)
     if not activate:
         ct.settings.set("bids_root", root)
     elif ct.bids_root != root:
@@ -1483,19 +1464,28 @@ def start_welcome_tour(
 
     The packaged ``Welcome_pipeline.json`` is copied to a temporary directory so
     the tour never writes to the package. The copy is removed when the tour ends.
-    Sample BIDS data is prepared before loading the demo and reused on later tours.
-    If root confirmation selects another destination, sample data is prepared
-    there before the demo nodes are rebuilt.
+    The example dataset the user chooses is prepared before loading the demo and
+    reused on later tours. If root confirmation selects another destination, it is
+    prepared there before the demo nodes are rebuilt.
     Initially only ``example_plugin`` is available. The hands-on import task
     saves its crop plugin in the same temporary directory. Both demo plugins are
     removed and existing plugins restored on completion or cancellation without
     changing disabled settings. The user's BIDS root and output folders are
     restored when the tour ends, unless there was no BIDS root before, as on
-    first start, where the sample remains selected. Changes to the settings saved
+    first start, where the example dataset remains selected. Changes to the settings saved
     with the dataset, such as input selections, are discarded.
     Returns None when the user declines.
     """
-    if not ask_user("Would you like to start the welcome tour?", parent=main_window):
+    key = choose_example_dataset(
+        ct.settings,
+        main_window,
+        title="Welcome Tour",
+        prompt="The welcome tour shows you how to build and run a pipeline. Which "
+        "dataset would you like to use for it?",
+        accept_text="Start tour",
+        reject_text="Not now",
+    )
+    if key is None:
         return None
     # Save pending changes before the demo replaces the user's pipeline.
     main_window.viewer.store_graph()
@@ -1509,13 +1499,15 @@ def start_welcome_tour(
         remember_paths()
 
     try:
-        _ensure_welcome_sample(ct, main_window, activate=False)
+        _ensure_welcome_dataset(ct, main_window, key, activate=False)
     except Exception:
         restore_paths()
         raise
     demo_directory = TemporaryDirectory(prefix="mne-nodes-welcome-")
     demo_config = Path(demo_directory.name) / WELCOME_CONFIG_PATH.name
-    shutil.copyfile(WELCOME_CONFIG_PATH, demo_config)
+    demo = json.loads(WELCOME_CONFIG_PATH.read_text(encoding="utf-8"))
+    demo["bids_dataset_name"] = EXAMPLE_DATASETS[key].name
+    demo_config.write_text(json.dumps(demo), encoding="utf-8")
     # Loading would otherwise remember the demo as the user's last pipeline.
     previous_config_path = ct.settings.get("config_path", None)
     cleanup_plugin = None
@@ -1523,8 +1515,8 @@ def start_welcome_tour(
         try:
             ct._apply_config_path(
                 demo_config,
-                prepare_bids_root=lambda: _ensure_welcome_sample(
-                    ct, main_window, root=ct.bids_root
+                prepare_bids_root=lambda: _ensure_welcome_dataset(
+                    ct, main_window, key, root=ct.bids_root
                 ),
             )
         finally:
@@ -1537,7 +1529,7 @@ def start_welcome_tour(
         tour = WelcomeTour(
             main_window,
             build_welcome_steps(
-                ct, main_window, plugin_directory=Path(demo_directory.name)
+                ct, main_window, plugin_directory=Path(demo_directory.name), dataset=key
             ),
             pannable_views=[main_window.viewer],
         )
