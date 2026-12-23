@@ -116,6 +116,16 @@ exclude = ["src/mne_nodes/gui/node/nodegraphqt_license.md"]
 # Metadata 2.5 (hatchling>=1.33) is not yet accepted by twine's check
 core-metadata-version = "2.4"
 
+# The recordings of tiny_bids, offered as an example dataset (example_datasets.py)
+[tool.hatch.build.targets.wheel.force-include]
+"tests/tiny_bids/README" = "mne_nodes/resources/tiny_bids/README"
+"tests/tiny_bids/dataset_description.json" = "mne_nodes/resources/tiny_bids/dataset_description.json"
+"tests/tiny_bids/participants.json" = "mne_nodes/resources/tiny_bids/participants.json"
+"tests/tiny_bids/participants.tsv" = "mne_nodes/resources/tiny_bids/participants.tsv"
+"tests/tiny_bids/sub-01" = "mne_nodes/resources/tiny_bids/sub-01"
+"tests/tiny_bids/sub-02" = "mne_nodes/resources/tiny_bids/sub-02"
+"tests/tiny_bids/sub-emptyroom" = "mne_nodes/resources/tiny_bids/sub-emptyroom"
+
 [tool.hatch.build.targets.sdist]
 core-metadata-version = "2.4"
 include = [

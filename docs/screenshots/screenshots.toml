@@ -335,7 +335,7 @@ steps = [
 name = "bids-menu"
 window_size = [1000, 340]
 steps = [
-    { menu = "window.BIDS", item = "Add Sample BIDS Data" },
+    { menu = "window.BIDS", item = "Add Example Dataset..." },
 ]
 
 [[screenshots]]

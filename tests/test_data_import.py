@@ -20,6 +20,7 @@ from mne_nodes.backend.bids_mapping import (
     recordings_from_pattern,
 )
 from mne_nodes.backend.coregistration import trans_path
+from mne_nodes.backend.example_datasets import EXAMPLE_DATASETS
 
 
 def test_shared_bids_mapping_helpers():
@@ -587,7 +588,13 @@ def test_clean_input_node_refresh_after_import_or_root_selection(
         "mne_nodes.gui.main_window.get_user_input", lambda *args, **kwargs: target
     )
     if action == "import-new":
-        window.add_sample_bids()  # Real BackgroundTask dialog, not a mocked factory.
+        monkeypatch.setattr(
+            "mne_nodes.gui.main_window.choose_example_dataset",
+            lambda *args, **kwargs: "sample",
+        )
+        # Use the real BackgroundTask dialog, not a mocked factory.
+        monkeypatch.setattr("mne_nodes.gui_mode", True)
+        window.add_example_dataset()
     else:
         controller.bids_root = target
     assert controller.bids_root == target
@@ -615,3 +622,37 @@ def test_clean_input_node_refresh_after_import_or_root_selection(
     assert restored.output(port_name="anat").isEnabled()
     tabs = restored.input_widget.tab_widget
     assert [tabs.tabText(index) for index in range(tabs.count())].count("anat") == 0
+
+
+def test_eegbci_is_written_as_complete_bids_dataset(tmp_path, monkeypatch):
+    """The motor data get standard channel names, events and one file per run."""
+    eegbci = EXAMPLE_DATASETS["eegbci"]
+    requested = []
+
+    def read_raw(file):
+        info = mne.create_info(["Fc5.", "C3..", "Fp1."], 160.0, "eeg")
+        raw = mne.io.RawArray(np.zeros((3, 480)), info)
+        annotations = mne.Annotations([0, 1, 2], [1, 1, 1], ["T0", "T1", "T2"])
+        return raw.set_annotations(annotations)
+
+    monkeypatch.setattr(
+        mne.datasets.eegbci,
+        "load_data",
+        lambda subject, run, **kwargs: requested.append((subject, run)) or ["file"],
+    )
+    monkeypatch.setattr(mne.io, "read_raw_edf", read_raw)
+    root = tmp_path / "eegbci"
+    assert not eegbci.is_complete(root)
+    eegbci.load(root)
+    assert eegbci.is_complete(root)
+    assert len(requested) == len(set(requested)) == 9
+    recordings = BIDSPath(root=root, suffix="eeg", extension=".vhdr").match()
+    assert len(recordings) == 9
+    raw = read_raw_bids(recordings[0])
+    assert raw.ch_names == ["FC5", "C3", "Fp1"]
+    assert list(raw.annotations.description) == ["rest", "left", "right"]
+    recordings[-1].fpath.unlink()
+    assert not eegbci.is_complete(root)
+    # An interrupted copy may be completed, a folder with other data not.
+    assert eegbci.can_write_to(root)
+    assert not EXAMPLE_DATASETS["tiny"].can_write_to(root)

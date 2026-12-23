@@ -1,26 +1,52 @@
 from pathlib import Path
+from shutil import copy2
 
+import pytest
 from qtpy.QtCore import QRectF
 from qtpy.QtGui import QPainterPath
 
 from mne_nodes.gui.welcome_tour import start_welcome_tour
 
 
-def test_welcome_tour_runs_through_all_steps(main_window, monkeypatch):
+@pytest.mark.parametrize("dataset", ["sample", "tiny"])
+def test_welcome_tour_runs_through_all_steps(
+    main_window, monkeypatch, tmp_path, dataset
+):
     """The tour shows every step and restores the user's state when finished."""
     ct = main_window.controller
     previous_plugins = ct.plugins.copy()
     previous_functions = ct.function_meta.copy()
     previous_settings = ct.settings._load()
     monkeypatch.setattr(
-        "mne_nodes.gui.welcome_tour.ask_user", lambda *args, **kwargs: True
+        "mne_nodes.gui.welcome_tour.choose_example_dataset",
+        lambda *args, **kwargs: dataset,
     )
-    monkeypatch.setattr(
-        "mne_nodes.gui.welcome_tour._ensure_welcome_sample",
-        lambda *args, **kwargs: None,
-    )
+    if dataset == "sample":
+        monkeypatch.setattr(
+            "mne_nodes.gui.welcome_tour._ensure_welcome_dataset",
+            lambda *args, **kwargs: None,
+        )
+    else:
+        # The bundled dataset is copied, as the open copy is incomplete.
+        (ct.bids_root / "participants.tsv").unlink()
+        monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+        root = tmp_path / "home" / "mne_data" / "mne-nodes-tiny-bids"
+        previous_settings["tiny_bids_root"] = root
+        # An edited copy is completed, keeping the edited file.
+        root.mkdir(parents=True)
+        copy2(ct.bids_root / "dataset_description.json", root)
+        (root / "participants.tsv").write_text("edited", encoding="utf-8")
     tour = start_welcome_tour(ct, main_window)
     assert tour is not None
+    if dataset == "tiny":
+        assert ct.bids_root == root
+        assert (root / "participants.tsv").read_text(encoding="utf-8") == "edited"
+        assert not (root / "derivatives" / "test-data").exists()
+        recordings = main_window.viewer.input_node.input_widget.tab_widget
+        assert {recordings.tabText(i) for i in range(recordings.count())} >= {
+            "eeg",
+            "meg",
+        }
     directory = Path(tour.demo_directory.name)
     try:
         for index in range(len(tour.steps)):

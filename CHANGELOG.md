@@ -6,6 +6,20 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Added
+
+* Choose the dataset for the welcome tour: the MNE sample data, a small EEG
+  dataset of three participants (about 25 MB) or the tiny BIDS dataset, which
+  comes with mne-nodes and needs no download. The dialog shows which datasets
+  are already on your computer. See
+  [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
+
+### Changed
+
+* **BIDS > Add Example Dataset...** replaces **Add Sample BIDS Data** and offers
+  the same datasets. It only writes to an empty folder or an earlier copy of the
+  dataset, so files of another dataset are not replaced.
+
 ## 0.2.2 (2026-12-23)
 
 ### Compatibility

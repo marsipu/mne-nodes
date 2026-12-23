@@ -145,8 +145,11 @@ mne_nodes
 
 
 ## Welcome Tour
-On the first start, a welcome tour walks you through a small pipeline. It can
-download the MNE sample data, which are about 1.2 GB. Restart it any time with
+On the first start, a welcome tour walks you through a small pipeline. Choose
+one of the [example datasets](user-guide/data.md#example-datasets) for it. The
+dialog shows which are already on your computer. With a slow internet
+connection, use the tiny BIDS data, which need no download. Restart the tour any
+time with
 **Help > Restart Welcome Tour**. Your open pipeline and dataset are not changed
 by the tour and are reopened when it ends.
 
