@@ -3,10 +3,11 @@
 Usage: ``python development/render_logo.py``.
 
 The images are committed, because Qt reads SVG files only with an optional
-plugin and the installers need other formats. Small icons show only the "M".
+plugin and the installers need other formats. The icon of the application is a
+simpler drawing, which stays recognizable at the size of the taskbar.
 
 The SVG files show the dark node. The light node for the light theme is made from
-them by replacing colors. The installers and the website use the dark node.
+them by replacing colors. The installers and the website use the dark ones.
 """
 
 import struct
@@ -18,11 +19,10 @@ from PySide6.QtSvg import QSvgRenderer
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGO = ROOT / "development" / "logo" / "mne-nodes.svg"
-SMALL_LOGO = ROOT / "development" / "logo" / "mne-nodes-small.svg"
+ICON = ROOT / "development" / "logo" / "mne-nodes-icon.svg"
 RESOURCES = ROOT / "src" / "mne_nodes" / "resources"
 INSTALLERS = ROOT / "development" / "installers"
-# The largest size of the simplified logo
-SMALL_SIZE = 32
+DOCS = ROOT / "docs" / "source" / "_static"
 # Colors of the light node by those of the dark one
 LIGHT_COLORS = {
     # Body, header, border and controls of the node
@@ -39,9 +39,9 @@ LIGHT_COLORS = {
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
-def render(size: int, light: bool = False) -> QImage:
-    """Return the logo in a square image, simplified for small sizes."""
-    svg = (SMALL_LOGO if size <= SMALL_SIZE else LOGO).read_text(encoding="utf-8")
+def render(path: Path, size: int, light: bool = False) -> QImage:
+    """Return an SVG file as a square image."""
+    svg = path.read_text(encoding="utf-8")
     if light:
         for dark_color, light_color in LIGHT_COLORS.items():
             svg = svg.replace(dark_color, light_color)
@@ -63,8 +63,8 @@ def png_bytes(image: QImage) -> bytes:
 
 
 def write_ico(path: Path) -> None:
-    """Write a Windows icon that contains the logo in all ``ICO_SIZES``."""
-    images = [png_bytes(render(size)) for size in ICO_SIZES]
+    """Write a Windows icon that contains the icon in all ``ICO_SIZES``."""
+    images = [png_bytes(render(ICON, size)) for size in ICO_SIZES]
     offset = 6 + 16 * len(images)
     entries = b""
     for size, data in zip(ICO_SIZES, images, strict=True):
@@ -79,11 +79,12 @@ def main() -> None:
     """Write all images of the logo."""
     for theme in ("light", "dark"):
         light = theme == "light"
-        render(512, light).save(str(RESOURCES / f"mne_nodes_logo_{theme}.png"))
-        small_path = RESOURCES / f"mne_nodes_logo_small_{theme}.png"
-        render(SMALL_SIZE, light).save(str(small_path))
-    render(256).save(str(INSTALLERS / "mne-nodes.png"))
-    render(256).save(str(ROOT / "docs/source/_static/mne-nodes-logo.png"))
+        logo, icon = render(LOGO, 512, light), render(ICON, 256, light)
+        logo.save(str(RESOURCES / f"mne_nodes_logo_{theme}.png"))
+        icon.save(str(RESOURCES / f"mne_nodes_icon_{theme}.png"))
+    render(LOGO, 256).save(str(DOCS / "mne-nodes-logo.png"))
+    render(ICON, 256).save(str(DOCS / "mne-nodes-icon.png"))
+    render(ICON, 256).save(str(INSTALLERS / "mne-nodes.png"))
     write_ico(INSTALLERS / "mne-nodes.ico")
 
 

@@ -203,11 +203,10 @@ def current_theme_name() -> str:
     return _current_name
 
 
-def logo_path(small: bool = False) -> str:
-    """Return the path of the logo with a light or dark node, as in the theme."""
+def logo_path(name: str = "logo") -> str:
+    """Return the path of the light or dark "logo" or simpler "icon"."""
     theme = "light" if current_theme_name() == "light" else "dark"
-    name = f"mne_nodes_logo_{'small_' if small else ''}{theme}.png"
-    return str(files(resources) / name)
+    return str(files(resources) / f"mne_nodes_{name}_{theme}.png")
 
 
 def theme_color(token: str, alpha: float | None = None) -> QColor:
@@ -718,9 +717,7 @@ def set_app_theme() -> None:
     qta.reset_cache()
     qta.set_defaults(color=_current["text"], color_disabled=_current["text_disabled"])
     # The small logo is used where the letters of the large one are not legible.
-    app_icon = QIcon(logo_path(small=True))
-    app_icon.addFile(logo_path())
-    app.setWindowIcon(app_icon)
+    app.setWindowIcon(QIcon(logo_path("icon")))
 
 
 @cache
