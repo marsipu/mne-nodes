@@ -17,6 +17,10 @@ authors. Versions up to 0.1.1 are described on the
 
 * On macOS, the function importer, its configuration dialogs and the
   coregistration dialog have a **Close** button.
+* Parameters with a label picker (`LabelGui`) can be edited again. The picker
+  reads the labels of the dataset's FreeSurfer subjects and is more compact, with
+  one list to choose from, a filter and the selected labels next to it. Selected
+  labels are no longer doubled or hidden after changing the parcellation.
 
 ## 0.2.1 (2026-12-21)
 
