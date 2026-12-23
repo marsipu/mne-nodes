@@ -10,7 +10,7 @@ from qtpy.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox
 
 import mne_nodes
-from mne_nodes import iswin
+from mne_nodes import ismac, iswin
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, export_project
 from mne_nodes.backend.data_import import load_sample_bids
 from mne_nodes.backend.exception_handling import get_exception_tuple
@@ -58,7 +58,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
     raise_user_attention,
 )
 from mne_nodes.gui.function_widgets import ApiAnalysisCancelled, FunctionImporter
-from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
+from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme, theme_window
 from mne_nodes.gui.gui_utils import (
     center,
     is_function_import_mime,
@@ -98,6 +98,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, controller):
         super().__init__()
+        theme_window(self)
         widget_registry().register("main_window", self, retain=True)
         self._controller = controller
         self.settings = controller.settings
@@ -295,7 +296,10 @@ class MainWindow(QMainWindow):
         plugin_menu.addAction(add_plugin_action)
         plugin_menu.addSeparator()
         plugin_menu.addAction(manage_plugins_action)
-        exit_action = QAction("&Exit", parent=self)
+        # The menu bar of macOS only shows menus, not single actions. Actions with
+        # these roles move from any menu into the application menu there.
+        single_actions = file_menu if ismac else self.menuBar()
+        exit_action = QAction("&Exit", parent=self, menuRole=QAction.MenuRole.QuitRole)
         exit_action.triggered.connect(self.close)
         # Viewer actions
         autolayout_action = QAction(
@@ -353,9 +357,11 @@ class MainWindow(QMainWindow):
         self.console_wrap_action = console_wrap_action
 
         # Settings Menu
-        settings_action = QAction("&Settings", parent=self)
+        settings_action = QAction(
+            "&Settings", parent=self, menuRole=QAction.MenuRole.PreferencesRole
+        )
         settings_action.triggered.connect(self.show_settings)
-        self.menuBar().addAction(settings_action)
+        single_actions.addAction(settings_action)
 
         # Help Menu
         welcome_tour_action = QAction(
@@ -386,7 +392,7 @@ class MainWindow(QMainWindow):
         help_menu.addAction(about_action)
 
         # Pipeline Menu
-        self.menuBar().addAction(exit_action)
+        single_actions.addAction(exit_action)
 
         # Show the main window
         self.show()
@@ -719,8 +725,9 @@ class MainWindow(QMainWindow):
             self.viewer.snap_nodes = bool(value)
             with QSignalBlocker(self.snap_nodes_action):
                 self.snap_nodes_action.setChecked(bool(value))
-        elif name in ("app_font", "app_font_size"):
+        elif name == "app_font_size":
             set_app_font_size()
+            self.viewer.apply_font()
         elif name == "pipe_layout":
             self.viewer.pipe_layout = value
             for action in self.pipe_style_group.actions():

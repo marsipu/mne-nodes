@@ -21,7 +21,7 @@ from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
-from mne_nodes.gui.gui_theme import set_style_property, theme_color
+from mne_nodes.gui.gui_theme import set_style_property, theme_color, theme_window
 from mne_nodes.gui.gui_utils import (
     DIALOG_MAX_SCREEN_SHARE,
     add_close_button,
@@ -32,10 +32,12 @@ from mne_nodes.gui.node.base_node import (
     BaseNode,
     NodeProxyWidget,
     icon_toggle,
+    invalidate_layouts,
     title_font,
 )
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.parameter.condition_gui import ConditionGui
+from mne_nodes.gui.parameter.param import align_titles
 from mne_nodes.gui.widget_registry import dialog_parent
 
 # Nodes with more parameters scroll them, at most this high.
@@ -116,9 +118,6 @@ def create_parameter_panel(
     panel.setWidgetResizable(True)
     panel.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     panel.setWidget(content)
-    hint = content.sizeHint()
-    scrollbar = panel.verticalScrollBar().sizeHint().width()
-    panel.setFixedSize(hint.width() + scrollbar, min(hint.height(), _MAX_PANEL_HEIGHT))
     return panel, guis, frames
 
 
@@ -246,6 +245,7 @@ class FunctionNode(BaseNode):
         )
         self._parameter_dialog = None
         self.param_proxy = self.add_widget(self.param_box)
+        self._fit_parameters()
         # In compact nodes, this button in the upper-right corner replaces the
         # parameters in the node and opens them in a window.
         self.parameter_button = QToolButton()
@@ -272,6 +272,7 @@ class FunctionNode(BaseNode):
         overwrite.setEnabled(False)
         save.toggled.connect(overwrite.setEnabled)
         bar = QWidget()
+        theme_window(bar)
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -390,6 +391,24 @@ class FunctionNode(BaseNode):
             pixmap = icon("created", color=type_color(output)).pixmap(side, side)
             painter.drawPixmap(QPointF(spark.x() - side / 2, y - side / 2), pixmap)
         painter.restore()
+
+    def _fit_parameters(self) -> None:
+        """Size the parameters to their contents in the current style and font."""
+        align_titles(self.parameter_guis.values())
+        panel = self.param_box
+        if isinstance(panel, QScrollArea):
+            invalidate_layouts(panel)
+            hint = panel.widget().sizeHint()
+            scrollbar = panel.verticalScrollBar().sizeHint().width()
+            panel.setFixedSize(
+                hint.width() + scrollbar, min(hint.height(), _MAX_PANEL_HEIGHT)
+            )
+
+    def apply_font(self) -> None:
+        """Take over a changed application font."""
+        self.parameter_button.setIconSize(icon_size(font=title_font()))
+        self._fit_parameters()
+        super().apply_font()
 
     def set_compact(self, compact: bool) -> None:
         """Hide the parameters in the node and edit them in a window instead."""

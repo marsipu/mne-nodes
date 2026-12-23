@@ -1,10 +1,8 @@
 import re
 
 from qtpy.QtCore import Qt, QTimer
-from qtpy.QtGui import QFont
 from qtpy.QtWidgets import (
     QComboBox,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -15,12 +13,9 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.gui_utils import (
-    DIALOG_MAX_SCREEN_SHARE,
-    add_close_button,
-    fit_to_window,
-)
+from mne_nodes.gui.base_dialog import BaseDialog
+from mne_nodes.gui.gui_theme import app_font
+from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.dict_widgets import EditDict
@@ -37,7 +32,7 @@ class ComboBox(QComboBox):
             super().wheelEvent(event)
 
 
-class SimpleDialog(QDialog):
+class SimpleDialog(BaseDialog):
     def __init__(
         self,
         widget,
@@ -69,8 +64,6 @@ class SimpleDialog(QDialog):
             layout.addWidget(scroll_area)
         else:
             layout.addWidget(widget)
-
-        add_close_button(self, layout)
 
         self.setLayout(layout)
 
@@ -135,13 +128,13 @@ class AssignWidget(QWidget):
         bt_layout = QHBoxLayout()
         assign_bt = QPushButton(icon("assign"), "Assign")
         assign_bt.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        assign_bt.setFont(QFont(Settings().get("app_font"), 13))
+        assign_bt.setFont(app_font(13))
         assign_bt.clicked.connect(self.assign)
         bt_layout.addWidget(assign_bt)
 
         show_assign_bt = QPushButton(icon("list"), "Show Assignments")
         show_assign_bt.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        show_assign_bt.setFont(QFont(Settings().get("app_font"), 13))
+        show_assign_bt.setFont(app_font(13))
         show_assign_bt.clicked.connect(self.show_assignments)
         bt_layout.addWidget(show_assign_bt)
         layout.addLayout(bt_layout)
@@ -149,7 +142,7 @@ class AssignWidget(QWidget):
         if self.title:
             super_layout = QVBoxLayout()
             title_label = QLabel(self.title)
-            title_label.setFont(QFont(Settings().get("app_font"), 14))
+            title_label.setFont(app_font(14))
             super_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
             super_layout.addLayout(layout)
             self.setLayout(super_layout)

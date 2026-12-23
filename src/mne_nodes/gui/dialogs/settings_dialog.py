@@ -3,7 +3,6 @@
 from functools import partial
 
 from qtpy.QtCore import Signal
-from qtpy.QtGui import QFontDatabase
 from qtpy.QtWidgets import QDialog, QLabel, QTabWidget, QVBoxLayout, QWidget
 
 from mne_nodes.backend.settings import Settings, settings_config
@@ -55,9 +54,7 @@ class SettingsDlg(QDialog):
             content_layout = tab_layouts[tab]
             kwargs = details.get("gui_kwargs", {}).copy()
             source = details.get("options_source")
-            if source == "fonts":
-                kwargs["options"] = QFontDatabase.families()
-            elif source == "datatype_groups":
+            if source == "datatype_groups":
                 kwargs["keys"] = list(DEFAULT_DATATYPE_COLORS)
                 kwargs["fallback_colors"] = DEFAULT_DATATYPE_COLORS
             elif source is not None:

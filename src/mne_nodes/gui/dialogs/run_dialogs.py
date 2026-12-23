@@ -1,7 +1,6 @@
 """Dialogs showing the progress of background tasks and processes."""
 
 from qtpy.QtCore import Qt
-from qtpy.QtGui import QFont
 from qtpy.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -15,6 +14,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.execution import Process
 from mne_nodes.gui.console import ConsoleWidget, MainConsoleWidget
 from mne_nodes.gui.dialogs.user_interaction import warning_message
+from mne_nodes.gui.gui_theme import app_font, theme_window
 from mne_nodes.gui.gui_utils import (
     DIALOG_MAX_SCREEN_SHARE,
     add_close_button,
@@ -27,6 +27,8 @@ class _RunDialog(QDialog):
 
     def __init__(self, parent, title, *, show_cancel, show_close, close_directly):
         super().__init__(parent)
+        if parent is None:
+            theme_window(self)
         self.close_directly = close_directly
         self.is_finished = False
 
@@ -34,7 +36,7 @@ class _RunDialog(QDialog):
         if title:
             self.setWindowTitle(title)
             title_label = QLabel(title)
-            title_label.setFont(QFont("AnyType", 18, QFont.Weight.Bold))
+            title_label.setFont(app_font(18, bold=True))
             layout.addWidget(title_label)
 
         self.init_content(layout)

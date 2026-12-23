@@ -1,6 +1,7 @@
 # Settings
 
-Click **Settings** in the menu bar. Changes are saved and applied immediately;
+Click **Settings** in the menu bar, or on macOS in the **MNE-Nodes** menu
+(Cmd+,). Changes are saved and applied immediately;
 only the window size needs a restart.
 
 ![The settings dialog](../_static/screenshots/linux/settings.png#only-light)
@@ -8,7 +9,7 @@ only the window size needs a restart.
 
 | Tab | Options |
 | --- | --- |
-| **Appearance** | Theme, font, font size, colors of the kinds of data, and window size at startup |
+| **Appearance** | Theme, font size, colors of the kinds of data, and window size at startup |
 | **Node Editor** | Style of the connections between nodes, compact nodes and snapping of dropped nodes |
 | **Console** | Word wrap |
 | **Plots** | Keep plot windows open or close them immediately |

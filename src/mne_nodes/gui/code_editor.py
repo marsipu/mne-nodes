@@ -16,6 +16,7 @@ from qtpy.QtGui import (
 from qtpy.QtWidgets import QPlainTextEdit, QTextEdit, QToolTip, QWidget
 
 from mne_nodes.backend.settings import Settings
+from mne_nodes.gui.gui_theme import code_font
 
 # Color palettes for the syntax highlighter, inspired by common editor themes.
 HIGHLIGHT_COLORS = {
@@ -224,7 +225,7 @@ class CodeEditor(QPlainTextEdit):
         super().__init__(parent)
         self._line_number_area = _LineNumberArea(self) if line_numbers else None
         self._first_line_number = 1
-        self.setFont(QFont("Consolas", 12))
+        self.setFont(code_font(12))
         self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
         self.highlighter = PythonHighlighter(self.document(), theme=theme)
         # Messages by line, each with whether it is an error

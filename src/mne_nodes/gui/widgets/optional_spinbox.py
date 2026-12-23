@@ -1,6 +1,6 @@
 """Spin boxes which can also hold None, shown as an empty field."""
 
-from qtpy.QtCore import Signal
+from qtpy.QtCore import QEvent, QSignalBlocker, Signal
 from qtpy.QtWidgets import QDoubleSpinBox, QSpinBox, QToolButton
 
 
@@ -52,6 +52,18 @@ class _OptionalValue:
         """Keep the minimum size of a value also for None."""
         return self._hints[1] if self._none else super().minimumSizeHint()
 
+    def changeEvent(self, event) -> None:
+        """Measure the kept size again in a new style or font."""
+        super().changeEvent(event)
+        types = (QEvent.Type.StyleChange, QEvent.Type.FontChange)
+        # Qt can already send events before _init_optional.
+        if event.type() in types and getattr(self, "_none", False):
+            with QSignalBlocker(self):
+                self._show_none(False)
+                self._hints = (super().sizeHint(), super().minimumSizeHint())
+                self._show_none(True)
+            self.updateGeometry()
+
     def showEvent(self, event) -> None:
         """Show the clear button also for a value set before."""
         super().showEvent(event)
@@ -81,14 +93,17 @@ class _OptionalValue:
             return
         if none:
             self._hints = (super().sizeHint(), super().minimumSizeHint())
-        self._none = none
         self._typed_after_none = False
-        super().setSpecialValueText("" if none else self._special_text)
-        # Updates the text, which is empty for None.
-        super().setSuffix("" if none else self._suffix)
+        self._show_none(none)
         self._refresh_clear_button()
         if emit:
             self.optionalValueChanged.emit()
+
+    def _show_none(self, none: bool) -> None:
+        self._none = none
+        super().setSpecialValueText("" if none else self._special_text)
+        # Updates the text, which is empty for None.
+        super().setSuffix("" if none else self._suffix)
 
     def _refresh_clear_button(self) -> None:
         # Qt shows the clear button only after typing, not for values set in

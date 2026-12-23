@@ -109,6 +109,7 @@ Have a look at the [contributing guidelines](CONTRIBUTING.md) for more informati
 - [mne-bids-pipeline](https://mne.tools/mne-bids-pipeline/) served as inspiration for the processing steps and their implementation of bids-derivatives.
 - Code from [NodeGraphQt](https://github.com/jchanvfx/NodeGraphQt) was used to implement the node-gui.
 - The colorpalettes for light and dark theme are inspired from [PyQtDarkTheme](https://github.com/5yutan5/PyQtDarkTheme).
+- The fonts are [Source Sans 3](https://github.com/adobe-fonts/source-sans) and [Source Code Pro](https://github.com/adobe-fonts/source-code-pro) by Adobe, under the SIL Open Font License 1.1.
 
 ## Usage of AI
 For the development of the predecessor [mne_pipeline_hd](https://github.com/marsipu/mne_pipeline_hd) and during early development of mne-nodes, AI coding assistants where not available.

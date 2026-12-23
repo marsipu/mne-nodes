@@ -90,13 +90,25 @@ def test_documentation_action_opens_online_docs(main_window, monkeypatch):
 
 def test_settings_dialog(main_window, qtbot):
     """Editing TOML-defined preferences persists without changing other settings."""
-    from qtpy.QtGui import QPalette
-    from qtpy.QtWidgets import QApplication
+    from qtpy.QtGui import QFontDatabase, QFontInfo, QPalette
+    from qtpy.QtWidgets import (
+        QApplication,
+        QDialog,
+        QFileDialog,
+        QMainWindow,
+        QPushButton,
+    )
 
     from mne_nodes.backend.settings import Settings, settings_config
     from mne_nodes.gui.code_editor import HIGHLIGHT_COLORS, CodeEditor
     from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
-    from mne_nodes.gui.gui_theme import build_stylesheet, current_theme, get_palette
+    from mne_nodes.gui.gui_theme import (
+        FONT_FAMILY,
+        app_font,
+        build_stylesheet,
+        current_theme,
+        get_palette,
+    )
 
     editor = CodeEditor()
     qtbot.addWidget(editor)
@@ -114,7 +126,6 @@ def test_settings_dialog(main_window, qtbot):
 
     values = {
         "app_theme": "dark",
-        "app_font": "DejaVu Sans",
         "app_font_size": 16,
         "screen_ratio": 0.65,
         "pipe_layout": "straight",
@@ -123,12 +134,41 @@ def test_settings_dialog(main_window, qtbot):
     for name, value in values.items():
         dialog.widgets[name].value = value
     app = QApplication.instance()
-    assert app.styleSheet() == build_stylesheet(current_theme())
-    assert app.font().families()[0] == "DejaVu Sans"
-    assert app.font().pointSize() == 16
+    assert main_window.styleSheet() == build_stylesheet(current_theme())
+    size = app_font(16).pointSize()
+    assert app.font().pointSize() == size
+    # The font is shipped, so that mne-nodes looks the same on every platform.
+    assert QFontInfo(app.font()).family() == FONT_FAMILY
+    assert "Semibold" in QFontDatabase.styles(FONT_FAMILY)
+    # The new font applies at once, also in the nodes.
+    assert dialog.widgets["app_font_size"].font().pointSize() == size
+    for node in main_window.viewer.nodes.values():
+        assert node._title_item.font().pointSize() == size + 2
+        assert node.header_bar.font().pointSize() == size
+        widget = node.widgets[0].widget()
+        assert widget.height() >= widget.sizeHint().height()
     assert app.palette().color(QPalette.ColorRole.Window) == get_palette("dark").color(
         QPalette.ColorRole.Window
     )
+    # Windows of other packages, e.g. MNE, keep their own style and font.
+    assert not app.styleSheet()
+    for polish_early in (False, True):
+        foreign = QMainWindow()
+        qtbot.addWidget(foreign)
+        foreign.setCentralWidget(QPushButton("Fit"))
+        if polish_early:
+            foreign.adjustSize()
+        foreign.show()
+        assert foreign.centralWidget().font().pointSize() != size
+    file_dialog = QFileDialog()
+    qtbot.addWidget(file_dialog)
+    file_dialog.setOption(QFileDialog.Option.DontUseNativeDialog)
+    file_dialog.show()
+    button = file_dialog.findChild(QPushButton)
+    assert button.font().pointSize() != size
+    own = QDialog(main_window)
+    own.show()
+    assert own.font().pointSize() == size
     assert editor.highlighter.colors == HIGHLIGHT_COLORS["dark"]
     assert main_window.viewer.pipe_layout == "straight"
     dialog.close()

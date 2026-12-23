@@ -8,6 +8,7 @@ from qtpy.QtWidgets import (
     QBoxLayout,
     QDialog,
     QDialogButtonBox,
+    QGridLayout,
     QPushButton,
     QWidget,
 )
@@ -114,7 +115,7 @@ def fit_to_window(
 
 
 def add_close_button(
-    dialog: QDialog, target: QBoxLayout | QDialogButtonBox
+    dialog: QDialog, target: QBoxLayout | QGridLayout | QDialogButtonBox
 ) -> QPushButton | None:
     """Add a Close button to *target* on macOS, where dialogs may lack a title bar.
 
@@ -129,6 +130,9 @@ def add_close_button(
     button.clicked.connect(dialog.close)
     if isinstance(target, QDialogButtonBox):
         target.addButton(button, QDialogButtonBox.ButtonRole.RejectRole)
+    elif isinstance(target, QGridLayout):
+        right = Qt.AlignmentFlag.AlignRight
+        target.addWidget(button, target.rowCount(), 0, 1, -1, right)
     elif target.direction() == QBoxLayout.Direction.TopToBottom:
         target.addWidget(button, alignment=Qt.AlignmentFlag.AlignRight)
     else:
@@ -260,10 +264,3 @@ def mouseDragBetween(
     mouseMove(widget=widget_to, pos=pos_to, button=button, modifier=modifier)
     QTest.qWait(10)
     mouseRelease(widget=widget_to, pos=pos_to, button=button, modifier=modifier)
-
-
-def edit_font(widget: QWidget, font_size: int, bold: bool = False) -> None:
-    font = widget.font()
-    font.setPointSize(font_size)
-    font.setBold(bold)
-    widget.setFont(font)

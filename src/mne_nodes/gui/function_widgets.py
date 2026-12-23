@@ -16,11 +16,10 @@ from typing import get_type_hints
 
 import docstring_parser
 from qtpy.QtCore import Qt, QTimer
-from qtpy.QtGui import QFont, QTextCursor
+from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDialog,
     QFormLayout,
     QGridLayout,
     QHBoxLayout,
@@ -70,6 +69,7 @@ from mne_nodes.backend.plugin_package import (
 )
 from mne_nodes.gui import parameter
 from mne_nodes.gui.background_task import BackgroundTask
+from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.code_editor import CodeEditor
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import (
@@ -78,7 +78,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
     get_user_input,
     raise_user_attention,
 )
-from mne_nodes.gui.gui_utils import add_close_button, edit_font
+from mne_nodes.gui.gui_theme import app_font, code_font
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.parameter import (
     BoolGui,
@@ -150,12 +150,12 @@ def _lines(text: str) -> list[str]:
 class TitleLabel(QLabel):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
-        edit_font(self, 13, True)
+        self.setFont(app_font(13, bold=True))
         self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
 
-class DescriptionEditor(QDialog):
+class DescriptionEditor(BaseDialog):
     def __init__(self, function_config, parent):
         super().__init__(parent)
         self.function_config = function_config
@@ -171,7 +171,7 @@ class DescriptionEditor(QDialog):
         layout.addWidget(self.viewer, 1, 1)
         footer = QHBoxLayout()
         footer.addStretch()
-        add_close_button(self, footer)
+        self.add_close_button(footer)
         layout.addLayout(footer, 2, 0, 1, 2)
         # Initialize text if existing
         if "description" in function_config:
@@ -189,13 +189,13 @@ class Editor(CodeEditor):
 
     def __init__(self, parent=None):
         super().__init__(parent, line_numbers=True)
-        self.setFont(QFont("Consolas", 10))
+        self.setFont(code_font(10))
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
         self.setMinimumSize(600, 400)
 
 
-class DataConfiguration(QDialog):
+class DataConfiguration(BaseDialog):
     def __init__(self, data_name, configuration, is_input=True, parent=None):
         super().__init__(parent)
         if is_input:
@@ -286,7 +286,7 @@ class DataConfiguration(QDialog):
         parameters_bt.clicked.connect(self._open_io_parameters)
         io_layout.addWidget(parameters_bt, alignment=Qt.AlignmentFlag.AlignBottom)
         layout.addLayout(io_layout)
-        add_close_button(self, layout)
+        self.add_close_button(layout)
 
     def _open_io_parameters(self):
         candidates = [self.data_name, *self.configuration.get("accepted_ports", [])]
@@ -306,7 +306,7 @@ class DataConfiguration(QDialog):
         ).open()
 
 
-class IOParameters(QDialog):
+class IOParameters(BaseDialog):
     """Edit the extra arguments passed to the read/write function of a port.
 
     For a built-in mne function, its parameters can be added one by one with
@@ -329,7 +329,7 @@ class IOParameters(QDialog):
         layout = QVBoxLayout(self)
         if not self.parameters:
             layout.addWidget(DictGui(data=configuration, name=key, alias="Arguments"))
-            add_close_button(self, layout)
+            self.add_close_button(layout)
             return
         add_layout = QHBoxLayout()
         self.parameter_cmbx = QComboBox()
@@ -341,7 +341,7 @@ class IOParameters(QDialog):
         self.param_layout = QVBoxLayout()
         layout.addLayout(self.param_layout)
         layout.addStretch()
-        add_close_button(self, layout)
+        self.add_close_button(layout)
         for name in list(self.kwargs):
             self._add(name)
         self._update_options()
@@ -384,7 +384,7 @@ class IOParameters(QDialog):
         )
 
 
-class ParameterConfiguration(QDialog):
+class ParameterConfiguration(BaseDialog):
     def __init__(self, param_name, configuration, parent=None):
         super().__init__(parent)
         self.config = configuration
@@ -416,7 +416,8 @@ class ParameterConfiguration(QDialog):
         self.specific_label.hide()
         self.specific_gui_config_layout = QVBoxLayout()
         layout.addLayout(self.specific_gui_config_layout)
-        add_close_button(self, layout)
+        # Included in the sizes update_gui_config sets
+        self.add_close_button(layout)
         # Initialize with appropriate gui
         gui_name = configuration.get("gui") or (
             default_type_guis.get(
@@ -479,7 +480,7 @@ class ParameterConfiguration(QDialog):
 
 
 # ToDo: Function Categories
-class FunctionImporter(QDialog):
+class FunctionImporter(BaseDialog):
     """Analyze Python functions and save them as a plugin folder.
 
     ``on_saved`` receives the saved configuration path, allowing the application
@@ -613,7 +614,7 @@ class FunctionImporter(QDialog):
         save_bt.setEnabled(not self.read_only)
         save_bt.clicked.connect(self.save)
         bt_layout.addWidget(save_bt)
-        add_close_button(self, bt_layout)
+        self.add_close_button(bt_layout)
         tab_layout.addLayout(bt_layout)
         # Init configuration
         config_layout = QFormLayout()

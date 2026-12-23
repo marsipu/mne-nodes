@@ -17,7 +17,7 @@ from qtpy.QtWidgets import (
     QGraphicsTextItem,
 )
 
-from mne_nodes.gui.gui_theme import theme_color
+from mne_nodes.gui.gui_theme import font_points, theme_color
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.routing import route_orthogonal
 
@@ -623,7 +623,7 @@ class SlicerPipeItem(QGraphicsPathItem):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         font = painter.font()
-        font.setPointSize(12)
+        font.setPointSizeF(font_points(12))
         painter.setFont(font)
         text = "slice"
         text_x = painter.fontMetrics().width(text) / 2

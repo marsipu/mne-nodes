@@ -163,10 +163,11 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   settings, imports and errors, and with `show()` if the main window stays
   usable next to them, e.g. the parameters of a compact node. Use `exec()` only
   if the code needs the answer right away.
-- Close dialogs the same way everywhere: add Close buttons only with
-  `add_close_button` from `gui/gui_utils.py`, which adds one on macOS, where
-  dialogs opened with `open()` have no title bar, and none elsewhere. Every
-  dialog needs it, unless it has a Cancel button.
+- Derive new dialogs from `BaseDialog` (`gui/base_dialog.py`) or
+  `SimpleDialog`, not from `QDialog`. It adds a **Close** button on macOS, where
+  dialogs opened with `open()` have no title bar, and none elsewhere. Set
+  `close_button = False` only if the dialog has a **Cancel** button. Never create
+  Close buttons in another way than with `add_close_button`.
 - Size docks and dialogs to their contents with `fit_to_window` from
   `gui/gui_utils.py`. It caps them, so on small displays they never open, or
   have a minimum, larger than their share of the main window or screen. Declare

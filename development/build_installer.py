@@ -254,13 +254,15 @@ def check_windows(setup: Path, version: str) -> None:
 
 
 def check_macos(dmg: Path, version: str) -> None:
-    """Mount the disk image and run the application from it."""
+    """Mount the disk image, verify the signature and run the application."""
     with tempfile.TemporaryDirectory() as mount:
         run("hdiutil", "attach", dmg, "-nobrowse", "-readonly", "-mountpoint", mount)
         try:
             app = Path(mount) / "mne-nodes.app"
             if Path(mount, "Applications").resolve() != Path("/Applications"):
                 sys.exit("The disk image has no link to the Applications folder.")
+            # Gatekeeper reports applications with an invalid signature as damaged.
+            run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)
             check_version(app / "Contents" / "MacOS" / "mne-nodes", version)
         finally:
             run("hdiutil", "detach", mount)

@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from qtpy.QtCore import QObject, Qt, QTimer, Signal
-from qtpy.QtGui import QFontDatabase
+from qtpy.QtGui import QFontInfo
 from qtpy.QtWidgets import QApplication, QPushButton, QTextEdit, QWidget
 
 import mne_nodes
@@ -29,6 +29,7 @@ from mne_nodes.gui.dialogs.about_dialog import (
     LicensesDialog,
 )
 from mne_nodes.gui.dialogs.issue_report_dialog import ISSUE_URL, IssueReportDialog
+from mne_nodes.gui.gui_theme import CODE_FONT_FAMILY, FONT_LICENSES
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
 
@@ -138,8 +139,7 @@ def test_error_dialog_layout(qtbot):
     assert dialog.error_summary.textFormat() == Qt.TextFormat.PlainText
     assert dialog.display.isReadOnly()
     assert dialog.display.lineWrapMode() == QTextEdit.LineWrapMode.NoWrap
-    fixed_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-    assert dialog.display.font().family() == fixed_font.family()
+    assert QFontInfo(dialog.display.font()).family() == CODE_FONT_FAMILY
     # The buttons share one row; icons may make some 1 px taller.
     rows = {bt.geometry().center().y() for bt in (dialog.copy_bt, dialog.issue_bt)}
     assert len(rows) == 1
@@ -170,11 +170,8 @@ def test_dialogs_use_shared_close_button():
         ):
             problems.append(f"{path.name}: use add_close_button")
         for node in ast.walk(ast.parse(source)):
-            if (
-                isinstance(node, ast.ClassDef)
-                and any(getattr(base, "id", "") == "QDialog" for base in node.bases)
-                # Closed by the code showing it
-                and node.name != "ProgressDialog"
+            if isinstance(node, ast.ClassDef) and any(
+                getattr(base, "id", "") == "QDialog" for base in node.bases
             ):
                 code = ast.get_source_segment(source, node)
                 if "add_close_button(" not in code and "Cancel" not in code:
@@ -498,6 +495,11 @@ def test_dialog_exports_and_progress(qtbot):
     qtbot.waitUntil(lambda: licenses._task is None)
     assert "mne-nodes" in set(licenses.table.dataframe["Package"])
     assert "BSD 3-Clause License" in licenses.text.toPlainText()
+    # The fonts shipped with mne-nodes are listed with their license.
+    names = list(licenses.table.dataframe["Package"])
+    for family in FONT_LICENSES:
+        licenses.table.view.selectRow(names.index(f"{family} (font)"))
+        assert "SIL OPEN FONT LICENSE" in licenses.text.toPlainText()
     progress = ProgressDialog("Loading", maximum=2, parent=parent)
     qtbot.addWidget(progress)
     progress.set_value(2)
