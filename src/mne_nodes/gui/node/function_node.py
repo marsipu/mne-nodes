@@ -25,7 +25,12 @@ from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_style_property, theme_color
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon, icon_size
-from mne_nodes.gui.node.base_node import BaseNode, NodeProxyWidget, icon_toggle
+from mne_nodes.gui.node.base_node import (
+    BaseNode,
+    NodeProxyWidget,
+    icon_toggle,
+    title_font,
+)
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.parameter.condition_gui import ConditionGui
 from mne_nodes.gui.widget_registry import dialog_parent
@@ -240,14 +245,14 @@ class FunctionNode(BaseNode):
         )
         self._parameter_dialog = None
         self.param_proxy = self.add_widget(self.param_box)
-        # In compact nodes, this button replaces the parameters in the node and
-        # opens them in a window.
+        # In compact nodes, this button in the upper-right corner replaces the
+        # parameters in the node and opens them in a window.
         self.parameter_button = QToolButton()
         self.parameter_button.setIcon(icon("parameters"))
-        self.parameter_button.setIconSize(icon_size(1.5))
+        self.parameter_button.setIconSize(icon_size(font=title_font()))
         self.parameter_button.setToolTip("Edit parameters")
         self.parameter_button.clicked.connect(self.open_parameter_dialog)
-        self.parameter_button_proxy = self.add_widget(self.parameter_button)
+        self.header_bar.layout().addWidget(self.parameter_button)
         settings = getattr(ct, "settings", None)
         self.set_compact(bool(settings and settings.get("compact_nodes")))
 
@@ -389,7 +394,7 @@ class FunctionNode(BaseNode):
         """Hide the parameters in the node and edit them in a window instead."""
         has_parameters = bool(self.parameter_guis)
         self.param_proxy.setVisible(has_parameters and not compact)
-        self.parameter_button_proxy.setVisible(has_parameters and compact)
+        self.parameter_button.setVisible(has_parameters and compact)
         if self.scene() is not None:
             self.draw_node()
 

@@ -6,6 +6,11 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Changed
+
+* Compact nodes show their gear button in the upper-right corner instead of in a
+  row of its own, so they take less space.
+
 ## 0.2.1 (2026-12-21)
 
 ### Changed
