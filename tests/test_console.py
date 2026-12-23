@@ -15,8 +15,8 @@ from mne_nodes.logger import logger
 from tests._test_utils import create_console
 
 
-def test_console_dock_reports_process_start(main_window, qtbot, monkeypatch):
-    """Tour feedback is emitted on process startup after the console opens."""
+def test_console_dock_processes(main_window, qtbot, monkeypatch):
+    """Starting a process opens the dock and reuses consoles of finished runs."""
     dock = main_window.console_dock
 
     def test_process(**kwargs):
@@ -34,7 +34,26 @@ def test_console_dock_reports_process_start(main_window, qtbot, monkeypatch):
         lambda: process.state() == QProcess.ProcessState.NotRunning, timeout=5000
     )
     assert process.exitCode() == 0
+
+    # A finished run's console is reused, a running one's is not.
+    code = "print('second'); input()"
+    second = dock.start_process(sys.executable, ["-c", code])
+    assert dock.processes == [second]
+    assert dock.tab_widget.count() == 1
+    qtbot.waitUntil(lambda: "second" in second.console.toPlainText(), timeout=5000)
+    third = dock.start_process(sys.executable, ["-c", "pass"])
+    assert dock.processes == [second, third]
+    assert dock.tab_widget.count() == 2
+    qtbot.waitUntil(
+        lambda: third.state() == QProcess.ProcessState.NotRunning, timeout=5000
+    )
+    second.write(b"\n")
+    qtbot.waitUntil(
+        lambda: second.state() == QProcess.ProcessState.NotRunning, timeout=5000
+    )
+    dock._close_process(1)
     dock._close_process(0)
+    assert dock.tab_widget.count() == 0
 
 
 def test_console_stream(qtbot):

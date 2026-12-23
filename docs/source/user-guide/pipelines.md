@@ -152,8 +152,11 @@ the console continues to show progress and errors from processing subprocesses.
 Run checks the plan again before starting.
 
 Run requires selected inputs. The console shows progress and errors;
-press `C` to show or hide it. Indicators clear only after a successful run;
-changes made during a run remain pending.
+press `C` or use **View > Console** to show or hide it. Drag its title bar to
+detach it from the main window or to dock it at the left, right or bottom edge.
+Each run replaces the output of the previous one; a second console tab opens only
+while another run is still in progress. Indicators clear only after a successful
+run; changes made during a run remain pending.
 
 ### Parameter policy
 

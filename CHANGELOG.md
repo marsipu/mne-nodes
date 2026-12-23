@@ -6,6 +6,17 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Changed
+
+* A new run reuses the console of a finished run and replaces its output. Another
+  console opens only while a run is still in progress.
+* The console has a close button. Show it again with **View > Console** or `C`.
+
+### Fixed
+
+* A detached console can be dragged back into the main window, to its left, right
+  or bottom edge.
+
 ## 0.2.2 (2026-12-23)
 
 ### Compatibility

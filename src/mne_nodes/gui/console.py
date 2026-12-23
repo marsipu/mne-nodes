@@ -453,7 +453,13 @@ class ConsoleDock(QDockWidget):
             | Qt.DockWidgetArea.RightDockWidgetArea
             | Qt.DockWidgetArea.BottomDockWidgetArea
         )
-        self.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+        # Without DockWidgetMovable, a detached dock cannot be dragged back.
+        feature = QDockWidget.DockWidgetFeature
+        self.setFeatures(
+            feature.DockWidgetClosable
+            | feature.DockWidgetMovable
+            | feature.DockWidgetFloatable
+        )
         self.tab_widget = QTabWidget(self)
         self.tab_widget.setMovable(False)
         self.tab_widget.setDocumentMode(False)
@@ -476,13 +482,33 @@ class ConsoleDock(QDockWidget):
         extent = size.height() if bottom else size.width()
         main_window.resizeDocks([self], [extent], orientation)
 
+    @staticmethod
+    def _is_running(process) -> bool:
+        try:
+            return process.state() != QProcess.ProcessState.NotRunning
+        except RuntimeError:
+            # Finished processes delete themselves.
+            return False
+
     def start_process(self, program, arguments):
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
+        """Run a program in an idle console, or in a new one if all are busy.
+
+        The output of the previous run is cleared from a reused console.
+        """
         console = ConsoleWidget()
-        process_idx = self.tab_widget.count()
-        layout.addWidget(console)
-        self.tab_widget.addTab(widget, f"Process {process_idx}")
+        process_idx = next(
+            (i for i, p in enumerate(self.processes) if not self._is_running(p)),
+            len(self.processes),
+        )
+        if process_idx < len(self.processes):
+            widget = self.tab_widget.widget(process_idx)
+            previous = self.processes.pop(process_idx)
+            widget.layout().replaceWidget(previous.console, console)
+            previous.console.deleteLater()
+        else:
+            widget = QWidget()
+            QVBoxLayout(widget).addWidget(console)
+            self.tab_widget.addTab(widget, f"Process {process_idx}")
         self.tab_widget.setCurrentWidget(widget)
         # Show after adding the console, so its size hint sizes the dock.
         if not self.isVisible():
@@ -494,7 +520,7 @@ class ConsoleDock(QDockWidget):
             working_directory=self.ct.deriv_root,
             self_destruct=True,
         )
-        self.processes.append(process)
+        self.processes.insert(process_idx, process)
         process.started.connect(self.process_started)
         # Start process
         process.start(program, arguments)
@@ -502,16 +528,12 @@ class ConsoleDock(QDockWidget):
 
     def _close_process(self, process_idx):
         process = self.processes[process_idx]
-        try:
-            if process.state() != QProcess.ProcessState.NotRunning:
-                ans = ask_user(f"Do you really want to stop process {process_idx}?")
-                if ans:
-                    # Kill process
-                    process.kill()
-                else:
-                    return
-        except RuntimeError:
-            logger.debug(f"Process {process_idx} already deleted.")
+        if self._is_running(process):
+            if not ask_user(f"Do you really want to stop process {process_idx}?"):
+                return
+            # It may have finished and deleted itself while asking.
+            if self._is_running(process):
+                process.kill()
         # Remove process
         self.processes.pop(process_idx)
         # Remove tab

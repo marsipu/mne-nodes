@@ -644,11 +644,13 @@ class Scenario:
         self.controller.ensure_subjects_dir(interactive=False)
         self.controller.flush()
         dock = self.window.console_dock
-        count = len(dock.processes)
+        previous = list(dock.processes)
         self.window.viewer.start_nodes([self.node(name) for name in nodes])
-        if len(dock.processes) == count:
+        # An idle console is reused, so the number of processes can stay the same.
+        started = [process for process in dock.processes if process not in previous]
+        if not started:
             raise ScreenshotError(f"Starting {nodes} did not start a process.")
-        process = dock.processes[-1]
+        process = started[0]
         console = process.console
         result = []
         process.allFinished.connect(lambda code, status: result.append(code))

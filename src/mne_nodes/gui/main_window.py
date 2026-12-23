@@ -345,6 +345,9 @@ class MainWindow(QMainWindow):
         snap_nodes_action.toggled.connect(self.set_snap_nodes)
         view_menu.addAction(snap_nodes_action)
         self.snap_nodes_action = snap_nodes_action
+        console_action = self.console_dock.toggleViewAction()
+        console_action.setStatusTip("Show or hide the console (C).")
+        view_menu.addAction(console_action)
         console_wrap_action = QAction(
             "Console &Word Wrap",
             parent=self,
