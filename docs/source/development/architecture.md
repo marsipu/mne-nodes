@@ -82,6 +82,16 @@ flowchart LR
 4. `backend.execution` also provides workers for background GUI operations;
    their signals report results, errors, progress, and cooperative cancellation.
 
+### Parallel recordings
+
+With several recordings in parallel, `backend.parallel_run` starts worker
+processes that execute the same generated script. `Pipeline.recordings` lets each
+worker claim recordings one by one, while the run itself waits and shows their
+output. `Pipeline.groups` yields groups only in the run itself. The processes
+communicate through a temporary folder, which also holds the results of
+subject-level nodes, computed once and shared. Workers end with the run, also if it
+is killed.
+
 ### Python console
 
 `gui.data_console.DataConsole` shows the data of outputs in a console

@@ -158,6 +158,34 @@ Each run replaces the output of the previous one; a second console tab opens onl
 while another run is still in progress. Indicators clear only after a successful
 run; changes made during a run remain pending.
 
+### Run recordings in parallel
+
+By default, a run processes one recording after another. To process several at
+the same time, set **Recordings in parallel** in the **Pipeline** tab of the
+[settings](settings.md). Each recording then runs through all its nodes in a
+process of its own. **CPU cores** limits the cores of the whole run, which are
+divided among these processes: with 16 cores and 4 recordings in parallel, each
+gets 4. A single recording gets all of them.
+
+* Nodes for groups wait for all recordings and then run one after another with
+  all cores.
+* Steps that only depend on the FreeSurfer subject, e.g. the watershed BEM
+  surfaces, run once per run and subject. Other recordings of the subject wait for
+  the result and reuse it.
+* The console shows the output of a recording when it is finished.
+* If a recording fails, those already started are finished, but no others and no
+  groups are run.
+
+Each process keeps the data of its recording in memory, so start with a few, e.g.
+4. More are often not faster, because they share the memory and disk. Keep **1**
+for pipelines with interactive plots, e.g. to mark bad channels, since several
+recordings would open their windows at once.
+
+Leave the parameter `n_jobs` of nodes empty. Functions then use the cores available
+to their recording. A smaller number is kept, e.g. `1` for a function that is
+faster on a single core, and a larger one is limited. Without **CPU cores** and
+parallel recordings, `n_jobs` is passed to the function unchanged.
+
 ### Parameter policy
 
 By default, current parameters are enforced for **all selected recordings**.

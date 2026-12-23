@@ -6,6 +6,15 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Added
+
+* Runs can process several recordings at the same time and divide a configurable
+  number of CPU cores among them. Steps shared by recordings of a subject, e.g.
+  watershed, run only once. Set **Recordings in parallel** and **CPU cores** in
+  the settings and leave `n_jobs` of nodes empty. Plugin functions should have an
+  `n_jobs` parameter instead of setting it in the code. See
+  [Run recordings in parallel](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#run-recordings-in-parallel).
+
 ### Changed
 
 * A new run reuses the console of a finished run and replaces its output. Another

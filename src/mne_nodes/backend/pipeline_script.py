@@ -14,6 +14,7 @@ script, also after the script was edited.
 import importlib
 import os
 import re
+import sys
 import weakref
 from collections.abc import Iterator
 from copy import deepcopy
@@ -33,6 +34,12 @@ from mne_nodes.backend.conditions import (
     call_per_condition,
     condition_parameter,
     input_conditions,
+)
+from mne_nodes.backend.parallel_run import (
+    ParallelRun,
+    RunWorker,
+    create_run,
+    limit_n_jobs,
 )
 from mne_nodes.backend.provenance import adopt_legacy_result, route_paths
 from mne_nodes.backend.routes import (
@@ -139,6 +146,7 @@ class Pipeline:
 
         if not isinstance(config, str | os.PathLike):
             self.ct = config
+            self._parallel = None
         else:
             settings = None
             if project_root is not None:
@@ -158,6 +166,12 @@ class Pipeline:
             )
             if project_root is not None:
                 self._project_paths(Path(project_root), settings)
+            # Only scripts can be run by several processes, not e.g. notebooks.
+            caller = sys._getframe(1).f_globals
+            is_script = caller.get("__name__") == "__main__"
+            self._parallel = create_run(
+                caller.get("__file__") if is_script else None, self.ct.settings
+            )
         # Results of subject-level nodes, reused for all recordings of a subject
         self.subject_cache: dict[tuple, Any] = {}
         self.free_memory = bool(self.ct.settings.get("free_memory_early"))
@@ -205,6 +219,16 @@ class Pipeline:
         """
         if items is None:
             items = self.ct.execution_inputs()[selection_type]
+        if isinstance(self._parallel, RunWorker):
+            for index, item, total in self._parallel.items():
+                yield self.recording(selection_type, item, index + 1, total)
+            return
+        if isinstance(self._parallel, ParallelRun):
+            datatypes = self.ct.get_datatypes()
+            selected = self.ct.execution_inputs().items()
+            total = sum(len(names) for key, names in selected if key in datatypes)
+            if self._parallel.process(list(items), total):
+                return
         is_datatype = selection_type in self.ct.get_datatypes()
         for index, item in enumerate(items, 1):
             recording = Recording(self, selection_type, item, is_datatype)
@@ -212,6 +236,9 @@ class Pipeline:
 
     def groups(self, selection_type: str, items=None) -> Iterator["Group"]:
         """Iterate over the selected groups of a grouping, e.g. subjects."""
+        if isinstance(self._parallel, RunWorker):
+            # Groups need the results of all workers.
+            return
         groups = self.ct.get_group_by(selection_type)
         if items is None:
             items = self.ct.execution_inputs()[selection_type]
@@ -242,9 +269,14 @@ class Pipeline:
         """Report the end of the pipeline and keep plots open, if enabled."""
         global _active
         _active = None
+        if isinstance(self._parallel, RunWorker):
+            self.ct.wait_for_plots()
+            return
         process_log.pipeline_finished(self._start)
         print("Pipeline finished.", flush=True)
         self.ct.wait_for_plots()
+        if self._parallel is not None:
+            self._parallel.finish()
 
     def resolve(self, name: str, *, builtin: bool = False):
         """Return the callable of a node function or of an I/O function."""
@@ -690,6 +722,8 @@ class PipelineItem:
         args = deepcopy(inputs) if copied else dict(inputs)
         parameters = ct.func_parameters(name)
         fingerprint_parameters = parameters
+        # The cores of a run don't change results, so they are not recorded.
+        parameters = limit_n_jobs(parameters)
         per_condition = False
         label = name if route is None else f"{name} ({route})"
         if "command" in meta or meta.get("uses_freesurfer"):
@@ -732,7 +766,10 @@ class PipelineItem:
                         name, selecting, self.source, available
                     )
                     # The definitions of the conditions are part of the fingerprint.
-                    fingerprint_parameters = {**parameters, selecting: conditions}
+                    fingerprint_parameters = {
+                        **fingerprint_parameters,
+                        selecting: conditions,
+                    }
 
                 def run():
                     return call_per_condition(
@@ -801,8 +838,19 @@ class PipelineItem:
         if key in cache:
             process_log.function_cached(label)
             return deepcopy(cache[key])
-        with process_log.function(label):
-            result = run()
+
+        def compute():
+            with process_log.function(label):
+                return run()
+
+        if self.pipeline._parallel is None:
+            result = compute()
+        else:
+            result, reused = self.pipeline._parallel.shared_results.get(
+                key, compute, keep_result=keep_result
+            )
+            if reused:
+                process_log.function_cached(label)
         # Results that are not outputs, e.g. of commands, are not kept.
         cache[key] = deepcopy(result) if keep_result else None
         return result

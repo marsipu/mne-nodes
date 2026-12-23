@@ -196,7 +196,7 @@ def pipeline_start(name: str | None = None) -> float:
 
 def pipeline_finished(start: float) -> None:
     """Close open frames, announce the finished pipeline and stop framing."""
-    _close_item()
+    close_item()
     _emit()
     finished = f"{_glyphs()['done']} Pipeline finished in {_since(start)}"
     _emit(style(finished, BOLD, GREEN))
@@ -219,7 +219,8 @@ def quiet():
         _uninstall()
 
 
-def _close_item() -> None:
+def close_item() -> None:
+    """Close the frame of the current recording or group, if there is one."""
     if _State.item is None:
         return
     name, start = _State.item
@@ -235,7 +236,7 @@ def _close_item() -> None:
 
 def item_start(selection_type: str, item, index: int, total: int) -> None:
     """Close the previous recording/group frame and open a new one."""
-    _close_item()
+    close_item()
     g = _glyphs()
     name = _describe(item)
     counter = f"[{index}/{total}] {selection_type}"
@@ -251,6 +252,32 @@ def item_start(selection_type: str, item, index: int, total: int) -> None:
     _State.frames.append(style(g["v"], MAGENTA) + " ")
     _State.item = (name, time.monotonic())
     _State.last = "item"
+
+
+def parallel_start(n_items: int, workers: int, cores: int) -> None:
+    """Announce recordings processed by several processes."""
+    close_item()
+    _emit()
+    each = "1 core" if cores == 1 else f"{cores} cores"
+    text = f"Processing {n_items} recordings in {workers} processes with {each} each"
+    _emit(style(f"{_glyphs()['start']} {text}", CYAN))
+    _emit(style("Their output is shown when they are finished.", GRAY))
+
+
+def parallel_item(item, index: int, total: int) -> None:
+    """Announce a recording started by another process."""
+    text = f"{_glyphs()['start']} Started {_describe(item)} [{index}/{total}]"
+    _emit(style(text, GRAY))
+
+
+def worker_marker(text: str) -> None:
+    """Tell the run, in a line it does not show, which recording output is of."""
+    if getattr(sys.stdout, "at_line_start", True) is False:
+        sys.stdout.write("\n")
+    sys.stderr.flush()
+    stream = getattr(sys.stdout, "_stream", sys.stdout)
+    stream.write(f"\x1e{text}\x1e\n")
+    stream.flush()
 
 
 @contextmanager

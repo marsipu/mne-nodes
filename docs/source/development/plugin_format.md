@@ -68,6 +68,29 @@ not offered as nodes. `suffix` and `extension` set the BIDS suffix and file
 extension of the saved file. Suffixes are alphanumeric following BIDS, so
 `noise_cov` becomes `noisecov`.
 
+### Use several CPU cores
+
+If a function can use several cores, give it the parameter `n_jobs` with the
+default `None` and pass it on, instead of setting a number in the code:
+
+```python
+def filter_raw(raw, highpass=1, lowpass=30, n_jobs=None):
+    """Filter the recording."""
+    return raw.filter(highpass, lowpass, n_jobs=n_jobs)
+```
+
+```json
+"n_jobs": {"gui": "IntGui", "default": null, "none_select": true}
+```
+
+mne-nodes replaces `None` with the cores available to the recording if
+[recordings run in parallel](../user-guide/pipelines.md#run-recordings-in-parallel)
+or the CPU cores are limited. That number is not recorded with the results, so
+they stay up to date when it changes. An `n_jobs` set in the code is limited to
+the same cores if the function uses joblib, like those of MNE-Python and
+scikit-learn, but it can't use more cores when they are free. Other ways to
+start processes or threads are only limited through the parameter.
+
 ### Conditions
 
 A parameter with the `ConditionGui` widget selects

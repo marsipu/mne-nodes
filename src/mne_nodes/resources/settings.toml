@@ -82,3 +82,26 @@ gui_type = "BoolGui"
 default = false
 alias = "Free memory early"
 description = "Delete data in pipeline scripts right after its last use and read recordings again when needed, instead of keeping them in memory. Use it if long pipelines run out of memory; it takes longer and adds 'del' lines to exported scripts."
+
+[run_cores]
+tab = "Pipeline"
+gui_type = "IntGui"
+default = 0
+alias = "CPU cores"
+description = "Number of CPU cores a run uses at most. Functions running on several cores, also with an n_jobs of their own, divide them among the recordings processed in parallel. Automatic uses all cores for parallel recordings and otherwise leaves n_jobs to the functions."
+
+[run_cores.gui_kwargs]
+min_val = 0
+max_val = 1024
+special_value_text = "Automatic"
+
+[parallel_recordings]
+tab = "Pipeline"
+gui_type = "IntGui"
+default = 1
+alias = "Recordings in parallel"
+description = "Number of recordings processed at the same time, each in a process of its own with its share of the CPU cores. Each needs memory for its data. Use 1 for pipelines with interactive plots."
+
+[parallel_recordings.gui_kwargs]
+min_val = 1
+max_val = 1024
