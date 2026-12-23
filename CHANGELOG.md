@@ -15,6 +15,8 @@ authors. Versions up to 0.1.1 are described on the
   functions have a **Close** button. On macOS, they could only be closed with
   the Escape key.
 * The settings can be opened on macOS, from the **MNE-Nodes** menu.
+* Matplotlib figures stay open after a run on macOS until you close them, if
+  this is enabled in the settings.
 
 ## 0.2.1 (2026-12-21)
 
