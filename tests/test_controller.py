@@ -2756,6 +2756,32 @@ def test_expose_plugin_functions(tmp_path, monkeypatch, with_script):
     assert override.make_watershed_bem is wrapper
 
 
+def test_defer_library_functions(tmp_path, monkeypatch):
+    """Library modules are imported when a function is used, not on loading."""
+    from types import ModuleType
+
+    (tmp_path / "slow_library.py").write_text(
+        "def available():\n    return 1\n", encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(tmp_path)
+    plugin = ModuleType("library_plugin")
+    functions = {
+        name: {"module_name": "slow_library", "api_reference": f"slow_library:{name}"}
+        for name in ("available", "removed")
+    }
+    only_available = {"available": functions["available"]}
+
+    # Loading a plugin again must not import its functions either.
+    for _ in range(2):
+        assert not Controller._expose_plugin_functions(plugin, only_available, None)
+        assert "slow_library" not in sys.modules
+    assert plugin.available() == 1
+    monkeypatch.delitem(sys.modules, "slow_library")
+
+    plugin = ModuleType("library_plugin")
+    assert Controller._expose_plugin_functions(plugin, functions, None) == ["removed"]
+
+
 def test_codegen_submodule_function_executes(ct, monkeypatch):
     """Generated plugin calls resolve to the configured submodule function."""
     import json

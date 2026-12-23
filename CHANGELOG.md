@@ -6,6 +6,17 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Added
+
+* A splash screen shows the progress while MNE-Nodes starts.
+
+### Changed
+
+* MNE-Nodes starts faster, because functions of MNE-Python are only imported
+  when a node uses them.
+* MNE-Nodes has a new logo: a node with the letters and colors of the
+  MNE-Python logo.
+
 ### Fixed
 
 * macOS no longer reports the downloaded standalone application as damaged. It

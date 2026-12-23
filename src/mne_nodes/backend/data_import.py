@@ -3,7 +3,6 @@ from shutil import copy2, copytree
 from tempfile import TemporaryDirectory
 
 import mne
-from mne.datasets import sample
 from mne_bids import (
     BIDSPath,
     get_anat_landmarks,
@@ -30,7 +29,7 @@ datasets = {
             "inverse": "sample_audvis_trunc-meg-eeg-oct-6-meg-inv.fif",
             "stcs": "sample_audvis_trunc-meg",
         },
-        "load": mne.datasets.testing.data_path,
+        "load": lambda: mne.datasets.testing.data_path(),
     },
     "sample": {
         "io_mapping": {
@@ -44,7 +43,7 @@ datasets = {
             "inverse": "sample_audvis-meg-eeg-oct-6-meg-eeg-inv.fif",
             "stcs": "sample_audvis-meg-eeg",
         },
-        "load": mne.datasets.sample.data_path,
+        "load": lambda: mne.datasets.sample.data_path(),
     },
 }
 
@@ -54,7 +53,7 @@ def load_sample_bids(bids_root: str | Path) -> None:
     Code modified from https://mne.tools/mne-bids/stable/auto_examples/convert_mne_sample.html."""
     # Load sample data
     print("Loading sample data...")
-    data_path = sample.data_path()
+    data_path = mne.datasets.sample.data_path()
     event_id = {
         "Auditory/Left": 1,
         "Auditory/Right": 2,

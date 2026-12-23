@@ -11,7 +11,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from copy import copy, deepcopy
 from importlib import import_module
-from importlib.util import module_from_spec, spec_from_file_location
+from importlib.util import find_spec, module_from_spec, spec_from_file_location
 from inspect import getsourcefile, getsourcelines, unwrap
 from os.path import isdir, isfile
 from pathlib import Path, PureWindowsPath
@@ -163,6 +163,51 @@ def _comparable_version(version: str) -> Version | str:
         return Version(Version(version).public)
     except InvalidVersion:
         return version
+
+
+def _source_names(module_name: str) -> set[str]:
+    """Return names that the source of a module defines, without importing it.
+
+    The set is empty for modules that are already imported or without source.
+    """
+    if module_name in sys.modules:
+        return set()
+    try:
+        spec = find_spec(module_name)
+    except ImportError:
+        return set()
+    if spec is None or not spec.has_location:
+        return set()
+    path = Path(spec.origin)
+    if path.suffix != ".py" or not path.is_file():
+        return set()
+    names = set()
+    for node in ast.parse(path.read_bytes()).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.ImportFrom) and node.level:
+            names.update(alias.asname or alias.name for alias in node.names)
+    return names
+
+
+def _defer_functions(plugin: ModuleType, modules: dict[str, str]) -> None:
+    """Import functions into *plugin* from their modules when first accessed.
+
+    Large packages load their modules lazily, too. Importing all of them just to
+    register their functions would slow down the start of the application.
+    """
+
+    def __getattr__(name: str) -> Any:
+        if name not in modules:
+            raise AttributeError(
+                f"module {plugin.__name__!r} has no attribute {name!r}"
+            )
+        function = getattr(import_module(modules[name]), name)
+        setattr(plugin, name, function)
+        return function
+
+    __getattr__.deferred = True
+    plugin.__getattr__ = __getattr__
 
 
 class MissingPluginError(LookupError):
@@ -2467,6 +2512,12 @@ class Controller:
         Returns the functions whose declared module does not provide them, for
         example because the installed version of that package is older.
         """
+        if hasattr(vars(plugin).get("__getattr__"), "deferred"):
+            # Reloading defers the functions again, without importing them now.
+            del plugin.__getattr__
+        can_defer = isinstance(plugin, ModuleType) and "__getattr__" not in vars(plugin)
+        deferred = {}
+        source_names = {}
         missing_functions = [
             function_name
             for function_name in functions
@@ -2538,16 +2589,34 @@ class Controller:
             func_meta = functions[function_name]
             module_name = func_meta.get("module_name")
             if function is None and module_name and not func_meta.get("class_name"):
+                # Only library functions, so that modules of the plugin that cannot
+                # be imported are still found when it is loaded.
+                deferrable = can_defer and bool(func_meta.get("api_reference"))
+                if deferrable and module_name not in source_names:
+                    source_names[module_name] = _source_names(module_name)
+                if deferrable and function_name in source_names[module_name]:
+                    deferred[function_name] = module_name
+                    continue
                 try:
                     module = import_module(module_name)
                 except ImportError as error:
                     logger.warning(f"Cannot import '{module_name}': {error}")
                     module = None
+                if (
+                    deferrable
+                    and module is not None
+                    and function_name not in vars(module)
+                    and function_name in dir(module)
+                ):
+                    deferred[function_name] = module_name
+                    continue
                 function = getattr(module, function_name, None)
                 if function is None:
                     unavailable.append(function_name)
             if function is not None:
                 setattr(plugin, function_name, function)
+        if deferred:
+            _defer_functions(plugin, deferred)
         return unavailable
 
     def load_plugin(self, plugin, plugin_name, plugin_meta):

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>mne-nodes</title>
+  <defs>
+    <!-- The colors and the tilt of the gradient in the MNE-Python logo -->
+    <linearGradient id="mne" gradientUnits="userSpaceOnUse" x1="238" y1="-32" x2="204" y2="180">
+      <stop offset="0" stop-color="#00ffff"/>
+      <stop offset="0.18" stop-color="#17abff"/>
+      <stop offset="0.33" stop-color="#2c6fff"/>
+      <stop offset="0.42" stop-color="#3162ff"/>
+      <stop offset="0.48" stop-color="#7b89ff"/>
+      <stop offset="0.53" stop-color="#ffd0d8"/>
+      <stop offset="0.56" stop-color="#ff9287"/>
+      <stop offset="0.61" stop-color="#ff6131"/>
+      <stop offset="0.79" stop-color="#ffa11a"/>
+      <stop offset="1" stop-color="#ffeb05"/>
+    </linearGradient>
+    <linearGradient id="accent" gradientUnits="userSpaceOnUse" x1="40" y1="0" x2="472" y2="0">
+      <stop offset="0" stop-color="#ffa11a"/>
+      <stop offset="0.35" stop-color="#ff6131"/>
+      <stop offset="0.65" stop-color="#3162ff"/>
+      <stop offset="1" stop-color="#00e5ff"/>
+    </linearGradient>
+  </defs>
+  <!-- Pipes -->
+  <g fill="none" stroke-width="16" stroke-linecap="round">
+    <path d="M8 212 C28 212 18 240 40 240" stroke="#ffa11a"/>
+    <path d="M8 378 C28 378 18 350 40 350" stroke="#ff6131"/>
+    <path d="M472 295 L504 295" stroke="#17abff"/>
+  </g>
+  <!-- Node with its header -->
+  <rect x="40" y="112" width="432" height="288" rx="40" fill="#26282d"/>
+  <path d="M40 184 V152 A40 40 0 0 1 80 112 H432 A40 40 0 0 1 472 152 V184 Z" fill="#363a42"/>
+  <rect x="40" y="180" width="432" height="10" fill="url(#accent)"/>
+  <rect x="78" y="139" width="136" height="16" rx="8" fill="#999fa9"/>
+  <path d="M414 133 L438 147 L414 161 Z" fill="#999fa9" stroke="#999fa9" stroke-width="4" stroke-linejoin="round"/>
+  <rect x="40" y="112" width="432" height="288" rx="40" fill="none" stroke="#626874" stroke-width="8"/>
+  <!-- MNE, with the letters and proportions of the MNE-Python logo -->
+  <g fill="url(#mne)" transform="translate(76 234.5) scale(0.818)">
+    <path d="M0 148 V0 H37 L75 59 L113 0 H149 V148 H110 V73 L82 119 Q75 127 68 119 L39 73 V148 Z"/>
+    <path d="M172 148 V0 H211 L263 80 V0 H302 V148 H264 L212 70 V148 Z"/>
+    <path d="M323 0 H440 V36 H362 V56 H436 V92 H362 V113 H440 V148 H323 Z"/>
+  </g>
+  <!-- Ports -->
+  <g stroke="#26282d" stroke-width="8">
+    <circle cx="40" cy="240" r="21" fill="#ffa11a"/>
+    <circle cx="40" cy="350" r="21" fill="#ff6131"/>
+    <circle cx="472" cy="295" r="21" fill="#17abff"/>
+  </g>
+</svg>

@@ -108,11 +108,10 @@ def main() -> None:
     from qtpy.QtCore import Qt, QTimer
     from qtpy.QtWidgets import QApplication
 
-    from mne_nodes.backend.controller import Controller
-    from mne_nodes.backend.exception_handling import UncaughtHook, get_exception_tuple
+    # Import only what the splash screen needs. The rest is imported while it shows.
     from mne_nodes.backend.streams import init_streams
-    from mne_nodes.gui.dialogs import ErrorDialog
     from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme
+    from mne_nodes.gui.splash_screen import SplashScreen
     from mne_nodes.logger import init_logging, logger
 
     app_name = "mne-nodes"
@@ -132,19 +131,38 @@ def main() -> None:
     logger.info("Starting MNE-Nodes...")
     logger.info(f"Using {qtpy.API_NAME} {qtpy.QT_VERSION}")
 
+    set_app_theme()
+    set_app_font_size()
+    # The progress of each step reflects how long the steps before it take.
+    splash = SplashScreen(version("mne-nodes"))
+    splash.show()
+    splash.show_step("Loading pandas...", 0.02)
+    import pandas  # noqa: F401
+
+    splash.show_step("Loading MNE-Python...", 0.3)
+    import mne  # noqa: F401
+
+    from mne_nodes.backend.exception_handling import UncaughtHook, get_exception_tuple
+    from mne_nodes.gui.dialogs import ErrorDialog
+
     if mne_nodes.debug_mode():
         logger.info("Debug-Mode is activated")
     else:
         qt_exception_hook = UncaughtHook()
         sys.excepthook = qt_exception_hook.exception_hook
 
-    set_app_theme()
-    set_app_font_size()
-    controller = Controller()
+    splash.show_step("Loading the pipeline engine...", 0.36)
+    from mne_nodes.backend.controller import Controller
 
+    splash.show_step("Loading the user interface...", 0.42)
     from mne_nodes.gui.main_window import MainWindow
 
+    splash.show_step("Loading plugins and the pipeline...", 0.5)
+    controller = Controller()
+    splash.show_step("Opening the main window...", 0.85)
     main_window = MainWindow(controller)
+    splash.close()
+    splash.deleteLater()
     # Shows its own errors, which would otherwise close the application here.
     main_window.initialize_welcome_tour()
     try:

@@ -13,7 +13,7 @@ from .dict_gui import DictGui
 from .dual_tuple_gui import DualTupleGui
 from .float_gui import FloatGui
 from .int_gui import IntGui
-from .label_gui import LabelDialog, LabelGui, LabelPicker
+from .label_gui import LabelDialog, LabelGui
 from .list_gui import ListGui
 from .multitype_gui import MultiTypeGui
 from .param import Param, align_titles
@@ -41,7 +41,6 @@ __all__ = [
     "IntGui",
     "LabelDialog",
     "LabelGui",
-    "LabelPicker",
     "ListGui",
     "MultiTypeGui",
     "Param",

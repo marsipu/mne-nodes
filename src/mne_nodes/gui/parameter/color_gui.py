@@ -2,7 +2,6 @@ import re
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from matplotlib.colors import to_rgba
 from qtpy.QtCore import Qt
 from qtpy.QtGui import QColor, QIcon, QPainter, QPixmap
 from qtpy.QtWidgets import QColorDialog, QComboBox, QHBoxLayout, QToolButton
@@ -29,6 +28,8 @@ def _get_color(color_spec: Any) -> QColor:
     if match:
         red, green, blue = match.groups()
         return QColor(int(red), int(green), int(blue))
+
+    from matplotlib.colors import to_rgba
 
     return QColor.fromRgbF(*to_rgba(color_spec))
 

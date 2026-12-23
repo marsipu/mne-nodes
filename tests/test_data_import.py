@@ -393,7 +393,9 @@ def sample_source(tmp_path):
 @pytest.fixture
 def sample_import(monkeypatch, sample_source):
     """Stub large raw/calibration conversion while retaining real MRI/trans I/O."""
-    monkeypatch.setattr(data_import.sample, "data_path", lambda: sample_source)
+    monkeypatch.setattr(
+        data_import.mne.datasets.sample, "data_path", lambda: sample_source
+    )
     monkeypatch.setattr(
         data_import.mne.io,
         "read_raw",
