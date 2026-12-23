@@ -20,7 +20,7 @@
   </g>
   <!-- Ports at the sides, as in the nodes of the application -->
   <g stroke="#26282d" stroke-width="1.5">
-    <circle cx="4" cy="24.5" r="3.4" fill="#ffa11a"/>
-    <circle cx="28" cy="24.5" r="3.4" fill="#17abff"/>
+    <circle cx="4" cy="16" r="3.4" fill="#ffa11a"/>
+    <circle cx="28" cy="16" r="3.4" fill="#17abff"/>
   </g>
 </svg>
