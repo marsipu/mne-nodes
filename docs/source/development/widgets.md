@@ -92,6 +92,12 @@ stylesheet and the font are only for windows of mne-nodes:
 - Number fields keep the width of their value range: build their row with
   `number_row()` instead of stretching them to the width of the node.
 
+Derive dialogs from `BaseDialog`, which adds a **Close** button below the
+contents. macOS shows dialogs opened with `open()` without a title bar, so they
+need a button to close them. Call `add_close_button(layout)` to place it
+elsewhere, or set `close_button = False` if the dialog has its own buttons that
+close it, such as **OK** and **Cancel**.
+
 Model-backed widgets put their buttons into an `ItemToolBar` below or above the
 view and pass it to `build_layout(toolbar=...)`. Parameter widgets that edit
 their value in a dialog show it with `value_preview()` and open the dialog with

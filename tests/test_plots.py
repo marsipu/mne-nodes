@@ -32,6 +32,13 @@ def test_init_plotting_keeps_show_nonblocking_without_interactive_mode(monkeypat
     plt.show(block=True)
     assert calls == [{"block": False}, {"block": False}, {"block": False}]
 
+    # Waiting at the end still blocks, e.g. with the default backend on macOS.
+    monkeypatch.setattr(plt, "get_backend", lambda: "macosx")
+    monkeypatch.setattr(plt, "get_fignums", lambda: [1])
+    calls.clear()
+    wait_for_plots()
+    assert calls == [{"block": True}]
+
 
 PLOT_PLUGIN_CODE = '''
 import mne

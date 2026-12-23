@@ -1,6 +1,7 @@
 # Settings
 
-Click **Settings** in the menu bar. Changes are saved and applied immediately;
+Click **Settings** in the menu bar, or on macOS in the **MNE-Nodes** menu
+(Cmd+,). Changes are saved and applied immediately;
 only the window size needs a restart.
 
 ![The settings dialog](../_static/screenshots/linux/settings.png#only-light)

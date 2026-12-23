@@ -1,9 +1,13 @@
 import time
 
-from qtpy.QtWidgets import QApplication, QDialog, QLabel, QProgressBar, QVBoxLayout
+from qtpy.QtWidgets import QApplication, QLabel, QProgressBar, QVBoxLayout
+
+from mne_nodes.gui.base_dialog import BaseDialog
 
 
-class ProgressDialog(QDialog):
+class ProgressDialog(BaseDialog):
+    close_button = False
+
     def __init__(self, text, maximum=100, parent=None, update_interval_ms=50):
         super().__init__(parent)
 

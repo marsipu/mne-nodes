@@ -10,7 +10,7 @@ from qtpy.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox
 
 import mne_nodes
-from mne_nodes import iswin
+from mne_nodes import ismac, iswin
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, export_project
 from mne_nodes.backend.data_import import load_sample_bids
 from mne_nodes.backend.exception_handling import get_exception_tuple
@@ -296,7 +296,10 @@ class MainWindow(QMainWindow):
         plugin_menu.addAction(add_plugin_action)
         plugin_menu.addSeparator()
         plugin_menu.addAction(manage_plugins_action)
-        exit_action = QAction("&Exit", parent=self)
+        # The menu bar of macOS only shows menus, not single actions. Actions with
+        # these roles move from any menu into the application menu there.
+        single_actions = file_menu if ismac else self.menuBar()
+        exit_action = QAction("&Exit", parent=self, menuRole=QAction.MenuRole.QuitRole)
         exit_action.triggered.connect(self.close)
         # Viewer actions
         autolayout_action = QAction(
@@ -354,9 +357,11 @@ class MainWindow(QMainWindow):
         self.console_wrap_action = console_wrap_action
 
         # Settings Menu
-        settings_action = QAction("&Settings", parent=self)
+        settings_action = QAction(
+            "&Settings", parent=self, menuRole=QAction.MenuRole.PreferencesRole
+        )
         settings_action.triggered.connect(self.show_settings)
-        self.menuBar().addAction(settings_action)
+        single_actions.addAction(settings_action)
 
         # Help Menu
         welcome_tour_action = QAction(
@@ -387,7 +392,7 @@ class MainWindow(QMainWindow):
         help_menu.addAction(about_action)
 
         # Pipeline Menu
-        self.menuBar().addAction(exit_action)
+        single_actions.addAction(exit_action)
 
         # Show the main window
         self.show()

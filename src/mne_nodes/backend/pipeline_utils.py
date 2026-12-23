@@ -172,6 +172,8 @@ def init_plotting() -> None:
         kwargs["block"] = False
         return show(*args, **kwargs)
 
+    # wait_for_plots() needs the original to block at the end of the pipeline.
+    show_nonblocking.original = show
     plt.show = show_nonblocking
 
 
@@ -220,7 +222,7 @@ def wait_for_plots(poll_interval: int = 200) -> None:
             plt.show(block=False)
         else:
             print("Waiting for Matplotlib figures to be closed...", flush=True)
-            plt.show(block=True)
+            getattr(plt.show, "original", plt.show)(block=True)
     windows = open_plot_windows()
     if len(windows) == 0:
         return

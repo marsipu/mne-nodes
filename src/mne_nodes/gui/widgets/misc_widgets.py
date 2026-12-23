@@ -3,7 +3,6 @@ import re
 from qtpy.QtCore import Qt, QTimer
 from qtpy.QtWidgets import (
     QComboBox,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -14,6 +13,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.gui_theme import app_font
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
@@ -32,7 +32,7 @@ class ComboBox(QComboBox):
             super().wheelEvent(event)
 
 
-class SimpleDialog(QDialog):
+class SimpleDialog(BaseDialog):
     def __init__(
         self,
         widget,
@@ -66,11 +66,7 @@ class SimpleDialog(QDialog):
         else:
             layout.addWidget(widget)
 
-        if show_close_bt:
-            close_bt = QPushButton("Close")
-            close_bt.clicked.connect(self.close)
-            layout.addWidget(close_bt)
-
+        self.close_button = show_close_bt
         self.setLayout(layout)
 
     def showEvent(self, event):

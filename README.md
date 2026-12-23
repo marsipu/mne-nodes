@@ -90,6 +90,10 @@ run `python -m mne_nodes` from the terminal or configure your IDE to launch
 the `mne_nodes` module. Install the package first, including for a source checkout.
 
 
+## Questions and Discussions
+Ask questions and get help with your pipelines in the
+[GitHub Discussions](https://github.com/marsipu/mne-nodes/discussions).
+
 ## Bug-Report/Feature-Request
 Please report bugs on GitHub as an [issue](https://github.com/marsipu/mne-nodes/issues/new?template=bug_report.yml).
 And if you got ideas on how to improve the pipeline or some feature-requests,
