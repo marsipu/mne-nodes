@@ -79,27 +79,7 @@ def load_sample_bids(bids_root: str | Path) -> None:
         subject="01", session="01", task=task, run="1", datatype="meg", root=bids_root
     )
     print("Writing data to BIDS format...")
-    write_raw_bids(
-        raw=raw,
-        bids_path=bids_path,
-        events=events_fname,
-        event_id=event_id,
-        empty_room=raw_er,
-        overwrite=True,
-    )
-
-    # Get the sidecar ``.json`` file
-    sidecar_json_bids_path = bids_path.copy().update(suffix="meg", extension=".json")
-    sidecar_json_content = sidecar_json_bids_path.fpath.read_text(encoding="utf-8-sig")
-    print(sidecar_json_content)
-
-    cal_fname = data_path / "SSS" / "sss_cal_mgh.dat"
-    ct_fname = data_path / "SSS" / "ct_sparse_mgh.fif"
-
-    write_meg_calibration(cal_fname, bids_path)
-    write_meg_crosstalk(ct_fname, bids_path)
-    _copy_sample_anatomy(data_path, bids_path, raw.info)
-
+    # Written first, as the name identifies an interrupted copy
     how_to_acknowledge = """\
     If you reference this dataset in a publication, please acknowledge its \
     authors and cite MNE papers: A. Gramfort, M. Luessi, E. Larson, D. Engemann, \
@@ -143,6 +123,27 @@ def load_sample_bids(bids_root: str | Path) -> None:
         doi="doi:10.18112/openneuro.ds000248.v1.2.4",
         overwrite=True,
     )
+    write_raw_bids(
+        raw=raw,
+        bids_path=bids_path,
+        events=events_fname,
+        event_id=event_id,
+        empty_room=raw_er,
+        overwrite=True,
+    )
+
+    # Get the sidecar ``.json`` file
+    sidecar_json_bids_path = bids_path.copy().update(suffix="meg", extension=".json")
+    sidecar_json_content = sidecar_json_bids_path.fpath.read_text(encoding="utf-8-sig")
+    print(sidecar_json_content)
+
+    cal_fname = data_path / "SSS" / "sss_cal_mgh.dat"
+    ct_fname = data_path / "SSS" / "ct_sparse_mgh.fif"
+
+    write_meg_calibration(cal_fname, bids_path)
+    write_meg_crosstalk(ct_fname, bids_path)
+    _copy_sample_anatomy(data_path, bids_path, raw.info)
+
     print("Sample data successfully written to BIDS format.")
 
 

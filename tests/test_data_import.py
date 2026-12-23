@@ -627,7 +627,7 @@ def test_clean_input_node_refresh_after_import_or_root_selection(
 def test_eegbci_is_written_as_complete_bids_dataset(tmp_path, monkeypatch):
     """The motor data get standard channel names, events and one file per run."""
     eegbci = EXAMPLE_DATASETS["eegbci"]
-    requested = []
+    requested, failed = [], []
 
     def read_raw(file):
         info = mne.create_info(["Fc5.", "C3..", "Fp1."], 160.0, "eeg")
@@ -635,14 +635,24 @@ def test_eegbci_is_written_as_complete_bids_dataset(tmp_path, monkeypatch):
         annotations = mne.Annotations([0, 1, 2], [1, 1, 1], ["T0", "T1", "T2"])
         return raw.set_annotations(annotations)
 
-    monkeypatch.setattr(
-        mne.datasets.eegbci,
-        "load_data",
-        lambda subject, run, **kwargs: requested.append((subject, run)) or ["file"],
-    )
+    def load_data(subject, run, **kwargs):
+        if len(requested) == 1 and not failed:
+            failed.append(True)
+            raise ConnectionError
+        requested.append((subject, run))
+        return ["file"]
+
+    monkeypatch.setattr(mne.datasets.eegbci, "load_data", load_data)
     monkeypatch.setattr(mne.io, "read_raw_edf", read_raw)
     root = tmp_path / "eegbci"
     assert not eegbci.is_complete(root)
+    with pytest.raises(ConnectionError):
+        eegbci.load(root)
+    # An interrupted copy may be completed, a folder with other data not.
+    assert not eegbci.is_complete(root)
+    assert eegbci.can_write_to(root)
+    assert not EXAMPLE_DATASETS["tiny"].can_write_to(root)
+    requested.clear()
     eegbci.load(root)
     assert eegbci.is_complete(root)
     assert len(requested) == len(set(requested)) == 9
@@ -653,6 +663,3 @@ def test_eegbci_is_written_as_complete_bids_dataset(tmp_path, monkeypatch):
     assert list(raw.annotations.description) == ["rest", "left", "right"]
     recordings[-1].fpath.unlink()
     assert not eegbci.is_complete(root)
-    # An interrupted copy may be completed, a folder with other data not.
-    assert eegbci.can_write_to(root)
-    assert not EXAMPLE_DATASETS["tiny"].can_write_to(root)

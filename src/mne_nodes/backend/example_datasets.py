@@ -78,8 +78,7 @@ class ExampleDataset:
         Folders with other data are refused, as their files could be replaced.
         """
         if (root / "dataset_description.json").is_file():
-            # MNE-BIDS names a dataset " " until its description is written.
-            return _dataset_name(root) in (self.name, " ")
+            return _dataset_name(root) == self.name
         return not root.exists() or all(
             path.name.startswith(".") or path.name == "derivatives"
             for path in root.iterdir()
@@ -177,6 +176,19 @@ def _eegbci_is_downloaded() -> bool:
 
 def load_eegbci_bids(bids_root: str | Path) -> None:
     """Download EEG of fist movements of three subjects and write it as BIDS."""
+    # Written first, as the name identifies an interrupted copy
+    make_dataset_description(
+        path=bids_root,
+        name="eegbci-motor",
+        authors=["Gerwin Schalk", "Dennis J. McFarland", "Thilo Hinterberger"],
+        data_license="ODC-By 1.0",
+        references_and_links=[
+            "https://doi.org/10.1109/TBME.2004.827072",
+            "https://physionet.org/content/eegmmidb/1.0.0/",
+        ],
+        doi="doi:10.13026/C28G6P",
+        overwrite=True,
+    )
     # MNE-Python 1.14 removes the name used by older versions.
     names = mne.channels.get_builtin_montages()
     montage = "colin27_1005" if "colin27_1005" in names else "standard_1005"
@@ -197,19 +209,6 @@ def load_eegbci_bids(bids_root: str | Path) -> None:
             allow_preload=True,
             overwrite=True,
         )
-    # Written last, as the name marks a complete dataset
-    make_dataset_description(
-        path=bids_root,
-        name="eegbci-motor",
-        authors=["Gerwin Schalk", "Dennis J. McFarland", "Thilo Hinterberger"],
-        data_license="ODC-By 1.0",
-        references_and_links=[
-            "https://doi.org/10.1109/TBME.2004.827072",
-            "https://physionet.org/content/eegmmidb/1.0.0/",
-        ],
-        doi="doi:10.13026/C28G6P",
-        overwrite=True,
-    )
     print("EEG motor data successfully written to BIDS format.")
 
 
