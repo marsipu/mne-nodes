@@ -33,6 +33,7 @@ from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
+from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.dict_widgets import EditDict
 from mne_nodes.gui.widgets.list_widgets import CheckList
@@ -152,9 +153,7 @@ class EventsDialog(QDialog):
         name_bt.clicked.connect(lambda: name_bt.setEnabled(False))
         buttons.addWidget(name_bt)
         buttons.addStretch()
-        close_bt = QPushButton("Close")
-        close_bt.clicked.connect(self.accept)
-        buttons.addWidget(close_bt)
+        add_close_button(self, buttons)
         layout.addLayout(buttons)
 
     def _unnamed_values(self):

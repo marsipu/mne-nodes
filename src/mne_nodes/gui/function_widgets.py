@@ -78,7 +78,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
     get_user_input,
     raise_user_attention,
 )
-from mne_nodes.gui.gui_utils import edit_font
+from mne_nodes.gui.gui_utils import add_close_button, edit_font
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.parameter import (
     BoolGui,
@@ -169,6 +169,10 @@ class DescriptionEditor(QDialog):
         self.viewer = QTextEdit()
         self.viewer.setReadOnly(True)
         layout.addWidget(self.viewer, 1, 1)
+        footer = QHBoxLayout()
+        footer.addStretch()
+        add_close_button(self, footer)
+        layout.addLayout(footer, 2, 0, 1, 2)
         # Initialize text if existing
         if "description" in function_config:
             self.editor.setPlainText(function_config["description"])
@@ -282,6 +286,7 @@ class DataConfiguration(QDialog):
         parameters_bt.clicked.connect(self._open_io_parameters)
         io_layout.addWidget(parameters_bt, alignment=Qt.AlignmentFlag.AlignBottom)
         layout.addLayout(io_layout)
+        add_close_button(self, layout)
 
     def _open_io_parameters(self):
         candidates = [self.data_name, *self.configuration.get("accepted_ports", [])]
@@ -324,6 +329,7 @@ class IOParameters(QDialog):
         layout = QVBoxLayout(self)
         if not self.parameters:
             layout.addWidget(DictGui(data=configuration, name=key, alias="Arguments"))
+            add_close_button(self, layout)
             return
         add_layout = QHBoxLayout()
         self.parameter_cmbx = QComboBox()
@@ -335,6 +341,7 @@ class IOParameters(QDialog):
         self.param_layout = QVBoxLayout()
         layout.addLayout(self.param_layout)
         layout.addStretch()
+        add_close_button(self, layout)
         for name in list(self.kwargs):
             self._add(name)
         self._update_options()
@@ -409,6 +416,7 @@ class ParameterConfiguration(QDialog):
         self.specific_label.hide()
         self.specific_gui_config_layout = QVBoxLayout()
         layout.addLayout(self.specific_gui_config_layout)
+        add_close_button(self, layout)
         # Initialize with appropriate gui
         gui_name = configuration.get("gui") or (
             default_type_guis.get(
@@ -605,6 +613,7 @@ class FunctionImporter(QDialog):
         save_bt.setEnabled(not self.read_only)
         save_bt.clicked.connect(self.save)
         bt_layout.addWidget(save_bt)
+        add_close_button(self, bt_layout)
         tab_layout.addLayout(bt_layout)
         # Init configuration
         config_layout = QFormLayout()

@@ -159,6 +159,10 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 - Do not open dialogs with a parent inside the node graph, where they would be
   drawn into the canvas. Use `dialog_parent(widget)`, `SimpleDialog` or the
   helpers in `gui/dialogs/user_interaction.py`, which choose a suitable parent.
+- Close dialogs the same way everywhere: add Close buttons only with
+  `add_close_button` from `gui/gui_utils.py`, which adds one on macOS, where
+  dialogs opened with `open()` have no title bar, and none elsewhere. Every
+  dialog needs it, unless it has a Cancel button.
 - Size docks and dialogs to their contents with `fit_to_window` from
   `gui/gui_utils.py`. It caps them, so on small displays they never open, or
   have a minimum, larger than their share of the main window or screen. Declare

@@ -16,7 +16,11 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import (
+    DIALOG_MAX_SCREEN_SHARE,
+    add_close_button,
+    fit_to_window,
+)
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.dict_widgets import EditDict
@@ -42,7 +46,6 @@ class SimpleDialog(QDialog):
         scroll=False,
         title=None,
         window_title=None,
-        show_close_bt=True,
     ):
         # Opened from a node, the dialog is still a separate window.
         parent = dialog_parent(parent)
@@ -67,10 +70,7 @@ class SimpleDialog(QDialog):
         else:
             layout.addWidget(widget)
 
-        if show_close_bt:
-            close_bt = QPushButton("Close")
-            close_bt.clicked.connect(self.close)
-            layout.addWidget(close_bt)
+        add_close_button(self, layout)
 
         self.setLayout(layout)
 

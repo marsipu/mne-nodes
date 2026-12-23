@@ -4,7 +4,6 @@ from qtpy.QtCore import QPointF, Qt
 from qtpy.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from qtpy.QtWidgets import (
     QDialog,
-    QDialogButtonBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -23,7 +22,11 @@ from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_style_property, theme_color
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import (
+    DIALOG_MAX_SCREEN_SHARE,
+    add_close_button,
+    fit_to_window,
+)
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import (
     BaseNode,
@@ -139,11 +142,9 @@ class ParameterDialog(QDialog):
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
         scroll_area.setWidget(content)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.close)
         layout = QVBoxLayout(self)
         layout.addWidget(scroll_area)
-        layout.addWidget(buttons)
+        add_close_button(self, layout)
 
     def sizeHint(self):
         hint = super().sizeHint()

@@ -71,7 +71,7 @@ Users can override single tokens with the `theme_colors` setting.
   `"delete"`. Add new meanings to `ICONS` there, from the Material Design Icons
   (`mdi6.*`) of qtawesome, so all icons come from one set. Prefer icon buttons
   with a tooltip to text buttons in toolbars and node headers; keep text for
-  dialog buttons such as **Close**, and do not add icons to checkable menu
+  dialog buttons such as **Cancel**, and do not add icons to checkable menu
   entries, where they would replace the check mark. Icons are as high as a line
   of text, also with larger fonts; use `icon_size(scale, font)` for larger ones,
   e.g. in node headers.

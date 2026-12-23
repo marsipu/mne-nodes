@@ -15,7 +15,11 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.execution import Process
 from mne_nodes.gui.console import ConsoleWidget, MainConsoleWidget
 from mne_nodes.gui.dialogs.user_interaction import warning_message
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import (
+    DIALOG_MAX_SCREEN_SHARE,
+    add_close_button,
+    fit_to_window,
+)
 
 
 class _RunDialog(QDialog):
@@ -40,11 +44,9 @@ class _RunDialog(QDialog):
         self.cancel_bt.clicked.connect(self.cancel)
         self.cancel_bt.setVisible(show_cancel)
         bt_layout.addWidget(self.cancel_bt)
-        self.close_bt = QPushButton("Close")
-        self.close_bt.clicked.connect(self.close)
-        self.close_bt.setEnabled(False)
-        self.close_bt.setVisible(show_close)
-        bt_layout.addWidget(self.close_bt)
+        self.close_bt = add_close_button(self, bt_layout) if show_close else None
+        if self.close_bt is not None:
+            self.close_bt.setEnabled(False)
         layout.addLayout(bt_layout)
 
     def init_content(self, layout):
@@ -62,7 +64,8 @@ class _RunDialog(QDialog):
         """Enable closing once the work has finished."""
         self.is_finished = True
         self.cancel_bt.setEnabled(False)
-        self.close_bt.setEnabled(True)
+        if self.close_bt is not None:
+            self.close_bt.setEnabled(True)
         if self.close_directly:
             self.close()
 

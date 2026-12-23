@@ -10,6 +10,13 @@ authors. Versions up to 0.1.1 are described on the
 
 * Compact nodes show their gear button in the upper-right corner instead of in a
   row of its own, so they take less space.
+* Dialogs have a **Close** button only on macOS, where they can lack a title bar.
+  On Windows and Linux, close them with the title bar or `Esc`.
+
+### Fixed
+
+* On macOS, the function importer, its configuration dialogs and the
+  coregistration dialog have a **Close** button.
 
 ## 0.2.1 (2026-12-21)
 

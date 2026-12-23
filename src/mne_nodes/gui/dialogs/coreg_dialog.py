@@ -26,6 +26,7 @@ from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
 from mne_nodes.gui.dialogs.user_interaction import ask_user, warning_message
+from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.gui.widgets.list_widgets import MarkList
@@ -78,6 +79,7 @@ class CoregDialog(QDialog):
         self.manual_button.clicked.connect(self._open_manual)
         for button in (self.refresh_button, self.auto_button, self.manual_button):
             buttons.addWidget(button)
+        add_close_button(self, buttons)
         layout.addLayout(buttons)
         self._update_buttons()
 

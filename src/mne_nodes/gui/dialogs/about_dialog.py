@@ -39,7 +39,11 @@ from mne_nodes.backend.distribution_info import (
 from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import (
+    DIALOG_MAX_SCREEN_SHARE,
+    add_close_button,
+    fit_to_window,
+)
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
@@ -111,8 +115,7 @@ class AboutDialog(QDialog):
         self.browser.setMarkdown(about_markdown(self.dist))
         layout.addWidget(self.browser, 1)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.close)
+        buttons = QDialogButtonBox()
         licenses_button = buttons.addButton(
             "Licenses", QDialogButtonBox.ButtonRole.ActionRole
         )
@@ -126,6 +129,7 @@ class AboutDialog(QDialog):
         )
         qt_button.setIcon(icon("info"))
         qt_button.clicked.connect(lambda: QApplication.aboutQt())
+        add_close_button(self, buttons)
         layout.addWidget(buttons)
 
     def sizeHint(self) -> QSize:
@@ -197,9 +201,7 @@ class LicensesDialog(QDialog):
         splitter.setStretchFactor(1, 1)
         layout.addWidget(splitter, 1)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.close)
-        layout.addWidget(buttons)
+        add_close_button(self, layout)
 
         self._task = BackgroundTask(
             self, used_distributions, title="Reading package licenses"
