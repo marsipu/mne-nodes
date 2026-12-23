@@ -39,19 +39,14 @@ from mne_nodes.backend.distribution_info import (
 from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
+from mne_nodes.gui.gui_theme import FONT_LICENSES, font_license_text
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
 
 # README sections shown in the about dialog, "" for the text before them
-ABOUT_SECTIONS = (
-    "",
-    "A Node-GUI for mne-python",
-    "Acknowledgments",
-    "Usage of AI",
-    "License",
-)
+ABOUT_SECTIONS = ("", "A Node-GUI for mne-python", "Acknowledgments", "Usage of AI")
 LICENSE_COLUMNS = ("Package", "Version", "License")
 
 
@@ -83,7 +78,7 @@ def about_markdown(dist: Distribution) -> str:
 
 
 class AboutDialog(QDialog):
-    """Show the version, links, acknowledgments and licenses of mne-nodes."""
+    """Show the version, links and acknowledgments of mne-nodes."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(dialog_parent(parent))
@@ -145,9 +140,6 @@ class AboutDialog(QDialog):
     def _open_link(self, url: QUrl) -> None:
         if url.isRelative():
             # Relative README links point to files of the repository.
-            if url.path() in license_texts(self.dist):
-                self.show_licenses()
-                return
             urls = project_urls(self.dist)
             repository = urls.get("Repository") or urls.get("Homepage", "")
             base = QUrl(f"{repository.removesuffix('.git')}/blob/HEAD/")
@@ -156,7 +148,7 @@ class AboutDialog(QDialog):
 
 
 class LicensesDialog(QDialog):
-    """List mne-nodes and the installed packages it uses with their licenses."""
+    """List mne-nodes, its fonts and the packages it uses with their licenses."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(dialog_parent(parent))
@@ -229,13 +221,14 @@ class LicensesDialog(QDialog):
             [
                 (dist.metadata["Name"], dist.version, license_name(dist))
                 for dist in result
-            ],
+            ]
+            + [(f"{family} (font)", "", "OFL-1.1") for family in FONT_LICENSES],
             columns=LICENSE_COLUMNS,
         )
         self.table.view.resizeColumnsToContents()
         self.status.setText(
-            f"{DISTRIBUTION} and the {len(result) - 1} packages it uses, as "
-            "their installed metadata states. Select a package to read its "
+            f"{DISTRIBUTION}, its fonts and the {len(result) - 1} packages it uses, "
+            "as their installed metadata states. Select an entry to read its "
             "license. Use About Qt in the about dialog for the license of Qt."
         )
         names = [canonicalize_name(name) for name in self.table.dataframe["Package"]]
@@ -248,6 +241,10 @@ class LicensesDialog(QDialog):
         if not current.isValid():
             return
         name = self.table.dataframe["Package"].iloc[current.row()]
+        family = name.removesuffix(" (font)")
+        if family in FONT_LICENSES:
+            self.text.setPlainText(font_license_text(family))
+            return
         dist = self.distributions[canonicalize_name(name)]
         texts = license_texts(dist)
         if texts:

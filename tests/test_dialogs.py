@@ -26,7 +26,7 @@ from mne_nodes.gui.dialogs.about_dialog import (
     LicensesDialog,
 )
 from mne_nodes.gui.dialogs.issue_report_dialog import ISSUE_URL, IssueReportDialog
-from mne_nodes.gui.gui_theme import CODE_FONT_FAMILY
+from mne_nodes.gui.gui_theme import CODE_FONT_FAMILY, FONT_LICENSES
 
 
 @pytest.mark.parametrize(
@@ -459,6 +459,11 @@ def test_dialog_exports_and_progress(qtbot):
     qtbot.waitUntil(lambda: licenses._task is None)
     assert "mne-nodes" in set(licenses.table.dataframe["Package"])
     assert "BSD 3-Clause License" in licenses.text.toPlainText()
+    # The fonts shipped with mne-nodes are listed with their license.
+    names = list(licenses.table.dataframe["Package"])
+    for family in FONT_LICENSES:
+        licenses.table.view.selectRow(names.index(f"{family} (font)"))
+        assert "SIL OPEN FONT LICENSE" in licenses.text.toPlainText()
     progress = ProgressDialog("Loading", maximum=2, parent=parent)
     qtbot.addWidget(progress)
     progress.set_value(2)

@@ -12,12 +12,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "BSD-3-Clause"
 # Included in the package metadata and shown in the about dialog.
-license-files = [
-    "LICENSE",
-    "src/mne_nodes/gui/node/nodegraphqt_license.md",
-    "src/mne_nodes/resources/fonts/source_code_pro_license.md",
-    "src/mne_nodes/resources/fonts/source_sans_license.md",
-]
+license-files = ["LICENSE", "src/mne_nodes/gui/node/nodegraphqt_license.md"]
 keywords = ["mne-python", "meg", "eeg", "pipeline", "gui", "heidelberg"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -114,11 +109,7 @@ exclude = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/mne_nodes"]
 # Shipped once, in the metadata licenses (see license-files)
-exclude = [
-    "src/mne_nodes/gui/node/nodegraphqt_license.md",
-    "src/mne_nodes/resources/fonts/source_code_pro_license.md",
-    "src/mne_nodes/resources/fonts/source_sans_license.md",
-]
+exclude = ["src/mne_nodes/gui/node/nodegraphqt_license.md"]
 # Metadata 2.5 (hatchling>=1.33) is not yet accepted by twine's check
 core-metadata-version = "2.4"
 

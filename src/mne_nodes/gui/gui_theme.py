@@ -151,6 +151,10 @@ THEMES: dict[str, dict[str, str]] = {
 # Shipped in resources/fonts
 FONT_FAMILY = "Source Sans 3"
 CODE_FONT_FAMILY = "Source Code Pro"
+FONT_LICENSES = {
+    FONT_FAMILY: "source_sans_license.md",
+    CODE_FONT_FAMILY: "source_code_pro_license.md",
+}
 
 _current: dict[str, str] = {}
 _current_name = ""
@@ -721,6 +725,12 @@ def _load_fonts() -> None:
     for file in (files(resources) / "fonts").iterdir():
         if file.name.endswith(".ttf"):
             QFontDatabase.addApplicationFontFromData(file.read_bytes())
+
+
+def font_license_text(family: str) -> str:
+    """Return the license of a font shipped with mne-nodes."""
+    path = files(resources) / "fonts" / FONT_LICENSES[family]
+    return path.read_text(encoding="utf-8")
 
 
 def font_points(size: float) -> float:
