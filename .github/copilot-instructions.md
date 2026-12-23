@@ -159,6 +159,10 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 - Do not open dialogs with a parent inside the node graph, where they would be
   drawn into the canvas. Use `dialog_parent(widget)`, `SimpleDialog` or the
   helpers in `gui/dialogs/user_interaction.py`, which choose a suitable parent.
+- Open dialogs with `open()` if they must be finished before continuing, e.g.
+  settings, imports and errors, and with `show()` if the main window stays
+  usable next to them, e.g. the parameters of a compact node. Use `exec()` only
+  if the code needs the answer right away.
 - Close dialogs the same way everywhere: add Close buttons only with
   `add_close_button` from `gui/gui_utils.py`, which adds one on macOS, where
   dialogs opened with `open()` have no title bar, and none elsewhere. Every

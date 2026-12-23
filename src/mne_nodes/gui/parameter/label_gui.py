@@ -389,9 +389,8 @@ class LabelGui(Param):
         self.restore_value()
         if self._dialog is None:
             self._dialog = LabelDialog(self)
-            self._dialog.open()
-        else:
-            self._dialog.show()
+        # Not modal, so that labels can be picked in the brain windows.
+        self._dialog.show()
 
     def _set_widget_value(self, value):
         if value is not None:
