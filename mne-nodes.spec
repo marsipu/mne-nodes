@@ -1,5 +1,6 @@
 import importlib.metadata
 import importlib.util
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -80,7 +81,9 @@ for name, dist in sorted(distributions.items()):
             module,
             include_py_files=name in with_sources,
             filter_submodules=lambda module_name: not is_test_module(module_name),
-            exclude_datas=["**/tests/**"],
+            # The applications at the top level of PySide6 (Assistant, Designer and
+            # Linguist) are developer tools, which break the signature on macOS.
+            exclude_datas=["**/tests/**", "*.app"],
         )
         datas.extend(data)
         binaries.extend(binary)
@@ -123,6 +126,9 @@ coll = COLLECT(
     name="mne-nodes",
 )
 if sys.platform == "darwin":
+    # Fail if signing fails. macOS reports downloaded applications with an invalid
+    # signature as damaged and does not offer to open them anyway.
+    os.environ["PYINSTALLER_STRICT_BUNDLE_CODESIGN_ERROR"] = "1"
     # macOS expects up to three numbers as the version of an application.
     release = Version(importlib.metadata.version("mne-nodes")).base_version
     BUNDLE(

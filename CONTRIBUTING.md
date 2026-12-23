@@ -177,8 +177,11 @@ and macOS (Apple silicon) for published releases and when started manually,
 and attaches them to the release. The download links in the documentation
 point to the latest release, so keep the installer names.
 
-The installers are not signed, so Windows and macOS warn when they are
-opened. The [installation instructions](https://marsipu.github.io/mne-nodes/installation.html#standalone-application)
+The installers are not signed with a certificate, so Windows and macOS warn when
+they are opened. The application for macOS has an ad-hoc signature, which needs
+no Apple account. The build fails if this signature is invalid, because macOS
+would report the downloaded application as damaged.
+The [installation instructions](https://marsipu.github.io/mne-nodes/installation.html#standalone-application)
 explain how users open them anyway.
 
 ## Publishing releases
