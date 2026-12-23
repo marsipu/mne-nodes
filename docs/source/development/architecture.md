@@ -29,6 +29,21 @@ Questions to the user still go through the helpers in
 function names shared by plugins. Without the GUI, the controller needs no
 `QApplication` or event loop, as in generated pipeline scripts.
 
+## Startup
+
+`mne_nodes.__main__` shows the splash screen (`gui/splash_screen.py`) before it
+imports MNE-Python, pandas and the main window, which take most of the startup
+time. Modules imported before it, such as `gui/gui_theme.py` and
+`backend/settings.py`, must not import these packages.
+
+Loading a plugin does not import the library functions it lists with an
+`api_reference`. The controller only checks that they exist and imports them when
+they are first used. Keep slow imports that only some users need, such as the 3D
+visualization, inside the functions that need them. To find slow imports, run
+`python -X importtime -m mne_nodes`.
+
+## State
+
 Each kind of state has one owner:
 
 | Owner | Responsible for |

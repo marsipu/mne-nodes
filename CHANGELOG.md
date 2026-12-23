@@ -13,8 +13,16 @@ authors. Versions up to 0.1.1 are described on the
   like mne-nodes, give it a parent, see
   [Styling](https://marsipu.github.io/mne-nodes/development/widgets.html#styling).
 
+### Added
+
+* A splash screen shows the progress while MNE-Nodes starts.
+
 ### Changed
 
+* MNE-Nodes starts faster, because functions of MNE-Python are only imported
+  when a node uses them.
+* MNE-Nodes has a new logo: a node with the letters and colors of the
+  MNE-Python logo. Its icon, e.g. in the taskbar, shows a brain in a node.
 * Compact nodes show their gear button in the upper-right corner instead of in a
   row of its own, so they take less space.
 * Dialogs have a **Close** button only on macOS, where they can lack a title bar.

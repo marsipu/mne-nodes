@@ -32,6 +32,8 @@ one task or concept and update them alongside behavior changes.
 - `src/mne_nodes/gui/`: Qt UI components.
 - `src/mne_nodes/backend/`: workflow control, execution, I/O and code generation.
 - `src/mne_nodes/resources/`: packaged icons, images and welcome-tour examples.
+- `development/logo/`: the logo and the icon as SVG. After changing them, run
+  `python development/render_logo.py` to update all images made from them.
 - `tests/`: tests, shared fixtures and the tiny BIDS dataset; not installed.
 - `development/`: development-only helpers; not installed. Run helpers from the
   repository root, for example `python -m development.param_tester`.

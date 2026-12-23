@@ -203,6 +203,12 @@ def current_theme_name() -> str:
     return _current_name
 
 
+def logo_path(name: str = "logo") -> str:
+    """Return the path of the light or dark "logo" or simpler "icon"."""
+    theme = "light" if current_theme_name() == "light" else "dark"
+    return str(files(resources) / f"mne_nodes_{name}_{theme}.png")
+
+
 def theme_color(token: str, alpha: float | None = None) -> QColor:
     """Return a theme token as QColor, optionally with an opacity of *alpha*."""
     color = QColor(current_theme()[token])
@@ -710,13 +716,8 @@ def set_app_theme() -> None:
     # Cached icons keep the color of the theme they were first drawn in.
     qta.reset_cache()
     qta.set_defaults(color=_current["text"], color_disabled=_current["text_disabled"])
-    icon_name = (
-        "mne_pipeline_icon_light.png"
-        if _current_name == "light"
-        else "mne_pipeline_icon_dark.png"
-    )
-    icon_path = files(resources) / icon_name
-    app.setWindowIcon(QIcon(str(icon_path)))
+    # The small logo is used where the letters of the large one are not legible.
+    app.setWindowIcon(QIcon(logo_path("icon")))
 
 
 @cache

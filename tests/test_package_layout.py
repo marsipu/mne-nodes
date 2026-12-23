@@ -16,8 +16,10 @@ RESOURCES = (
     "Welcome_pipeline.json",
     "example_plugin.py",
     "example_plugin_config.json",
-    "mne_pipeline_icon_dark.png",
-    "mne_pipeline_icon_light.png",
+    "mne_nodes_icon_dark.png",
+    "mne_nodes_icon_light.png",
+    "mne_nodes_logo_dark.png",
+    "mne_nodes_logo_light.png",
     "mne_pipeline_logo_evee_smaller.jpg",
     "wip_overview.png",
 )

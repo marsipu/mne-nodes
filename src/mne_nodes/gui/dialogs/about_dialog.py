@@ -12,7 +12,7 @@ import pandas as pd
 from packaging.utils import canonicalize_name
 from qtpy import API_NAME, PYQT_VERSION, PYSIDE_VERSION, QT_VERSION
 from qtpy.QtCore import QSize, Qt, QUrl
-from qtpy.QtGui import QDesktopServices
+from qtpy.QtGui import QDesktopServices, QIcon
 from qtpy.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -39,7 +39,7 @@ from mne_nodes.backend.distribution_info import (
 from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
-from mne_nodes.gui.gui_theme import FONT_LICENSES, font_license_text
+from mne_nodes.gui.gui_theme import FONT_LICENSES, font_license_text, logo_path
 from mne_nodes.gui.gui_utils import (
     DIALOG_MAX_SCREEN_SHARE,
     add_close_button,
@@ -94,7 +94,7 @@ class AboutDialog(QDialog):
 
         header = QHBoxLayout()
         logo = QLabel()
-        logo.setPixmap(QApplication.windowIcon().pixmap(icon_size(4)))
+        logo.setPixmap(QIcon(logo_path()).pixmap(icon_size(4)))
         header.addWidget(logo, 0, Qt.AlignmentFlag.AlignTop)
         title = QLabel(
             f"<h1>{name}</h1><b>Version {self.dist.version}</b>"

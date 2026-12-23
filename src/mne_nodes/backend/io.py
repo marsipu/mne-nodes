@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import sys
 from ast import literal_eval
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, time
@@ -9,7 +10,6 @@ from typing import Any
 
 import ijson
 import numpy as np
-import pandas as pd
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import Progress
@@ -38,6 +38,8 @@ class TypedJSONEncoder(json.JSONEncoder):
     datetime, etc. Dictionaries are expected to have string-keys."""
 
     def default(self, o: Any) -> Any:
+        # Imported on demand, because pandas would delay the splash screen.
+        pd = sys.modules.get("pandas")
         match o:
             case o if isinstance(o, np.integer):
                 return int(o)
@@ -45,7 +47,7 @@ class TypedJSONEncoder(json.JSONEncoder):
                 return float(o)
             case o if isinstance(o, np.ndarray):
                 return {"numpy_array_type": o.tolist()}
-            case o if isinstance(o, pd.DataFrame):
+            case o if pd is not None and isinstance(o, pd.DataFrame):
                 return {
                     "dataframe_type": {
                         "columns": o.columns.tolist(),
@@ -107,10 +109,14 @@ def type_json_hook(obj: dict[str, Any]) -> Any:
     # Convert keys if converted to string by json
     new_obj = {}
     for key, value in obj.items():
-        try:
-            literal_key = literal_eval(key)
-        except (SyntaxError, ValueError):
+        if key.isidentifier() and key not in ("True", "False", "None"):
+            # Most keys are names, for which parsing would be slow.
             literal_key = key
+        else:
+            try:
+                literal_key = literal_eval(key)
+            except (SyntaxError, ValueError):
+                literal_key = key
         new_obj[literal_key] = value
     # Match type specifiers
     match new_obj:
@@ -137,6 +143,8 @@ def type_json_hook(obj: dict[str, Any]) -> Any:
         case {"slice_type": value}:
             return slice(value["start"], value["stop"], value["step"])
         case {"dataframe_type": value}:
+            import pandas as pd
+
             return pd.DataFrame(
                 data=value["data"], columns=value["columns"], index=value["index"]
             )
