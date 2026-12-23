@@ -1,6 +1,8 @@
 import inspect
 from pathlib import Path
+from shutil import copytree
 
+import mne
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose
@@ -297,3 +299,52 @@ def test_callable_gui_stores_code(qtbot):
     gui._on_widget_changed()
     assert gui.value is None
     assert data["func"] is None
+
+
+def test_label_gui(qtbot, ct, tmp_path):
+    """The label dialog opens, keeps labels unknown to the subject and reopens."""
+    subjects = Path(__file__).parent / "tiny_bids/derivatives/test-data/subjects"
+    subject_dir = tmp_path / "subjects" / "fsaverage"
+    for name in ("label", "surf"):
+        copytree(subjects / "fsaverage" / name, subject_dir / name)
+    (subject_dir / "mri").mkdir()
+    mne.Label([0, 1], hemi="lh", subject="fsaverage").save(
+        subject_dir / "label" / "lh.custom.label"
+    )
+    ct.subjects_dir = subject_dir.parent
+    gui = parameter.LabelGui(
+        data=ct, name="conditions", function_name="test_evokeds", default=[]
+    )
+    qtbot.addWidget(gui)
+    gui.show()
+    gui.value = ["lh.custom-lh", "insula-lh", "missing-lh", "insula-lh"]
+
+    for closing in ("reject", "hide"):
+        gui.show()
+        gui.show_dialog()
+        dialog = gui._dialog
+        assert not dialog.isModal()
+        qtbot.waitUntil(lambda dialog=dialog: bool(dialog.labels))
+        # Labels read for a subject that is no longer chosen are ignored.
+        dialog._labels_loaded("previous", {})
+        assert dialog.subject == "fsaverage"
+        # Duplicates of earlier versions are removed.
+        assert len(dialog.selected) == len(set(dialog.selected))
+        # Labels of other parcellations stay selected and are not doubled.
+        for name in ("Other", "aparc"):
+            dialog.parcellation_cmbx.setCurrentIndex(
+                dialog.parcellation_cmbx.findData(name)
+            )
+        assert {"lh.custom-lh", "missing-lh"} <= set(dialog.selected)
+        assert "insula-lh" in dialog.available
+        dialog.filter.setText("insula")
+        assert dialog.available == ["insula-lh", "insula-rh"]
+        dialog.available_list.clear_all()
+        assert "insula-lh" not in dialog.selected
+        assert "missing-lh" in dialog.selected
+        dialog.available_list.select_all()
+        dialog._toggle_label("insula-rh")
+        dialog._toggle_label(closing)
+        dialog.reject() if closing == "reject" else gui.hide()
+        assert gui._dialog is None
+    assert gui.value == ["lh.custom-lh", "missing-lh", "reject", "insula-lh", "hide"]

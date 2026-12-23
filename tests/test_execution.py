@@ -109,7 +109,7 @@ def test_background_task_dialog(qtbot):
         qtbot.mouseClick(dialog.cancel_bt, Qt.MouseButton.LeftButton)
     assert finished.args == [5]
     assert dialog.isVisible()
-    qtbot.mouseClick(dialog.close_bt, Qt.MouseButton.LeftButton)
+    dialog.close()
     assert not dialog.isVisible()
     assert owner.close()
 

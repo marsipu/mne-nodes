@@ -169,6 +169,10 @@ class DescriptionEditor(BaseDialog):
         self.viewer = QTextEdit()
         self.viewer.setReadOnly(True)
         layout.addWidget(self.viewer, 1, 1)
+        footer = QHBoxLayout()
+        footer.addStretch()
+        self.add_close_button(footer)
+        layout.addLayout(footer, 2, 0, 1, 2)
         # Initialize text if existing
         if "description" in function_config:
             self.editor.setPlainText(function_config["description"])
@@ -282,6 +286,7 @@ class DataConfiguration(BaseDialog):
         parameters_bt.clicked.connect(self._open_io_parameters)
         io_layout.addWidget(parameters_bt, alignment=Qt.AlignmentFlag.AlignBottom)
         layout.addLayout(io_layout)
+        self.add_close_button(layout)
 
     def _open_io_parameters(self):
         candidates = [self.data_name, *self.configuration.get("accepted_ports", [])]
@@ -324,6 +329,7 @@ class IOParameters(BaseDialog):
         layout = QVBoxLayout(self)
         if not self.parameters:
             layout.addWidget(DictGui(data=configuration, name=key, alias="Arguments"))
+            self.add_close_button(layout)
             return
         add_layout = QHBoxLayout()
         self.parameter_cmbx = QComboBox()
@@ -335,6 +341,7 @@ class IOParameters(BaseDialog):
         self.param_layout = QVBoxLayout()
         layout.addLayout(self.param_layout)
         layout.addStretch()
+        self.add_close_button(layout)
         for name in list(self.kwargs):
             self._add(name)
         self._update_options()

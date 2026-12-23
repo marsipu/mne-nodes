@@ -3,8 +3,17 @@ from pathlib import Path
 from qtpy.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
 from qtpy.QtGui import QMouseEvent
 from qtpy.QtTest import QTest
-from qtpy.QtWidgets import QApplication, QWidget
+from qtpy.QtWidgets import (
+    QApplication,
+    QBoxLayout,
+    QDialog,
+    QDialogButtonBox,
+    QGridLayout,
+    QPushButton,
+    QWidget,
+)
 
+import mne_nodes
 from mne_nodes.backend.bids_conversion import is_raw_path
 
 
@@ -103,6 +112,32 @@ def fit_to_window(
     minimum = widget.minimumSizeHint().expandedTo(widget.minimumSize()).boundedTo(limit)
     widget.setMinimumSize(minimum)
     return widget.sizeHint().expandedTo(minimum).boundedTo(limit)
+
+
+def add_close_button(
+    dialog: QDialog, target: QBoxLayout | QGridLayout | QDialogButtonBox
+) -> QPushButton | None:
+    """Add a Close button to *target* on macOS, where dialogs may lack a title bar.
+
+    macOS shows dialogs opened with ``open()`` as sheets without a title bar.
+    Elsewhere, the title bar closes the dialog and None is returned.
+    """
+    if not mne_nodes.ismac:
+        return None
+    button = QPushButton("Close")
+    # Enter in an input field should not close the dialog.
+    button.setAutoDefault(False)
+    button.clicked.connect(dialog.close)
+    if isinstance(target, QDialogButtonBox):
+        target.addButton(button, QDialogButtonBox.ButtonRole.RejectRole)
+    elif isinstance(target, QGridLayout):
+        right = Qt.AlignmentFlag.AlignRight
+        target.addWidget(button, target.rowCount(), 0, 1, -1, right)
+    elif target.direction() == QBoxLayout.Direction.TopToBottom:
+        target.addWidget(button, alignment=Qt.AlignmentFlag.AlignRight)
+    else:
+        target.addWidget(button)
+    return button
 
 
 def mouse_interaction(func):

@@ -3,13 +3,17 @@
 from mne_bids import get_bids_path_from_fname
 from qtpy.QtCore import QSize, Qt
 from qtpy.QtGui import QIcon
-from qtpy.QtWidgets import QDialog, QHeaderView, QLabel, QPushButton, QVBoxLayout
+from qtpy.QtWidgets import QDialog, QHeaderView, QLabel, QVBoxLayout
 
 from mne_nodes.backend.recording_selection import recording_tree
 from mne_nodes.backend.selection_analysis import PlannedOutput, RunPlan
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.gui_theme import theme_color
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import (
+    DIALOG_MAX_SCREEN_SHARE,
+    add_close_button,
+    fit_to_window,
+)
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.tree_widgets import TreeWidget
@@ -112,9 +116,7 @@ class RunPlanDialog(QDialog):
             layout.addWidget(
                 QLabel("No saved outputs are planned for the selected inputs.")
             )
-        close = QPushButton("Close")
-        close.clicked.connect(self.close)
-        layout.addWidget(close)
+        add_close_button(self, layout)
         self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
 
     def sizeHint(self) -> QSize:

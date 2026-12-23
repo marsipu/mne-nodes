@@ -15,6 +15,10 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Changed
 
+* Compact nodes show their gear button in the upper-right corner instead of in a
+  row of its own, so they take less space.
+* Dialogs have a **Close** button only on macOS, where they can lack a title bar.
+  On Windows and Linux, close them with the title bar or `Esc`.
 * mne-nodes comes with its own fonts, Source Sans 3 and, for code and the console,
   Source Code Pro. It looks the same on Windows, macOS and Linux. On macOS,
   text is as large as on the other systems.
@@ -33,12 +37,16 @@ authors. Versions up to 0.1.1 are described on the
 * macOS no longer reports the downloaded standalone application as damaged. It
   still has to be allowed once with **Open Anyway**. See
   [Open MNE-Nodes on macOS](https://marsipu.github.io/mne-nodes/installation.html#open-mne-nodes-on-macos).
-* The coregistration dialog, the function importer and the dialogs to configure
-  functions have a **Close** button. On macOS, they could only be closed with
-  the Escape key.
+* On macOS, the coregistration dialog, the function importer and the dialogs to
+  configure functions have a **Close** button. They could only be closed with the
+  Escape key.
 * The settings can be opened on macOS, from the **MNE-Nodes** menu.
 * Matplotlib figures stay open after a run on macOS until you close them, if
   this is enabled in the settings.
+* Parameters with a label picker (`LabelGui`) can be edited again. The picker
+  reads the labels of the dataset's FreeSurfer subjects and is more compact, with
+  one list to choose from, a filter and the selected labels next to it. Selected
+  labels are no longer doubled or hidden after changing the parcellation.
 
 ## 0.2.1 (2026-12-21)
 

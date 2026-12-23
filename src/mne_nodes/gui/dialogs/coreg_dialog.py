@@ -72,6 +72,7 @@ class CoregDialog(BaseDialog):
         self.manual_button.clicked.connect(self._open_manual)
         for button in (self.refresh_button, self.auto_button, self.manual_button):
             buttons.addWidget(button)
+        self.add_close_button(buttons)
         layout.addLayout(buttons)
         self._update_buttons()
 

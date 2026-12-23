@@ -24,7 +24,11 @@ from mne_nodes.backend.bids_editing import (
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.user_interaction import ask_user, ask_user_custom
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import (
+    DIALOG_MAX_SCREEN_SHARE,
+    add_close_button,
+    fit_to_window,
+)
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
@@ -89,14 +93,11 @@ class RecordingEditorDialog(QDialog):
         buttons.addWidget(reset)
         buttons.addStretch()
         layout.addLayout(buttons)
-        footer = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Apply
-            | QDialogButtonBox.StandardButton.Close
-        )
+        footer = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply)
         footer.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(
             self._apply
         )
-        footer.rejected.connect(self.reject)
+        add_close_button(self, footer)
         layout.addWidget(footer)
         self.load()
 

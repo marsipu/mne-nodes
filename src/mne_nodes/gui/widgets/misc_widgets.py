@@ -41,7 +41,6 @@ class SimpleDialog(BaseDialog):
         scroll=False,
         title=None,
         window_title=None,
-        show_close_bt=True,
     ):
         # Opened from a node, the dialog is still a separate window.
         parent = dialog_parent(parent)
@@ -66,7 +65,6 @@ class SimpleDialog(BaseDialog):
         else:
             layout.addWidget(widget)
 
-        self.close_button = show_close_bt
         self.setLayout(layout)
 
     def showEvent(self, event):

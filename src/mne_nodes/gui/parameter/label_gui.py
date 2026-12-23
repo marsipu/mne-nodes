@@ -1,367 +1,229 @@
-from copy import copy
+from collections import Counter
 from functools import partial
 from typing import Any
 
-import mne
-import numpy as np
 from qtpy.QtWidgets import (
     QComboBox,
+    QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from mne_nodes.backend.controller import Controller
-from mne_nodes.gui.gui_utils import center
+from mne_nodes.backend.exception_handling import ExceptionTuple
+from mne_nodes.backend.freesurfer import read_freesurfer_labels
+from mne_nodes.gui.background_task import BackgroundTask
+from mne_nodes.gui.dialogs import ErrorDialog
+from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.icons import icon
-from mne_nodes.gui.widgets.list_widgets import CheckList, SimpleList
+from mne_nodes.gui.widgets.list_widgets import CheckList, EditList
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
 from .param import Param, icon_button, show_preview, value_preview
 from .utils import convert_list_to_string
 
 
-class LabelPicker(mne.viz.Brain):
-    def __init__(
-        self, paramdlg, parcellation, surface, selected, list_changed_slot, title
-    ):
-        super().__init__(
-            paramdlg._fsmri.name,
-            surf=surface,
-            title=title,
-            subjects_dir=paramdlg.ct.subjects_dir,
-            background=(0, 0, 0),
-        )
-        self._renderer.plotter.show()
-        self.paramdlg = paramdlg
-        self.paramw = paramdlg.paramw
-
-        self.parcellation = parcellation
-        self.selected = selected
-        self.list_changed_slot = list_changed_slot
-
-        self._shown_labels = []
-
-        self.add_text(0, 0.9, "", color="w", font_size=14, name="title")
-
-        self._set_annotations(parcellation)
-        self._init_picking()
-
-        for label_name in selected:
-            hemi = label_name[-2:]
-            self._add_label_name(label_name, hemi)
-
-    def _set_annotations(self, parcellation):
-        fsmri = self.paramdlg._fsmri
-        self.parcellation = parcellation
-        self.clear_glyphs()
-        self.remove_labels()
-        self.remove_annotations()
-        labels = fsmri.get_labels(parcellation=parcellation)
-        if parcellation == "Other":
-            for label in labels:
-                self.add_label(label, borders=True, color="k", alpha=0.75)
-        else:
-            self.add_annotation(
-                parcellation, borders=True, color="k", alpha=0.75, remove_existing=True
-            )
-
-        for hemi in self._hemis:
-            hemi_labels = [lb for lb in labels if lb.hemi == hemi]
-            self._vertex_to_label_id[hemi] = np.full(self.geo[hemi].coords.shape[0], -1)
-            self._annotation_labels[hemi] = hemi_labels
-            for idx, hemi_label in enumerate(hemi_labels):
-                self._vertex_to_label_id[hemi][hemi_label.vertices] = idx
-
-        self._actors["text"]["title"].SetInput(
-            f"Subject={self.paramdlg._fsmri.name}, Parcellation={parcellation}\n"
-            f"Select labels by clicking on them"
-        )
-
-    def _init_picking(self):
-        from vtkmodules.vtkCommonCore import vtkCommand
-        from vtkmodules.vtkRenderingCore import vtkCellPicker
-
-        self._mouse_no_mvt = -1
-        add_obs = self._renderer.plotter.iren.add_observer
-        add_obs(vtkCommand.RenderEvent, self._on_mouse_move)
-        add_obs(vtkCommand.LeftButtonPressEvent, self._on_button_press)
-        add_obs(vtkCommand.EndInteractionEvent, self._on_button_release)
-        self._renderer.plotter.picker = vtkCellPicker()
-        self._renderer.plotter.picker.AddObserver(
-            vtkCommand.EndPickEvent, self._label_picked
-        )
-
-    def _label_picked(self, vtk_picker, _):
-        cell_id = vtk_picker.GetCellId()
-        mesh = vtk_picker.GetDataSet()
-        if mesh is not None:
-            hemi = mesh._hemi
-            if mesh is None or cell_id == -1 or not self._mouse_no_mvt:
-                return
-            pos = np.array(vtk_picker.GetPickPosition())
-            vtk_cell = mesh.GetCell(cell_id)
-            cell = [
-                vtk_cell.GetPointId(point_id)
-                for point_id in range(vtk_cell.GetNumberOfPoints())
-            ]
-            vertices = mesh.points[cell]
-            idx = np.argmin(abs(vertices - pos), axis=0)
-            vertex_id = cell[idx[0]]
-
-            label_id = self._vertex_to_label_id[hemi][vertex_id]
-            label = self._annotation_labels[hemi][label_id]
-
-            if label.name in self.selected:
-                self._remove_label_name(label.name, hemi)
-                self.selected.remove(label.name)
-            else:
-                self._add_label_name(label.name, hemi, label)
-                self.selected.append(label.name)
-            self.list_changed_slot()
-            self.paramdlg.update_selected_display()
-
-            if "label" in self._actors["text"]:
-                self.remove_text("label")
-            if label.color is not None:
-                color = label.color[:3]
-                opacity = label.color[-1]
-            else:
-                color = "w"
-                opacity = 1
-            self.add_text(
-                0,
-                0.05,
-                label.name,
-                color=color,
-                opacity=opacity,
-                font_size=12,
-                name="label",
-            )
-
-    def _add_label_name(self, label_name, hemi, label=None):
-        if label is None:
-            for lb in self._annotation_labels[hemi]:
-                if lb.name == label_name:
-                    label = lb
-                    break
-        if label is not None:
-            self.add_label(label, borders=False)
-            self._shown_labels.append(label_name)
-
-    def _remove_label_name(self, label_name, hemi):
-        self._layered_meshes[hemi].remove_overlay(label_name)
-        self._shown_labels.remove(label_name)
-        self._renderer._update()
-
-    def isclosed(self):
-        if self.plotter is None:
-            self._closed = True
-        return self._closed
-
-    def close(self):
-        if self.plotter is not None:
-            super().close()
-        self._closed = True
-
-
 class LabelDialog(SimpleDialog):
+    """Select labels of a parcellation or of single label files.
+
+    ``selected`` holds the selected labels of all parcellations. The lists and
+    the brain window only show it, see ``_show_selected``.
+    """
+
     def __init__(self, paramw):
         self.main_widget = QWidget()
         super().__init__(
-            self.main_widget,
-            parent=paramw,
-            title="Choose a label!",
-            window_title="Label Picker",
-            modal=False,
+            self.main_widget, parent=paramw, window_title="Label Picker", modal=False
         )
         self.paramw = paramw
         self.ct = paramw.data
-
-        self._parc_picker = None
-        self._extra_picker = None
-        self._fsmri = None
-        self._parcellation = None
-        self._surface = None
-        self._parc_labels = []
-        self._selected_parc_labels = copy(paramw.value) or []
-        self._extra_labels = []
-        self._selected_extra_labels = copy(paramw.value) or []
-
-        self.resize(400, 800)
-        center(self)
-
+        self.picker = None
+        self.subject = None
+        # Labels of the subject by parcellation, see read_freesurfer_labels
+        self.labels = {}
+        self.selected = list(dict.fromkeys(paramw.value or []))
+        # Labels of the current parcellation matching the filter
+        self.available = []
         self._init_layout()
-
         self._subject_changed()
-        self._surface_changed()
 
     def _init_layout(self):
-        layout = QVBoxLayout(self.main_widget)
-
-        layout.addWidget(QLabel("Choose a subject:"))
-        self.fsmri_cmbx = QComboBox()
-        self.fsmri_cmbx.addItems(self.ct.pr.all_fsmri)
-        self.fsmri_cmbx.activated.connect(self._subject_changed)
-        layout.addWidget(self.fsmri_cmbx)
-
-        layout.addWidget(QLabel("Choose a parcellation:"))
+        self.subject_cmbx = QComboBox()
+        self.subject_cmbx.addItems(self.ct.get_datatype_items("subject"))
+        self.subject_cmbx.activated.connect(self._subject_changed)
         self.parcellation_cmbx = QComboBox()
-        self.parcellation_cmbx.activated.connect(self._parc_changed)
-        layout.addWidget(self.parcellation_cmbx)
-
-        layout.addWidget(QLabel("Choose a surface:"))
+        self.parcellation_cmbx.setToolTip(
+            "Labels selected in other parcellations stay selected."
+        )
+        self.parcellation_cmbx.currentIndexChanged.connect(self._parcellation_changed)
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText("Filter labels")
+        self.filter.setClearButtonEnabled(True)
+        self.filter.textChanged.connect(self._update_available)
         self.surface_cmbx = QComboBox()
         self.surface_cmbx.addItems(["inflated", "pial", "white"])
+        self.surface_cmbx.setToolTip("The brain surface shown in the 3D window.")
         self.surface_cmbx.activated.connect(self._surface_changed)
-        layout.addWidget(self.surface_cmbx)
+        self.pick_bt = QPushButton(icon("brain"), "Pick in 3D brain")
+        self.pick_bt.setEnabled(False)
+        self.pick_bt.clicked.connect(self._open_picker)
 
-        self.selected_display = SimpleList(
-            data=self._selected_parc_labels + self._selected_extra_labels,
-            title="Selected Labels",
-        )
-        layout.addWidget(self.selected_display)
-
-        self.parc_label_list = CheckList(
-            data=self._parc_labels,
-            checked=self._selected_parc_labels,
-            ui_buttons=True,
+        self.available_list = CheckList(
+            self.available,
+            self.selected,
             ui_button_pos="bottom",
-            title="Parcellation Labels",
+            title="Labels",
+            keep_hidden=True,
         )
-        self.parc_label_list.checkedChanged.connect(
-            partial(self._labels_changed, picker_name="parcellation")
-        )
-        layout.addWidget(self.parc_label_list)
-
-        self.extra_label_list = CheckList(
-            data=self._extra_labels,
-            checked=self._selected_extra_labels,
-            ui_buttons=True,
+        self.available_list.checkedChanged.connect(self._show_selected)
+        self.selected_list = EditList(
+            self.selected,
             ui_button_pos="bottom",
-            title="Extra Labels",
+            extended_selection=True,
+            title="Selected",
         )
-        self.extra_label_list.checkedChanged.connect(
-            partial(self._labels_changed, picker_name="extra")
-        )
-        layout.addWidget(self.extra_label_list)
+        self.selected_list.dataChanged.connect(self._show_selected)
 
-        self.choose_parc_bt = QPushButton(icon("brain"), "Choose Parcellation Labels")
-        self.choose_parc_bt.clicked.connect(self._open_parc_picker)
-        layout.addWidget(self.choose_parc_bt)
-
-        self.choose_extra_bt = QPushButton(icon("checklist"), "Choose Extra Labels")
-        self.choose_extra_bt.clicked.connect(self._open_extra_picker)
-        layout.addWidget(self.choose_extra_bt)
+        layout = QVBoxLayout(self.main_widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        form = QFormLayout()
+        form.addRow("Subject", self.subject_cmbx)
+        form.addRow("Parcellation", self.parcellation_cmbx)
+        layout.addLayout(form)
+        lists = QGridLayout()
+        lists.addWidget(self.filter, 0, 0)
+        brain_layout = QHBoxLayout()
+        brain_layout.addWidget(QLabel("Surface"))
+        brain_layout.addWidget(self.surface_cmbx)
+        brain_layout.addWidget(self.pick_bt, stretch=1)
+        lists.addLayout(brain_layout, 0, 1)
+        lists.addWidget(self.available_list, 1, 0)
+        lists.addWidget(self.selected_list, 1, 1)
+        lists.setColumnStretch(0, 1)
+        lists.setColumnStretch(1, 1)
+        layout.addLayout(lists)
 
     def _subject_changed(self):
-        self._fsmri = None
+        """Read the labels of the chosen subject in a worker."""
+        subject = self.subject_cmbx.currentText()
+        self._task = BackgroundTask(
+            self,
+            read_freesurfer_labels,
+            title="Reading labels",
+            subject=subject,
+            subjects_dir=self.ct.subjects_dir,
+        )
+        self._task.finished.connect(partial(self._labels_loaded, subject))
 
+    def _labels_loaded(self, subject, labels):
+        if subject != self.subject_cmbx.currentText():
+            # Another subject was chosen while reading.
+            return
+        if isinstance(labels, ExceptionTuple):
+            ErrorDialog(labels, self, "Could not read the labels").open()
+            return
+        previous = self.parcellation_cmbx.currentData()
+        self.subject = subject
+        self.labels = {name: lbs for name, lbs in labels.items() if lbs}
+        if previous not in self.labels:
+            # Start where most of the selected labels are.
+            selected = set(self.selected)
+            counts = Counter(
+                {
+                    name: len(selected.intersection(label.name for label in lbs))
+                    for name, lbs in self.labels.items()
+                }
+            )
+            default = "aparc" if "aparc" in self.labels else None
+            previous = max(counts, key=lambda n: (counts[n], n == default), default="")
+        self.parcellation_cmbx.blockSignals(True)
         self.parcellation_cmbx.clear()
-        self.parcellation_cmbx.addItems(self._fsmri.parcellations)
+        for name in sorted(self.labels, key=lambda name: name == "Other"):
+            text = "Single label files" if name == "Other" else name
+            self.parcellation_cmbx.addItem(text, name)
+        self.parcellation_cmbx.setCurrentIndex(
+            self.parcellation_cmbx.findData(previous)
+        )
+        self.parcellation_cmbx.blockSignals(False)
+        self.pick_bt.setEnabled(bool(self.labels))
+        self._update_available()
+        self._surface_changed()
 
-        self._extra_labels.clear()
-        self._extra_labels += [lb.name for lb in self._fsmri.labels["Other"]]
-        self.extra_label_list.content_changed()
+    def _current_labels(self):
+        return self.labels.get(self.parcellation_cmbx.currentData(), [])
 
-        old_selected_extra = self._selected_extra_labels.copy()
-        self._selected_extra_labels.clear()
-        self._selected_extra_labels += [
-            lb for lb in old_selected_extra if lb in self._extra_labels
-        ]
-        self.extra_label_list.content_changed()
+    def _picker_open(self):
+        return self.picker is not None and not self.picker.isclosed()
 
-        all_labels_exept_other = []
-        for parc_name, labels in self._fsmri.labels.items():
-            if parc_name != "Other":
-                all_labels_exept_other += [lb.name for lb in labels]
-        old_selected_parc = self._selected_parc_labels.copy()
-        self._selected_parc_labels.clear()
-        self._selected_parc_labels += [
-            lb for lb in old_selected_parc if lb in all_labels_exept_other
-        ]
+    def _parcellation_changed(self):
+        self._update_available()
+        if self._picker_open():
+            self.picker.set_labels(
+                self.parcellation_cmbx.currentText(), self._current_labels()
+            )
+            self.picker.show_selected(self.selected)
 
-        if self._parc_picker is not None and not self._parc_picker.isclosed():
-            self._parc_picker.close()
-            self._open_parc_picker()
-        if self._extra_picker is not None and not self._extra_picker.isclosed():
-            self._extra_picker.close()
-            self._open_extra_picker()
+    def _update_available(self):
+        """List the labels of the parcellation which match the filter."""
+        text = self.filter.text().strip().lower()
+        names = dict.fromkeys(label.name for label in self._current_labels())
+        self.available[:] = [name for name in names if text in name.lower()]
+        self.available_list.content_changed()
 
-        self._parc_changed()
+    def _show_selected(self, *_args):
+        """Show the selected labels in both lists and the brain."""
+        self.available_list.content_changed()
+        self.selected_list.content_changed()
+        if self._picker_open():
+            self.picker.show_selected(self.selected)
 
-    def _parc_changed(self):
-        self._parc_labels.clear()
-
-        self._parcellation = self.parcellation_cmbx.currentText()
-        if self._parcellation in self._fsmri.labels:
-            self._parc_labels += [
-                lb.name for lb in self._fsmri.labels[self._parcellation]
-            ]
-
-        self.parc_label_list.content_changed()
-
-        if self._parc_picker is not None and not self._parc_picker.isclosed():
-            self._parc_picker._set_annotations(self._parcellation)
-            for label_name in [
-                lb for lb in self._selected_parc_labels if lb in self._parc_labels
-            ]:
-                hemi = label_name[-2:]
-                self._parc_picker._add_label_name(label_name, hemi)
+    def _toggle_label(self, name):
+        """Select or deselect a label clicked in the brain."""
+        if name in self.selected:
+            self.selected.remove(name)
+        else:
+            self.selected.append(name)
+        self._show_selected()
 
     def _surface_changed(self):
-        self._surface = self.surface_cmbx.currentText()
-        if self._parc_picker is not None and not self._parc_picker.isclosed():
-            self._parc_picker.close()
-            self._open_parc_picker()
+        if self._picker_open():
+            self._open_picker()
 
-    def update_selected_display(self):
-        self.selected_display.replace_data(
-            self._selected_parc_labels + self._selected_extra_labels
+    def _open_picker(self):
+        """Open the brain window, replacing an open one, or tell why it can't."""
+        # Imports the 3D visualization of MNE-Python, which is slow.
+        from .label_picker import LabelPicker
+
+        if self._picker_open():
+            self.picker.close()
+        surface = self.surface_cmbx.currentText()
+        surf_dir = self.ct.subjects_dir / self.subject / "surf"
+        files = [f"{hemi}.{surface}" for hemi in ("lh", "rh")]
+        missing = [name for name in files if not (surf_dir / name).is_file()]
+        if missing:
+            raise_user_attention(
+                f"The surface files {', '.join(missing)} are missing in {surf_dir}.",
+                parent=self,
+            )
+            return
+        self.picker = LabelPicker(
+            self.subject, self.ct.subjects_dir, surface, self._toggle_label
         )
+        self._parcellation_changed()
 
-    def _labels_changed(self, labels, picker_name):
-        picker = (
-            self._parc_picker if picker_name == "parcellation" else self._extra_picker
-        )
-        if picker is not None:
-            shown_labels = picker._shown_labels
-            for add_name in [lb for lb in labels if lb not in shown_labels]:
-                hemi = add_name[-2:]
-                picker._add_label_name(add_name, hemi)
-            for remove_name in [lb for lb in shown_labels if lb not in labels]:
-                hemi = remove_name[-2:]
-                picker._remove_label_name(remove_name, hemi)
-        self.update_selected_display()
-
-    def _open_parc_picker(self):
-        self._parc_picker = LabelPicker(
-            self,
-            self._parcellation,
-            self._surface,
-            self._selected_parc_labels,
-            self.parc_label_list.content_changed,
-            title="Pick parcellation labels",
-        )
-
-    def _open_extra_picker(self):
-        self._extra_picker = LabelPicker(
-            self,
-            "Other",
-            self._surface,
-            self._selected_extra_labels,
-            self.extra_label_list.content_changed,
-            title="Pick extra labels",
-        )
-
-    def closeEvent(self, event):
-        self.paramw.set_param(self._selected_parc_labels + self._selected_extra_labels)
-        for picker in [self._parc_picker, self._extra_picker]:
-            if picker is not None and not picker.isclosed():
-                picker.close()
-        self.hide()
+    def done(self, result):
+        """Apply the selected labels, however the dialog is closed."""
+        if self._picker_open():
+            self.picker.close()
+        labels = list(dict.fromkeys(name for name in self.selected if name))
+        if labels != self.paramw.value:
+            self.paramw.set_param(labels)
+        super().done(result)
 
 
 class LabelGui(Param):
@@ -386,12 +248,31 @@ class LabelGui(Param):
         self.init_ui(check_list_layout)
 
     def show_dialog(self):
+        if self._dialog is not None:
+            self._dialog.raise_()
+            self._dialog.activateWindow()
+            return
+        if not self.data.get_datatype_items("subject"):
+            raise_user_attention(
+                "There are no FreeSurfer subjects to choose labels from. Add them "
+                "with BIDS > Import FreeSurfer subjects.",
+                parent=self,
+            )
+            return
         self.restore_value()
-        if self._dialog is None:
-            self._dialog = LabelDialog(self)
-            self._dialog.open()
-        else:
-            self._dialog.show()
+        self._dialog = LabelDialog(self)
+        self._dialog.finished.connect(self._dialog_closed)
+        # Not modal, so that labels can be picked in the brain windows.
+        self._dialog.show()
+
+    def _dialog_closed(self):
+        self._dialog = None
+
+    def hideEvent(self, event):
+        """Close the dialog with the node or window containing this widget."""
+        if self._dialog is not None and not event.spontaneous():
+            self._dialog.close()
+        super().hideEvent(event)
 
     def _set_widget_value(self, value):
         if value is not None:

@@ -1,5 +1,7 @@
 """Test error reporting without contacting GitHub or sharing private data."""
 
+import ast
+import re
 from pathlib import Path
 from threading import Event, get_ident
 from types import SimpleNamespace
@@ -8,8 +10,9 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from qtpy.QtCore import QObject, Qt, QTimer, Signal
 from qtpy.QtGui import QFontInfo
-from qtpy.QtWidgets import QApplication, QTextEdit, QWidget
+from qtpy.QtWidgets import QApplication, QPushButton, QTextEdit, QWidget
 
+import mne_nodes
 from mne_nodes.backend import issue_reporting
 from mne_nodes.backend.distribution_info import readme_sections
 from mne_nodes.gui import dialogs
@@ -27,6 +30,7 @@ from mne_nodes.gui.dialogs.about_dialog import (
 )
 from mne_nodes.gui.dialogs.issue_report_dialog import ISSUE_URL, IssueReportDialog
 from mne_nodes.gui.gui_theme import CODE_FONT_FAMILY, FONT_LICENSES
+from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
 
 @pytest.mark.parametrize(
@@ -136,11 +140,43 @@ def test_error_dialog_layout(qtbot):
     assert dialog.display.isReadOnly()
     assert dialog.display.lineWrapMode() == QTextEdit.LineWrapMode.NoWrap
     assert QFontInfo(dialog.display.font()).family() == CODE_FONT_FAMILY
-    assert dialog.close_bt.isDefault()
     # The buttons share one row; icons may make some 1 px taller.
     rows = {bt.geometry().center().y() for bt in (dialog.copy_bt, dialog.issue_bt)}
-    assert rows == {dialog.close_bt.geometry().center().y()}
+    assert len(rows) == 1
     assert dialog.copy_bt.width() < dialog.width() / 2
+
+
+@pytest.mark.parametrize("ismac", [False, True])
+def test_close_buttons(qtbot, monkeypatch, ismac):
+    """Dialogs have a Close button only on macOS, where sheets lack a title bar."""
+    monkeypatch.setattr(mne_nodes, "ismac", ismac)
+    dialog = SimpleDialog(QWidget())
+    qtbot.addWidget(dialog)
+    dialog.open()
+    buttons = [b for b in dialog.findChildren(QPushButton) if b.text() == "Close"]
+    assert len(buttons) == ismac
+    if ismac:
+        buttons[0].click()
+        assert not dialog.isVisible()
+
+
+def test_dialogs_use_shared_close_button():
+    """Each dialog can be closed on macOS, through the shared Close button only."""
+    problems = []
+    for path in Path(mne_nodes.__file__).parent.rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if path.name != "gui_utils.py" and re.search(
+            r'QPushButton\([^)]*"Close"|StandardButton\.Close', source
+        ):
+            problems.append(f"{path.name}: use add_close_button")
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ClassDef) and any(
+                getattr(base, "id", "") == "QDialog" for base in node.bases
+            ):
+                code = ast.get_source_segment(source, node)
+                if "add_close_button(" not in code and "Cancel" not in code:
+                    problems.append(f"{node.name}: no Close or Cancel button")
+    assert not problems
 
 
 @pytest.mark.parametrize("close_during_work", [False, True])

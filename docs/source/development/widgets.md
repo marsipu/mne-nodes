@@ -85,7 +85,7 @@ stylesheet and the font are only for windows of mne-nodes:
   `"delete"`. Add new meanings to `ICONS` there, from the Material Design Icons
   (`mdi6.*`) of qtawesome, so all icons come from one set. Prefer icon buttons
   with a tooltip to text buttons in toolbars and node headers; keep text for
-  dialog buttons such as **Close**, and do not add icons to checkable menu
+  dialog buttons such as **Cancel**, and do not add icons to checkable menu
   entries, where they would replace the check mark. Icons are as high as a line
   of text, also with larger fonts; use `icon_size(scale, font)` for larger ones,
   e.g. in node headers.
@@ -93,8 +93,8 @@ stylesheet and the font are only for windows of mne-nodes:
   `number_row()` instead of stretching them to the width of the node.
 
 Derive dialogs from `BaseDialog`, which adds a **Close** button below the
-contents. macOS shows dialogs opened with `open()` without a title bar, so they
-need a button to close them. Call `add_close_button(layout)` to place it
+contents on macOS only. macOS shows dialogs opened with `open()` without a title
+bar, so they need a button to close them. Call `add_close_button(layout)` to place it
 elsewhere, or set `close_button = False` if the dialog has its own buttons that
 close it, such as **OK** and **Cancel**.
 

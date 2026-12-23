@@ -57,8 +57,8 @@ violations on Windows when done before the Qt application is fully initialized.
     - last time checked (2021-06-11) with MacOS 10.14 & 10.16 and PyQt 5.12.9
       this issue was gone
 - **Modal Dialogs don't have a close-button in the window-top on MacOS!!!**
-  Thus if no custom modal QDialog is implemented, a "Close"-Button should be
-  provided for all modal dialogs.
+  Thus every dialog without a "Cancel"-Button derives from
+  `BaseDialog` or calls `add_close_button` (`gui/gui_utils.py`), which adds a "Close"-Button on MacOS only.
 
 ## Multiprocessing
 
