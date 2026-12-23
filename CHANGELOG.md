@@ -6,6 +6,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+## 0.2.2 (2026-12-23)
+
 ### Compatibility
 
 * Windows that plugins open without a parent no longer get the stylesheet and
