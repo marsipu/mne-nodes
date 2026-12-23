@@ -168,7 +168,8 @@ def _comparable_version(version: str) -> Version | str:
 def _source_names(module_name: str) -> set[str]:
     """Return names that the source of a module defines, without importing it.
 
-    The set is empty for modules that are already imported or without source.
+    The set is empty for modules that are already imported or without source, and
+    for those that need a package which is not installed.
     """
     if module_name in sys.modules:
         return set()
@@ -182,11 +183,18 @@ def _source_names(module_name: str) -> set[str]:
     if path.suffix != ".py" or not path.is_file():
         return set()
     names = set()
+    packages = set()
     for node in ast.parse(path.read_bytes()).body:
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
             names.add(node.name)
         elif isinstance(node, ast.ImportFrom) and node.level:
             names.update(alias.asname or alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            packages.add(node.module.split(".")[0])
+        elif isinstance(node, ast.Import):
+            packages.update(alias.name.split(".")[0] for alias in node.names)
+    if any(name not in sys.modules and find_spec(name) is None for name in packages):
+        return set()
     return names
 
 

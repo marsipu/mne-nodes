@@ -2781,6 +2781,21 @@ def test_defer_library_functions(tmp_path, monkeypatch):
     plugin = ModuleType("library_plugin")
     assert Controller._expose_plugin_functions(plugin, functions, None) == ["removed"]
 
+    # A missing dependency of the library is found on loading, not on first use.
+    (tmp_path / "broken_library.py").write_text(
+        "import not_installed_dependency\n\n\ndef func():\n    return 1\n",
+        encoding="utf-8",
+    )
+    broken = {
+        "func": {
+            "module_name": "broken_library",
+            "api_reference": "broken_library:func",
+        }
+    }
+    plugin = ModuleType("library_plugin")
+    assert Controller._expose_plugin_functions(plugin, broken, None) == ["func"]
+    assert not hasattr(plugin, "func")
+
 
 def test_codegen_submodule_function_executes(ct, monkeypatch):
     """Generated plugin calls resolve to the configured submodule function."""
