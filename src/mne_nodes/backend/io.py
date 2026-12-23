@@ -14,6 +14,8 @@ from rich.console import Console
 from rich.markup import escape
 from rich.progress import Progress
 
+from mne_nodes.backend import process_log
+
 
 def encode_tuples(input_dict: dict[str, Any]) -> dict[str, Any]:
     """Encode tuples in a dictionary, because JSON does not recognize them."""
@@ -287,6 +289,7 @@ def load_json_console(file_path: os.PathLike) -> dict:
             force_terminal=True if gui_console else None,
             legacy_windows=False if gui_console else None,
         ),
+        disable=process_log.is_quiet(),
         redirect_stdout=False,
         redirect_stderr=False,
     ) as progress:

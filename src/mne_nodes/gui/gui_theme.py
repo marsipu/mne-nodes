@@ -257,14 +257,15 @@ def _use_system_font(widget: QWidget, style: QStyle) -> None:
         widgets = [root, *root.findChildren(QWidget)]
     system_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont)
     for item in widgets:
-        font = item.font().resolve(system_font)
+        # Widgets of other packages may use the name for something else (qtconsole).
+        font = QWidget.font(item).resolve(system_font)
         # Only properties set explicitly replace those of the application font.
         font.setFamilies(font.families())
         if font.pointSizeF() > 0:
             font.setPointSizeF(font.pointSizeF())
         else:
             font.setPixelSize(font.pixelSize())
-        item.setFont(font)
+        QWidget.setFont(item, font)
 
 
 def get_palette(theme: str) -> QPalette:
@@ -678,7 +679,7 @@ class AppStyle(QProxyStyle):
         """Grow the icon sizes with the font of the widget."""
         size = super().pixelMetric(metric, option, widget)
         if metric in self._ICON_METRICS:
-            font = widget.font() if widget is not None else QApplication.font()
+            font = QApplication.font() if widget is None else QWidget.font(widget)
             size = max(size, QFontMetrics(font).height())
         return size
 

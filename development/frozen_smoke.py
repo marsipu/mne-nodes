@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from importlib import import_module
 from importlib.resources import files
@@ -17,6 +18,10 @@ assert sys.stdout.encoding == "utf-8", sys.stdout.encoding
 
 # Process pools (e.g. MNE's n_jobs) start helper processes with the executable.
 assert Parallel(n_jobs=2)(delayed(abs)(-i) for i in range(4)) == [0, 1, 2, 3]
+
+# The Python console starts its kernel with the executable.
+kernel = [sys.executable, "-m", "ipykernel_launcher", "--version"]
+assert subprocess.run(kernel, check=False, timeout=120).returncode == 0
 
 app = QApplication([])
 

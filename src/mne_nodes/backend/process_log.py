@@ -65,6 +65,7 @@ class _State:
     frames: ClassVar[list[str]] = []
     item: tuple[str, float] | None = None
     last: str | None = None
+    quiet: bool = False
 
 
 def use_color() -> bool:
@@ -130,6 +131,8 @@ class FramedStream:
 
 
 def _install() -> None:
+    if _State.quiet:
+        return
     for name in ("stdout", "stderr"):
         stream = getattr(sys, name)
         if not isinstance(stream, FramedStream):
@@ -147,6 +150,8 @@ def _uninstall() -> None:
 
 
 def _emit(text: str = "") -> None:
+    if _State.quiet:
+        return
     if getattr(sys.stdout, "at_line_start", True) is False:
         text = "\n" + text
     try:
@@ -196,6 +201,22 @@ def pipeline_finished(start: float) -> None:
     finished = f"{_glyphs()['done']} Pipeline finished in {_since(start)}"
     _emit(style(finished, BOLD, GREEN))
     _uninstall()
+
+
+def is_quiet() -> bool:
+    """Whether messages of the pipeline are not shown, see ``quiet``."""
+    return _State.quiet
+
+
+@contextmanager
+def quiet():
+    """Show no messages of the pipeline, e.g. in the Python console."""
+    _State.quiet = True
+    try:
+        yield
+    finally:
+        _State.quiet = False
+        _uninstall()
 
 
 def _close_item() -> None:

@@ -3811,10 +3811,11 @@ class Controller:
         if self.settings.get("keep_plots_open"):
             wait_for_plots()
 
-    def prepare_run(self, node_sequence) -> list[str] | None:
-        """Write the pipeline code and return the arguments to run it with.
+    def prepare_process(self) -> Path | None:
+        """Save what another process running this pipeline reads from its files.
 
-        Returns None if the run would not use the current dataset settings.
+        Returns the folder for its code, or None if the process would not use the
+        current dataset settings.
         """
         try:
             # The user chooses other folders if these can't be written.
@@ -3831,6 +3832,16 @@ class Controller:
                 "The pipeline doesn't run, because the settings of the dataset "
                 f"could not be saved in {code_root}."
             )
+            return None
+        return code_root
+
+    def prepare_run(self, node_sequence) -> list[str] | None:
+        """Write the pipeline code and return the arguments to run it with.
+
+        Returns None if the run would not use the current dataset settings.
+        """
+        code_root = self.prepare_process()
+        if code_root is None:
             return None
         # Generate code file
         code = CodeGenerator(self, node_sequence).code

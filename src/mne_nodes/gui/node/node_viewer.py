@@ -3,6 +3,7 @@ import re
 import sys
 from collections import OrderedDict
 from enum import Enum
+from functools import partial
 from itertools import pairwise
 from typing import TypeGuard
 
@@ -35,7 +36,12 @@ from qtpy.QtWidgets import (
 from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.conditions import split_entry
-from mne_nodes.backend.exception_handling import get_exception_tuple
+from mne_nodes.backend.console_data import plan_console_data, saved_outputs
+from mne_nodes.backend.exception_handling import (
+    ExceptionTuple,
+    get_exception_tuple,
+    gui_error,
+)
 from mne_nodes.backend.provenance import (
     ParameterConflict,
     SavedParameterHistory,
@@ -53,6 +59,7 @@ from mne_nodes.backend.selection_analysis import (
     stale_recordings,
 )
 from mne_nodes.gui.background_task import BackgroundTask
+from mne_nodes.gui.data_console import DataConsole
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.gui_theme import font_points, theme_color
@@ -148,6 +155,7 @@ class NodeViewer(QGraphicsView):
         # attributes
         self._nodes: OrderedDict[object, BaseNode] = OrderedDict()
         self._input_node: InputNode | None = None
+        self.data_console: DataConsole | None = None
         self._function_nodes: dict[str, FunctionNode] = {}
         # New names of functions whose plugin is about to be reloaded
         self._renamed_functions: dict[str, str] = {}
@@ -633,6 +641,181 @@ class NodeViewer(QGraphicsView):
 
         return node
 
+    def open_data_console(self, output=None) -> None:
+        """Open the Python console and load the data of an output into it.
+
+        The first time, one recording of the run is chosen, or one group if the
+        output is computed for groups.
+        """
+        with gui_error():
+            new = self.data_console is None
+            if new:
+                # Its process starts while the data to load is planned.
+                self.data_console = DataConsole(self.ct, dialog_parent())
+                self.data_console.destroyed.connect(self._data_console_closed)
+                self.data_console.sidebar.load_button.clicked.connect(
+                    lambda: self.load_console_data()
+                )
+                self.data_console.sidebar.selectionChanged.connect(
+                    self.find_saved_outputs
+                )
+                self._update_data_console()
+            if output is not None:
+                self._preselect_console_data(output)
+                sidebar = self.data_console.sidebar
+                dataset = isinstance(output.node, InputNode)
+                self.load_console_data(
+                    [sidebar.add_output(output.node.name, output.name, dataset)]
+                )
+            self.data_console.show()
+            self.data_console.raise_()
+            self.data_console.activateWindow()
+
+    def _data_console_closed(self) -> None:
+        self.data_console = None
+
+    def close_data_console(self) -> None:
+        """Close the Python console and end its process."""
+        if self.data_console is not None:
+            self.data_console.close()
+
+    def _preselect_console_data(self, output) -> None:
+        """Choose a recording or, for outputs of groups, a group if there is none."""
+        sidebar = self.data_console.sidebar
+        for_groups = (
+            isinstance(output.node, FunctionNode)
+            and output.node.get_description()[1] == "group"
+        )
+        if sidebar.selection() and (sidebar.scope is not None or not for_groups):
+            return
+        if not for_groups:
+            recordings = [r.basename for r in self.ct.selected_recordings()]
+            recordings = recordings or self.input_node.input_widget.recordings
+            sidebar.select(None, recordings[:1])
+            return
+        selected = {
+            scope: names
+            for scope, names in self.ct.get("selected_inputs").items()
+            if scope in self.ct.scopes and names
+        }
+        scope, names = next(iter(selected.items()), ("subject", None))
+        names = names or list(self.ct.get_group_by(scope))
+        sidebar.select(scope, names[:1])
+
+    def _update_data_console(self) -> None:
+        """Show the recordings and groups of the dataset in the Python console."""
+        if self.data_console is not None and self._input_node is not None:
+            self.data_console.sidebar.set_recordings(
+                self._input_node.input_widget.recordings
+            )
+
+    def load_console_data(self, variables: list[str] | None = None) -> None:
+        """Load variables of the Python console, all checked ones by default.
+
+        If they can't be loaded, the reason is shown.
+        """
+        sidebar = self.data_console.sidebar
+        nodes = {name: (n, sidebar.outputs[name]) for name, n in self._console_nodes()}
+        sidebar.remove_outputs([name for name in sidebar.outputs if name not in nodes])
+        if variables is None:
+            variables = list(sidebar.variables)
+        selection = sidebar.selection()
+        outputs = []
+        memo: dict = {}
+        for name in variables:
+            node, output = nodes[name]
+            output.per_condition = isinstance(node, FunctionNode) and bool(
+                node.produces_conditions(memo)
+            )
+            outputs.append(output)
+        upstream = [
+            n
+            for n in self.upstream_nodes(
+                [nodes[name][0] for name in variables], include_start=True
+            )
+            if isinstance(n, FunctionNode)
+        ]
+        message = None
+        if not variables:
+            message = "Check a variable to load, or add one from the menu of an output."
+        elif not selection:
+            message = "Check a recording or group to load first."
+        elif missing := [
+            n.name for n in upstream if any(p.missing_connection for p in n.inputs)
+        ]:
+            message = f"Connect the required inputs of {', '.join(missing)} first."
+        else:
+            connected = set(self.downstream_nodes([self.input_node]))
+            if idle := [n.name for n in upstream if n not in connected]:
+                message = f"Connect {', '.join(idle)} to the input node first."
+            elif conflicts := set(upstream) & set(self.node_routes()[1]):
+                names = ", ".join(sorted(n.name for n in conflicts))
+                message = f"The inputs of {names} come from different routes."
+        if message is None:
+            if self.ct.prepare_process() is None:
+                return
+            plan = BackgroundTask.run(
+                self,
+                plan_console_data,
+                title="Planning the data to load",
+                controller=self.ct.analysis_copy(),
+                nodes=self._history_nodes(upstream),
+                outputs=outputs,
+                selection=selection,
+                config_path=self.ct.config_path,
+            )
+            if plan["saved"] or plan["computed"]:
+                self.data_console.load_data(plan)
+                return
+            message = "\n".join(dict.fromkeys(plan["problems"].values()))
+        raise_user_attention(message, message_type="warning", parent=self)
+
+    def find_saved_outputs(self) -> None:
+        """Offer the outputs saved for the checked recordings in the console."""
+        if self.data_console is None or self._input_node is None:
+            return
+        selection = self.data_console.sidebar.selection()
+        if not selection or self.ct.bids_root is None:
+            self._show_saved_outputs(selection, [])
+            return
+        task = BackgroundTask(
+            self,
+            saved_outputs,
+            title="Finding saved results",
+            guard_input=False,
+            controller=self.ct.analysis_copy(),
+            nodes=self._history_nodes(),
+            selection=selection,
+        )
+        task.finished.connect(partial(self._show_saved_outputs, selection))
+
+    def _show_saved_outputs(self, selection: dict, saved) -> None:
+        if isinstance(saved, ExceptionTuple):
+            ErrorDialog(saved, self)
+            return
+        # The console may be closed or show other recordings by now.
+        if self.data_console is None or self._input_node is None:
+            return
+        sidebar = self.data_console.sidebar
+        if sidebar.selection() != selection:
+            return
+        outputs = [(node, port, False) for node, port in saved]
+        # The raw data, if it is the same output for all recordings
+        datatypes = [name for name in selection if name in self.ct.raw_types]
+        if len(datatypes) == 1:
+            outputs.insert(0, (self._input_node.name, datatypes[0], True))
+        sidebar.set_saved(outputs)
+
+    def _console_nodes(self):
+        """Yield the variables of the Python console with the nodes they are from."""
+        for name, output in self.data_console.sidebar.outputs.items():
+            if output.dataset:
+                node = self._input_node
+            else:
+                node = self.function_nodes.get(output.node)
+            if node is not None and any(p.name == output.port for p in node.outputs):
+                yield name, node
+
     def remove_node(self, node=None, force=False, refresh=True, **kwargs):
         """Remove a node from the node graph.
 
@@ -1070,6 +1253,7 @@ class NodeViewer(QGraphicsView):
     def _dataset_changed(self) -> None:
         if self._input_node is not None:
             self._input_node.update_widgets()
+        self._update_data_console()
         # The conditions nodes select are stored with each dataset.
         self._reload_conditions()
 
@@ -1160,6 +1344,9 @@ class NodeViewer(QGraphicsView):
     def _outputs_changed(self, selection_only: bool) -> None:
         if self._input_node is not None:
             self._input_node.update_output_availability(selection_only=selection_only)
+        if not selection_only:
+            # Also after changes of the custom groups
+            self._update_data_console()
 
     def _remove_function_nodes(self, function_names: list[str]) -> None:
         removed = False
@@ -1552,12 +1739,15 @@ class NodeViewer(QGraphicsView):
             recordings=recordings,
         )
 
-    def _history_nodes(self) -> list[HistoryNode]:
+    def _history_nodes(self, only=None) -> list[HistoryNode]:
+        """Describe the function nodes in execution order, or ``only`` some."""
         nodes = []
         connected = self.downstream_nodes([self._input_node])
         routes = self.node_routes()[0]
         for node in self.resolve_execution_order([self._input_node]):
-            if not isinstance(node, FunctionNode):
+            if not isinstance(node, FunctionNode) or (
+                only is not None and node not in only
+            ):
                 continue
             description, _ = node.get_description()
             description["dirty"] = node.dirty
@@ -2038,6 +2228,10 @@ class NodeViewer(QGraphicsView):
                 lambda: self.start_nodes(self.selected_nodes())
             )
             menu.addAction(start_action)
+        console_action = QAction(icon("console"), "Open Python console", menu)
+        console_action.triggered.connect(lambda: self.open_data_console())
+        menu.addAction(console_action)
+        menu.addSeparator()
         for category, cat_dict in self.ct.get_functions_categorized().items():
             category_menu = menu.addMenu(category)
             for sub_category, func_list in cat_dict.items():
@@ -2086,6 +2280,11 @@ class NodeViewer(QGraphicsView):
             return
         menu = QMenu(self)
         menus = {}
+        if port.port_type == "out":
+            console_action = QAction(icon("console"), "Open in console", menu)
+            console_action.triggered.connect(lambda: self.open_data_console(port))
+            menu.addAction(console_action)
+            menu.addSeparator()
 
         # Get corresponding functions for inputs/outputs
         funcs = set()

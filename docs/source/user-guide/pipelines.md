@@ -46,6 +46,9 @@ right away.
 ![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu.png#only-light)
 ![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu-dark.png#only-dark)
 
+**Open in console** in the menu of an output loads its data into a Python
+console, see [Work with data in the console](console.md).
+
 Branches keep independent data: a node changes its own copy of the data it
 gets. To process the same data in several steps, connect the nodes one after
 another.

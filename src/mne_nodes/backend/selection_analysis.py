@@ -202,8 +202,16 @@ def _overwrites(description: dict, output: str | None = None) -> bool:
     return output in overwrite if output is not None else bool(overwrite)
 
 
-def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPlan:
-    """Plan only needed work, preserving unchanged saved outputs per recording."""
+def plan_run(
+    controller,
+    nodes: list[HistoryNode],
+    worker_signals=None,
+    targets: list[str] | None = None,
+) -> RunPlan:
+    """Plan only needed work, preserving unchanged saved outputs per recording.
+
+    With ``targets``, only these nodes and what they depend on are planned.
+    """
     reports = inspect_selection_history(
         controller, nodes, worker_signals=worker_signals
     )
@@ -312,6 +320,8 @@ def plan_run(controller, nodes: list[HistoryNode], worker_signals=None) -> RunPl
         plan.runs.setdefault(name, []).append(item)
 
     for node in nodes:
+        if targets is not None and node.name not in targets:
+            continue
         items = groups if node.target == "group" else files
         terminal = node.connected and not any(node.description["outputs"].values())
         for item, source in items.items():

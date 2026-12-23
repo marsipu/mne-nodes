@@ -82,6 +82,15 @@ flowchart LR
 4. `backend.execution` also provides workers for background GUI operations;
    their signals report results, errors, progress, and cooperative cancellation.
 
+### Python console
+
+`gui.data_console.DataConsole` shows the data of outputs in a console
+(`qtconsole`) and starts its IPython kernel (`ipykernel`) in a separate process.
+`backend.console_data.plan_console_data` decides for each output and recording
+whether its saved file is loaded or it is computed, for which it plans a run that
+saves nothing. The kernel follows this plan with `backend.console_data.load_data`,
+which the console calls visibly, e.g. `evoked = load_data("evoked")`.
+
 Keep long-running work out of the GUI thread. GUI workers and pipeline
 subprocesses are distinct mechanisms; do not treat a worker as a Qt widget or
 assume an in-process object is available in a child process.

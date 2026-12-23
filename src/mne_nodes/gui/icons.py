@@ -52,6 +52,8 @@ ICONS = {
     "output_updated": "mdi6.autorenew",
     "output_skipped": "mdi6.check-circle-outline",
     "apply": "mdi6.check-all",
+    "console": "mdi6.console",
+    "sidebar": "mdi6.dock-left",
     "auto_layout": "mdi6.sitemap-outline",
     # Plugins and code
     "plugin_import": "mdi6.code-braces",
