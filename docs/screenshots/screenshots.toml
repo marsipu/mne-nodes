@@ -190,6 +190,22 @@ steps = [
 ]
 
 [[screenshots]]
+name = "console-menu"
+capture = "viewer"
+window_size = [1000, 560]
+steps = [
+    { call = "viewer.zoom_to_nodes", args = [["@node:average_epochs", "@node:estimate_sources"]] },
+    { menu = "output:average_epochs.evoked", item = "Open in console" },
+]
+
+[[screenshots]]
+name = "console"
+capture = "viewer.data_console"
+steps = [
+    { recipe = "data_console", kwargs = { output = "@output:average_epochs.evoked", code = ["evoked", "evoked.get_peak()"] } },
+]
+
+[[screenshots]]
 name = "parameters"
 capture = "viewer"
 window_size = [1000, 560]

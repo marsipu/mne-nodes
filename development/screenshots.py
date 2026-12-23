@@ -28,7 +28,7 @@ from shutil import copytree, ignore_patterns
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from qtpy.QtCore import QObject, QPoint, QPointF, QRectF, QSizeF, Qt
+from qtpy.QtCore import QEventLoop, QObject, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer
 from qtpy.QtGui import (
     QAction,
     QColor,
@@ -829,6 +829,28 @@ def synthetic_coregistration(scenario: Scenario, dialog) -> None:
     dialog.mri_subject.addItems(["", "sub-01"])
     recordings[1].existing_trans = trans
     dialog._discovered([CoregGroup(recordings)])
+
+
+@recipe
+def data_console(scenario: Scenario, output, code: list[str]) -> None:
+    """Open an output in the Python console and run code there."""
+    scenario.controller.ensure_deriv_root(interactive=False)
+    scenario.controller.ensure_subjects_dir(interactive=False)
+    scenario.window.viewer.open_data_console(output)
+    console = scenario.window.viewer.data_console.console
+    wait_until(
+        lambda: "load_data(" in console._control.toPlainText(),
+        120,
+        "The console did not load the data.",
+    )
+    for line in code:
+        wait_until(lambda: not console._executing, 60, "The console is busy.")
+        console.execute(line)
+    wait_until(lambda: not console._executing, 60, "The console is busy.")
+    # Let the worker listing the saved outputs finish, which qWait would block.
+    loop = QEventLoop()
+    QTimer.singleShot(1000, loop.quit)
+    loop.exec()
 
 
 def load_config(path: Path) -> dict:

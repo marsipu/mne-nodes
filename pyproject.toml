@@ -51,6 +51,9 @@ dependencies = [
     # Logging and GUI console rendering.
     "rich",
     "ansi2html>=1.9.5",
+    # Python console for the data of the pipeline.
+    "ipykernel",
+    "qtconsole",
     # Function documentation, plugin code checks and plugin/package metadata.
     "docstring_parser",
     "pyflakes",

@@ -6,6 +6,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+## 0.2.2 (2026-12-23)
+
 ### Compatibility
 
 * Windows that plugins open without a parent no longer get the stylesheet and
@@ -15,6 +17,11 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Added
 
+* **Open in console** in the menu of an output loads its data into a Python
+  console, e.g. as `evoked`, where you can inspect, plot and process it. Choose
+  the recordings or groups to load in the sidebar of the console, which also
+  offers all other data saved for them. See
+  [Work with data in the console](https://marsipu.github.io/mne-nodes/user-guide/console.html).
 * A splash screen shows the progress while MNE-Nodes starts.
 
 ### Changed

@@ -264,6 +264,12 @@ class InputWidget(QWidget):
         self.ct.discard_legacy_segmentation_checks()
         self.selected_inputs = self.ct.get("selected_inputs")
         inventory = self.ct.get_all_datatype_items()
+        # Also shown by the Python console
+        self.recordings = [
+            name
+            for datatype in self.ct.raw_types
+            for name in inventory.get(datatype, [])
+        ]
         for datatype, checked in self.selected_inputs.items():
             if datatype in self.ct.scopes:
                 continue
