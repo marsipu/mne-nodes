@@ -4,7 +4,13 @@ All colors of the application come from the tokens of one theme. Qt widgets
 get them through a palette and a stylesheet generated from the tokens. Painted
 items like nodes, ports and pipes read them with :func:`theme_color`. The
 Fusion style is the base on every platform, so the application looks the same
-on Windows, macOS and Linux.
+on Windows, macOS and Linux. For the same reason, its fonts are shipped with
+mne-nodes (see :func:`app_font` and :func:`code_font`).
+
+The stylesheet is set on the windows of mne-nodes with :func:`theme_window`, not
+on the application, where it would also restyle windows of other packages, e.g.
+the coregistration of MNE-Python. These windows only follow the light or dark
+palette and keep the font of the system.
 
 Users can override single tokens of the active theme with the ``theme_colors``
 setting, e.g. ``{"accent": "#8a63d2"}``.
@@ -18,10 +24,11 @@ from string import Template
 
 import darkdetect
 import qtawesome as qta
-from qtpy.QtCore import QPointF, Qt
+from qtpy.QtCore import QEvent, QPointF, Qt
 from qtpy.QtGui import (
     QColor,
     QFont,
+    QFontDatabase,
     QFontMetrics,
     QIcon,
     QImage,
@@ -32,7 +39,7 @@ from qtpy.QtGui import (
 )
 from qtpy.QtWidgets import QApplication, QProxyStyle, QStyle, QWidget
 
-from mne_nodes import resources
+from mne_nodes import ismac, resources
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui import icons
 from mne_nodes.logger import logger
@@ -141,8 +148,17 @@ THEMES: dict[str, dict[str, str]] = {
     },
 }
 
+# Shipped in resources/fonts
+FONT_FAMILY = "Source Sans 3"
+CODE_FONT_FAMILY = "Source Code Pro"
+FONT_LICENSES = {
+    FONT_FAMILY: "source_sans_license.md",
+    CODE_FONT_FAMILY: "source_code_pro_license.md",
+}
+
 _current: dict[str, str] = {}
 _current_name = ""
+_stylesheet = ""
 
 
 def _get_auto_theme() -> str:
@@ -202,6 +218,49 @@ def set_style_property(widget: QWidget, name: str, value) -> None:
     widget.style().polish(widget)
 
 
+def theme_window(widget: QWidget) -> None:
+    """Style a window of mne-nodes and all its child widgets and dialogs.
+
+    Needed for windows without a parent and for widgets embedded in the node
+    graph. Others inherit the stylesheet from their parent.
+    """
+    if widget.property("themedWindow"):
+        return
+    widget.setProperty("themedWindow", True)
+    widget.setStyleSheet(_stylesheet)
+
+
+def _use_system_font(widget: QWidget, style: QStyle) -> None:
+    """Give *widget* the system font if its window is not one of mne-nodes.
+
+    Every widget needs it, since fonts are not inherited past a widget with its
+    own stylesheet. Font properties the other package has set are kept.
+    """
+    root = widget
+    while (parent := root.parentWidget()) is not None:
+        root = parent
+    if root.property("themedWindow"):
+        return
+    if not root.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
+        # This can still be a widget of mne-nodes, which gets its parent later.
+        root.installEventFilter(style)
+        return
+    widgets = [widget]
+    if not root.property("systemFont"):
+        root.setProperty("systemFont", True)
+        widgets = [root, *root.findChildren(QWidget)]
+    system_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont)
+    for item in widgets:
+        font = item.font().resolve(system_font)
+        # Only properties set explicitly replace those of the application font.
+        font.setFamilies(font.families())
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF())
+        else:
+            font.setPixelSize(font.pixelSize())
+        item.setFont(font)
+
+
 def get_palette(theme: str) -> QPalette:
     """Return a palette for a theme, used by widgets the stylesheet leaves out."""
     tokens = _current if theme == _current_name else theme_tokens(theme)
@@ -214,7 +273,7 @@ def get_palette(theme: str) -> QPalette:
         "button": ["Button"],
         "accent": ["Highlight"],
         "accent_text": ["HighlightedText"],
-        "text_disabled": ["PlaceholderText"],
+        "text_muted": ["PlaceholderText"],
         "border_strong": ["Light", "Midlight"],
         "border": ["Mid", "Dark"],
         "canvas": ["Shadow"],
@@ -595,6 +654,20 @@ class AppStyle(QProxyStyle):
     def __init__(self):
         super().__init__("Fusion")
 
+    def polish(self, target):
+        """Keep the application font off windows of other packages."""
+        if isinstance(target, QWidget):
+            _use_system_font(target, self)
+        return super().polish(target)
+
+    def eventFilter(self, watched, event):
+        """Set the font of windows polished before they were shown."""
+        if event.type() == QEvent.Type.Show:
+            watched.removeEventFilter(self)
+            if watched.isWindow():
+                _use_system_font(watched, self)
+        return super().eventFilter(watched, event)
+
     def pixelMetric(self, metric, option=None, widget=None):
         """Grow the icon sizes with the font of the widget."""
         size = super().pixelMetric(metric, option, widget)
@@ -614,9 +687,16 @@ class AppStyle(QProxyStyle):
 _app_style = None
 
 
+def _restyle_windows() -> None:
+    """Set the stylesheet again on all windows using it."""
+    for widget in QApplication.topLevelWidgets():
+        if widget.property("themedWindow"):
+            widget.setStyleSheet(_stylesheet)
+
+
 def set_app_theme() -> None:
     """Apply the theme from the settings to the application."""
-    global _current_name, _app_style
+    global _current_name, _app_style, _stylesheet
     app = QApplication.instance()
     # Fusion draws the same on every platform; the stylesheet builds on it.
     _app_style = AppStyle()
@@ -625,7 +705,8 @@ def set_app_theme() -> None:
     _current.clear()
     _current.update(theme_tokens(_current_name))
     app.setPalette(get_palette(_current_name))
-    app.setStyleSheet(build_stylesheet(_current))
+    _stylesheet = build_stylesheet(_current)
+    _restyle_windows()
     # Cached icons keep the color of the theme they were first drawn in.
     qta.reset_cache()
     qta.set_defaults(color=_current["text"], color_disabled=_current["text_disabled"])
@@ -638,20 +719,54 @@ def set_app_theme() -> None:
     app.setWindowIcon(QIcon(str(icon_path)))
 
 
+@cache
+def _load_fonts() -> None:
+    """Make the font files shipped with mne-nodes available to Qt."""
+    for file in (files(resources) / "fonts").iterdir():
+        if file.name.endswith(".ttf"):
+            QFontDatabase.addApplicationFontFromData(file.read_bytes())
+
+
+def font_license_text(family: str) -> str:
+    """Return the license of a font shipped with mne-nodes."""
+    path = files(resources) / "fonts" / FONT_LICENSES[family]
+    return path.read_text(encoding="utf-8")
+
+
+def font_points(size: float) -> float:
+    """Return the points which look as large as *size* on Windows and Linux.
+
+    macOS draws a point as one pixel instead of 4/3 pixels.
+    """
+    return size * 96 / 72 if ismac else size
+
+
+def app_font(size: float, bold: bool = False) -> QFont:
+    """Return the font of mne-nodes, the same one on every platform."""
+    _load_fonts()
+    font = QFont(FONT_FAMILY)
+    font.setPointSizeF(font_points(size))
+    if bold:
+        font.setWeight(QFont.Weight.DemiBold)
+    return font
+
+
+def code_font(size: float) -> QFont:
+    """Return the font with fixed width for code and console output."""
+    _load_fonts()
+    font = QFont(CODE_FONT_FAMILY)
+    font.setStyleHint(QFont.StyleHint.Monospace)
+    font.setPointSizeF(font_points(size))
+    return font
+
+
 def set_app_font_size(font_size=None):
+    """Apply the font in the size from the settings to the application."""
     app = QApplication.instance()
-    font = QFont()
-    font.setFamilies(
-        [
-            Settings().get("app_font"),
-            "Segoe UI",
-            "Noto Sans",
-            "Open Sans",
-            "DejaVu Sans",
-        ]
-    )
-    font.setPointSize(font_size or Settings().get("app_font_size"))
+    font = app_font(font_size or Settings().get("app_font_size"))
     app.setFont(font)
+    # Widgets with a stylesheet only take a new font when they are styled again.
+    _restyle_windows()
 
 
 WELCOME_TOUR_STYLE = """

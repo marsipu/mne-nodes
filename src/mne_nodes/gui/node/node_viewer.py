@@ -55,7 +55,7 @@ from mne_nodes.backend.selection_analysis import (
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
-from mne_nodes.gui.gui_theme import theme_color
+from mne_nodes.gui.gui_theme import font_points, theme_color
 from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.base_node import BaseNode
@@ -244,7 +244,7 @@ class NodeViewer(QGraphicsView):
         self._cursor_text.setDefaultTextColor(text_color)
         self._cursor_text.setZValue(-2)
         font = self._cursor_text.font()
-        font.setPointSize(7)
+        font.setPointSizeF(font_points(7))
         self._cursor_text.setFont(font)
         self.scene().addItem(self._cursor_text)
 
@@ -381,6 +381,13 @@ class NodeViewer(QGraphicsView):
             else:
                 pipe.reset()
         self.viewport().update()
+
+    def apply_font(self):
+        """Redraw the nodes with a changed application font."""
+        for node in self.nodes.values():
+            node.apply_font()
+        self.apply_theme()
+        self.auto_layout_nodes()
 
     def set_compact_nodes(self, compact: bool):
         """Show parameters in the function nodes, or only a button to open them."""

@@ -181,7 +181,9 @@ class _DocutilsHTMLToQtHTML(HTMLParser):
         if tag in {"main", "html", "head", "body"}:
             return
         if "literal" in classes:
-            self.output.append('<span style="font-family: monospace;">')
+            self.output.append(
+                '<span style="font-family: Source Code Pro, monospace;">'
+            )
         elif "literal-block" in classes:
             self.output.append("<pre>")
         else:

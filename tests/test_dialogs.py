@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from qtpy.QtCore import QObject, Qt, QTimer, Signal
-from qtpy.QtGui import QFontDatabase
+from qtpy.QtGui import QFontInfo
 from qtpy.QtWidgets import QApplication, QTextEdit, QWidget
 
 from mne_nodes.backend import issue_reporting
@@ -26,6 +26,7 @@ from mne_nodes.gui.dialogs.about_dialog import (
     LicensesDialog,
 )
 from mne_nodes.gui.dialogs.issue_report_dialog import ISSUE_URL, IssueReportDialog
+from mne_nodes.gui.gui_theme import CODE_FONT_FAMILY, FONT_LICENSES
 
 
 @pytest.mark.parametrize(
@@ -134,8 +135,7 @@ def test_error_dialog_layout(qtbot):
     assert dialog.error_summary.textFormat() == Qt.TextFormat.PlainText
     assert dialog.display.isReadOnly()
     assert dialog.display.lineWrapMode() == QTextEdit.LineWrapMode.NoWrap
-    fixed_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-    assert dialog.display.font().family() == fixed_font.family()
+    assert QFontInfo(dialog.display.font()).family() == CODE_FONT_FAMILY
     assert dialog.close_bt.isDefault()
     # The buttons share one row; icons may make some 1 px taller.
     rows = {bt.geometry().center().y() for bt in (dialog.copy_bt, dialog.issue_bt)}
@@ -459,6 +459,11 @@ def test_dialog_exports_and_progress(qtbot):
     qtbot.waitUntil(lambda: licenses._task is None)
     assert "mne-nodes" in set(licenses.table.dataframe["Package"])
     assert "BSD 3-Clause License" in licenses.text.toPlainText()
+    # The fonts shipped with mne-nodes are listed with their license.
+    names = list(licenses.table.dataframe["Package"])
+    for family in FONT_LICENSES:
+        licenses.table.view.selectRow(names.index(f"{family} (font)"))
+        assert "SIL OPEN FONT LICENSE" in licenses.text.toPlainText()
     progress = ProgressDialog("Loading", maximum=2, parent=parent)
     qtbot.addWidget(progress)
     progress.set_value(2)

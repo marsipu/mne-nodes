@@ -1,6 +1,6 @@
 from collections import OrderedDict
 
-from qtpy.QtCore import QRectF, Qt
+from qtpy.QtCore import QRectF, QSizeF, Qt
 from qtpy.QtGui import QColor, QFont, QPainterPath, QPen
 from qtpy.QtWidgets import (
     QApplication,
@@ -8,12 +8,13 @@ from qtpy.QtWidgets import (
     QGraphicsProxyWidget,
     QGraphicsTextItem,
     QHBoxLayout,
+    QLayout,
     QToolButton,
     QWidget,
 )
 
 from mne_nodes.gui.colors import datatype_color
-from mne_nodes.gui.gui_theme import theme_color
+from mne_nodes.gui.gui_theme import theme_color, theme_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.ports import Port, PortText
@@ -26,6 +27,17 @@ def title_font() -> QFont:
     font.setPointSizeF(font.pointSizeF() + 2)
     font.setWeight(QFont.Weight.DemiBold)
     return font
+
+
+def invalidate_layouts(widget: QWidget) -> None:
+    """Let all layouts of *widget* measure their contents again.
+
+    Otherwise, nested layouts keep earlier sizes until events are processed.
+    """
+    for child in widget.findChildren(QWidget):
+        child.updateGeometry()
+    for layout in widget.findChildren(QLayout):
+        layout.invalidate()
 
 
 def icon_toggle(icon_name: str, tooltip: str) -> QToolButton:
@@ -53,6 +65,8 @@ class NodeProxyWidget(QGraphicsProxyWidget):
 
     def setWidget(self, widget):
         if widget is not None:
+            # Widgets in the graph don't inherit the style of the main window.
+            theme_window(widget)
             # Show the node body behind the widget instead of a window color.
             widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         super().setWidget(widget)
@@ -1017,6 +1031,24 @@ class BaseNode(QGraphicsItem):
         visible = {port.name for port in outputs}
         for name, bar in self.output_bars.items():
             bar.setVisible(name in visible)
+
+    def apply_font(self):
+        """Take over a changed application font."""
+        self._title_item.setFont(title_font())
+        for text in (self.fold_marker, *(port.text for port in self.ports)):
+            text.apply_font()
+        if self.startable:
+            self.start_button.setIconSize(icon_size(font=title_font()))
+        self._drawing = True
+        try:
+            for proxy in (*self.widgets, *self.output_bars.values()):
+                widget = proxy.widget()
+                invalidate_layouts(widget)
+                # The proxy would set a resized widget back to its own size.
+                proxy.updateGeometry()
+                proxy.resize(QSizeF(widget.sizeHint()))
+        finally:
+            self._drawing = False
 
     def draw_node(self):
         if self.scene() is None:

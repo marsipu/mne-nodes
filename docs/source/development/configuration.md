@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Controller configuration | Node graph, function parameters, plugin type, identity and version (`plugin_meta`) | The pipeline JSON; intended to travel with the workflow |
 | Dataset profile | Input selections, conditions, the conditions nodes select (by node name), custom groups, coregistration subject mappings; shared by all pipelines | `code/mne-nodes/dataset.json` in the dataset, or in the code folder chosen if the dataset is read-only (device setting `code_root`); travels with the data, see `backend/dataset_profile.py` |
-| Settings | Local BIDS/output paths, plugin folder paths (`plugin_config`), disabled plugins, theme, fonts, console preferences | This device's settings JSON; not a portable pipeline definition |
+| Settings | Local BIDS/output paths, plugin folder paths (`plugin_config`), disabled plugins, theme, font size, console preferences | This device's settings JSON; not a portable pipeline definition |
 
 Ask whether a value describes the workflow, the dataset or the machine running
 it. A value depending on the recordings, e.g. their names or events, belongs to

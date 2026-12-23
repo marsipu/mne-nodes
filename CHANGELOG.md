@@ -6,8 +6,30 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Compatibility
+
+* Windows that plugins open without a parent no longer get the stylesheet and
+  font of mne-nodes, only its light or dark palette. To style a plugin window
+  like mne-nodes, give it a parent, see
+  [Styling](https://marsipu.github.io/mne-nodes/development/widgets.html#styling).
+
+### Changed
+
+* mne-nodes comes with its own fonts, Source Sans 3 and, for code and the console,
+  Source Code Pro. It looks the same on Windows, macOS and Linux. On macOS,
+  text is as large as on the other systems.
+
+### Removed
+
+* The setting for the application font. The font size can still be changed.
+
 ### Fixed
 
+* Windows of other packages opened from mne-nodes, such as the coregistration of
+  MNE-Python, keep their own layout and font size. Their fields and buttons were
+  cut off before.
+* Changes of the font size in the settings apply to all windows and nodes at once.
+  Before, most of them kept the old size until the next start.
 * macOS no longer reports the downloaded standalone application as damaged. It
   still has to be allowed once with **Open Anyway**. See
   [Open MNE-Nodes on macOS](https://marsipu.github.io/mne-nodes/installation.html#open-mne-nodes-on-macos).
