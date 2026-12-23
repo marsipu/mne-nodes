@@ -1,11 +1,14 @@
+<!-- Absolute links, since PyPI shows this file too. GitHub picks the logo of its theme. -->
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/marsipu/mne-nodes/main/src/mne_nodes/resources/mne_nodes_logo_light.png">
+  <img alt="mne-nodes logo" align="right" width="128" src="https://raw.githubusercontent.com/marsipu/mne-nodes/main/src/mne_nodes/resources/mne_nodes_logo_dark.png">
+</picture>
+
 # mne-nodes
 
 <!-- The start page of the documentation includes this section. Use absolute links. -->
 <!-- --8<-- [start:status] -->
 [![PyPI](https://img.shields.io/pypi/v/mne-nodes)](https://pypi.org/project/mne-nodes/)
-[![Downloads](https://img.shields.io/pypi/dm/mne-nodes)](https://pypistats.org/packages/mne-nodes)
-[![Latest release](https://img.shields.io/github/v/release/marsipu/mne-nodes)](https://github.com/marsipu/mne-nodes/releases/latest)
-[![Python versions](https://img.shields.io/pypi/pyversions/mne-nodes)](https://pypi.org/project/mne-nodes/)
 [![License](https://img.shields.io/github/license/marsipu/mne-nodes)](https://github.com/marsipu/mne-nodes/blob/main/LICENSE)
 [![Tests](https://github.com/marsipu/mne-nodes/actions/workflows/run_tests.yml/badge.svg)](https://github.com/marsipu/mne-nodes/actions/workflows/run_tests.yml)
 [![Documentation](https://github.com/marsipu/mne-nodes/actions/workflows/docs.yml/badge.svg)](https://marsipu.github.io/mne-nodes/)
