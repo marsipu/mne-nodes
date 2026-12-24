@@ -20,6 +20,13 @@ authors. Versions up to 0.1.1 are described on the
   the same datasets. It only writes to an empty folder or an earlier copy of the
   dataset, so files of another dataset are not replaced.
 
+### Fixed
+
+* Adding a node no longer fails if one of its parameters has no default value,
+  e.g. an argument without a default that you turned into a parameter in the
+  function importer. The parameter starts with a value matching its widget, such
+  as an empty list of labels.
+
 ## 0.2.2 (2026-12-23)
 
 ### Compatibility

@@ -83,6 +83,7 @@ from mne_nodes.backend.function_meta import (
     expand_function_meta,
     pop_plugin_format,
 )
+from mne_nodes.backend.function_parser import fallback_default
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
 from mne_nodes.backend.io_registry import (
     IO_KINDS,
@@ -2310,6 +2311,9 @@ class Controller:
     def get_default(self, parameter_name: str, function_name: str) -> Any:
         """Get the default value for a given parameter name."""
         parameter_meta = self.get_parameter_meta(parameter_name, function_name)
+        if "default" not in parameter_meta:
+            # E.g. an argument without a default, imported as a parameter
+            return fallback_default(parameter_meta)
         # A copy, since widgets change lists in place, e.g. checked conditions.
         return deepcopy(parameter_meta["default"])
 
