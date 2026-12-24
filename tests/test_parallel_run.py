@@ -4,12 +4,14 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import psutil
 import pytest
 from mne_bids import get_bids_path_from_fname
 
 from mne_nodes.backend import run_status
+from mne_nodes.backend.parallel_run import SharedResults
 from mne_nodes.backend.performance import Measurements, best_workers
 
 PLUGIN = """
@@ -234,6 +236,25 @@ def test_parallel_recordings(ct, tmp_path):
     assert workers
     assert psutil.wait_procs(workers, timeout=20)[1] == []
     process.stdout.close()
+
+
+def test_shared_result_disk_full(tmp_path, monkeypatch):
+    """A result that can't be saved is returned and computed again by others."""
+    write = Path.write_bytes
+
+    def write_partly(path, data):
+        write(path, data[: len(data) // 2])
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", write_partly)
+    key = ("subject", "step")
+    results = SharedResults(tmp_path)
+    for _ in range(2):
+        result = results.get(key, lambda: [1, 2, 3], keep_result=True)
+        assert result == ([1, 2, 3], False)
+    monkeypatch.undo()
+    results.get(key, lambda: [1, 2, 3], keep_result=True)
+    assert results.get(key, lambda: None, keep_result=True) == ([1, 2, 3], True)
 
 
 def test_performance_model(tmp_path):

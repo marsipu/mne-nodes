@@ -141,9 +141,12 @@ class SharedResults:
             except BaseException:
                 path.write_bytes(_FAILED)
                 raise
-            # Results that can't be shared are computed by each process.
-            with suppress(pickle.PicklingError, TypeError, AttributeError):
-                path.write_bytes(pickle.dumps(result if keep_result else None))
+            # Results that can't be shared, e.g. without space on the disk, are computed
+            # by each process.
+            temporary = path.with_suffix(".tmp")
+            with suppress(pickle.PicklingError, TypeError, AttributeError, OSError):
+                temporary.write_bytes(pickle.dumps(result if keep_result else None))
+                temporary.replace(path)
             return result, False
 
 
