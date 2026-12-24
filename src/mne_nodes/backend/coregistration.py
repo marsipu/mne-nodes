@@ -189,7 +189,7 @@ def discover_coreg_groups(
         except (OSError, ValueError, RuntimeError) as exc:
             warning = f"Transformation lookup failed: {exc}"
         try:
-            info = mne.io.read_info(path.fpath)
+            info = controller.load_info(path)
             if not info["dig"]:
                 error = "No digitization points available."
         except (OSError, ValueError, RuntimeError) as exc:

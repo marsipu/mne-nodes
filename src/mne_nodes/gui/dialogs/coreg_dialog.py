@@ -5,7 +5,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import mne
-from qtpy.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from qtpy.QtWidgets import (
+    QComboBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+)
 
 from mne_nodes.backend.coregistration import (
     CoregGroup,
@@ -41,23 +49,33 @@ class CoregDialog(BaseDialog):
         layout = QVBoxLayout(self)
         description = QLabel(
             "Recordings of one subject and session with identical digitization "
-            "share a group and its transformation.\nA check mark means a "
+            "share a group and its transformation. A check mark means that a "
             "transformation exists, not that its alignment is correct."
         )
         description.setWordWrap(True)
         layout.addWidget(description)
         self.group_list = MarkList(title="Digitization groups")
         self.group_list.currentChanged.connect(self._group_changed)
-        layout.addWidget(self.group_list, 1)
-        subject_layout = QHBoxLayout()
-        subject_layout.addWidget(QLabel("FreeSurfer subject:"))
+        self.recording_list = MarkList(title="Recordings of the group")
+        lists = QHBoxLayout()
+        lists.addWidget(self.group_list, 1)
+        lists.addWidget(self.recording_list, 1)
+        layout.addLayout(lists, 1)
+        details = QGridLayout()
+        details.setColumnStretch(1, 1)
+        details.addWidget(QLabel("FreeSurfer subject:"), 0, 0)
         self.mri_subject = QComboBox()
         self.mri_subject.currentTextChanged.connect(self._subject_changed)
-        subject_layout.addWidget(self.mri_subject)
+        details.addWidget(self.mri_subject, 0, 1)
         self.import_button = QPushButton(icon("brain"), "Import FreeSurfer subjects...")
         self.import_button.clicked.connect(self._import_subjects)
-        subject_layout.addWidget(self.import_button)
-        layout.addLayout(subject_layout)
+        details.addWidget(self.import_button, 0, 2)
+        details.addWidget(QLabel("Transformation:"), 1, 0)
+        # A field keeps long paths in one line and lets users copy them.
+        self.trans_edit = QLineEdit()
+        self.trans_edit.setReadOnly(True)
+        details.addWidget(self.trans_edit, 1, 1, 1, 2)
+        layout.addLayout(details)
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -160,15 +178,25 @@ class CoregDialog(BaseDialog):
                 for label, group in self.groups.items()
             }
         )
+        self._show_group(self._current_group())
 
-    def _group_status(self, group: CoregGroup) -> str:
-        recording = group.recordings[0]
-        if recording.error or group.warning:
-            return recording.error or group.warning or ""
-        names = ", ".join(r.bids_path.basename for r in group.recordings)
-        trans = group.trans
-        state = f"Transformation: {trans}" if trans else "No transformation yet."
-        return f"Recordings: {names}\n{state}"
+    def _show_group(self, group: CoregGroup | None) -> None:
+        """Show the recordings and the transformation of a group."""
+        recordings = group.recordings if group is not None else []
+        self.recording_list.replace_data(
+            {
+                r.bids_path.basename: r.existing_trans is not None
+                and r.existing_trans.is_file()
+                for r in recordings
+            }
+        )
+        trans = group.trans if group is not None else None
+        path = str(trans) if trans else ""
+        self.trans_edit.setText(path)
+        self.trans_edit.setToolTip(path)
+        # The status explains conflicting transformations.
+        missing = group is not None and group.warning is None
+        self.trans_edit.setPlaceholderText("No transformation yet" if missing else "")
 
     def _group_changed(self, current, previous=None) -> None:
         group = self.groups.get(current)
@@ -184,7 +212,7 @@ class CoregDialog(BaseDialog):
         )
         self.mri_subject.setCurrentText(selected)
         self._subject_changed(selected)
-        self.status.setText(self._group_status(group))
+        self.status.setText(recording.error or group.warning or "")
         self._update_buttons()
 
     def _subject_changed(self, subject: str) -> None:

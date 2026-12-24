@@ -126,7 +126,7 @@ assume an in-process object is available in a child process.
 ## Data and extension boundaries
 
 `backend.io` handles typed JSON and data I/O. `backend.data_import` prepares
-sample BIDS data. `backend.coregistration` discovers digitization groups,
+sample BIDS data and `backend.example_datasets` lists all example datasets. `backend.coregistration` discovers digitization groups,
 fits transformations, and saves them; `gui.dialogs.coreg_dialog` manages
 interaction and the manual MNE window.
 

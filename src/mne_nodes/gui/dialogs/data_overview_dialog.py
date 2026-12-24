@@ -75,12 +75,12 @@ class DataOverviewDialog(QDialog):
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        layout.addWidget(
-            QLabel(
-                "Check: present | Cross: missing | Warning: lookup error | "
-                "N/A: not applicable. Hover over a cell for details."
-            )
+        legend = QLabel(
+            "Check: present | Cross: missing | Warning: lookup error | "
+            "N/A: not applicable. Hover over a cell for details."
         )
+        legend.setWordWrap(True)
+        layout.addWidget(legend)
         style = self.style()
         icons = {
             state: style.standardIcon(pixmap)

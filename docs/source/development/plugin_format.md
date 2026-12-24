@@ -27,7 +27,9 @@ assumed. Keys with default values can be omitted and are filled in on loading:
 `inputs`, `parameters` and `outputs` default to `{}`, `target` to `"file"`,
 `class_name` and `sub_category` to `null`, a port's `optional` to `false` and
 its `accepted_ports` to its own name, and a parameter's `none_select` to
-`false`. Saving from the function importer omits them as well. Descriptions of
+`false`. Saving from the function importer omits them as well. A parameter
+without a `default` starts with `null` if `none_select` is `true`, and otherwise
+with a value matching its widget, e.g. an empty list for a `LabelGui`. Descriptions of
 functions and parameters are read from the docstring, unless a `description`
 is given.
 

@@ -335,7 +335,7 @@ steps = [
 name = "bids-menu"
 window_size = [1000, 340]
 steps = [
-    { menu = "window.BIDS", item = "Add Sample BIDS Data" },
+    { menu = "window.BIDS", item = "Add Example Dataset..." },
 ]
 
 [[screenshots]]
@@ -374,7 +374,7 @@ steps = [
 [[screenshots]]
 name = "freesurfer-setup"
 capture = "setup"
-size = [760, 520]
+size = [620, 340]
 steps = [
     { create = "mne_nodes.gui.dialogs.freesurfer_dialogs.FreeSurferSetupDialog", args = ["@controller", "@window"], store = "setup" },
 ]

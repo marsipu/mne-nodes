@@ -31,11 +31,32 @@ You need:
   [WSL](https://learn.microsoft.com/windows/wsl/install), together with MNE.
 * The `mne-nodes_freesurfer` [plugin](plugins.md).
 
-**BIDS > FreeSurfer setup...** explains the installation, and **Discover**
-checks whether everything is found.
+**BIDS > FreeSurfer setup...** lists the installation steps, and **Discover**
+checks whether FreeSurfer and Python are found. It never installs anything.
 
 ![The FreeSurfer setup dialog](../_static/screenshots/linux/freesurfer-setup.png#only-light)
 ![The FreeSurfer setup dialog](../_static/screenshots/linux/freesurfer-setup-dark.png#only-dark)
+
+On Linux and macOS, Python functions run in the Python environment of mne-nodes.
+On Windows, they need a Python environment with MNE inside WSL:
+
+```console
+conda create -n mne --override-channels -c conda-forge mne-base nibabel
+conda run -n mne python -c "import mne; print(mne.__version__)"
+```
+
+A full MNE installation with its graphical packages is not required for the
+watershed BEM.
+
+If something is not found:
+
+* **Discover** loads your interactive login shell first, including `.bashrc`, the
+  Conda setup and `FS_LICENSE`. It then checks `FREESURFER_HOME`, `recon-all` on
+  the `PATH` and the standard FreeSurfer locations.
+* Inside WSL, it searches for Python on the `PATH`, in the environments of Conda
+  and in the standard Miniconda and Miniforge folders.
+* To prefer an installation, set `FREESURFER_HOME` and activate the Python
+  environment in the startup file of your shell.
 
 Then connect the input node to the FreeSurfer nodes:
 

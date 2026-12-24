@@ -34,12 +34,27 @@ authors. Versions up to 0.1.1 are described on the
   [Time and memory of a run](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#time-and-memory-of-a-run).
 * Runs stop or postpone recordings before the memory is used up, which can freeze
   the system. Disable **Watch memory** in the settings to turn this off.
+* Choose the dataset for the welcome tour: the MNE sample data, a small EEG
+  dataset of three participants (about 25 MB) or the tiny BIDS dataset, which
+  comes with mne-nodes and needs no download. The dialog shows which datasets
+  are already on your computer. See
+  [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
 
 ### Changed
 
 * A new run reuses the console of a finished run and replaces its output. Another
   console opens only while a run is still in progress.
 * The console has a close button. Show it again with **View > Console** or `C`.
+* **BIDS > Add Example Dataset...** replaces **Add Sample BIDS Data** and offers
+  the same datasets. It only writes to an empty folder or an earlier copy of the
+  dataset, so files of another dataset are not replaced.
+* The coregistration dialog lists the recordings of the selected group next to
+  the groups, with a check mark for each that has a transformation, and shows the
+  path of the transformation in a field of its own. Both were part of a long text
+  before.
+* The FreeSurfer setup dialog shows short installation steps and the found
+  FreeSurfer and Python in separate fields. Details are in the
+  [documentation](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
 
 ### Fixed
 
@@ -52,6 +67,15 @@ authors. Versions up to 0.1.1 are described on the
   file, and canceling the dialog keeps the path.
 * A detached console can be dragged back into the main window, to its left, right
   or bottom edge.
+* Long texts are wrapped instead of making dialogs wider than the screen, e.g.
+  after **Add Package API...** in the function importer, when editing the code of
+  a plugin or when loading a plugin from a long path.
+* The coregistration dialog reads the digitization of recordings that are not FIF
+  files, e.g. BrainVision. It showed an error for them before.
+* Adding a node no longer fails if one of its parameters has no default value,
+  e.g. an argument without a default that you turned into a parameter in the
+  function importer. The parameter starts with a value matching its widget, such
+  as an empty list of labels.
 
 ## 0.2.2 (2026-12-23)
 

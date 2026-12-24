@@ -12,7 +12,7 @@ from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox
 import mne_nodes
 from mne_nodes import ismac, iswin
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, export_project
-from mne_nodes.backend.data_import import load_sample_bids
+from mne_nodes.backend.example_datasets import EXAMPLE_DATASETS, example_dataset_root
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.package_utils import (
     install_local_plugin,
@@ -40,6 +40,10 @@ from mne_nodes.gui.dialogs.add_plugin_dialog import AddPluginDialog
 from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregDialog
 from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
+from mne_nodes.gui.dialogs.example_dataset_dialog import (
+    choose_example_dataset,
+    prepare_example_dataset,
+)
 from mne_nodes.gui.dialogs.export_dialog import ExportDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import (
     FreeSurferImportDialog,
@@ -186,12 +190,12 @@ class MainWindow(QMainWindow):
         file_menu.addAction(export_action)
         # BIDS Menu
         sample_action = QAction(
-            "&Add Sample BIDS Data",
+            "&Add Example Dataset...",
             parent=self,
             icon=icon("sample"),
-            statusTip="Add Sample BIDS Data",
+            statusTip="Choose a public dataset to try mne-nodes with.",
         )
-        sample_action.triggered.connect(self.add_sample_bids)
+        sample_action.triggered.connect(self.add_example_dataset)
         bids_menu = self.menuBar().addMenu("&BIDS")
         root_action = QAction(
             "&Set BIDS root...",
@@ -371,7 +375,7 @@ class MainWindow(QMainWindow):
             "&Restart Welcome Tour",
             parent=self,
             icon=icon("tour"),
-            statusTip="Start the welcome tour again with the sample dataset.",
+            statusTip="Start the welcome tour again with an example dataset.",
         )
         welcome_tour_action.triggered.connect(self.restart_welcome_tour)
         help_menu = self.menuBar().addMenu("&Help")
@@ -1053,20 +1057,34 @@ class MainWindow(QMainWindow):
         """Relabel or remove recordings of the current dataset."""
         RecordingEditorDialog(self.controller, self).exec()
 
-    def add_sample_bids(self):
-        sample_root = get_user_input(
-            "Enter the BIDS root directory for the sample data:", "folder", parent=self
-        )
-        if sample_root is not None:
-            BackgroundTask(
-                self,
-                load_sample_bids,
-                title="Loading Sample BIDS Data",
-                console=True,
-                bids_root=sample_root,
-            ).wait()
-            self.controller.bids_root = sample_root
-            self.retry_controller_setup()
+    def add_example_dataset(self) -> None:
+        """Choose an example dataset, write it to a folder and select it."""
+        key = choose_example_dataset(self.settings, self)
+        if key is None:
+            return
+        dataset = EXAMPLE_DATASETS[key]
+        root = example_dataset_root(self.settings, key)
+        if not dataset.is_complete(root):
+            folder = get_user_input(
+                f"Select an empty folder for the {dataset.title}", "folder", parent=self
+            )
+            if folder is None:
+                return
+            root = Path(folder)
+            if not dataset.can_write_to(root):
+                raise_user_attention(
+                    f"{root} contains other files. Please choose an empty folder.",
+                    parent=self,
+                )
+                return
+        try:
+            prepare_example_dataset(self.settings, self, key, root)
+        except Exception:  # noqa: BLE001
+            title = f"Could not load the {dataset.title}"
+            ErrorDialog(get_exception_tuple(), self, title).exec()
+            return
+        self.controller.bids_root = root
+        self.retry_controller_setup()
 
     def change_bids_root(self):
         """Choose a dataset using the same cancelable action as the input node."""

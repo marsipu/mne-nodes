@@ -28,12 +28,12 @@ class PluginPackageDialog(QDialog):
         self.metadata: PluginPackageMetadata | None = None
         self.setWindowTitle("Plugin Package Metadata")
         layout = QVBoxLayout(self)
-        layout.addWidget(
-            QLabel(
-                "Create an installable Python package. Review dependencies and "
-                "licensing before publishing."
-            )
+        description = QLabel(
+            "Create an installable Python package. Review dependencies and "
+            "licensing before publishing."
         )
+        description.setWordWrap(True)
+        layout.addWidget(description)
         form = QFormLayout()
         layout.addLayout(form)
         self.distribution_name = QLineEdit(f"mne-nodes_{plugin_name.replace('_', '-')}")
@@ -82,14 +82,14 @@ class PluginPackageDialog(QDialog):
         self.initialize_git.toggled.connect(self.initial_branch.setEnabled)
         form.addRow("Version control", self.initialize_git)
         form.addRow("Initial branch", self.initial_branch)
-        layout.addWidget(
-            QLabel(
-                "No commits, remotes or uploads are created. Existing repositories "
-                "are left unchanged."
-                if git_available
-                else "Git is unavailable; the package will be saved without a repository."
-            )
+        git_hint = QLabel(
+            "No commits, remotes or uploads are created. Existing repositories "
+            "are left unchanged."
+            if git_available
+            else "Git is unavailable; the package will be saved without a repository."
         )
+        git_hint.setWordWrap(True)
+        layout.addWidget(git_hint)
         self.install_package = QCheckBox("Install package after saving")
         self.editable_install = QCheckBox("Editable installation (link to source)")
         self.editable_install.setChecked(True)
@@ -104,6 +104,7 @@ class PluginPackageDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self.resize(550, 600)
 
     def _license_changed(self, choice: str) -> None:
         custom = choice == "Other SPDX license"
@@ -172,7 +173,9 @@ class LocalPluginInstallDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Load Local Plugin")
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"Project: {project_root}"))
+        project = QLabel(f"Project: {project_root}")
+        project.setWordWrap(True)
+        layout.addWidget(project)
         self.install_package = QCheckBox("Install package into the current environment")
         self.editable_install = QCheckBox("Editable installation (link to source)")
         self.editable_install.setChecked(True)
@@ -180,12 +183,12 @@ class LocalPluginInstallDialog(QDialog):
         self.install_package.toggled.connect(self.editable_install.setEnabled)
         layout.addWidget(self.install_package)
         layout.addWidget(self.editable_install)
-        layout.addWidget(
-            QLabel(
-                "Installation is optional. Editable installs keep changes linked to "
-                "this source folder; ordinary installs copy files into the environment."
-            )
+        hint = QLabel(
+            "Installation is optional. Editable installs keep changes linked to "
+            "this source folder; ordinary installs copy files into the environment."
         )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
