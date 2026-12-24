@@ -565,21 +565,21 @@ class FunctionImporter(BaseDialog):
         # Init code editor tabs
         tab_layout = QVBoxLayout()
         if self.read_only:
-            tab_layout.addWidget(
-                QLabel(
-                    "This plugin is installed in the Python environment and can "
-                    "only be viewed. To change it, use Copy to edit... in "
-                    "Plugins > Manage Plugins."
-                )
+            hint = QLabel(
+                "This plugin is installed in the Python environment and can "
+                "only be viewed. To change it, use Copy to edit... in "
+                "Plugins > Manage Plugins."
             )
+            hint.setWordWrap(True)
+            tab_layout.addWidget(hint)
         elif source is not None:
-            tab_layout.addWidget(
-                QLabel(
-                    "Edits overwrite the local files shown below. Saving reloads "
-                    "enabled plugins and executes their module code; disabled "
-                    "plugins stay disabled."
-                )
+            hint = QLabel(
+                "Edits overwrite the local files shown below. Saving reloads "
+                "enabled plugins and executes their module code; disabled "
+                "plugins stay disabled."
             )
+            hint.setWordWrap(True)
+            tab_layout.addWidget(hint)
             warning = QLabel(self.EDIT_WARNING)
             warning.setObjectName("edit_warning")
             warning.setWordWrap(True)
@@ -767,7 +767,7 @@ class FunctionImporter(BaseDialog):
     def _add_api_clicked(self):
         reference = get_user_input(
             "Enter module:function, module:Class or module:Class.method, "
-            "optionally followed by -> output names separated by commas. "
+            "optionally followed by -> output names separated by commas.\n\n"
             "module:* adds all public functions of a module, module:Class.* all "
             "public methods of a class.",
             parent=self,

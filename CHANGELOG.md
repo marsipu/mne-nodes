@@ -19,6 +19,16 @@ authors. Versions up to 0.1.1 are described on the
 * **BIDS > Add Example Dataset...** replaces **Add Sample BIDS Data** and offers
   the same datasets. It only writes to an empty folder or an earlier copy of the
   dataset, so files of another dataset are not replaced.
+* The coregistration dialog lists the recordings of the selected group next to
+  the groups, with a check mark for each that has a transformation, and shows the
+  path of the transformation in a field of its own. Both were part of a long text
+  before.
+
+### Fixed
+
+* Long texts are wrapped instead of making dialogs wider than the screen, e.g.
+  after **Add Package API...** in the function importer, when editing the code of
+  a plugin or when loading a plugin from a long path.
 
 ## 0.2.2 (2026-12-23)
 
