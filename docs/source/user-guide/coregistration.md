@@ -16,7 +16,8 @@ Open **BIDS > Coregistration...**.
 
 1. Select a group. Recordings of one subject and session share a group only
    if their digitization is identical in every point, so one transformation
-   applies to all of them.
+   applies to all of them. **Recordings of the group** lists them and marks
+   those with a transformation. The path of the transformation is shown below.
 2. Choose the **FreeSurfer subject**. Check that it really is this
    participant, even if it was selected automatically.
 3. Click **Automatic coregistration**, or fit by hand with **Manual

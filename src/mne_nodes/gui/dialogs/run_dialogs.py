@@ -113,8 +113,10 @@ class TaskDialog(_RunDialog):
 
     def init_content(self, layout):
         self.progress_label = QLabel()
+        self.progress_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.progress_label.setWordWrap(True)
         self.progress_label.hide()
-        layout.addWidget(self.progress_label, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(self.progress_label)
         self.progress_bar = QProgressBar()
         layout.addWidget(self.progress_bar)
         if self.show_console:

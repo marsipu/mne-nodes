@@ -8,8 +8,9 @@ function/class docstrings (e.g. mne-nodes_mne-functions).
 import inspect
 import re
 from ast import literal_eval
+from copy import deepcopy
 from types import NoneType, UnionType
-from typing import Union, get_args, get_origin
+from typing import Any, Union, get_args, get_origin
 
 # BIDSPath suffix for well-known MNE object/port types.
 OBJECT_SUFFIXES = {
@@ -124,6 +125,22 @@ def __getattr__(name):
     if name == "DEFAULT_TYPE_GUIS":
         return _get_default_type_guis()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def fallback_default(param_meta: dict[str, Any]) -> Any:
+    """Return a value matching the widget of a parameter without a default."""
+    from mne_nodes.gui import parameter
+
+    if param_meta.get("none_select"):
+        return None
+    if param_meta["gui"] == "ComboGui" and param_meta.get("options"):
+        return next(iter(param_meta["options"]))
+    if param_meta.get("types"):
+        type_name = param_meta["types"][0]
+    else:
+        data_type = getattr(parameter, param_meta["gui"]).data_type
+        type_name = (get_args(data_type) or (data_type,))[0].__name__.lower()
+    return deepcopy(TYPE_DEFAULTS.get(type_name))
 
 
 def suffix_for_ports(port_names):

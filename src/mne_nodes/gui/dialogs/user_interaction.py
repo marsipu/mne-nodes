@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from qtpy.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+from qtpy.QtWidgets import QDialog, QFileDialog, QInputDialog, QLabel, QMessageBox
 
 import mne_nodes
 from mne_nodes.gui.widget_registry import dialog_parent
@@ -245,6 +245,10 @@ def _get_text_input(prompt, parent=None, title="Input String!", text=""):
     dialog.setWindowTitle(title)
     dialog.setLabelText(prompt)
     dialog.setTextValue(text)
+    # QInputDialog shows its label in one line, however long the prompt is.
+    label = dialog.findChild(QLabel)
+    if label is not None:
+        label.setWordWrap(True)
 
     ok = dialog.exec() == QDialog.DialogCode.Accepted
     text = dialog.textValue() if ok else ""

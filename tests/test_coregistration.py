@@ -73,6 +73,7 @@ def make_controller(tmp_path):
         get_datatype_items=Mock(
             side_effect=lambda dt: ["sub-01"] if dt == "subject" else []
         ),
+        load_info=lambda path: mne.io.read_info(path.fpath),
         get=lambda key, default=None: values.get(key, default),
         set=lambda key, value: values.__setitem__(key, value),
     )
@@ -173,6 +174,15 @@ def test_discover_real_bids_headers(tmp_path):
     assert recording.info is not None
     assert recording.info["dig"]
     assert recording.bids_path.fpath == written.fpath
+
+
+def test_discover_non_fif_recording(ct):
+    """Read the digitization of recordings that are not FIF files."""
+    groups = backend.discover_coreg_groups(ct, WorkerSignals())
+    recordings = [r for group in groups for r in group.recordings]
+    recording = next(r for r in recordings if r.bids_path.extension == ".vhdr")
+    assert recording.error is None
+    assert recording.info is not None and recording.info["dig"]
 
 
 def test_trans_paths_and_lookup(tmp_path):

@@ -101,6 +101,7 @@ class AboutDialog(QDialog):
             f"<p>{self.dist.metadata.get('Summary') or ''}</p>"
         )
         title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        title.setWordWrap(True)
         header.addWidget(title, 1)
         layout.addLayout(header)
 
