@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.progress import Progress
 
 from mne_nodes.backend.execution import Process
+from mne_nodes.gui.run_status_bar import RunStatusBar
 from mne_nodes.logger import logger
 from tests._test_utils import create_console
 
@@ -36,11 +37,22 @@ def test_console_dock_processes(main_window, qtbot, monkeypatch):
     assert process.exitCode() == 0
 
     # A finished run's console is reused, a running one's is not.
-    code = "print('second'); input()"
+    code = (
+        "import os; os.environ['MNE_NODES_GUI_CONSOLE'] = '1'\n"
+        "from mne_nodes.backend.run_status import RunStatus\n"
+        "status = RunStatus(); status.begin('recordings', 3, 1, 2)\n"
+        "status.start('sub-01_eeg.fif'); print('second', flush=True); input()"
+    )
     second = dock.start_process(sys.executable, ["-c", code])
     assert dock.processes == [second]
     assert dock.tab_widget.count() == 1
-    qtbot.waitUntil(lambda: "second" in second.console.toPlainText(), timeout=5000)
+    qtbot.waitUntil(lambda: "second" in second.console.toPlainText(), timeout=20000)
+    # The status of a run is shown below its output instead of in it.
+    status_bar = dock.tab_widget.widget(0).layout().itemAt(1).widget()
+    assert isinstance(status_bar, RunStatusBar)
+    assert status_bar.label.text().startswith("1 of 3 recordings")
+    assert "\x1e" not in second.console.toPlainText()
+    assert "recordings" not in second.console.toPlainText()
     third = dock.start_process(sys.executable, ["-c", "pass"])
     assert dock.processes == [second, third]
     assert dock.tab_widget.count() == 2

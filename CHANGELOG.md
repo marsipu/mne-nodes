@@ -6,14 +6,34 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Compatibility
+
+* The parameter `overwrite` of nodes only writing files of a FreeSurfer subject,
+  e.g. `watershed_bem`, is replaced by the **Overwrite files** button. Pipelines
+  with this parameter turned on open with the button turned on. Older versions of
+  mne-nodes ignore the button, so turn the parameter on there again if needed.
+
 ### Added
 
+* Nodes that only write files of a FreeSurfer subject, e.g. `watershed_bem` or
+  `recon-all`, are skipped if their files exist and no parameter of them or a
+  previous node changed. See
+  [When nodes run again](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#when-nodes-run-again).
 * Runs can process several recordings at the same time and divide a configurable
   number of CPU cores among them. Steps shared by recordings of a subject, e.g.
-  watershed, run only once. Set **Recordings in parallel** and **CPU cores** in
-  the settings and leave `n_jobs` of nodes empty. Plugin functions should have an
+  watershed, run only once. Enable **Process recordings in parallel** in the
+  settings and leave `n_jobs` of nodes empty. The number of recordings is chosen
+  from the time they are expected to take and the memory available. Plugin functions should have an
   `n_jobs` parameter instead of setting it in the code. See
   [Run recordings in parallel](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#run-recordings-in-parallel).
+* A status bar in the console shows the progress of a run, the recordings being
+  processed and the estimated time left, based on the time each node took on your
+  device before. Scripts run in a terminal show the same with progress bars. See
+  [Follow the progress](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#follow-the-progress)
+  and
+  [Time and memory of a run](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#time-and-memory-of-a-run).
+* Runs stop or postpone recordings before the memory is used up, which can freeze
+  the system. Disable **Watch memory** in the settings to turn this off.
 
 ### Changed
 
@@ -23,6 +43,13 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* Errors of FreeSurfer functions show only the traceback of the function, with the
+  error in the last line, instead of a second one with the internals of mne-nodes.
+* Nodes no longer show the parameter `subjects_dir`, which had no effect. They use
+  the directory set with **BIDS > FreeSurfer subjects directory...**, also for similar
+  names like `fs_subjects_dir`.
+* Parameters named like a folder, e.g. `output_dir`, ask for a folder instead of a
+  file, and canceling the dialog keeps the path.
 * A detached console can be dragged back into the main window, to its left, right
   or bottom edge.
 

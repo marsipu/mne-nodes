@@ -68,6 +68,16 @@ not offered as nodes. `suffix` and `extension` set the BIDS suffix and file
 extension of the saved file. Suffixes are alphanumeric following BIDS, so
 `noise_cov` becomes `noisecov`.
 
+### Files and folders
+
+`PathGui` lets the user choose a folder if the name of the parameter ends with
+`dir`, `directory` or `folder`, e.g. `output_dir`, and a file otherwise. Set
+`"pick_mode"` to `"directory"` or `"file"` to change this.
+
+A parameter for the FreeSurfer directory, `subjects_dir` or e.g.
+`fs_subjects_dir`, is not shown in the node. mne-nodes passes the
+[directory of the dataset](../user-guide/freesurfer.md#use-existing-reconstructions).
+
 ### Use several CPU cores
 
 If a function can use several cores, give it the parameter `n_jobs` with the

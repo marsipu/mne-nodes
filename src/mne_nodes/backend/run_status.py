@@ -1,0 +1,276 @@
+"""The status of a pipeline run, shown by the app or in a terminal.
+
+The run describes its progress with ``RunStatus``. Each change is sent as a line of
+JSON to the console of the app, which shows it in a status bar, or shown with
+progress bars at the bottom of a terminal. Processes for parallel recordings send
+theirs to the run in the same way. Other outputs, e.g. log files, get no status.
+"""
+
+import atexit
+import json
+import os
+import re
+import sys
+import time
+from collections.abc import Callable
+
+import psutil
+
+from mne_nodes.backend import process_log
+
+# Set for processes whose output is read by the app, or by a parallel run
+CONSOLE_ENV = "MNE_NODES_GUI_CONSOLE"
+_LINE = re.compile(rb"\x1e(\{.*\})\x1e")
+_WAITING = {"plot": "Waiting for your plot", "memory": "Waiting for memory"}
+
+
+class RunStatus:
+    """Collects the status of a run and shows it, if there is a display for it."""
+
+    def __init__(self) -> None:
+        self._start = time.time()
+        self._loop = {"unit": "recordings", "total": 0, "done": 0, "workers": 1}
+        self._rows: dict[str, dict] = {}
+        self._failed: list[str] = []
+        self._processed: dict[str, int] = {}
+        self._finished: float | None = None
+        self._display: Callable[[dict], None] | None = None
+        if os.environ.get(CONSOLE_ENV) == "1":
+            self._display = _send
+        elif sys.stdout.isatty() and os.environ.get("TERM") != "dumb":
+            self._display = _TerminalBars()
+        process_log.set_status_shown(self._display is not None)
+        atexit.register(self.close)
+
+    def _show(self) -> None:
+        if self._display is not None:
+            self._display(
+                {
+                    **self._loop,
+                    "rows": list(self._rows.values()),
+                    "failed": self._failed,
+                    "processed": self._processed,
+                    "start": self._start,
+                    "finished": self._finished,
+                }
+            )
+
+    def begin(self, unit: str, total: int, done=0, workers=1, reason="") -> None:
+        """Start a loop over recordings or groups.
+
+        ``reason`` explains the number of ``workers``, processed in parallel.
+        """
+        self._loop = {
+            "unit": unit,
+            "total": total,
+            "done": done,
+            "workers": workers,
+            "reason": reason,
+        }
+        self._rows = {}
+        self._show()
+
+    def estimate(self, seconds: float | None) -> None:
+        """Set the expected time until the loop ends."""
+        self._loop["end"] = None if seconds is None else time.time() + seconds
+        self._show()
+
+    def start(self, name: str, waiting: str | None = None) -> None:
+        """Add a recording or group. It can wait for ``"memory"`` to start."""
+        start = None if waiting else time.time()
+        self._rows[name] = {"name": name, "start": start, "waiting": waiting}
+        self._show()
+
+    def update(self, name: str, **values) -> None:
+        """Update the current node or what a recording is waiting for."""
+        if name in self._rows:
+            self._rows[name].update(values)
+            self._show()
+
+    def remove(self, name: str) -> None:
+        """Remove a recording that is processed again later."""
+        self._rows.pop(name, None)
+        self._show()
+
+    def finish(self, name: str) -> None:
+        """Remove a finished recording or group and count it."""
+        unit = self._loop["unit"]
+        self._processed[unit] = self._processed.get(unit, 0) + 1
+        self._loop["done"] += 1
+        self.remove(name)
+
+    def fail(self, name: str) -> None:
+        """Remove a failed recording."""
+        self._failed.append(name)
+        self.remove(name)
+
+    def end(self) -> None:
+        """Show that the run is finished."""
+        self._finished = time.time()
+        self._show()
+        self.close()
+
+    def close(self) -> None:
+        """Remove the progress bars from the terminal."""
+        if isinstance(self._display, _TerminalBars):
+            self._display.close()
+        self._display = None
+        process_log.set_status_shown(False)
+        atexit.unregister(self.close)
+
+
+def _send(status: dict) -> None:
+    process_log.worker_marker(json.dumps(status))
+
+
+def parse(line: bytes) -> dict | None:
+    """Return the status sent in a line of output, None for other output."""
+    match = _LINE.search(line)
+    return json.loads(match[1]) if match else None
+
+
+# Text #################################################################################
+def _clock(seconds: float) -> str:
+    minutes, seconds = divmod(int(max(0, seconds)), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
+
+
+def _count(number: int, unit: str) -> str:
+    return f"{number} {unit.removesuffix('s') if number == 1 else unit}"
+
+
+def summary(status: dict) -> str:
+    """Return the progress of a run as one line."""
+    if status["finished"]:
+        processed = [_count(n, unit) for unit, n in status["processed"].items()]
+        duration = process_log.duration(status["finished"] - status["start"])
+        return f"Finished {', '.join(processed) or 'the run'} in {duration}"
+    parts = [f"{status['done']} of {_count(status['total'], status['unit'])}"]
+    if status["failed"]:
+        parts.append(f"failed: {', '.join(map(short_name, status['failed']))}")
+    elif status.get("end"):
+        left = max(1.0, status["end"] - time.time())
+        parts.append(f"about {process_log.rough_duration(left)} left")
+    workers = status["workers"]
+    parts.append(f"{workers} in parallel" if workers > 1 else "one at a time")
+    memory = psutil.virtual_memory()
+    used = (memory.total - memory.available) / 1024**3
+    parts.append(f"RAM {used:.0f} of {memory.total / 1024**3:.0f} GB")
+    return " · ".join(parts)
+
+
+def short_name(name: str) -> str:
+    """Return the name of a recording without its suffix and extension."""
+    return name.rpartition("_")[0] or name
+
+
+def row_texts(row: dict) -> tuple[str, str]:
+    """Return what a recording is doing and for how long it was processed."""
+    step = row.get("node", "Loading data")
+    if row.get("count"):
+        step += f" ({row['index']} of {row['count']})"
+    step = _WAITING.get(row["waiting"], step)
+    return step, _clock(time.time() - row["start"]) if row["start"] else ""
+
+
+# Terminal #############################################################################
+class _TerminalStream:
+    """Text stream showing finished lines above the progress bars.
+
+    An unfinished line, e.g. a progress bar of ``tqdm``, is kept in ``partial``,
+    which is shown with the bars. Unlike this, the redirection of ``rich`` prints
+    each update of such a line and interprets brackets in it as markup.
+    """
+
+    def __init__(self, stream, console):
+        from rich.ansi import AnsiDecoder
+
+        self._stream = stream
+        self._console = console
+        self._decoder = AnsiDecoder()
+        self.partial = ""
+
+    @staticmethod
+    def _visible(line: str) -> str:
+        """Return what is left of a line after its carriage returns."""
+        return next((part for part in reversed(line.split("\r")) if part), "")
+
+    def write(self, text: str) -> int:
+        if self._console is None:
+            return self._stream.write(text)
+        *lines, partial = (self.partial + text).split("\n")
+        # A return at the end takes effect with the next text.
+        end = "\r" if partial.endswith("\r") else ""
+        self.partial = self._visible(partial) + end
+        for line in lines:
+            decoded = self._decoder.decode_line(self._visible(line))
+            self._console.print(decoded, soft_wrap=True, highlight=False)
+        return len(text)
+
+    def close(self) -> None:
+        """Write to the terminal directly from now on."""
+        self._console = None
+        self._stream.write(self.partial)
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+class _TerminalBars:
+    """Progress bars that stay below the output in a terminal."""
+
+    def __init__(self) -> None:
+        from rich.console import Console
+        from rich.live import Live
+
+        self._status: dict | None = None
+        console = Console(file=sys.stdout)
+        self._streams = [
+            _TerminalStream(stream, console) for stream in (sys.stdout, sys.stderr)
+        ]
+        self._live = Live(
+            get_renderable=self._render,
+            console=console,
+            refresh_per_second=4,
+            transient=True,
+            redirect_stdout=False,
+            redirect_stderr=False,
+        )
+        sys.stdout, sys.stderr = self._streams
+        self._live.start()
+
+    def __call__(self, status: dict) -> None:
+        self._status = status
+        self._live.refresh()
+
+    def _render(self):
+        from rich.console import Group
+        from rich.progress_bar import ProgressBar
+        from rich.table import Table
+        from rich.text import Text
+
+        status = self._status
+        lines = [
+            Text.from_ansi(stream.partial.rstrip("\r"), no_wrap=True, overflow="crop")
+            for stream in self._streams
+            if stream.partial
+        ]
+        if status is None:
+            return Group(*lines)
+        total = Table.grid(padding=(0, 1))
+        bar = ProgressBar(max(1, status["total"]), status["done"], width=20)
+        total.add_row(bar, Text(summary(status)))
+        rows = Table.grid(padding=(0, 1))
+        # In other runs, the output shows what is processed.
+        for row in status["rows"] if status["workers"] > 1 else []:
+            step, elapsed = row_texts(row)
+            bar = ProgressBar(1, row.get("progress", 0), width=12)
+            name = Text(short_name(row["name"]), no_wrap=True, overflow="ellipsis")
+            rows.add_row(" ", name, bar, Text(step), Text(elapsed))
+        return Group(*lines, total, rows)
+
+    def close(self) -> None:
+        self._live.stop()
+        for stream in self._streams:
+            stream.close()

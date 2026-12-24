@@ -161,9 +161,19 @@ run; changes made during a run remain pending.
 ### Run recordings in parallel
 
 By default, a run processes one recording after another. To process several at
-the same time, set **Recordings in parallel** in the **Pipeline** tab of the
-[settings](settings.md). Each recording then runs through all its nodes in a
-process of its own. **CPU cores** limits the cores of the whole run, which are
+the same time, enable **Process recordings in parallel** in the **Pipeline** tab of
+the [settings](settings.md). Each recording then runs through all its nodes in a
+process of its own.
+
+mne-nodes chooses the number of recordings for each run. It estimates from
+[earlier runs](#time-and-memory-of-a-run) how long different numbers would take and
+uses the smallest that is almost as fast as the fastest, as far as the recordings
+fit into the available memory. If this saves less than 10 % of the time, e.g. with
+short recordings, they are processed one after another. If a node was never measured,
+the first recording is processed alone to measure it. The first runs use up to 4
+recordings in parallel, later ones at most twice the number measured before.
+
+**CPU cores** limits the cores of the whole run, which are
 divided among these processes: with 16 cores and 4 recordings in parallel, each
 gets 4. A single recording gets all of them. **Automatic** uses the physical
 cores detected on your device, shown in parentheses.
@@ -177,15 +187,57 @@ cores detected on your device, shown in parentheses.
 * If a recording fails, those already started are finished, but no others and no
   groups are run.
 
-Each process keeps the data of its recording in memory, so start with a few, e.g.
-4. More are often not faster, because they share the memory and disk. Keep **1**
-for pipelines with interactive plots, e.g. to mark bad channels, since several
-recordings would open their windows at once.
+Interactive plots work as well. Each recording opens its windows when it gets there,
+so several can be open at once; their titles contain the name of the recording. If a
+node waits until you close its window, e.g. to mark bad channels, only this recording
+waits, and your time is not counted in the estimates. Disable parallel recordings if
+you prefer to look at one after another.
 
 Leave the parameter `n_jobs` of nodes empty. Functions then use the cores available
 to their recording. A smaller number is kept, e.g. `1` for a function that is
 faster on a single core, and a larger one is limited. Without **CPU cores** and
 parallel recordings, `n_jobs` is passed to the function unchanged.
+
+### Follow the progress
+
+The status bar below the output shows how many recordings are finished, the
+estimated time left, how many are processed in parallel and the memory in use on
+your device. Hover over it to see why this number of recordings was chosen. The arrow
+at its end shows or hides the recordings being processed, with their current node.
+There you also see if one waits for you to close a plot or for memory. The bar of a
+recording moves on with each finished node, so it stands still during long ones.
+
+If you run the pipeline script in a terminal, the same status stays below the output
+there. In log files, e.g. of a computing cluster, and in notebooks there is no status
+bar; scripts write lines with their progress to the output instead.
+
+### Time and memory of a run
+
+mne-nodes measures the time and memory of each node on your device and uses them
+to estimate how long the next runs take. The [status bar](#follow-the-progress) shows
+the time left, and the output the memory used by each recording. The estimate needs one earlier run of each node.
+
+A first estimate assumes that twice the data takes twice the time. With recordings
+of different length and number of channels, or source spaces of different size,
+mne-nodes learns how each node really behaves. Measurements with the current
+parameters count most. Those taken while other applications kept the processor busy
+count less, so for a good start run your pipeline for one or two recordings while
+nothing else is running.
+
+Runs also watch the memory, unless you disable **Watch memory** in the settings:
+
+* A recording only starts next to others if the memory it is expected to need is
+  available. Otherwise it waits.
+* If the memory is still almost used up, the recording started last is stopped and
+  processed again later in the run. Recordings with open plot windows are stopped
+  only if there is no other.
+* If a single recording doesn't fit into the memory, the run stops with a message
+  before the system freezes.
+
+The measurements are in `performance.jsonl` next to the
+[settings file](settings.md). They contain names of functions and the size of the
+data, but not of recordings, and never leave your device. Delete the file to start
+over, e.g. after changing the hardware.
 
 ### Parameter policy
 

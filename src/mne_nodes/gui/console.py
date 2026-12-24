@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import atexit
 import codecs
+import json
 import queue
 import re
 import sys
@@ -32,6 +33,7 @@ from mne_nodes.backend.streams import init_streams
 from mne_nodes.gui.dialogs.user_interaction import ask_user
 from mne_nodes.gui.gui_theme import code_font
 from mne_nodes.gui.gui_utils import fit_to_window
+from mne_nodes.gui.run_status_bar import RunStatusBar
 from mne_nodes.logger import logger
 
 # Maximum initial share of the main window, keeping the node canvas usable.
@@ -54,6 +56,7 @@ def _close_running_workers() -> None:
 class StreamWorkerSignals(QObject):
     text_ready = Signal(str)
     progress_ready = Signal(str, bool)  # progress line + finished flag
+    status_ready = Signal(object)  # status of a run, see backend.run_status
 
 
 class StreamWorker(QRunnable):
@@ -66,6 +69,7 @@ class StreamWorker(QRunnable):
     - If a segment contains newlines, the first line is progress, remaining
       lines are normal output (emitted AFTER progress update).
     - A newline finishes the current progress line.
+    - Lines with the status of a run are emitted separately and not shown.
     - Queue size is limited to prevent memory issues on massive output bursts.
 
     ``stop`` finishes after emitting queued output. ``close`` discards it and
@@ -78,6 +82,8 @@ class StreamWorker(QRunnable):
         r"|\x1b\[(?![\d;:]*m)[0-?]*[ -/]*[@-~]"
     )
     _RE_INCOMPLETE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?$")
+    _RE_STATUS = re.compile(r"\x1e(\{[^\x1e\n]*\})\x1e\r?\n")
+    _RE_INCOMPLETE_STATUS = re.compile(r"\x1e[^\x1e\n]*(?:\x1e\r?)?$")
 
     def __init__(self, flush_interval_ms: int = 50, max_chunk_size: int = 5000):
         super().__init__()
@@ -222,7 +228,11 @@ class StreamWorker(QRunnable):
                 data = self._decoders[kind].decode(data)
             data = self._incomplete[kind] + data
             self._incomplete[kind] = ""
-            if match := self._RE_INCOMPLETE.search(data):
+            for status in self._RE_STATUS.findall(data):
+                self._emit("status_ready", json.loads(status))
+            data = self._RE_STATUS.sub("", data)
+            incomplete = self._RE_INCOMPLETE_STATUS.search(data)
+            if match := incomplete or self._RE_INCOMPLETE.search(data):
                 self._incomplete[kind] = match.group()
                 data = data[: match.start()]
             data = self._carriage_return[kind] + self._RE_CONTROL.sub("", data)
@@ -496,6 +506,8 @@ class ConsoleDock(QDockWidget):
         The output of the previous run is cleared from a reused console.
         """
         console = ConsoleWidget()
+        status_bar = RunStatusBar()
+        console.stream_worker.signals.status_ready.connect(status_bar.set_status)
         process_idx = next(
             (i for i, p in enumerate(self.processes) if not self._is_running(p)),
             len(self.processes),
@@ -505,10 +517,12 @@ class ConsoleDock(QDockWidget):
             previous = self.processes.pop(process_idx)
             widget.layout().replaceWidget(previous.console, console)
             previous.console.deleteLater()
+            widget.findChild(RunStatusBar).deleteLater()
         else:
             widget = QWidget()
             QVBoxLayout(widget).addWidget(console)
             self.tab_widget.addTab(widget, f"Process {process_idx}")
+        widget.layout().addWidget(status_bar)
         self.tab_widget.setCurrentWidget(widget)
         # Show after adding the console, so its size hint sizes the dock.
         if not self.isVisible():
@@ -522,6 +536,7 @@ class ConsoleDock(QDockWidget):
         )
         self.processes.insert(process_idx, process)
         process.started.connect(self.process_started)
+        process.allFinished.connect(status_bar.stop)
         # Start process
         process.start(program, arguments)
         return process

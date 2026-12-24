@@ -120,7 +120,14 @@ def _computation(controller, nodes, outputs, items, target, worker_signals) -> d
     needed = {a for node in nodes if node.name in names for a in node.ancestors}
     # Results marked to be overwritten on every run are still up to date.
     nodes = [
-        replace(node, description={**node.description, "force_overwrite": False})
+        replace(
+            node,
+            description={
+                **node.description,
+                "force_overwrite": False,
+                "overwrite_files": False,
+            },
+        )
         for node in nodes
         if node.name in needed
     ]

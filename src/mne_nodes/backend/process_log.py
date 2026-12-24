@@ -66,6 +66,8 @@ class _State:
     item: tuple[str, float] | None = None
     last: str | None = None
     quiet: bool = False
+    # Whether the app or terminal shows the status of the run, see run_status
+    status_shown: bool = False
 
 
 def use_color() -> bool:
@@ -175,7 +177,8 @@ def _describe(path) -> str:
     return basename or Path(str(path)).name
 
 
-def _duration(seconds: float) -> str:
+def duration(seconds: float) -> str:
+    """Return a measured duration as text."""
     if seconds < 60:
         return f"{seconds:.1f} s"
     minutes, seconds = divmod(int(seconds), 60)
@@ -183,7 +186,7 @@ def _duration(seconds: float) -> str:
 
 
 def _since(start: float) -> str:
-    return _duration(time.monotonic() - start)
+    return duration(time.monotonic() - start)
 
 
 def pipeline_start(name: str | None = None) -> float:
@@ -219,7 +222,7 @@ def quiet():
         _uninstall()
 
 
-def close_item() -> None:
+def close_item(detail: str = "") -> None:
     """Close the frame of the current recording or group, if there is one."""
     if _State.item is None:
         return
@@ -230,7 +233,7 @@ def close_item() -> None:
     _State.item = None
     _emit(
         style(f"{g['bottom']}{g['h']} {g['done']} {name} ", MAGENTA)
-        + style(f"({_since(start)})", GRAY)
+        + style(f"({_since(start)}{detail and ', '}{detail})", GRAY)
     )
 
 
@@ -254,24 +257,60 @@ def item_start(selection_type: str, item, index: int, total: int) -> None:
     _State.last = "item"
 
 
-def parallel_start(n_items: int, workers: int, cores: int) -> None:
+def set_status_shown(shown: bool) -> None:
+    """Leave out messages that are part of the status shown elsewhere."""
+    _State.status_shown = shown
+
+
+def is_status_shown() -> bool:
+    """Whether the status of the run is shown, see ``run_status``."""
+    return _State.status_shown
+
+
+def note(text: str, *, in_status: bool = False) -> None:
+    """Show a message about the run, outside the frames of recordings.
+
+    With ``in_status``, it is left out if the status of the run is shown.
+    """
+    if not (in_status and _State.status_shown):
+        _emit(style(text, GRAY))
+
+
+def rough_duration(seconds: float) -> str:
+    """Return an estimated duration as text."""
+    if seconds < 90:
+        return f"{max(1, round(seconds))} s"
+    if seconds < 90 * 60:
+        return f"{round(seconds / 60)} min"
+    return f"{seconds / 3600:.1f} h"
+
+
+def estimate(seconds: float, *, start: bool) -> None:
+    """Show the estimated time of a loop, or what is left of it."""
+    text = rough_duration(seconds)
+    text = f"Estimated time: about {text}" if start else f"About {text} left"
+    note(text, in_status=not start)
+
+
+def parallel_start(n_items: int, workers: int, cores: int, reason: str) -> None:
     """Announce recordings processed by several processes."""
     close_item()
     _emit()
     each = "1 core" if cores == 1 else f"{cores} cores"
     text = f"Processing {n_items} recordings in {workers} processes with {each} each"
     _emit(style(f"{_glyphs()['start']} {text}", CYAN))
+    _emit(style(f"{reason}.", GRAY))
     _emit(style("Their output is shown when they are finished.", GRAY))
 
 
 def parallel_item(item, index: int, total: int) -> None:
     """Announce a recording started by another process."""
     text = f"{_glyphs()['start']} Started {_describe(item)} [{index}/{total}]"
-    _emit(style(text, GRAY))
+    note(text, in_status=True)
 
 
 def worker_marker(text: str) -> None:
-    """Tell the run, in a line it does not show, which recording output is of."""
+    """Send a line to the run or the app, which does not show it as output."""
     if getattr(sys.stdout, "at_line_start", True) is False:
         sys.stdout.write("\n")
     sys.stderr.flush()
@@ -343,6 +382,14 @@ def save_skipped(name: str, target) -> None:
     text = style(f"{g['cached']} Keeping ", GRAY) + style(name, BOLD, GRAY)
     _emit(text + style(f" (unchanged) {g['to']} {_describe(target)}", GRAY))
     _State.last = "save"
+
+
+def files_kept(name: str, subject: str) -> None:
+    """Announce skipping a node whose files of a subject are up to date."""
+    _separate()
+    g = _glyphs()
+    _emit(style(f"{g['cached']} {name} (files of {subject} are up to date)", GRAY))
+    _State.last = "function"
 
 
 def save(name: str, target) -> None:
