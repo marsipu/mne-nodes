@@ -1,5 +1,6 @@
 import math
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 from qtpy.QtCore import QPointF, Qt
@@ -764,3 +765,22 @@ def test_multiple_func_nodes(nodeviewer):
     assert nodeviewer.ct.parameter("l_freq", node1.name) != nodeviewer.ct.parameter(
         "l_freq", node2.name
     )
+
+
+@pytest.mark.parametrize(
+    ("meta", "expected"),
+    [
+        ({"gui": "LabelGui"}, []),
+        ({"gui": "LabelGui", "none_select": True}, None),
+        ({"gui": "SliderGui"}, 0),
+        ({"gui": "ComboGui", "options": ["mean", "max"]}, "mean"),
+        ({"gui": "MultiTypeGui", "types": ["str", "int"]}, ""),
+        ({"gui": "PathGui"}, Path()),
+    ],
+)
+def test_parameter_without_default(nodeviewer, meta, expected):
+    """Nodes can be added if the plugin gives a parameter no default."""
+    function_meta = nodeviewer.ct.get_function_meta("test_filter")
+    function_meta["parameters"]["extra"] = meta
+    node = nodeviewer.add_function_node("test_filter")
+    assert node.parameter_guis["extra"].value == expected
