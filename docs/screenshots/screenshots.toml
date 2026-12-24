@@ -374,7 +374,7 @@ steps = [
 [[screenshots]]
 name = "freesurfer-setup"
 capture = "setup"
-size = [760, 520]
+size = [620, 340]
 steps = [
     { create = "mne_nodes.gui.dialogs.freesurfer_dialogs.FreeSurferSetupDialog", args = ["@controller", "@window"], store = "setup" },
 ]

@@ -23,6 +23,9 @@ authors. Versions up to 0.1.1 are described on the
   the groups, with a check mark for each that has a transformation, and shows the
   path of the transformation in a field of its own. Both were part of a long text
   before.
+* The FreeSurfer setup dialog shows short installation steps and the found
+  FreeSurfer and Python in separate fields. Details are in the
+  [documentation](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
 
 ### Fixed
 
