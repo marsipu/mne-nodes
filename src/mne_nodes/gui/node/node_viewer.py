@@ -1785,8 +1785,11 @@ class NodeViewer(QGraphicsView):
             nodes=self._history_nodes(),
         )
 
-    def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list]:
+    def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list] | None:
         """Create missing derivatives and update changed results, reusing the rest."""
+        sequence = self._runnable_sequence([self.input_node])
+        if sequence is None:
+            return None
         plan = self.run_plan()
         # Results saved before desc-<node> get their new names, also when reused.
         for output in plan.outputs:
@@ -1794,7 +1797,6 @@ class NodeViewer(QGraphicsView):
                 adopt_legacy_result(
                     output.legacy, output.path, output.node, output.per_condition
                 )
-        sequence = self.get_node_sequence([self.input_node])
         for target, descriptions in sequence.items():
             sequence[target] = [
                 {
@@ -1854,7 +1856,7 @@ class NodeViewer(QGraphicsView):
         self.ct.flush()
         self._update_run_controls()
 
-    def apply_parameters(self, recordings: list[BIDSPath]) -> dict[str, list]:
+    def apply_parameters(self, recordings: list[BIDSPath]) -> dict[str, list] | None:
         """Apply current parameters to exactly the chosen recording-level results."""
         if self.ct.get("allow_mixed_parameters"):
             raise ValueError("Enable parameter enforcement before applying parameters.")
@@ -1949,7 +1951,7 @@ class NodeViewer(QGraphicsView):
                         pending.append(upstream)
         return added
 
-    def update_changed_nodes(self) -> dict[str, list]:
+    def update_changed_nodes(self) -> dict[str, list] | None:
         """Update selected inputs according to their parameter-history policy."""
         changed = self.changed_nodes()
         if not changed:
@@ -1959,14 +1961,18 @@ class NodeViewer(QGraphicsView):
         self._include_required_dependencies(selected)
         return self.start_nodes([self.input_node], execution_nodes=selected)
 
-    def start_nodes(self, nodes, *, execution_nodes=None):
-        """Run the selected nodes and their downstream nodes."""
+    def _runnable_sequence(self, nodes, execution_nodes=None):
+        """Return the node sequence, or warn about missing inputs and return None."""
         try:
-            node_sequence = self.get_node_sequence(
-                nodes, execution_nodes=execution_nodes
-            )
+            return self.get_node_sequence(nodes, execution_nodes=execution_nodes)
         except MissingInputError as error:
             raise_user_attention(str(error), message_type="warning", parent=self)
+            return None
+
+    def start_nodes(self, nodes, *, execution_nodes=None):
+        """Run the selected nodes and their downstream nodes."""
+        node_sequence = self._runnable_sequence(nodes, execution_nodes)
+        if node_sequence is None:
             return None
         if not self.ct.get("allow_mixed_parameters"):
             selected = {
@@ -1976,9 +1982,9 @@ class NodeViewer(QGraphicsView):
             }
             added = self._include_required_dependencies(selected)
             if added:
-                node_sequence = self.get_node_sequence(
-                    [*nodes, *added], execution_nodes=selected
-                )
+                node_sequence = self._runnable_sequence([*nodes, *added], selected)
+                if node_sequence is None:
+                    return None
         return self._start_sequence(node_sequence)
 
     def _start_sequence(self, node_sequence):

@@ -76,6 +76,8 @@ authors. Versions up to 0.1.1 are described on the
   e.g. an argument without a default that you turned into a parameter in the
   function importer. The parameter starts with a value matching its widget, such
   as an empty list of labels.
+* Starting a pipeline with unconnected required inputs shows a warning that names
+  them, instead of an error dialog.
 
 ## 0.2.2 (2026-12-23)
 
