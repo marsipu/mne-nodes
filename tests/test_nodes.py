@@ -474,6 +474,12 @@ def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
     called = []
     monkeypatch.setattr(viewer, "run_sequence", called.append)
     assert viewer.start_nodes([node]) is None
+    # Also from the input node, which reaches the node through "aux".
+    assert viewer.run_pipeline() is None
+    # Also if the input is missing in a dependency that is added to the run.
+    follower = viewer.add_function_node("test_filter")
+    node.output(port_name="raw").connect_to(follower.input(port_name="raw"))
+    assert viewer.start_nodes([follower]) is None
     assert not called
     source = viewer.input_node.output(port_idx=0)
     source.connect_to(raw)
