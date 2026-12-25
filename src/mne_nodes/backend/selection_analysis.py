@@ -193,6 +193,8 @@ class RunPlan:
 
 def _overwrites(description: dict, output: str | None = None) -> bool:
     """Whether a node saves *output*, or any output, on every run."""
+    if description.get("overwrite_files"):
+        return True
     if not (description["checked"] and description.get("force_overwrite")):
         return False
     # Pipelines before per-output saving overwrite all outputs.

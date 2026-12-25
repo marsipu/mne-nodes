@@ -14,6 +14,9 @@ its `subjects` folder if there is one.
 | In another folder you want to keep using | **BIDS > FreeSurfer subjects directory...** |
 | To be copied into the dataset | **BIDS > Import FreeSurfer subjects...** |
 
+Nodes always use this directory. Functions with a parameter for it, e.g.
+`subjects_dir`, get it from mne-nodes, so their nodes don't show the parameter.
+
 The import copies the checked subjects. It never overwrites existing subjects
 and never changes the originals.
 
@@ -65,6 +68,22 @@ Then connect the input node to the FreeSurfer nodes:
 !!! warning
     `recon-all` can take hours and needs a lot of disk space. Check the inputs
     before you start it.
+
+### When nodes run again
+
+Nodes such as `make_watershed_bem` or `recon-all` have no output that can be saved.
+They write files into the folder of the subject instead. mne-nodes records the
+settings in `mne-nodes/<node>.json` in this folder and skips the node in later runs,
+until a parameter of it or of a previous node changes, or one of its files is missing.
+
+To run the node every time, turn on **Overwrite files**, the button with the file
+icon in the upper-right corner of the node. This also updates the saved results of
+the following nodes.
+
+Surfaces that were not created by a run of this version, e.g. edited ones, are not
+replaced on their own. If they exist, `make_watershed_bem` stops with an error. Turn on
+**Overwrite files** for one run to replace them, or connect `subject` directly to
+the following nodes to use them.
 
 For your own functions that need FreeSurfer, enable **Run in FreeSurfer
 environment** in the [function importer](function_importer.md).

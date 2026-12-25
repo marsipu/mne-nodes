@@ -14,6 +14,8 @@ script, also after the script was edited.
 import importlib
 import os
 import re
+import sys
+import time
 import weakref
 from collections.abc import Iterator
 from copy import deepcopy
@@ -34,6 +36,14 @@ from mne_nodes.backend.conditions import (
     condition_parameter,
     input_conditions,
 )
+from mne_nodes.backend.freesurfer import ExternalError
+from mne_nodes.backend.parallel_run import (
+    ParallelRun,
+    RunWorker,
+    create_run,
+    limit_n_jobs,
+)
+from mne_nodes.backend.performance import RunPerformance, stop_process
 from mne_nodes.backend.provenance import adopt_legacy_result, route_paths
 from mne_nodes.backend.routes import (
     RouteResults,
@@ -42,6 +52,7 @@ from mne_nodes.backend.routes import (
     route_label,
     routes,
 )
+from mne_nodes.backend.subject_files import SubjectFiles, file_parameters
 
 DATASET = "dataset"
 # The item whose data the pipeline functions process, see Pipeline.recordings.
@@ -121,6 +132,15 @@ class _Registry:
             self.add(value, _Origin(**vars(origin)))
 
 
+def _show_error(error_type, error, traceback) -> None:
+    """Show an uncaught error, of other processes only with their own traceback."""
+    if not isinstance(error, ExternalError):
+        sys.__excepthook__(error_type, error, traceback)
+        return
+    message = process_log.style(error.error, process_log.BOLD, process_log.RED)
+    print(f"{error.traceback}{message}", file=sys.stderr, flush=True)
+
+
 class Pipeline:
     """A pipeline loaded from its file, for scripts running it without the app.
 
@@ -139,6 +159,8 @@ class Pipeline:
 
         if not isinstance(config, str | os.PathLike):
             self.ct = config
+            self._parallel = None
+            self._performance = None
         else:
             settings = None
             if project_root is not None:
@@ -158,10 +180,48 @@ class Pipeline:
             )
             if project_root is not None:
                 self._project_paths(Path(project_root), settings)
+            # Only scripts can be run by several processes, not e.g. notebooks.
+            caller = sys._getframe(1).f_globals
+            is_script = caller.get("__name__") == "__main__"
+            script = caller.get("__file__") if is_script else None
+            self._parallel = create_run(script, self.ct.settings)
+            self._performance = None
+            if script is not None:
+                sys.excepthook = _show_error
+                self._measure(script)
         # Results of subject-level nodes, reused for all recordings of a subject
         self.subject_cache: dict[tuple, Any] = {}
         self.free_memory = bool(self.ct.settings.get("free_memory_early"))
         self._start = process_log.pipeline_start(self.ct.name)
+
+    def _measure(self, script: str) -> None:
+        """Measure the nodes of the run and watch its memory."""
+        is_worker = isinstance(self._parallel, RunWorker)
+        self._performance = RunPerformance(
+            self, script, self._parallel.load if is_worker else None
+        )
+        if self._parallel is not None:
+            self._performance.on_window = lambda: None
+        else:
+            self._performance.reason = (
+                "Enable parallel recordings in the settings to process several at once"
+            )
+        if is_worker:
+            self._performance.on_window = lambda: process_log.worker_marker("windows 1")
+            # The run itself watches the memory of its workers.
+            return
+        if self._parallel is not None:
+            self._parallel.load = self._performance.load
+            self._parallel.guard_memory = self._performance.guard
+            self._parallel.status = self._performance.status
+
+        def stop():
+            self._performance.status.close()
+            stop_process(
+                "The pipeline stopped, because it needs more memory than available."
+            )
+
+        self._performance.on_critical_memory = stop
 
     @staticmethod
     def _project_settings(project_root: Path):
@@ -205,18 +265,121 @@ class Pipeline:
         """
         if items is None:
             items = self.ct.execution_inputs()[selection_type]
+        measure = self._performance
+        if measure is not None:
+            measure.next_loop("recordings")
         is_datatype = selection_type in self.ct.get_datatypes()
-        for index, item in enumerate(items, 1):
+
+        def source(item):
+            return get_bids_path_from_fname(item) if is_datatype else None
+
+        if isinstance(self._parallel, RunWorker):
+            if measure.is_first_loop:
+                measure.add_start()
+            claimed = self._parallel.items(
+                measure.set_workers,
+                (lambda item: measure.needed_memory(source(item)))
+                if measure.guard
+                else None,
+            )
+            for index, item, total in claimed:
+                recording = Recording(self, selection_type, item, is_datatype)
+                yield self._start_item(recording, selection_type, index + 1, total)
+                self._finish_item()
+            return
+        items = list(items)
+        sources = [source(item) for item in items] if is_datatype else []
+        # Data without a data type has no known size.
+        n_done = 0
+        if isinstance(self._parallel, ParallelRun):
+            if len(sources) > 2 and not measure.is_measured(sources):
+                # Tells whether to process the others in parallel.
+                reason = "Processing one recording first to measure its nodes"
+                process_log.note(f"{reason}.")
+                measure.status.begin("recordings", len(items), reason=reason)
+                measure.set_workers(1)
+                yield from self._items(selection_type, items[:1], sources[:1], items)
+                n_done = 1
+            if self._process_parallel(items[n_done:], sources[n_done:], n_done):
+                return
+        if measure is not None:
+            measure.set_workers(1)
+            measure.status.begin(
+                "recordings", len(items), n_done, reason=measure.reason
+            )
+        yield from self._items(
+            selection_type, items[n_done:], sources[n_done:], items, n_done
+        )
+
+    def _items(self, selection_type, items, sources, all_items, n_done=0):
+        """Process recordings one after another in this process."""
+        is_datatype = selection_type in self.ct.get_datatypes()
+        for index, item in enumerate(items):
+            if len(all_items) == len(items) + n_done:
+                self._show_estimate("file", sources[index:], start=index == 0)
             recording = Recording(self, selection_type, item, is_datatype)
-            yield self._start_item(recording, selection_type, index, len(items))
+            number = n_done + index + 1
+            yield self._start_item(recording, selection_type, number, len(all_items))
+            self._finish_item()
+
+    def _process_parallel(self, items: list, sources: list, n_done: int) -> bool:
+        """Process recordings in other processes, if this is faster and they fit."""
+        global _active
+        # Its data is not needed anymore.
+        _active = None
+        measure = self._performance
+        workers = 1
+        measure.reason = ""
+        if len(sources) > 1:
+            running = self._parallel.running
+            workers = measure.choose_workers(sources, self._parallel.cores, running)
+
+        def started(workers, cores):
+            measure.set_workers(workers, cores)
+            measure.status.begin(
+                "recordings", n_done + len(items), n_done, workers, measure.reason
+            )
+            measure.show_estimate("file", sources, start=True)
+
+        def remaining(indices):
+            left = [sources[index] for index in indices]
+            measure.show_estimate("file", left, start=False)
+
+        return self._parallel.process(
+            items, workers, n_done, measure.reason, started, remaining
+        )
 
     def groups(self, selection_type: str, items=None) -> Iterator["Group"]:
         """Iterate over the selected groups of a grouping, e.g. subjects."""
+        if self._performance is not None:
+            self._performance.next_loop("groups")
+            self._performance.set_workers(1)
+        if isinstance(self._parallel, RunWorker):
+            # Groups need the results of all workers.
+            return
         groups = self.ct.get_group_by(selection_type)
         if items is None:
             items = self.ct.execution_inputs()[selection_type]
+        items = list(items)
+        sources = [list(groups[item]) for item in items]
+        if self._performance is not None:
+            self._performance.status.begin(
+                "groups", len(items), reason="Groups are processed one after another"
+            )
         for index, item in enumerate(items, 1):
+            self._show_estimate("group", sources[index - 1 :], start=index == 1)
             yield self.group(selection_type, item, index, len(items), groups=groups)
+            self._finish_item()
+
+    def _show_estimate(self, target: str, sources: list, *, start: bool) -> None:
+        if self._performance is not None:
+            process_log.close_item()
+            self._performance.show_estimate(target, sources, start=start)
+
+    def _finish_item(self) -> None:
+        """Close the frame of an item and save its measurements."""
+        measure = self._performance
+        process_log.close_item("" if measure is None else measure.finish_item())
 
     def recording(self, selection_type, item, index=1, total=1) -> "Recording":
         """Start processing a recording, e.g. in a notebook cell."""
@@ -231,20 +394,28 @@ class Pipeline:
         group = Group(self, selection_type, item, groups[item])
         return self._start_item(group, selection_type, index, total)
 
-    @staticmethod
-    def _start_item(item, selection_type, index, total):
+    def _start_item(self, item, selection_type, index, total):
         global _active
         process_log.item_start(selection_type, item.name, index, total)
         _active = item
+        if self._performance is not None:
+            self._performance.start_item(item)
         return item
 
     def finish(self) -> None:
         """Report the end of the pipeline and keep plots open, if enabled."""
         global _active
         _active = None
+        if isinstance(self._parallel, RunWorker):
+            self.ct.wait_for_plots()
+            return
+        if self._performance is not None:
+            self._performance.status.end()
         process_log.pipeline_finished(self._start)
         print("Pipeline finished.", flush=True)
         self.ct.wait_for_plots()
+        if self._parallel is not None:
+            self._parallel.finish()
 
     def resolve(self, name: str, *, builtin: bool = False):
         """Return the callable of a node function or of an I/O function."""
@@ -277,13 +448,14 @@ class PipelineFunction:
     def __repr__(self) -> str:
         return f"<pipeline function {self.name}>"
 
-    def __call__(self, **inputs):
+    def __call__(self, *, force: bool = False, **inputs):
+        """Run the node. With ``force``, it also replaces up-to-date files."""
         if _active is None or _active.pipeline is not self.pipeline:
             raise RuntimeError(
                 f"Start a recording or group of the pipeline before calling "
                 f"{self.name}, e.g. with 'for recording in pipeline.recordings(...)'."
             )
-        return _active.call(self.name, inputs)
+        return _active.call(self.name, inputs, force=force)
 
 
 class PipelineNodes:
@@ -616,8 +788,11 @@ class PipelineItem:
             save_one(value)
 
     # Node calls #######################################################################
-    def call(self, name: str, inputs: dict[str, Any]):
+    def call(self, name: str, inputs: dict[str, Any], *, force: bool = False):
         """Run a node function with the given data and record its results.
+
+        Nodes only writing files of the FreeSurfer subject are skipped if these are
+        up to date, unless ``force`` is set.
 
         Data of several routes, see ``mne_nodes.backend.routes``, runs the node
         once per route, unless its input is marked ``all_routes``.
@@ -637,7 +812,7 @@ class PipelineItem:
             else:
                 routed[param] = value
         if not routed:
-            return self._call(name, meta, args, context, context)
+            return self._call(name, meta, args, context, context, force=force)
         names = list(next(iter(routed.values())))
         if any(list(value) != names for value in routed.values()):
             raise ValueError(
@@ -657,7 +832,9 @@ class PipelineItem:
                 # Data shared by the routes is kept unchanged for the next route.
                 route_args[param] = deepcopy(value) if route != names[-1] else value
                 origins[param] = context[param]
-            result = self._call(name, meta, route_args, origins, context, route=route)
+            result = self._call(
+                name, meta, route_args, origins, context, route=route, force=force
+            )
             values = result if len(outputs) > 1 else (result,)
             for output, value in zip(results, values, strict=False):
                 output[route] = value
@@ -676,7 +853,40 @@ class PipelineItem:
             origin for data in values if (origin := self.registry.get(data)) is not None
         ]
 
-    def _call(self, name, meta, inputs, origins, context, route=None):
+    def _subject_files(self, name, inputs, origins, parameters):
+        """Return the record of the files a node writes for a subject, if any."""
+        ct = self.ct
+        if not ct.writes_subject_files(name):
+            return None
+        subject = ct.written_subject(name, inputs)
+        if subject is None:
+            return None
+
+        upstream = {
+            entry["Node"]
+            for known in origins.values()
+            for origin in known
+            for entry in self.provenance.histories.get(origin.name, [])
+        }
+        return SubjectFiles(
+            ct.ensure_subjects_dir(interactive=False) / subject,
+            name,
+            parameters,
+            {
+                # File names, as the dataset can be moved
+                "Inputs": {
+                    key: Path(value).name
+                    for key, value in inputs.items()
+                    if isinstance(value, str | os.PathLike)
+                },
+                "Upstream": {
+                    node: file_parameters(ct.func_parameters(node)) for node in upstream
+                },
+            },
+            sorted(upstream),
+        )
+
+    def _call(self, name, meta, inputs, origins, context, route=None, force=False):
         """Run a node function once and record its results.
 
         ``origins`` are those of the data in ``inputs``, ``context`` those of
@@ -690,6 +900,13 @@ class PipelineItem:
         args = deepcopy(inputs) if copied else dict(inputs)
         parameters = ct.func_parameters(name)
         fingerprint_parameters = parameters
+        # The cores of a run don't change results, so they are not recorded.
+        parameters = limit_n_jobs(parameters)
+        files = self._subject_files(name, args, origins, fingerprint_parameters)
+        if files is not None and "overwrite" in parameters:
+            # Files that no run recorded, e.g. edited ones, are not replaced unasked.
+            overwrite = force or files.recorded or bool(parameters["overwrite"])
+            parameters = {**parameters, "overwrite": overwrite}
         per_condition = False
         label = name if route is None else f"{name} ({route})"
         if "command" in meta or meta.get("uses_freesurfer"):
@@ -732,7 +949,10 @@ class PipelineItem:
                         name, selecting, self.source, available
                     )
                     # The definitions of the conditions are part of the fingerprint.
-                    fingerprint_parameters = {**parameters, selecting: conditions}
+                    fingerprint_parameters = {
+                        **fingerprint_parameters,
+                        selecting: conditions,
+                    }
 
                 def run():
                     return call_per_condition(
@@ -768,7 +988,38 @@ class PipelineItem:
                 for param in origins.values()
             )
         )
-        if subject_level:
+        measure = self.pipeline._performance
+        if measure is not None:
+            measure.show_node(name)
+            unmeasured = run
+
+            def run():
+                return measure.run_node(name, unmeasured, args, once=subject_level)
+
+        if files is not None:
+            unrecorded = run
+
+            def run():
+                files.start()
+                try:
+                    result = unrecorded()
+                except BaseException:
+                    files.finish(complete=False)
+                    raise
+                files.finish(complete=True)
+                return result
+
+        key = (self.target, name, route, *self._subject_key.values())
+        if (
+            files is not None
+            and not force
+            and key not in self.pipeline.subject_cache
+            and files.up_to_date()
+        ):
+            process_log.files_kept(label, files.folder.name)
+            values = tuple(args.get(output, files.folder.name) for output in outputs)
+            result = values if len(outputs) > 1 else next(iter(values), None)
+        elif subject_level:
             result = self._cached(name, run, keep_result=bool(outputs), route=route)
         else:
             with process_log.function(label):
@@ -801,8 +1052,22 @@ class PipelineItem:
         if key in cache:
             process_log.function_cached(label)
             return deepcopy(cache[key])
-        with process_log.function(label):
-            result = run()
+
+        def compute():
+            with process_log.function(label):
+                return run()
+
+        if self.pipeline._parallel is None:
+            result = compute()
+        else:
+            start = time.monotonic()
+            result, reused = self.pipeline._parallel.shared_results.get(
+                key, compute, keep_result=keep_result
+            )
+            if reused:
+                if self.pipeline._performance is not None:
+                    self.pipeline._performance.waited(time.monotonic() - start)
+                process_log.function_cached(label)
         # Results that are not outputs, e.g. of commands, are not kept.
         cache[key] = deepcopy(result) if keep_result else None
         return result

@@ -11,12 +11,14 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from mne_bids import get_bids_path_from_fname
 
 from mne_nodes.backend import freesurfer
 from mne_nodes.backend._freesurfer_worker import PathPickler
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.execution import build_command
 from mne_nodes.backend.pipeline_script import Pipeline
+from mne_nodes.backend.subject_files import expected_up_to_date
 
 
 @pytest.fixture
@@ -203,7 +205,9 @@ def test_python_worker_result_and_path_pickling(tmp_path, monkeypatch):
     (package / "functions.py").write_text(
         "from .helper import Payload\n"
         "def transform(payload):\n"
-        "    return payload.value\n",
+        "    return payload.value\n"
+        "def fail():\n"
+        "    raise ValueError('no surfaces')\n",
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
@@ -215,6 +219,13 @@ def test_python_worker_result_and_path_pickling(tmp_path, monkeypatch):
         )
         == 42
     )
+    # Errors arrive with the traceback of the function only.
+    function = import_module("local_fs_fixture.functions").fail
+    with pytest.raises(freesurfer.ExternalError) as error:
+        freesurfer.run_freesurfer_function(function, {}, tmp_path, runtime=runtime)
+    assert error.value.error == "ValueError: no surfaces"
+    assert "in fail" in error.value.traceback
+    assert "_freesurfer_worker" not in str(error.value)
     path_file = tmp_path / "paths.pkl"
     with path_file.open("wb") as stream:
         PathPickler(stream, lambda text: text + "-translated").dump(tmp_path)
@@ -307,6 +318,12 @@ def test_controller_routes_commands_and_python(ct, monkeypatch, external_plugin)
     assert calls[0][1]["subjects_dir"] == ct.subjects_dir
     ct.get_function_meta("make_watershed_bem")["outputs"] = {"subject": {}}
     assert ct.execute_external("make_watershed_bem", subject="sample") == "sample"
+    # The FreeSurfer directory is that of the dataset, whatever a pipeline stored.
+    parameters = ct.get_function_meta("make_watershed_bem")["parameters"]
+    parameters["fs_subjects_dir"] = {"gui": "PathGui", "default": None}
+    for name in ("subjects_dir", "fs_subjects_dir"):
+        ct.set_parameter(name, "elsewhere", "make_watershed_bem")
+        assert ct.parameter(name, "make_watershed_bem") == ct.subjects_dir
 
     # Plain commands pass outputs through only after a successful run.
     metadata = ct.get_function_meta("recon-all")
@@ -328,7 +345,7 @@ def test_controller_routes_commands_and_python(ct, monkeypatch, external_plugin)
         raise subprocess.CalledProcessError(1, argv)
 
     monkeypatch.setattr("mne_nodes.backend.controller.stream_subprocess", fail)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(freesurfer.ExternalError, match="recon-all ended"):
         ct.execute_external("recon-all", subject="sample", t1="image.nii")
 
 
@@ -365,3 +382,84 @@ def test_real_watershed_temporary_subject(tmp_path):
         vertices, triangles = mne.read_surface(output)
         assert vertices.shape[0] > 0 and vertices.shape[1] == 3
         assert triangles.shape[0] > 0 and triangles.shape[1] == 3
+
+
+def test_subject_files_up_to_date(qtbot, ct, monkeypatch, external_plugin):
+    """Nodes only writing files of a subject run again only if something changed."""
+    from mne_nodes.gui.node.node_viewer import NodeViewer
+
+    name = "make_watershed_bem"
+    meta = ct.get_function_meta(name)
+    meta["outputs"] = {"subject": {"accepted_ports": ["subject"]}}
+    meta["parameters"].update(
+        overwrite={"gui": "BoolGui", "default": False},
+        volume={"gui": "StringGui", "default": "T1"},
+    )
+    path = get_bids_path_from_fname(next(ct.bids_root.rglob("*_eeg.vhdr")))
+    folder = ct.ensure_subjects_dir(False) / "shared"
+    for part in ("mri", "surf", "label"):
+        (folder / part).mkdir(parents=True)
+    ct.set("coreg_subjects", {path.basename: "shared"})
+    ct.set("selected_inputs", {"eeg": [path.basename]})
+    surface = folder / "bem.surf"
+    surface.write_text("edited by hand")
+    calls = []
+
+    def watershed(function, kwargs, *args, **options):
+        if surface.exists() and not kwargs["overwrite"]:
+            raise freesurfer.ExternalError("already exists")
+        calls.append(kwargs["volume"])
+        surface.write_text(f"{kwargs['volume']} {len(calls)}")
+        if kwargs["volume"] == "broken":
+            raise freesurfer.ExternalError("broken")
+
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.run_freesurfer_function", watershed
+    )
+    monkeypatch.setattr(ct, "freesurfer_runtime", lambda: None)
+
+    def run(**kwargs):
+        pipeline = Pipeline(ct)
+        for recording in pipeline.recordings("eeg", [path.basename]):
+            node = pipeline.nodes.make_watershed_bem
+            assert node(subject=recording.load_subject(), **kwargs) == "shared"
+        return len(calls)
+
+    # Files mne-nodes did not write are only replaced on request.
+    for _ in range(2):
+        with pytest.raises(freesurfer.ExternalError, match="already exists"):
+            run()
+    assert surface.read_text() == "edited by hand"
+    assert run(force=True) == 1
+    assert run() == 1
+    assert run(force=True) == 2
+    ct.set_parameter("volume", "brain", name)
+    assert not expected_up_to_date(folder, name, ct.func_parameters(name))
+    assert run() == run() == 3
+    # Also expected when estimating the time of a run
+    assert expected_up_to_date(folder, name, ct.func_parameters(name))
+    surface.unlink()
+    assert run() == run() == 4
+    # A failed run leaves files that are not up to date.
+    ct.set_parameter("volume", "broken", name)
+    with pytest.raises(freesurfer.ExternalError, match="broken"):
+        run()
+    ct.set_parameter("volume", "brain", name)
+    assert run() == run() == 6
+
+    # The button replaces the parameter of the function, also in older pipelines.
+    ct.set_parameter("overwrite", True, name)
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    node = viewer.add_function_node(name)
+    assert node.overwrite_files and "overwrite" not in node.parameter_guis
+    assert ct.parameter("overwrite", name) is False
+    for checked in (True, False):
+        node.files_button.setChecked(checked)
+        viewer.from_dict(viewer.to_dict())
+        node = viewer.function_nodes[name]
+        assert node.overwrite_files is checked
+        description, _ = node.get_description()
+        description["inputs"] = {"subject": ["Input"]}
+        code = CodeGenerator(ct, {"file": [description]}).code
+        assert ("force=True" in code) is checked

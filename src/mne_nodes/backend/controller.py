@@ -5,6 +5,7 @@ import json
 import keyword
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from collections import defaultdict
@@ -65,6 +66,7 @@ from mne_nodes.backend.dataset_profile import (
 from mne_nodes.backend.events import changed_event_id, events_from_raw, read_event_id
 from mne_nodes.backend.execution import build_command
 from mne_nodes.backend.freesurfer import (
+    ExternalError,
     discover_freesurfer,
     find_freesurfer_subjects,
     run_freesurfer_function,
@@ -81,6 +83,7 @@ from mne_nodes.backend.function_meta import (
     docstring_descriptions,
     docstring_summary,
     expand_function_meta,
+    is_subjects_dir,
     pop_plugin_format,
 )
 from mne_nodes.backend.function_parser import fallback_default
@@ -2320,7 +2323,8 @@ class Controller:
     def parameter(self, parameter_name: str, function_name: str) -> Any:
         """Get a specific parameter from the project parameters."""
         parameters = self.get("parameters")
-        if parameter_name == "subjects_dir":
+        if is_subjects_dir(parameter_name):
+            # Set for the dataset, not for single nodes
             return self.subjects_dir
         elif parameter_name == self._condition_parameter(function_name):
             # Conditions are stored with the dataset defining them.
@@ -2403,12 +2407,55 @@ class Controller:
         }
         return params
 
+    def writes_subject_files(self, function_name: str) -> bool:
+        """Whether a node only writes files of the FreeSurfer subject.
+
+        Its outputs only pass on inputs or the subject, e.g. of recon-all, so there
+        is no data to save, see ``SubjectFiles``.
+        """
+        meta = self.get_function_meta(function_name)
+        outputs = meta["outputs"]
+        return (
+            ("command" in meta or bool(meta.get("uses_freesurfer")))
+            and meta.get("target", "file") == "file"
+            and "subject" in {*meta["inputs"], *outputs}
+            and outputs.keys() <= {*meta["inputs"], "subject"}
+            and not any(
+                self.find_io(
+                    "write",
+                    [name, *output.get("accepted_ports", [])],
+                    output.get("write"),
+                )
+                for name, output in outputs.items()
+            )
+        )
+
+    def written_subject(self, function_name: str, inputs: dict[str, Any]) -> str | None:
+        """Return the FreeSurfer subject a node writes files of, if it is known."""
+        source = self.get_function_meta(function_name).get("bids_subject_from")
+        if source:
+            image = inputs.get(source)
+            label = get_bids_path_from_fname(image).subject if image else None
+            return f"sub-{label}" if label else None
+        subject = inputs.get("subject")
+        return subject if isinstance(subject, str) else None
+
     def freesurfer_runtime(self):
         """Discover the execution environment in the selected WSL distribution."""
         return discover_freesurfer(distribution=self.settings.get("wsl_distribution"))
 
     def execute_external(self, function_name: str, **kwargs: Any) -> Any:
         """Execute a command node or FreeSurfer-dependent Python function."""
+        try:
+            return self._execute_external(function_name, **kwargs)
+        except subprocess.CalledProcessError as error:
+            # Without the long command that sets up the environment
+            raise ExternalError(
+                f"{function_name} ended with exit code {error.returncode}. "
+                "Its output above usually shows the reason."
+            ) from None
+
+    def _execute_external(self, function_name: str, **kwargs: Any) -> Any:
         metadata = self.get_function_meta(function_name)
         uses_freesurfer = metadata.get("uses_freesurfer", False)
         if "command" in metadata:
@@ -2455,10 +2502,8 @@ class Controller:
             metadata.get("callable_name", CodeGenerator.base_func_name(function_name)),
         )
         subjects_dir = self.ensure_subjects_dir(interactive=False)
-        if "subjects_dir" in metadata.get("parameters", {}) or (
-            "subjects_dir" in metadata.get("inputs", {})
-        ):
-            kwargs["subjects_dir"] = subjects_dir
+        names = [*metadata.get("parameters", {}), *metadata.get("inputs", {})]
+        kwargs.update(dict.fromkeys(filter(is_subjects_dir, names), subjects_dir))
         result = run_freesurfer_function(
             function, kwargs, subjects_dir, runtime=self.freesurfer_runtime()
         )

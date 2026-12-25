@@ -348,3 +348,22 @@ def test_label_gui(qtbot, ct, tmp_path):
         dialog.reject() if closing == "reject" else gui.hide()
         assert gui._dialog is None
     assert gui.value == ["lh.custom-lh", "missing-lh", "reject", "insula-lh", "hide"]
+
+
+def test_path_gui_folders(qtbot, monkeypatch):
+    """Parameters named like a folder ask for one; canceling keeps the value."""
+    from mne_nodes.gui.parameter import path_gui
+
+    chosen = ["folder", ""]
+    monkeypatch.setattr(
+        path_gui.compat, "getexistingdirectory", lambda *args: chosen.pop(0)
+    )
+    gui = parameter.PathGui(data={}, name="output_dir", default=None, none_select=True)
+    qtbot.addWidget(gui)
+    for _ in range(2):
+        gui._pick_path()
+        assert gui.value == Path("folder")
+    assert not chosen
+    gui = parameter.PathGui(data={}, name="fname", default=None, none_select=True)
+    qtbot.addWidget(gui)
+    assert gui.pick_mode == "file"

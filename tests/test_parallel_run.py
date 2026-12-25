@@ -1,0 +1,305 @@
+"""Tests of pipeline runs processing recordings in parallel."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import psutil
+import pytest
+from mne_bids import get_bids_path_from_fname
+
+from mne_nodes.backend import run_status
+from mne_nodes.backend.parallel_run import SharedResults
+from mne_nodes.backend.performance import Measurements, best_workers
+
+PLUGIN = """
+import os
+import time
+from pathlib import Path
+
+from joblib import Parallel, delayed
+
+LOG = Path(__file__).with_name("log")
+
+
+def _log(name, *values):
+    path = LOG / f"{name}-{os.getpid()}-{time.monotonic_ns()}"
+    path.write_text(" ".join(map(str, values)))
+
+
+def _worker(_):
+    time.sleep(0.2)
+    return os.getpid()
+
+
+def make_surfaces(subject):
+    _log("surfaces", subject)
+    time.sleep(1)
+    return {"subject": subject}
+
+
+def analyze(surfaces, info, n_jobs=None):
+    _log("begin")
+    if os.environ.get("TOGETHER"):
+        # Only continues if another process works on a recording at the same time.
+        end = time.monotonic() + 40
+        while len({path.name.split("-")[1] for path in LOG.glob("begin-*")}) < 2:
+            assert time.monotonic() < end, "The recordings do not run in parallel."
+            time.sleep(0.1)
+    if os.environ.get("WINDOW"):
+        from qtpy.QtCore import QEventLoop, QTimer
+        from qtpy.QtWidgets import QApplication, QWidget
+
+        app = QApplication.instance() or QApplication([])
+        window = QWidget()
+        window.show()
+        loop = QEventLoop()
+        QTimer.singleShot(4000, loop.quit)
+        loop.exec()
+        print("window of", window.windowTitle())
+    # A hard-coded n_jobs is limited as well.
+    used = len(set(Parallel(n_jobs=8)(delayed(_worker)(i) for i in range(8))))
+    _log("analyze", surfaces["subject"], n_jobs, used)
+    print("analyzed", info)
+    if info == os.environ.get("FAIL"):
+        raise ValueError("broken recording")
+    return surfaces
+
+
+def summarize(info):
+    _log("summarize", len(list(LOG.glob("analyze-*"))))
+"""
+SCRIPT = """
+import os
+
+from mne_nodes.backend import performance
+from mne_nodes.backend.controller import Controller
+from mne_nodes.backend.pipeline_script import Pipeline
+
+Controller.load_recent_plugins = lambda self: self.plugins
+Controller.load_info = lambda self, source, raw=None: (
+    "group" if isinstance(source, list) else source.basename
+)
+pipeline = Pipeline({config!r})
+pipeline.ct.load_plugin_path({plugin!r})
+nodes = pipeline.nodes
+
+
+def available_memory():
+    if os.environ.get("MEMORY") == "full":
+        workers = getattr(pipeline._parallel, "_workers", [])
+        if sum(w.current is not None and not w.closed for w in workers) > 1:
+            return 0
+    elif os.environ.get("MEMORY") == "short":
+        return performance.reserved_memory() + 1000
+    return 10**12
+
+
+performance.available_memory = available_memory
+if not os.environ.get("AUTOMATIC"):
+    performance.RunPerformance.choose_workers = lambda *args: 2
+for recording in pipeline.recordings("eeg"):
+    surfaces = nodes.make_surfaces(subject=recording.load_subject())
+    nodes.analyze(surfaces=surfaces, info=recording.load_info())
+for group in pipeline.groups("subject", ["01"]):
+    nodes.summarize(info=group.load_info())
+pipeline.finish()
+"""
+
+
+def test_parallel_recordings(ct, tmp_path):
+    """Workers divide the cores, share subject results and precede the groups."""
+    first = get_bids_path_from_fname(next(ct.bids_root.rglob("*_eeg.vhdr")))
+    paths = [first, *(first.copy().update(run=str(run)) for run in (97, 98, 99))]
+    for path in paths[1:]:
+        path.fpath.touch()
+    names = [path.basename for path in paths]
+    for folder in ("mri", "surf", "label"):
+        (ct.ensure_subjects_dir(False) / "shared" / folder).mkdir(parents=True)
+    ct.ensure_deriv_root()
+    ct.set("coreg_subjects", dict.fromkeys(names, "shared"))
+    ct.set("selected_inputs", {"eeg": names})
+    ct.settings.set("run_cores", 5)
+    ct.settings.set("parallel_runs", True)
+    ct.flush()
+
+    plugin = tmp_path / "plugin"
+    log = plugin / "log"
+    log.mkdir(parents=True)
+    (plugin / "parallel_steps.py").write_text(PLUGIN)
+    n_jobs = {"gui": "IntGui", "default": None, "none_select": True}
+    meta = {
+        "make_surfaces": {"inputs": {"subject": {}}, "outputs": {"surfaces": {}}},
+        "analyze": {
+            "inputs": {"surfaces": {}, "info": {}},
+            "parameters": {"n_jobs": n_jobs},
+            "outputs": {"result": {}},
+        },
+        "summarize": {"inputs": {"info": {}}, "target": "group"},
+    }
+    config = plugin / "parallel_steps_config.json"
+    config.write_text(json.dumps(meta))
+    script = tmp_path / "run.py"
+    script.write_text(SCRIPT.format(config=str(ct.config_path), plugin=str(config)))
+
+    def run(**env):
+        for path in log.iterdir():
+            path.unlink()
+        return subprocess.run(
+            [sys.executable, str(script)],
+            capture_output=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **env},
+            timeout=80,
+            check=False,
+        )
+
+    def logged(name):
+        return [path.read_text() for path in log.glob(f"{name}-*")]
+
+    def measured():
+        path = ct.settings.settings_path.with_name("performance.jsonl")
+        assert "sub-" not in path.read_text()
+        records = map(json.loads, path.read_text().splitlines())
+        return [r for r in records if r["function"] == "parallel_steps.analyze"]
+
+    # The first recording shows that these are too short to start processes.
+    completed = run(AUTOMATIC="1")
+    output = completed.stdout
+    assert completed.returncode == 0, output + completed.stderr
+    assert "Processing one recording first" in output
+    assert "about as fast" in output
+    assert [entry.split()[:2] for entry in logged("analyze")] == [["shared", "5"]] * 4
+    assert len(measured()) == 4
+
+    completed = run(TOGETHER="1")
+    output = completed.stdout
+    assert completed.returncode == 0, output + completed.stderr
+    assert "Pipeline finished." in output
+    assert "\x1e" not in output
+    assert logged("surfaces") == ["shared"]
+    analyzed = [entry.split() for entry in logged("analyze")]
+    assert [entry[:2] for entry in analyzed] == [["shared", "2"]] * 4
+    # joblib may give all jobs to its first process while the second starts.
+    assert all(int(used) <= 2 for *_, used in analyzed)
+    assert logged("summarize") == ["4"]
+    # The output of each recording stays together.
+    blocks = output.split("╭")[1:5]
+    assert sorted(next(n for n in names if f"analyzed {n}" in b) for b in blocks) == (
+        sorted(names)
+    )
+    assert all(block.count("analyzed") == 1 for block in blocks)
+
+    # Without memory, recordings wait or are stopped and processed again later.
+    for memory, message in (("short", "Waiting for memory"), ("full", "again later")):
+        # The app reads the status of one of them.
+        console = {run_status.CONSOLE_ENV: "1"} if memory == "full" else {}
+        window = "1" if memory == "short" else ""
+        completed = run(MEMORY=memory, WINDOW=window, **console)
+        output = completed.stdout
+        assert completed.returncode == 0, output + completed.stderr
+        assert message in output
+        assert "Estimated time: about" in output
+        assert all(output.count(f"╰─ ✔ {name}") == 1 for name in names)
+        assert logged("summarize")
+        if memory == "short":
+            # Time spent by the user at a window is not measured.
+            assert all(f"window of {name}" in output for name in names)
+            assert all(record["seconds"] < 4 for record in measured()[-4:])
+        else:
+            lines = map(run_status.parse, output.encode().splitlines())
+            statuses = [status for status in lines if status is not None]
+            assert max(len(status["rows"]) for status in statuses) == 2
+            nodes = {row.get("node") for s in statuses for row in s["rows"]}
+            assert nodes >= {"make_surfaces", "analyze", "summarize"}
+            assert statuses[-1]["processed"] == {"recordings": 4, "groups": 1}
+            assert statuses[-1]["finished"]
+
+    completed = run(FAIL=names[0])
+    assert completed.returncode == 1
+    assert "broken recording" in completed.stdout
+    assert f"because of an error in: {names[0]}" in completed.stderr
+    assert logged("summarize") == []
+
+    # Stopping the run ends its workers.
+    process = subprocess.Popen(
+        [sys.executable, str(script)], stdout=subprocess.PIPE, encoding="utf-8"
+    )
+    for line in process.stdout:
+        if "Started" in line:
+            break
+    workers = psutil.Process(process.pid).children(recursive=True)
+    process.kill()
+    process.wait()
+    assert workers
+    assert psutil.wait_procs(workers, timeout=20)[1] == []
+    process.stdout.close()
+
+
+def test_shared_result_disk_full(tmp_path, monkeypatch):
+    """A result that can't be saved is returned and computed again by others."""
+    write = Path.write_bytes
+
+    def write_partly(path, data):
+        write(path, data[: len(data) // 2])
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", write_partly)
+    key = ("subject", "step")
+    results = SharedResults(tmp_path)
+    for _ in range(2):
+        result = results.get(key, lambda: [1, 2, 3], keep_result=True)
+        assert result == ([1, 2, 3], False)
+    monkeypatch.undo()
+    results.get(key, lambda: [1, 2, 3], keep_result=True)
+    assert results.get(key, lambda: None, keep_result=True) == ([1, 2, 3], True)
+
+
+def test_performance_model(tmp_path):
+    """Estimates scale with the data and follow the measurements of this device."""
+
+    def record(channels, samples, seconds=None, load=0, parameters="a"):
+        size = {"channels": channels, "samples": samples, "sources": 0}
+        kind = {"function": "plugin.step", "parameters": parameters}
+        measured = {"cores": 1, "workers": 1, "load": load, "seconds": seconds}
+        return {**kind, **size, **measured, "memory": None}
+
+    path = tmp_path / "performance.jsonl"
+    measurements = Measurements(path)
+    assert measurements.predict("seconds", record(64, 1000)) is None
+    # A single measurement is scaled with the size of the data.
+    measurements.add([record(64, 1000, 2)])
+    measurements.load()
+    assert measurements.predict("seconds", record(128, 2000)) == pytest.approx(8)
+    # Further ones show that the time grows quadratically with the channels here.
+    measurements.add(
+        [
+            record(c, n, 2 * (c / 64) ** 2 * n / 1000)
+            for c in (16, 32, 128, 256)
+            for n in (500, 1000, 4000)
+        ]
+        + [record(64, 1000, 200, load=0.9, parameters="b")]
+    )
+    with path.open("a") as file:
+        file.write('{"function": "plug')
+    estimate = Measurements(path).predict("seconds", record(512, 2000))
+    assert estimate == pytest.approx(256, rel=0.25)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [
+        # Almost as fast as 8
+        (lambda n: 80 / n + 5 * (n > 1), 7),
+        # Starting processes takes longer than it saves.
+        (lambda n: 4 / n + 5 * (n > 1), 1),
+        # The recordings slow each other down.
+        (lambda n: 80 * n**-0.05, 1),
+        (lambda n: 80 / min(n, 3), 3),
+    ],
+)
+def test_best_workers(seconds, expected):
+    """Recordings only run in parallel as far as this saves time."""
+    assert best_workers(seconds, 8) == expected

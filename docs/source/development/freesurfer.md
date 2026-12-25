@@ -13,6 +13,10 @@ translated for the receiving system. MNE-Nodes sets `SUBJECTS_DIR` for its
 own process and children to the active dataset's configured subjects directory;
 it does not change the parent shell or MNE's saved configuration.
 
+If a function fails, the console shows its traceback from the FreeSurfer
+environment, not that of the pipeline script which started it. If its Python
+crashes, or a command node fails, it shows the exit code below the output.
+
 ## Command nodes
 
 Define `command` as an argument list and `command_args` as a mapping from

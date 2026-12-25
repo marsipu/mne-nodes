@@ -638,6 +638,8 @@ class NodeViewer(QGraphicsView):
         self.add_node(node, pos=pos, connected=connected)
         for button in (*node.save_buttons.values(), *node.overwrite_buttons.values()):
             button.toggled.connect(self._update_run_controls)
+        if node.files_button is not None:
+            node.files_button.toggled.connect(self._update_run_controls)
 
         return node
 
@@ -963,6 +965,7 @@ class NodeViewer(QGraphicsView):
                 name=new_name,
                 save_outputs=node.saved_outputs(),
                 overwrite_outputs=node.overwritten_outputs(),
+                force_overwrite=node.force_overwrite,
             )
             connections = [
                 (port.port_type, port.name, connected_port)

@@ -82,6 +82,34 @@ flowchart LR
 4. `backend.execution` also provides workers for background GUI operations;
    their signals report results, errors, progress, and cooperative cancellation.
 
+### Parallel recordings
+
+With parallel recordings enabled, `backend.parallel_run` starts worker
+processes that execute the same generated script. `Pipeline.recordings` lets each
+worker claim recordings one by one, while the run itself waits and shows their
+output. `Pipeline.groups` yields groups only in the run itself. The processes
+communicate through a temporary folder, which also holds the results of
+subject-level nodes, computed once and shared. Workers end with the run, also if it
+is killed.
+
+### Run status
+
+`backend.run_status.RunStatus` describes the progress of a run. It sends each change
+as a line of JSON between `\x1e` characters if the output is read by the app, which
+`gui.console` takes out of the output and shows in a `RunStatusBar`. Workers send
+theirs to the run in the same way. In a terminal, `rich` shows progress bars instead.
+
+### Measurements
+
+`backend.performance` measures each node call of a run and appends it to
+`performance.jsonl` in the settings folder. Estimates are a regression of the
+logarithm of time or memory on those of channels, samples, sources, cores and
+parallel recordings. It is pulled towards proportional growth, so that it works
+with a single measurement. `RunPerformance.choose_workers` compares the estimates for
+different numbers of parallel recordings and limits them by their memory. Time spent
+in event loops of Qt, i.e. by the user at a window, is not measured. Workers use the memory estimate before claiming a
+recording, and the run stops workers if the memory is almost used up.
+
 ### Python console
 
 `gui.data_console.DataConsole` shows the data of outputs in a console

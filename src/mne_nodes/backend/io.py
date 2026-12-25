@@ -289,7 +289,7 @@ def load_json_console(file_path: os.PathLike) -> dict:
             force_terminal=True if gui_console else None,
             legacy_windows=False if gui_console else None,
         ),
-        disable=process_log.is_quiet(),
+        disable=process_log.is_quiet() or process_log.is_status_shown(),
         redirect_stdout=False,
         redirect_stderr=False,
     ) as progress:

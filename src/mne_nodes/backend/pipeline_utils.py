@@ -2,6 +2,8 @@ import inspect
 import multiprocessing
 import os
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 from mne_nodes import islin, ismac, iswin
@@ -200,6 +202,62 @@ def open_plot_windows() -> list:
         and widget.windowType() in window_types
         and widget.graphicsProxyWidget() is None
     ]
+
+
+def label_plot_windows(name: str) -> None:
+    """Add the name of a recording to the titles of its new plot windows."""
+    for window in open_plot_windows():
+        if window.property("recording") is None:
+            window.setProperty("recording", name)
+            title = window.windowTitle()
+            if name not in title:
+                window.setWindowTitle(f"{title} - {name}" if title else name)
+
+
+def sleep_with_plots(seconds: float) -> None:
+    """Wait, but let the user work with open plot windows meanwhile."""
+    end = time.monotonic() + seconds
+    while open_plot_windows() and time.monotonic() < end:
+        from qtpy.QtWidgets import QApplication
+
+        QApplication.processEvents()
+        time.sleep(0.02)
+    time.sleep(max(0.0, end - time.monotonic()))
+
+
+class UserTime:
+    """Measures how long functions wait for the user to close a window.
+
+    Functions wait in an event loop of Qt, e.g. ``raw.plot(block=True)``.
+    ``on_wait`` is called with True when they start to wait and with False after.
+    """
+
+    def __init__(self, on_wait: Callable[[bool], None]):
+        from qtpy.QtCore import QEventLoop
+        from qtpy.QtWidgets import QApplication, QDialog
+
+        self.seconds = 0.0
+        self._on_wait = on_wait
+        self._waiting = False
+        for owner in (QEventLoop, QDialog):
+            owner.exec = self._measured(owner.exec)
+        QApplication.exec = staticmethod(self._measured(QApplication.exec))
+
+    def _measured(self, execute: Callable) -> Callable:
+        def measured(*args, **kwargs):
+            if self._waiting:
+                return execute(*args, **kwargs)
+            self._waiting = True
+            start = time.monotonic()
+            try:
+                self._on_wait(True)
+                return execute(*args, **kwargs)
+            finally:
+                self.seconds += time.monotonic() - start
+                self._waiting = False
+                self._on_wait(False)
+
+        return measured
 
 
 def wait_for_plots(poll_interval: int = 200) -> None:

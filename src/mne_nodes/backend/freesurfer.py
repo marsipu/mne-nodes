@@ -1,5 +1,6 @@
 """FreeSurfer subject import and isolated native/WSL execution."""
 
+import json
 import os
 import pickle
 import re
@@ -237,6 +238,19 @@ def _linux_path(value: str | Path, distribution: str | None) -> str:
     return text
 
 
+class ExternalError(RuntimeError):
+    """An error of a function or command that ran in its own process.
+
+    ``traceback`` is that of the other process. The traceback of this process only
+    shows how mne-nodes started it.
+    """
+
+    def __init__(self, error: str, traceback: str = ""):
+        super().__init__(f"{traceback}{error}".rstrip())
+        self.error = error.rstrip()
+        self.traceback = traceback
+
+
 def stream_subprocess(command: Sequence[str], *, new_session: bool = False) -> None:
     """Stream all merged output and raise on a nonzero exit status.
 
@@ -325,7 +339,7 @@ def run_freesurfer_function(
     require compatible child dependencies. Qt objects, closures and live GUI
     state must not be passed.
     """
-    from mne_nodes.backend._freesurfer_worker import PathPickler
+    from mne_nodes.backend._freesurfer_worker import ERROR_FILE, PathPickler
 
     function = unwrap(function)
     if "<locals>" in function.__qualname__:
@@ -371,18 +385,23 @@ def run_freesurfer_function(
             PathPickler(stream, translate).dump(
                 (function.__module__, function.__qualname__, translate_values(kwargs))
             )
-        run_freesurfer_subprocess(
-            [
-                runtime.python,
-                "-u",
-                worker,
-                request,
-                response,
-                "wsl" if iswin else "native",
-                import_root,
-            ],
-            subjects_dir,
-            runtime=runtime,
-        )
+        command = [
+            runtime.python,
+            "-u",
+            worker,
+            request,
+            response,
+            "wsl" if iswin else "native",
+            import_root,
+        ]
+        try:
+            run_freesurfer_subprocess(command, subjects_dir, runtime=runtime)
+        except subprocess.CalledProcessError:
+            error_path = response.with_name(ERROR_FILE)
+            if not error_path.is_file():
+                # E.g. the environment could not be set up or Python crashed.
+                raise
+            error = json.loads(error_path.read_text(encoding="utf-8"))
+            raise ExternalError(**error) from None
         with response.open("rb") as stream:
             return pickle.load(stream)

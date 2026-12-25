@@ -11,12 +11,13 @@ from rich.console import Console
 from rich.progress import Progress
 
 from mne_nodes.backend.execution import Process
+from mne_nodes.gui.run_status_bar import RunStatusBar
 from mne_nodes.logger import logger
 from tests._test_utils import create_console
 
 
-def test_console_dock_reports_process_start(main_window, qtbot, monkeypatch):
-    """Tour feedback is emitted on process startup after the console opens."""
+def test_console_dock_processes(main_window, qtbot, monkeypatch):
+    """Starting a process opens the dock and reuses consoles of finished runs."""
     dock = main_window.console_dock
 
     def test_process(**kwargs):
@@ -34,7 +35,37 @@ def test_console_dock_reports_process_start(main_window, qtbot, monkeypatch):
         lambda: process.state() == QProcess.ProcessState.NotRunning, timeout=5000
     )
     assert process.exitCode() == 0
+
+    # A finished run's console is reused, a running one's is not.
+    code = (
+        "import os; os.environ['MNE_NODES_GUI_CONSOLE'] = '1'\n"
+        "from mne_nodes.backend.run_status import RunStatus\n"
+        "status = RunStatus(); status.begin('recordings', 3, 1, 2)\n"
+        "status.start('sub-01_eeg.fif'); print('second', flush=True); input()"
+    )
+    second = dock.start_process(sys.executable, ["-c", code])
+    assert dock.processes == [second]
+    assert dock.tab_widget.count() == 1
+    qtbot.waitUntil(lambda: "second" in second.console.toPlainText(), timeout=20000)
+    # The status of a run is shown below its output instead of in it.
+    status_bar = dock.tab_widget.widget(0).layout().itemAt(1).widget()
+    assert isinstance(status_bar, RunStatusBar)
+    assert status_bar.label.text().startswith("1 of 3 recordings")
+    assert "\x1e" not in second.console.toPlainText()
+    assert "recordings" not in second.console.toPlainText()
+    third = dock.start_process(sys.executable, ["-c", "pass"])
+    assert dock.processes == [second, third]
+    assert dock.tab_widget.count() == 2
+    qtbot.waitUntil(
+        lambda: third.state() == QProcess.ProcessState.NotRunning, timeout=5000
+    )
+    second.write(b"\n")
+    qtbot.waitUntil(
+        lambda: second.state() == QProcess.ProcessState.NotRunning, timeout=5000
+    )
+    dock._close_process(1)
     dock._close_process(0)
+    assert dock.tab_widget.count() == 0
 
 
 def test_console_stream(qtbot):
