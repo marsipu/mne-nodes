@@ -68,6 +68,8 @@ class _State:
     quiet: bool = False
     # Whether the app or terminal shows the status of the run, see run_status
     status_shown: bool = False
+    # Whether the run continues after errors, see run_errors
+    continues: bool = False
 
 
 def use_color() -> bool:
@@ -197,12 +199,19 @@ def pipeline_start(name: str | None = None) -> float:
     return time.monotonic()
 
 
-def pipeline_finished(start: float) -> None:
-    """Close open frames, announce the finished pipeline and stop framing."""
+def pipeline_finished(start: float, errors: str = "") -> None:
+    """Close open frames, announce the finished pipeline and stop framing.
+
+    ``errors`` is the overview of the errors of the run, if there are any.
+    """
     close_item()
     _emit()
-    finished = f"{_glyphs()['done']} Pipeline finished in {_since(start)}"
-    _emit(style(finished, BOLD, GREEN))
+    if errors:
+        finished = f"{_glyphs()['fail']} Pipeline finished in {_since(start)} with "
+        _emit(style(finished + errors, BOLD, RED))
+    else:
+        finished = f"{_glyphs()['done']} Pipeline finished in {_since(start)}"
+        _emit(style(finished, BOLD, GREEN))
     _uninstall()
 
 
@@ -222,17 +231,32 @@ def quiet():
         _uninstall()
 
 
-def close_item(detail: str = "") -> None:
+def set_continues(continues: bool) -> None:
+    """Keep the frames after errors, because the run continues."""
+    _State.continues = continues
+
+
+def _end_after(error: BaseException) -> None:
+    """Stop framing after an error, unless the run continues."""
+    if _State.continues and isinstance(error, Exception):
+        _State.last = "function"
+    else:
+        _uninstall()
+
+
+def close_item(detail: str = "", *, failed: bool = False) -> None:
     """Close the frame of the current recording or group, if there is one."""
     if _State.item is None:
         return
     name, start = _State.item
     g = _glyphs()
+    symbol, color = (g["fail"], RED) if failed else (g["done"], MAGENTA)
     _emit()
     _State.frames.pop()
     _State.item = None
     _emit(
-        style(f"{g['bottom']}{g['h']} {g['done']} {name} ", MAGENTA)
+        style(f"{g['bottom']}{g['h']} ", MAGENTA)
+        + style(f"{symbol} {name} ", color)
         + style(f"({_since(start)}{detail and ', '}{detail})", GRAY)
     )
 
@@ -331,8 +355,9 @@ def loading(name: str, source=None):
     _State.frames.append("  ")
     try:
         yield
-    except BaseException:
-        _uninstall()
+    except BaseException as error:
+        _State.frames.pop()
+        _end_after(error)
         raise
     _State.frames.pop()
     _State.last = "load"
@@ -350,14 +375,14 @@ def function(name: str):
     start = time.monotonic()
     try:
         yield
-    except BaseException:
+    except BaseException as error:
         _State.frames.pop()
         _emit(
             style(f"{g['fbottom']}{g['h']} ", YELLOW)
             + style(f"{g['fail']} {name} failed ", BOLD, RED)
             + style(f"({_since(start)})", GRAY)
         )
-        _uninstall()
+        _end_after(error)
         raise
     _State.frames.pop()
     _emit(
@@ -374,6 +399,19 @@ def function_cached(name: str) -> None:
     g = _glyphs()
     _emit(style(f"{g['cached']} {name} (reused for the same subject)", GRAY))
     _State.last = "function"
+
+
+def function_skipped(name: str, cause: str) -> None:
+    """Announce skipping a node that needs a result missing after an error."""
+    _separate()
+    _emit(style(f"{_glyphs()['fail']} {name} skipped, because {cause}", YELLOW))
+    _State.last = "function"
+
+
+def error(text: str) -> None:
+    """Show an error after which the run continues."""
+    # In stdout, so that it stays in order with the other output in the app
+    _emit(style(text, RED))
 
 
 def save_skipped(name: str, target) -> None:

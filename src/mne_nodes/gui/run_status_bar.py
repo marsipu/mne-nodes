@@ -12,7 +12,11 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from mne_nodes.backend.run_errors import count_text
 from mne_nodes.backend.run_status import row_texts, short_name, summary
+from mne_nodes.gui.dialogs.run_errors_dialog import RunErrorsDialog
+from mne_nodes.gui.gui_theme import theme_color
+from mne_nodes.gui.icons import icon
 
 
 def _progress_bar() -> QProgressBar:
@@ -32,6 +36,8 @@ class RunStatusBar(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.status: dict | None = None
+        self.errors: list[dict] = []
+        self._errors_dialog: RunErrorsDialog | None = None
         self._stopped = False
         self._user_expanded: bool | None = None
         self._rows: list[tuple[QLabel, QProgressBar, QLabel, QLabel]] = []
@@ -48,6 +54,14 @@ class RunStatusBar(QWidget):
         self.expand_button.clicked.connect(self._toggle)
         summary_layout.addWidget(self.progress_bar, 1)
         summary_layout.addWidget(self.label, 3)
+        self.errors_button = QToolButton()
+        self.errors_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.errors_button.setToolTip("Show the errors of this run")
+        self.errors_button.clicked.connect(self.show_errors)
+        self.errors_button.hide()
+        summary_layout.addWidget(self.errors_button)
         summary_layout.addWidget(self.expand_button)
         layout.addLayout(summary_layout)
         self.rows_widget = QWidget()
@@ -80,6 +94,27 @@ class RunStatusBar(QWidget):
             self._timer.start()
         self.show()
         self._refresh()
+
+    def add_error(self, entry: dict) -> None:
+        """Add an error or skipped node sent by the run to the error overview."""
+        self.errors.append(entry)
+        self.errors_button.setIcon(icon("error", color=theme_color("danger")))
+        self.errors_button.setText(count_text(self.errors))
+        self.errors_button.show()
+        self.show()
+        if self._errors_dialog is not None:
+            self._errors_dialog.set_entries(self.errors)
+
+    def show_errors(self) -> None:
+        """Open the error overview, which follows the run while it is open."""
+        if self._errors_dialog is None:
+            self._errors_dialog = RunErrorsDialog(self.errors, self)
+            self._errors_dialog.finished.connect(self._errors_closed)
+        self._errors_dialog.show()
+        self._errors_dialog.raise_()
+
+    def _errors_closed(self) -> None:
+        self._errors_dialog = None
 
     def stop(self) -> None:
         """Show that the process of the run ended."""

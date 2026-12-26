@@ -20,7 +20,7 @@ import weakref
 from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
-from functools import reduce
+from functools import partial, reduce, wraps
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +51,12 @@ from mne_nodes.backend.routes import (
     regroup_members,
     route_label,
     routes,
+)
+from mne_nodes.backend.run_errors import (
+    FailedResult,
+    RunErrors,
+    SubjectFailedError,
+    describe,
 )
 from mne_nodes.backend.subject_files import SubjectFiles, file_parameters
 
@@ -157,6 +163,7 @@ class Pipeline:
         from mne_nodes.backend import controller as controller_module
         from mne_nodes.backend.pipeline_utils import init_plotting
 
+        script = None
         if not isinstance(config, str | os.PathLike):
             self.ct = config
             self._parallel = None
@@ -189,8 +196,16 @@ class Pipeline:
             if script is not None:
                 sys.excepthook = _show_error
                 self._measure(script)
+        # In notebooks, an error stops the cell.
+        self.errors = RunErrors(
+            script is not None and bool(self.ct.settings.get("continue_on_error"))
+        )
+        process_log.set_continues(self.errors.enabled)
+        if isinstance(self._parallel, ParallelRun):
+            self._parallel.errors = self.errors
         # Results of subject-level nodes, reused for all recordings of a subject
         self.subject_cache: dict[tuple, Any] = {}
+        self._failed_subjects: set[tuple] = set()
         self.free_memory = bool(self.ct.settings.get("free_memory_early"))
         self._start = process_log.pipeline_start(self.ct.name)
 
@@ -285,7 +300,7 @@ class Pipeline:
             for index, item, total in claimed:
                 recording = Recording(self, selection_type, item, is_datatype)
                 yield self._start_item(recording, selection_type, index + 1, total)
-                self._finish_item()
+                self._finish_item(recording)
             return
         items = list(items)
         sources = [source(item) for item in items] if is_datatype else []
@@ -320,7 +335,7 @@ class Pipeline:
             recording = Recording(self, selection_type, item, is_datatype)
             number = n_done + index + 1
             yield self._start_item(recording, selection_type, number, len(all_items))
-            self._finish_item()
+            self._finish_item(recording)
 
     def _process_parallel(self, items: list, sources: list, n_done: int) -> bool:
         """Process recordings in other processes, if this is faster and they fit."""
@@ -368,18 +383,21 @@ class Pipeline:
             )
         for index, item in enumerate(items, 1):
             self._show_estimate("group", sources[index - 1 :], start=index == 1)
-            yield self.group(selection_type, item, index, len(items), groups=groups)
-            self._finish_item()
+            group = self.group(selection_type, item, index, len(items), groups=groups)
+            yield group
+            self._finish_item(group)
 
     def _show_estimate(self, target: str, sources: list, *, start: bool) -> None:
         if self._performance is not None:
             process_log.close_item()
             self._performance.show_estimate(target, sources, start=start)
 
-    def _finish_item(self) -> None:
+    def _finish_item(self, item) -> None:
         """Close the frame of an item and save its measurements."""
         measure = self._performance
-        process_log.close_item("" if measure is None else measure.finish_item())
+        failed = self.errors.affects(item.name)
+        detail = "" if measure is None else measure.finish_item(failed=failed)
+        process_log.close_item(detail, failed=failed)
 
     def recording(self, selection_type, item, index=1, total=1) -> "Recording":
         """Start processing a recording, e.g. in a notebook cell."""
@@ -403,7 +421,10 @@ class Pipeline:
         return item
 
     def finish(self) -> None:
-        """Report the end of the pipeline and keep plots open, if enabled."""
+        """Report the end of the pipeline and keep plots open, if enabled.
+
+        If nodes failed, it ends the script with an overview of the errors.
+        """
         global _active
         _active = None
         if isinstance(self._parallel, RunWorker):
@@ -411,11 +432,16 @@ class Pipeline:
             return
         if self._performance is not None:
             self._performance.status.end()
-        process_log.pipeline_finished(self._start)
-        print("Pipeline finished.", flush=True)
+        if self.errors.entries:
+            process_log.pipeline_finished(self._start, self.errors.overview())
+        else:
+            process_log.pipeline_finished(self._start)
+            print("Pipeline finished.", flush=True)
         self.ct.wait_for_plots()
         if self._parallel is not None:
             self._parallel.finish()
+        if self.errors.entries:
+            sys.exit(1)
 
     def resolve(self, name: str, *, builtin: bool = False):
         """Return the callable of a node function or of an I/O function."""
@@ -502,6 +528,32 @@ class PipelineNodes:
         return sorted({node_identifier(name) for name in self._node_names()})
 
 
+class _LoadFailed(Exception):
+    """Data of the dataset could not be loaded, which was already reported."""
+
+    def __init__(self, result: FailedResult):
+        super().__init__(result.cause)
+        self.result = result
+
+
+def _reports_errors(load):
+    """Let a method loading data return a ``FailedResult`` if the run continues."""
+
+    @wraps(load)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return load(self, *args, **kwargs)
+        except _LoadFailed as failed:
+            return failed.result
+        except Exception as error:
+            if not self.errors.enabled:
+                raise
+            label = load.__name__.removeprefix("load_")
+            return FailedResult(self._report(None, f"Loading {label}", error))
+
+    return wrapper
+
+
 class PipelineItem:
     """The data of one recording or group while the pipeline processes it."""
 
@@ -517,6 +569,8 @@ class PipelineItem:
         sources = source if isinstance(source, list) else [source] if source else []
         self.provenance = self.ct.provenance(name, sources)
         self.registry = _Registry()
+        self.errors = pipeline.errors
+        self._failed_loads: dict[str, FailedResult] = {}
         self._loaded: dict[str, Any] = {}
         # Loaded subject and anatomy, which identify subject-level results
         self._subject_key: dict[str, Any] = {}
@@ -524,15 +578,56 @@ class PipelineItem:
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.name}>"
 
+    # Errors ###########################################################################
+    def _report(self, node: str | None, step: str, error: Exception) -> str:
+        """Show and collect an error, return it as cause for skipping nodes."""
+        message, traceback = describe(error)
+        process_log.error(traceback)
+        # Data that can't be loaded affects the nodes getting it, not all of them.
+        return self.errors.fail(self.name, node or step, step, message, traceback)
+
+    def _unless_failed(self, name: str, n_outputs: int, data: list, run, route=None):
+        """Return the results of ``run``, or failed ones after an error.
+
+        The node is skipped if any of its ``data`` is missing after an error.
+        """
+        step = name if route is None else f"{name} ({route})"
+        cause = next((d.cause for d in data if isinstance(d, FailedResult)), None)
+        if cause is None:
+            try:
+                return run()
+            except SubjectFailedError as error:
+                if not self.errors.enabled:
+                    raise
+                cause = str(error)
+            except Exception as error:
+                if not self.errors.enabled:
+                    raise
+                failed = FailedResult(self._report(name, step, error))
+                return (failed,) * n_outputs if n_outputs > 1 else failed
+        process_log.function_skipped(step, cause)
+        self.errors.skip(self.name, name, step, cause)
+        failed = FailedResult(cause)
+        return (failed,) * n_outputs if n_outputs > 1 else failed
+
     # Data of the dataset ##############################################################
     def _load(self, key: str, label: str, load):
         """Load data once per item, unless memory is to be freed early."""
         if key in self._loaded:
             return self._loaded[key]
+        if key in self._failed_loads:
+            raise _LoadFailed(self._failed_loads[key])
         if self.source is None:
             raise ValueError(f"No recording is known to load {label} for {self.name}.")
-        with process_log.loading(label):
-            value = load()
+        try:
+            with process_log.loading(label):
+                value = load()
+        except Exception as error:
+            if not self.errors.enabled:
+                raise
+            failed = FailedResult(self._report(None, f"Loading {label}", error))
+            self._failed_loads[key] = failed
+            raise _LoadFailed(failed) from error
         if not self.pipeline.free_memory:
             self._loaded[key] = value
         return value
@@ -551,14 +646,17 @@ class PipelineItem:
     def _default_port(self) -> str:
         return self.selection_type
 
+    @_reports_errors
     def load_raw(self, port: str | None = None):
         """Load the recording(s) of the item."""
         return self._dataset(port or self._default_port(), self._recording()[0])
 
+    @_reports_errors
     def load_event_id(self):
         """Load the event IDs of the recording(s)."""
         return self._dataset("event_id", self._recording()[1])
 
+    @_reports_errors
     def load_events(self):
         """Load the events of the recording(s)."""
         if "events" not in self._loaded:
@@ -569,6 +667,7 @@ class PipelineItem:
             self._loaded["events"] = events
         return self._dataset("events", self._loaded["events"])
 
+    @_reports_errors
     def load_raw_er(self):
         """Load the empty-room recording(s) of the item."""
         raw_er = self._load(
@@ -576,6 +675,7 @@ class PipelineItem:
         )
         return self._dataset("raw_er", raw_er)
 
+    @_reports_errors
     def load_info(self):
         """Load the measurement info, from the loaded recording if available."""
         raw = self._loaded.get("raw", (None,))[0]
@@ -584,11 +684,13 @@ class PipelineItem:
         )
         return self._dataset("info", info)
 
+    @_reports_errors
     def load_trans(self):
         """Load the head-to-MRI transformation(s)."""
         trans = self._load("trans", "trans", lambda: self.ct.load_trans(self.source))
         return self._dataset("trans", trans)
 
+    @_reports_errors
     def load_subject(self):
         """Load the FreeSurfer subject(s) of the recording(s)."""
         subject = self._load(
@@ -599,6 +701,7 @@ class PipelineItem:
         )
         return self._dataset("subject", subject, subject=True)
 
+    @_reports_errors
     def load_anat(self):
         """Load the path(s) of the anatomical image(s)."""
         anat = self._load("anat", "anat", lambda: self.ct.load_anat(self.source))
@@ -633,13 +736,32 @@ class PipelineItem:
         for path, old in zip(paths(fields), paths(legacy), strict=True):
             adopt_legacy_result(old, path, node, per_condition)
 
+    def _member_names(self) -> list[str]:
+        """Return the names of the recordings whose saved results are loaded."""
+        return [self.name]
+
     def load(self, node: str, input: str, source: str, *, ports=None, conditions=False):
         """Load the saved result ``source`` (``"node:output"``) for an input.
+
+        Files of nodes that failed in this run are outdated and not loaded.
 
         ``ports`` are the data types connected to the input, if they differ
         from the source's output. With ``conditions``, the data is read from its
         files per condition.
         """
+        producer = source.rpartition(":")[0]
+        for name in self._member_names():
+            cause = self.errors.cause(name, producer)
+            if cause is not None:
+                return FailedResult(cause if name == self.name else f"{cause}: {name}")
+        try:
+            return self._load_result(node, input, source, ports, conditions)
+        except Exception as error:
+            if not self.errors.enabled:
+                raise
+            return FailedResult(self._report(None, f"Loading {source}", error))
+
+    def _load_result(self, node, input, source, ports, conditions):
         from mne_nodes.backend.code_generation import CodeGenerator
 
         producer, _, port = source.rpartition(":")
@@ -718,13 +840,23 @@ class PipelineItem:
         Results per route or condition are saved to one file per route and
         condition, listed in a manifest at the path of the result.
         """
-        from mne_nodes.backend.code_generation import CodeGenerator
-
+        if isinstance(value, FailedResult):
+            return
         origin = self.registry.get(value)
         if origin is None or origin.dataset:
             raise ValueError("Only results of pipeline functions can be saved.")
-        node = origin.node
         output = output or origin.port
+        try:
+            self._save_result(value, origin, output, ports, force)
+        except Exception as error:
+            if not self.errors.enabled:
+                raise
+            self._report(origin.node, f"Saving {origin.node}:{output}", error)
+
+    def _save_result(self, value, origin, output, ports, force):
+        from mne_nodes.backend.code_generation import CodeGenerator
+
+        node = origin.node
         match, fields = CodeGenerator.resolve_write(
             self.ct,
             node,
@@ -777,9 +909,13 @@ class PipelineItem:
         self._adopt_legacy(node, fields, lambda f: [self._path(f)], per_condition)
         if isinstance(value, RouteResults):
             paths = {
-                route: save_conditions(data, route) for route, data in value.items()
+                route: save_conditions(data, route)
+                for route, data in value.items()
+                if not isinstance(data, FailedResult)
             }
-            self.provenance.write_route_manifest(self._path(fields), paths)
+            # Without all routes, the result stays outdated.
+            if len(paths) == len(value):
+                self.provenance.write_route_manifest(self._path(fields), paths)
         elif per_condition:
             self.provenance.write_condition_manifest(
                 self._path(fields), save_conditions(value)
@@ -796,8 +932,27 @@ class PipelineItem:
 
         Data of several routes, see ``mne_nodes.backend.routes``, runs the node
         once per route, unless its input is marked ``all_routes``.
+
+        If the run continues after errors, a node that fails or misses data
+        returns ``FailedResult`` for each output.
         """
         meta = self.ct.get_function_meta(name)
+        # Missing data of a route only affects this route.
+        needed = []
+        for param, value in inputs.items():
+            if not isinstance(value, RouteResults):
+                needed.append(value)
+            elif meta["inputs"].get(param, {}).get("all_routes"):
+                needed += value.values()
+        return self._unless_failed(
+            name,
+            len(meta["outputs"]),
+            needed,
+            partial(self._call_routes, name, meta, inputs, force),
+        )
+
+    def _call_routes(self, name, meta, inputs, force):
+        """Run a node function once, or per route if its data is per route."""
         input_meta = meta["inputs"]
         # The origins of all data of an input describe the context of the node.
         context = {param: self._origins(value) for param, value in inputs.items()}
@@ -832,8 +987,13 @@ class PipelineItem:
                 # Data shared by the routes is kept unchanged for the next route.
                 route_args[param] = deepcopy(value) if route != names[-1] else value
                 origins[param] = context[param]
-            result = self._call(
-                name, meta, route_args, origins, context, route=route, force=force
+            call = partial(self._call, name, meta, route_args, origins, context)
+            result = self._unless_failed(
+                name,
+                len(outputs),
+                [route_args[param] for param in routed],
+                partial(call, route=route, force=force),
+                route,
             )
             values = result if len(outputs) > 1 else (result,)
             for output, value in zip(results, values, strict=False):
@@ -841,8 +1001,8 @@ class PipelineItem:
         if not outputs:
             return None
         for output, value in zip(outputs, results, strict=True):
-            first = self.registry.get(value[names[0]])
-            types = first.input_types if first is not None else {}
+            known = [o for data in value.values() if (o := self.registry.get(data))]
+            types = known[0].input_types if known else {}
             self.registry.add(value, _Origin(name, output, input_types=types))
         return tuple(results) if len(outputs) > 1 else results[0]
 
@@ -1053,10 +1213,17 @@ class PipelineItem:
         if key in cache:
             process_log.function_cached(label)
             return deepcopy(cache[key])
+        if key in self.pipeline._failed_subjects:
+            raise SubjectFailedError(label)
 
         def compute():
-            with process_log.function(label):
-                return run()
+            try:
+                with process_log.function(label):
+                    return run()
+            except Exception:
+                if self.errors.enabled:
+                    self.pipeline._failed_subjects.add(key)
+                raise
 
         if self.pipeline._parallel is None:
             result = compute()
@@ -1163,6 +1330,9 @@ class Group(PipelineItem):
 
     def __init__(self, pipeline, selection_type, item, members):
         super().__init__(pipeline, selection_type, item, list(members))
+
+    def _member_names(self) -> list[str]:
+        return [member.basename for member in self.source]
 
     def _default_port(self) -> str:
         datatypes = {member.datatype for member in self.source}

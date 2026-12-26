@@ -95,6 +95,13 @@ description = "Number of CPU cores a run uses at most. Functions running on seve
 min_val = 0
 max_val = 1024
 
+[continue_on_error]
+tab = "Pipeline"
+gui_type = "BoolGui"
+default = true
+alias = "Continue after errors"
+description = "If a node fails, skip only the nodes that need its result and run all others, also for the other recordings and groups. The errors are listed in the error overview of the run. Otherwise, a run stops at the first error."
+
 [parallel_runs]
 tab = "Pipeline"
 gui_type = "BoolGui"

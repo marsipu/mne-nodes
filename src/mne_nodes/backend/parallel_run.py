@@ -32,6 +32,7 @@ from filelock import FileLock
 
 from mne_nodes.backend import performance, process_log, run_status
 from mne_nodes.backend.pipeline_utils import open_plot_windows, sleep_with_plots
+from mne_nodes.backend.run_errors import RunErrors, SubjectFailedError
 
 WORKER_ENV = "MNENODES_WORKER"
 # Read by the numerical libraries when they are loaded
@@ -42,6 +43,7 @@ _THREAD_ENV = (
     "VECLIB_MAXIMUM_THREADS",
     "NUMEXPR_NUM_THREADS",
 )
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _MARKER = re.compile(rb"\x1e(start|end|wait|windows) (\d+)\x1e")
 # Seconds to wait for the remaining output of a worker that crashed
 _OUTPUT_GRACE = 5
@@ -132,9 +134,7 @@ class SharedResults:
             if path.exists():
                 data = path.read_bytes()
                 if data == _FAILED:
-                    raise RuntimeError(
-                        f"{key[1]} failed for another recording of the same subject."
-                    )
+                    raise SubjectFailedError(key[1])
                 return pickle.loads(data), True
             try:
                 result = compute()
@@ -176,6 +176,8 @@ class _WorkerProcess:
         )
         self.events = events
         self.output: list[bytes] = []
+        # Errors of nodes of its current recording, see run_errors
+        self.errors: list[dict] = []
         self.current: int | None = None
         self.closed = False
         self.crashed_at: float | None = None
@@ -212,6 +214,7 @@ class ParallelRun:
         self.load = 0.0
         self.guard_memory = False
         self.status: run_status.RunStatus | None = None
+        self.errors = RunErrors(enabled=False)
         self._memory_checked = 0.0
         self._waiting = False
         self.cores = cores
@@ -294,10 +297,12 @@ class ParallelRun:
         self._start_workers(workers)
         process_log.parallel_start(len(items), workers, loop["cores"], reason)
         started(workers, loop["cores"])
-        self._wait(items, n_done, remaining)
+        self._wait(items, workers, n_done, remaining)
         return True
 
-    def _wait(self, items: list[str], n_done: int, remaining: Callable) -> None:
+    def _wait(
+        self, items: list[str], workers: int, n_done: int, remaining: Callable
+    ) -> None:
         """Show the output of the workers until all items are processed."""
         unfinished = list(range(len(items)))
         failed = []
@@ -321,18 +326,27 @@ class ParallelRun:
                     if done.exists():
                         # It finished just before it was stopped.
                         unfinished.remove(worker.current)
-                        self.status.finish(items[worker.current])
-                        self._show(worker)
+                        self._finish(worker, items)
                     elif worker.current is not None:
                         self._repeat_later(worker, items)
                 elif worker.process.returncode or worker.current is not None:
                     index = worker.current
+                    if self.errors.enabled and index is not None:
+                        self._continue_after_crash(worker, items)
+                        unfinished.remove(index)
+                        if unfinished:
+                            self._start_workers(workers)
+                        remaining(unfinished)
+                        continue
                     failed.append("a worker" if index is None else items[index])
                     self.status.fail(failed[-1])
                     (self.folder / "stop").touch()
                     self._show(worker)
                 continue
             if (status := run_status.parse(line)) is not None:
+                if "run_error" in status:
+                    worker.errors.append(status["run_error"])
+                    continue
                 for row in status["rows"]:
                     self.status.update(**row)
                 continue
@@ -344,6 +358,7 @@ class ParallelRun:
                 worker.started_at = time.monotonic()
                 self._waiting = False
                 worker.take_output()
+                worker.errors = []
                 self.status.start(items[worker.current])
                 process_log.parallel_item(
                     items[worker.current],
@@ -361,9 +376,8 @@ class ParallelRun:
                 worker.windows = int(marker[2])
             else:
                 unfinished.remove(worker.current)
-                self.status.finish(items[worker.current])
+                self._finish(worker, items)
                 worker.current = None
-                self._show(worker)
                 remaining(unfinished)
         if unfinished:
             n_items = n_done + len(items)
@@ -374,6 +388,29 @@ class ParallelRun:
                 f"The pipeline stopped after {n_finished} of {n_items} "
                 f"recordings, because of an error in: {', '.join(failed)}"
             )
+
+    def _finish(self, worker: _WorkerProcess, items: list[str]) -> None:
+        """Show the output of a finished recording and collect its errors."""
+        for entry in worker.errors:
+            self.errors.add(entry)
+        self.status.finish(items[worker.current], failed=bool(worker.errors))
+        self._show(worker)
+
+    def _continue_after_crash(self, worker: _WorkerProcess, items: list[str]) -> None:
+        """Leave out a recording whose process ended, e.g. in a compiled library."""
+        item = items[worker.current]
+        output = _ANSI.sub("", self._decode(b"".join(worker.output)))
+        self.errors.fail(
+            item,
+            None,
+            "The process of the recording",
+            f"ended with exit code {worker.process.returncode}",
+            "\n".join(output.splitlines()[-50:]),
+        )
+        self._finish(worker, items)
+        (self.folder / f"memory-{worker.process.pid}.json").unlink(missing_ok=True)
+        # The other workers don't wait for it.
+        (self.folder / f"done-{self._loop}-{worker.current}").touch()
 
     def _check_memory(self, items: list[str]) -> None:
         """Stop the recording started last if the memory is almost used up."""
@@ -422,10 +459,12 @@ class ParallelRun:
                 self._events.put((worker, None))
 
     @staticmethod
-    def _show(worker: _WorkerProcess) -> None:
+    def _decode(output: bytes) -> str:
         encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
-        text = worker.take_output().decode(encoding, errors="replace")
-        sys.stdout.write(text.replace("\r\n", "\n"))
+        return output.decode(encoding, errors="replace").replace("\r\n", "\n")
+
+    def _show(self, worker: _WorkerProcess) -> None:
+        sys.stdout.write(self._decode(worker.take_output()))
         sys.stdout.flush()
 
     def finish(self) -> None:

@@ -15,6 +15,12 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Added
 
+* Runs continue after errors. Only nodes that need the result of a failed node are
+  skipped, all others run, also for the other recordings and groups. A button below
+  the console opens an overview of all errors and skipped nodes. Scripts print it at
+  the end and still end with exit code 1. Disable **Continue after errors** in the
+  settings to stop at the first error as before. See
+  [When a node fails](https://marsipu.github.io/mne-nodes/user-guide/errors.html#when-a-node-fails).
 * Plugins can list the files a FreeSurfer node writes in `subject_files`. If they
   exist, but were not made by mne-nodes, the node is skipped instead of failing. See
   [Files of a subject](https://marsipu.github.io/mne-nodes/development/freesurfer.html#files-of-a-subject).

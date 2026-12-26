@@ -96,6 +96,7 @@ ICONS = {
     "tour": "mdi6.map-marker-path",
     "documentation": "mdi6.book-open-variant",
     "github": "mdi6.github",
+    "error": "mdi6.alert-circle-outline",
     "info": "mdi6.information-outline",
     "license": "mdi6.license",
 }

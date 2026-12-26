@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -14,6 +15,14 @@ from mne_nodes.backend import run_status
 from mne_nodes.backend.parallel_run import SharedResults
 from mne_nodes.backend.performance import Measurements, best_workers
 
+# Nodes after others in SCRIPT, see test_continue_after_errors
+BRANCHES = {
+    "# Branches of the recording": """nodes.compare(result=result)
+    nodes.report(info=recording.load_info())""",
+    "# Branches of the group": """nodes.compare(
+        result=group.load("compare", "result", "analyze:result")
+    )""",
+}
 PLUGIN = """
 import os
 import time
@@ -35,6 +44,9 @@ def _worker(_):
 
 
 def make_surfaces(subject):
+    if os.environ.get("NO_SURFACES"):
+        _log("surfaces", subject)
+        raise ValueError("no surfaces")
     _log("surfaces", subject)
     time.sleep(1)
     return {"subject": subject}
@@ -65,7 +77,17 @@ def analyze(surfaces, info, n_jobs=None):
     print("analyzed", info)
     if info == os.environ.get("FAIL"):
         raise ValueError("broken recording")
+    if info == os.environ.get("CRASH"):
+        os._exit(3)
     return surfaces
+
+
+def report(info):
+    _log("report", info)
+
+
+def compare(result):
+    _log("compare", result)
 
 
 def summarize(info):
@@ -102,15 +124,18 @@ if not os.environ.get("AUTOMATIC"):
     performance.RunPerformance.choose_workers = lambda *args: 2
 for recording in pipeline.recordings("eeg"):
     surfaces = nodes.make_surfaces(subject=recording.load_subject())
-    nodes.analyze(surfaces=surfaces, info=recording.load_info())
+    result = nodes.analyze(surfaces=surfaces, info=recording.load_info())
+    # Branches of the recording
 for group in pipeline.groups("subject", ["01"]):
     nodes.summarize(info=group.load_info())
+    # Branches of the group
 pipeline.finish()
 """
 
 
-def test_parallel_recordings(ct, tmp_path):
-    """Workers divide the cores, share subject results and precede the groups."""
+@pytest.fixture
+def pipeline_run(ct, tmp_path):
+    """Return the script, recordings and functions to run it and read its log."""
     first = get_bids_path_from_fname(next(ct.bids_root.rglob("*_eeg.vhdr")))
     paths = [first, *(first.copy().update(run=str(run)) for run in (97, 98, 99))]
     for path in paths[1:]:
@@ -137,6 +162,8 @@ def test_parallel_recordings(ct, tmp_path):
             "parameters": {"n_jobs": n_jobs},
             "outputs": {"result": {}},
         },
+        "compare": {"inputs": {"result": {}}},
+        "report": {"inputs": {"info": {}}},
         "summarize": {"inputs": {"info": {}}, "target": "group"},
     }
     config = plugin / "parallel_steps_config.json"
@@ -158,6 +185,14 @@ def test_parallel_recordings(ct, tmp_path):
 
     def logged(name):
         return [path.read_text() for path in log.glob(f"{name}-*")]
+
+    return SimpleNamespace(script=script, names=names, run=run, logged=logged)
+
+
+def test_parallel_recordings(ct, pipeline_run):
+    """Workers divide the cores, share subject results and precede the groups."""
+    script, names = pipeline_run.script, pipeline_run.names
+    run, logged = pipeline_run.run, pipeline_run.logged
 
     def measured():
         path = ct.settings.settings_path.with_name("performance.jsonl")
@@ -217,12 +252,6 @@ def test_parallel_recordings(ct, tmp_path):
             assert statuses[-1]["processed"] == {"recordings": 4, "groups": 1}
             assert statuses[-1]["finished"]
 
-    completed = run(FAIL=names[0])
-    assert completed.returncode == 1
-    assert "broken recording" in completed.stdout
-    assert f"because of an error in: {names[0]}" in completed.stderr
-    assert logged("summarize") == []
-
     # Stopping the run ends its workers.
     process = subprocess.Popen(
         [sys.executable, str(script)], stdout=subprocess.PIPE, encoding="utf-8"
@@ -236,6 +265,50 @@ def test_parallel_recordings(ct, tmp_path):
     assert workers
     assert psutil.wait_procs(workers, timeout=20)[1] == []
     process.stdout.close()
+
+
+@pytest.mark.parametrize("mode", ["serial", "parallel", "crash"])
+def test_continue_after_errors(ct, pipeline_run, mode):
+    """After an error, only what needs the missing result is skipped."""
+    names, run, logged = pipeline_run.names, pipeline_run.run, pipeline_run.logged
+    script = pipeline_run.script.read_text()
+    for comment, code in BRANCHES.items():
+        script = script.replace(comment, code)
+    pipeline_run.script.write_text(script)
+    ct.settings.set("parallel_runs", mode != "serial")
+
+    if mode == "crash":
+        # The process of a recording ends, e.g. in a compiled library.
+        completed = run(CRASH=names[1])
+        assert completed.returncode == 1
+        assert "ended with exit code 3" in completed.stdout
+        assert sorted(logged("report")) == sorted({*names} - {names[1]})
+        # The group is skipped, as it needs all recordings.
+        assert len(logged("compare")) == 3
+        assert logged("summarize") == ["4"]
+        return
+
+    completed = run(FAIL=names[1])
+    output = completed.stdout
+    assert completed.returncode == 1, output + completed.stderr
+    assert "ValueError: broken recording" in output
+    assert "1 error, 2 skipped" in output
+    assert sorted(logged("report")) == sorted(names)
+    assert len(logged("compare")) == 3
+    assert logged("summarize") == ["4"]
+
+    # A node of the subject is not run again for its other recordings.
+    completed = run(NO_SURFACES="1")
+    assert completed.returncode == 1
+    assert len(logged("surfaces")) == 1
+    assert sorted(logged("report")) == sorted(names)
+    assert "1 error, 12 skipped" in completed.stdout
+
+    ct.settings.set("continue_on_error", False)
+    completed = run(FAIL=names[1])
+    assert completed.returncode == 1
+    assert "broken recording" in completed.stdout + completed.stderr
+    assert logged("summarize") == []
 
 
 def test_shared_result_disk_full(tmp_path, monkeypatch):

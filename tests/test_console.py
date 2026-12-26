@@ -41,6 +41,10 @@ def test_console_dock_processes(main_window, qtbot, monkeypatch):
         "import os; os.environ['MNE_NODES_GUI_CONSOLE'] = '1'\n"
         "from mne_nodes.backend.run_status import RunStatus\n"
         "status = RunStatus(); status.begin('recordings', 3, 1, 2)\n"
+        "from mne_nodes.backend.run_errors import RunErrors\n"
+        "errors = RunErrors(True)\n"
+        "errors.skip('sub-01', 'save', 'save', errors.fail('sub-01', 'filter', "
+        "'filter', 'broken', 'Traceback\\nbroken'))\n"
         "status.start('sub-01_eeg.fif'); print('second', flush=True); input()"
     )
     second = dock.start_process(sys.executable, ["-c", code])
@@ -52,6 +56,13 @@ def test_console_dock_processes(main_window, qtbot, monkeypatch):
     assert isinstance(status_bar, RunStatusBar)
     assert status_bar.label.text().startswith("1 of 3 recordings")
     assert "\x1e" not in second.console.toPlainText()
+    # Its errors are listed in an overview, with their traceback.
+    assert [entry["step"] for entry in status_bar.errors] == ["filter", "save"]
+    status_bar.show_errors()
+    dialog = status_bar._errors_dialog
+    assert list(dialog.table.dataframe["Reason"]) == ["broken", "filter failed"]
+    assert dialog.details.toPlainText() == "Traceback\nbroken"
+    dialog.close()
     assert "recordings" not in second.console.toPlainText()
     third = dock.start_process(sys.executable, ["-c", "pass"])
     assert dock.processes == [second, third]

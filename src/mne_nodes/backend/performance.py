@@ -452,8 +452,11 @@ class RunPerformance:
             progress=round(sum(times[:index]) / max(sum(times), 1e-9), 3),
         )
 
-    def finish_item(self) -> str:
-        """Save the measurements of the item and return its memory as text."""
+    def finish_item(self, *, failed: bool = False) -> str:
+        """Save the measurements of the item and return its memory as text.
+
+        If nodes of the item failed, only those of the others are saved.
+        """
         self._update_peak()
         item, self._item = self._item, None
         seconds = time.monotonic() - self._start - self._waited
@@ -469,11 +472,13 @@ class RunPerformance:
         nodes = self._loop_nodes()
         other = self._target(OTHER, nodes, item.target, self._size)
         memory = self._peak - self._baseline
-        self._records.append({**other, "seconds": max(0, seconds), "memory": memory})
+        if not failed:
+            other = {**other, "seconds": max(0, seconds), "memory": memory}
+            self._records.append(other)
         for record in self._records:
             record["load"] = round(self.load, 2)
         self.measurements.add(self._records)
-        self.status.finish(item.name)
+        self.status.finish(item.name, failed=failed)
         return f"up to {self._peak / 1024**3:.1f} GB"
 
     def waited(self, seconds: float) -> None:

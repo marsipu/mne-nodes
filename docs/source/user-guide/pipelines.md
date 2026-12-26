@@ -185,8 +185,9 @@ cores detected on your device, shown in parentheses.
   surfaces, run once per run and subject. Other recordings of the subject wait for
   the result and reuse it.
 * The console shows the output of a recording when it is finished.
-* If a recording fails, those already started are finished, but no others and no
-  groups are run.
+* If a node fails, only what needs its result is skipped, see
+  [When a node fails](errors.md#when-a-node-fails). If **Continue after errors** is
+  disabled, recordings already started are finished, but no others and no groups run.
 
 Interactive plots work as well. Each recording opens its windows when it gets there,
 so several can be open at once; their titles contain the name of the recording. If a

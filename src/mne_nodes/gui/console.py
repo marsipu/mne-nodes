@@ -57,6 +57,7 @@ class StreamWorkerSignals(QObject):
     text_ready = Signal(str)
     progress_ready = Signal(str, bool)  # progress line + finished flag
     status_ready = Signal(object)  # status of a run, see backend.run_status
+    error_ready = Signal(object)  # error of a run, see backend.run_errors
 
 
 class StreamWorker(QRunnable):
@@ -229,7 +230,11 @@ class StreamWorker(QRunnable):
             data = self._incomplete[kind] + data
             self._incomplete[kind] = ""
             for status in self._RE_STATUS.findall(data):
-                self._emit("status_ready", json.loads(status))
+                status = json.loads(status)
+                if "run_error" in status:
+                    self._emit("error_ready", status["run_error"])
+                else:
+                    self._emit("status_ready", status)
             data = self._RE_STATUS.sub("", data)
             incomplete = self._RE_INCOMPLETE_STATUS.search(data)
             if match := incomplete or self._RE_INCOMPLETE.search(data):
@@ -508,6 +513,7 @@ class ConsoleDock(QDockWidget):
         console = ConsoleWidget()
         status_bar = RunStatusBar()
         console.stream_worker.signals.status_ready.connect(status_bar.set_status)
+        console.stream_worker.signals.error_ready.connect(status_bar.add_error)
         process_idx = next(
             (i for i, p in enumerate(self.processes) if not self._is_running(p)),
             len(self.processes),

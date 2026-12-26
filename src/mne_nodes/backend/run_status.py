@@ -92,8 +92,10 @@ class RunStatus:
         self._rows.pop(name, None)
         self._show()
 
-    def finish(self, name: str) -> None:
+    def finish(self, name: str, *, failed: bool = False) -> None:
         """Remove a finished recording or group and count it."""
+        if failed:
+            self._failed.append(name)
         unit = self._loop["unit"]
         self._processed[unit] = self._processed.get(unit, 0) + 1
         self._loop["done"] += 1
@@ -123,8 +125,14 @@ def _send(status: dict) -> None:
     process_log.worker_marker(json.dumps(status))
 
 
+def send_error(entry: dict) -> None:
+    """Send an entry of the error overview to the app or the run of a worker."""
+    if os.environ.get(CONSOLE_ENV) == "1":
+        _send({"run_error": entry})
+
+
 def parse(line: bytes) -> dict | None:
-    """Return the status sent in a line of output, None for other output."""
+    """Return the status or error sent in a line, None for other output."""
     match = _LINE.search(line)
     return json.loads(match[1]) if match else None
 
@@ -145,11 +153,11 @@ def summary(status: dict) -> str:
     if status["finished"]:
         processed = [_count(n, unit) for unit, n in status["processed"].items()]
         duration = process_log.duration(status["finished"] - status["start"])
-        return f"Finished {', '.join(processed) or 'the run'} in {duration}"
+        text = f"Finished {', '.join(processed) or 'the run'} in {duration}"
+        return " · ".join([text, *_failed_text(status)])
     parts = [f"{status['done']} of {_count(status['total'], status['unit'])}"]
-    if status["failed"]:
-        parts.append(f"failed: {', '.join(map(short_name, status['failed']))}")
-    elif status.get("end"):
+    parts += _failed_text(status)
+    if status.get("end"):
         left = max(1.0, status["end"] - time.time())
         parts.append(f"about {process_log.rough_duration(left)} left")
     workers = status["workers"]
@@ -158,6 +166,13 @@ def summary(status: dict) -> str:
     used = (memory.total - memory.available) / 1024**3
     parts.append(f"RAM {used:.0f} of {memory.total / 1024**3:.0f} GB")
     return " · ".join(parts)
+
+
+def _failed_text(status: dict) -> list[str]:
+    names = [short_name(name) for name in status["failed"]]
+    if not names:
+        return []
+    return [f"failed: {', '.join(names) if len(names) <= 3 else len(names)}"]
 
 
 def short_name(name: str) -> str:

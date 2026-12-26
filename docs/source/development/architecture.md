@@ -99,6 +99,15 @@ as a line of JSON between `\x1e` characters if the output is read by the app, wh
 `gui.console` takes out of the output and shows in a `RunStatusBar`. Workers send
 theirs to the run in the same way. In a terminal, `rich` shows progress bars instead.
 
+### Errors
+
+If a node fails, `backend.pipeline_script` returns a `FailedResult` in place of its
+data. Calls that get one as an input are skipped and return one, too, so the generated
+script needs no code for errors. `backend.run_errors.RunErrors` collects the failed and
+skipped nodes. They are sent like the status, from workers to the run and from there to
+the app, where `RunStatusBar` opens the `RunErrorsDialog`. Groups look up there whether
+a result of their recordings is missing, since an older file may still exist.
+
 ### Measurements
 
 `backend.performance` measures each node call of a run and appends it to
