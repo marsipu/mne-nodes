@@ -16,14 +16,19 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Changed
 
+* The **BIDS** menu is shorter. **Set BIDS root**, **Derivative storage**, **Code
+  storage** and **FreeSurfer subjects directory** are now in **BIDS > Dataset
+  folders...**, which shows all folders of the dataset. **Import FreeSurfer
+  subjects**, **FreeSurfer setup** and **Coregistration** are now tabs or buttons in
+  **BIDS > FreeSurfer and coregistration...**.
 * **BIDS > Add Example Dataset...** replaces **Add Sample BIDS Data** and offers
   the same datasets. It only writes to an empty folder or an earlier copy of the
   dataset, so files of another dataset are not replaced.
-* The coregistration dialog lists the recordings of the selected group next to
+* The coregistration view lists the recordings of the selected group next to
   the groups, with a check mark for each that has a transformation, and shows the
   path of the transformation in a field of its own. Both were part of a long text
   before.
-* The FreeSurfer setup dialog shows short installation steps and the found
+* The FreeSurfer setup shows short installation steps and the found
   FreeSurfer and Python in separate fields. Details are in the
   [documentation](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
 
@@ -32,7 +37,7 @@ authors. Versions up to 0.1.1 are described on the
 * Long texts are wrapped instead of making dialogs wider than the screen, e.g.
   after **Add Package API...** in the function importer, when editing the code of
   a plugin or when loading a plugin from a long path.
-* The coregistration dialog reads the digitization of recordings that are not FIF
+* The coregistration view reads the digitization of recordings that are not FIF
   files, e.g. BrainVision. It showed an error for them before.
 * Adding a node no longer fails if one of its parameters has no default value,
   e.g. an argument without a default that you turned into a parameter in the

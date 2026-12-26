@@ -4,15 +4,17 @@ MRI-based steps such as BEM models and
 [coregistration](coregistration.md) need a FreeSurfer reconstruction of the
 participant, called a subject.
 
+Everything about FreeSurfer is in **BIDS > FreeSurfer and coregistration...**.
+
 ## Use existing reconstructions
 
 mne-nodes looks for subjects in `<BIDS-root>/derivatives/freesurfer`, or in
-its `subjects` folder if there is one.
+its `subjects` folder if there is one. The **Reconstructions** tab lists them.
 
 | Your reconstructions are | Do this |
 | --- | --- |
-| In another folder you want to keep using | **BIDS > FreeSurfer subjects directory...** |
-| To be copied into the dataset | **BIDS > Import FreeSurfer subjects...** |
+| In another folder you want to keep using | Click **Choose...** in the **Reconstructions** tab |
+| To be copied into the dataset | Click **Import FreeSurfer subjects...** |
 
 The import copies the checked subjects. It never overwrites existing subjects
 and never changes the originals.
@@ -28,11 +30,10 @@ You need:
   [WSL](https://learn.microsoft.com/windows/wsl/install), together with MNE.
 * The `mne-nodes_freesurfer` [plugin](plugins.md).
 
-**BIDS > FreeSurfer setup...** lists the installation steps, and **Discover**
-checks whether FreeSurfer and Python are found. It never installs anything.
+The **FreeSurfer setup** tab lists the installation steps, and **Discover** checks whether FreeSurfer and Python are found. It never installs anything.
 
-![The FreeSurfer setup dialog](../_static/screenshots/linux/freesurfer-setup.png#only-light)
-![The FreeSurfer setup dialog](../_static/screenshots/linux/freesurfer-setup-dark.png#only-dark)
+![The FreeSurfer setup tab](../_static/screenshots/linux/freesurfer-setup.png#only-light)
+![The FreeSurfer setup tab](../_static/screenshots/linux/freesurfer-setup-dark.png#only-dark)
 
 On Linux and macOS, Python functions run in the Python environment of mne-nodes.
 On Windows, they need a Python environment with MNE inside WSL:

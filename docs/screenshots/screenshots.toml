@@ -109,21 +109,29 @@ name = "coregistration"
 capture = "coreg"
 size = [1000, 650]
 steps = [
-    { create = "mne_nodes.gui.dialogs.coreg_dialog.CoregDialog", args = ["@controller", "@window"], store = "coreg" },
-    { recipe = "synthetic_coregistration", kwargs = { dialog = "@coreg" } },
+    { create = "mne_nodes.gui.dialogs.freesurfer_coregistration_dialog.FreeSurferDialog", args = ["@controller", "@window", "coregistration"], store = "coreg" },
+    { recipe = "synthetic_coregistration", kwargs = { widget = "@coreg.coregistration" } },
 ]
 
 [[screenshots.highlights]]
-target = "coreg.group_list.view"
+target = "coreg.coregistration.group_list.view"
 item = "sub-01 / ses-01 / digitization 1 (2 recordings)"
 text = "1. Select a group"
 position = "bottom"
 
 [[screenshots.highlights]]
-target = "coreg.mri_subject"
+target = "coreg.coregistration.mri_subject"
 text = "2. Choose its MRI"
 color = "#1e88e5"
 position = "top"
+
+[[screenshots]]
+name = "dataset-folders"
+capture = "folders"
+size = [850, 260]
+steps = [
+    { create = "mne_nodes.gui.dialogs.dataset_folders_dialog.DatasetFoldersDialog", args = ["@controller", "@window.change_bids_root", "@window"], store = "folders" },
+]
 
 [[screenshots]]
 name = "select-recordings"
@@ -374,13 +382,13 @@ steps = [
 [[screenshots]]
 name = "freesurfer-setup"
 capture = "setup"
-size = [620, 340]
+size = [900, 500]
 steps = [
-    { create = "mne_nodes.gui.dialogs.freesurfer_dialogs.FreeSurferSetupDialog", args = ["@controller", "@window"], store = "setup" },
+    { create = "mne_nodes.gui.dialogs.freesurfer_coregistration_dialog.FreeSurferDialog", args = ["@controller", "@window", "setup"], store = "setup" },
 ]
 
 [[screenshots.highlights]]
-target = "setup.discover_button"
+target = "setup.setup.discover_button"
 text = "Check the installation"
 position = "top"
 

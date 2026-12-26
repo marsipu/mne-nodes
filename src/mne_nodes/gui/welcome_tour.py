@@ -1314,11 +1314,9 @@ def build_welcome_steps(
         {
             "widget": main_window.menuBar(),
             "text": "Source-space tools are in the BIDS menu: Data overview... "
-            "shows which recordings have anatomy and a transformation, Import "
-            "FreeSurfer subjects... and FreeSurfer setup... connect FreeSurfer "
-            "reconstructions, and Coregistration... opens the coregistration "
-            "helper to fit head-to-MRI transformations automatically or to "
-            "inspect and adjust them manually.",
+            "shows which recordings have anatomy and a transformation. FreeSurfer "
+            "and coregistration... imports FreeSurfer reconstructions and fits "
+            "head-to-MRI transformations automatically or manually.",
         },
         {
             "widget": main_window.menuBar(),

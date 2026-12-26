@@ -1,4 +1,4 @@
-"""Dialogs for FreeSurfer setup and subject import."""
+"""FreeSurfer setup tab and the dialog to import FreeSurfer subjects."""
 
 from pathlib import Path
 
@@ -12,11 +12,11 @@ from qtpy.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from mne_nodes import iswin
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
-from mne_nodes.backend.execution import Worker
 from mne_nodes.backend.freesurfer import (
     FreeSurferRuntime,
     find_freesurfer_subjects,
@@ -65,13 +65,12 @@ def _installation_steps() -> str:
     )
 
 
-class FreeSurferSetupDialog(QDialog):
+class FreeSurferSetupWidget(QWidget):
     """Discover FreeSurfer/WSL and explain installation without changing the OS."""
 
     def __init__(self, controller, parent=None) -> None:
         super().__init__(parent)
         self.ct = controller
-        self.setWindowTitle("FreeSurfer setup")
         layout = QVBoxLayout(self)
         install_title = QLabel("Installation")
         install_title.setObjectName("sectionTitle")
@@ -120,8 +119,6 @@ class FreeSurferSetupDialog(QDialog):
         )
         self.discover_button.clicked.connect(self.discover)
         layout.addWidget(self.discover_button)
-        add_close_button(self, layout)
-        self.resize(620, self.sizeHint().height())
 
     def _show_result(self, freesurfer: str, python: str, missing: str, status: str):
         """Show found paths, or *missing* in empty fields, and a message."""
@@ -144,25 +141,23 @@ class FreeSurferSetupDialog(QDialog):
             )
         self.discover_button.setEnabled(False)
         self._show_result("", "", "Checking...", "")
-        self.worker = Worker(self.ct.freesurfer_runtime)
-        self.worker.signals.finished.connect(self._discovered)
-        self.worker.signals.error.connect(self._discovery_error)
-        self.worker.start()
+        # The dialog of the task also keeps this widget alive until it finished.
+        task = BackgroundTask(
+            self, self.ct.freesurfer_runtime, title="Checking FreeSurfer", dialog=True
+        )
+        task.finished.connect(self._discovered)
 
-    def _discovered(self, runtime: FreeSurferRuntime) -> None:
+    def _discovered(self, runtime: FreeSurferRuntime | ExceptionTuple) -> None:
         self.discover_button.setEnabled(True)
+        if isinstance(runtime, ExceptionTuple):
+            self._show_result("", "", "Not found", "The check failed:")
+            self.details.setPlainText(str(runtime[1]).strip())
+            self.details.show()
+            return
         status = "FreeSurfer also needs a valid license, which is not checked here."
         if not runtime.python:
             status = f"Python functions need a Python with MNE. {status}"
         self._show_result(runtime.fs_path, runtime.python or "", "Not found", status)
-
-    def _discovery_error(self, error: ExceptionTuple) -> None:
-        self.discover_button.setEnabled(True)
-        self._show_result("", "", "Not found", "The check failed:")
-        self.details.setPlainText(str(error[1]).strip())
-        self.details.show()
-        height = self.layout().totalHeightForWidth(self.width())
-        self.resize(self.width(), max(self.height(), height))
 
 
 class FreeSurferImportDialog(QDialog):

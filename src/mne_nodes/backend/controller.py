@@ -1440,7 +1440,7 @@ class Controller:
                     f"The settings of the dataset could not be saved in "
                     f"{root / PROFILE_NAME}:\n{error}\n\nThey are kept until "
                     "mne-nodes is closed, but pipelines don't run with them. "
-                    "Choose another folder with BIDS > Code storage..."
+                    "Choose another folder with BIDS > Dataset folders..."
                 )
             return
         self._unwritable_profile = None

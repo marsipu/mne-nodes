@@ -379,7 +379,7 @@ def make_manual_ui():
 def test_manual_open_uses_bids_info_and_cleans_up(qtbot, tmp_path, monkeypatch):
     """Non-FIF BIDS digitization survives export; resources live until actual close."""
     ct = make_controller(tmp_path)
-    dialog = coreg_dialog.CoregDialog(ct)
+    dialog = coreg_dialog.CoregWidget(ct)
     qtbot.addWidget(dialog)
     dialog.mri_subject.addItems(["", "sub-01"])
     group = make_group(tmp_path)
@@ -459,7 +459,7 @@ def test_manual_real_mne_gui(qtbot, tmp_path, monkeypatch):
     """Exercise the installed MNE Qt save and close hooks on a synthetic MRI."""
     ct = make_controller(tmp_path)
     make_mri_surface(ct.ensure_subjects_dir())
-    dialog = coreg_dialog.CoregDialog(ct)
+    dialog = coreg_dialog.CoregWidget(ct)
     qtbot.addWidget(dialog)
     dialog.mri_subject.addItems(["", "sub-01"])
     group = make_group(tmp_path)

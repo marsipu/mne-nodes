@@ -36,7 +36,6 @@ ICONS = {
     "freesurfer": "mdi6.head-cog-outline",
     "coregistration": "mdi6.axis-arrow",
     "conditions": "mdi6.tag-multiple-outline",
-    "derivatives": "mdi6.folder-cog-outline",
     "events": "mdi6.timeline-text-outline",
     # Pipeline and nodes
     "run": "mdi6.play",

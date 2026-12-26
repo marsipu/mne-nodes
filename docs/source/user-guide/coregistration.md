@@ -9,10 +9,11 @@ You need digitized head points with fiducials in the BIDS dataset and a
 
 ## Fit and inspect
 
-Open **BIDS > Coregistration...**.
+Open **BIDS > FreeSurfer and coregistration...** and select the **Coregistration**
+tab.
 
-![The coregistration dialog with a digitization group](../_static/screenshots/linux/coregistration.png#only-light)
-![The coregistration dialog with a digitization group](../_static/screenshots/linux/coregistration-dark.png#only-dark)
+![The Coregistration tab with a digitization group](../_static/screenshots/linux/coregistration.png#only-light)
+![The Coregistration tab with a digitization group](../_static/screenshots/linux/coregistration-dark.png#only-dark)
 
 1. Select a group. Recordings of one subject and session share a group only
    if their digitization is identical in every point, so one transformation
@@ -33,7 +34,7 @@ The transformation is saved for every recording of the group.
 ## Shared transformations
 
 If only some recordings of a group have a transformation, for example one
-from earlier software, the dialog saves it for the others when it opens. If
+from earlier software, mne-nodes saves it for the others when you open the tab. If
 the recordings already have different transformations, nothing is saved and
 the dialog asks you to inspect the group and save one transformation for all
 of it.

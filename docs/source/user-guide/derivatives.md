@@ -38,7 +38,7 @@ as if they had been produced with current parameters.
 
 Results are stored in `<BIDS-root>/derivatives/mne-nodes`, which mne-nodes
 describes as a BIDS derivative dataset in its `dataset_description.json`. To
-use another folder, choose **BIDS > Derivative storage...**. Existing results are not
+use another folder, choose it in **BIDS > Dataset folders...**. Existing results are not
 moved. Coregistration transformations are stored in the same folder.
 
 Each saved output gets its own file, named after its recording and its node with

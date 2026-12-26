@@ -789,8 +789,8 @@ def draw_highlight(painter: QPainter, rect: QRectF, spec: dict) -> None:
 
 
 @recipe
-def synthetic_coregistration(scenario: Scenario, dialog) -> None:
-    """Populate a CoregDialog with two synthetic recordings and a transform."""
+def synthetic_coregistration(scenario: Scenario, widget) -> None:
+    """Populate a CoregWidget with two synthetic recordings and a transform."""
     import mne
     from mne_bids import BIDSPath
 
@@ -826,9 +826,9 @@ def synthetic_coregistration(scenario: Scenario, dialog) -> None:
     trans = scenario.workdir / "demo_trans.fif"
     mne.write_trans(trans, mne.transforms.Transform("head", "mri"))
     recordings[0].existing_trans = trans
-    dialog.mri_subject.addItems(["", "sub-01"])
+    widget.mri_subject.addItems(["", "sub-01"])
     recordings[1].existing_trans = trans
-    dialog._discovered([CoregGroup(recordings)])
+    widget._discovered([CoregGroup(recordings)])
 
 
 @recipe

@@ -88,7 +88,8 @@ only converted to BIDS.
 
 ## Use your own dataset
 
-Click **Set BIDS root**, the folder button on the input node, and select the folder that contains
+Click **Set BIDS root**, the folder button on the input node, or choose **BIDS >
+Dataset folders...**, and select the folder that contains
 `dataset_description.json`.
 
 ```text
