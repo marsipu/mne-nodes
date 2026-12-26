@@ -103,7 +103,9 @@ rename them with their sidecars, artifacts, split files and condition manifest.
 
 Sidecars also carry `MNENodes.ProcessingHistory`: per-item, per-node snapshots of
 parameters, function identity, connections, I/O configuration and condition
-definitions. Computation appends its own context to the actual histories of its
+definitions. For nodes with the dataset inputs `subject` or `trans`, they also contain the
+FreeSurfer subject and a fingerprint of the transformation matrix of each recording.
+Computation appends its own context to the actual histories of its
 inputs. Loading derivatives propagates their stored histories, not snapshots of
 the current graph; missing histories propagate through `UnverifiedSources`.
 History changes also invalidate a saved output's metadata.

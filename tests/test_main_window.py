@@ -9,6 +9,8 @@ from qtpy.QtWidgets import QDialog, QMenu
 
 from mne_nodes.backend.example_datasets import EXAMPLE_DATASETS
 from mne_nodes.backend.io import type_json_hook
+from mne_nodes.gui.dialogs.dataset_folders_dialog import DatasetFoldersDialog
+from mne_nodes.gui.dialogs.freesurfer_coregistration_dialog import FreeSurferDialog
 from mne_nodes.gui.main_window import DOCUMENTATION_URL, MainWindow
 from mne_nodes.gui.node.node_viewer import GraphState
 from mne_nodes.gui.welcome_tour import WELCOME_CONFIG_PATH
@@ -189,9 +191,7 @@ def test_settings_dialog(main_window, qtbot):
     dialog.close()
 
 
-@pytest.mark.parametrize(
-    "case", ["local", "separate", "cancel", "no_folder", "missing_folder"]
-)
+@pytest.mark.parametrize("case", ["local", "separate", "cancel", "missing_folder"])
 @pytest.mark.parametrize("storage", ["deriv_root", "subjects_dir"])
 def test_change_derivative_storage(main_window, monkeypatch, tmp_path, case, storage):
     """Storage switches roots; cancel or invalid input changes nothing."""
@@ -205,17 +205,17 @@ def test_change_derivative_storage(main_window, monkeypatch, tmp_path, case, sto
     previous = getattr(ct, storage)
     unchanged_storage = "subjects_dir" if storage == "deriv_root" else "deriv_root"
     unchanged = getattr(ct, unchanged_storage)
-    choice = {"local": True, "cancel": None}.get(case, False)
     folder = {"separate": external, "missing_folder": tmp_path / "missing"}.get(case)
-    monkeypatch.setattr(
-        "mne_nodes.gui.main_window.ask_user_custom", lambda *a, **k: choice
-    )
-    monkeypatch.setattr(
-        "mne_nodes.gui.main_window.get_user_input", lambda *a, **k: folder
-    )
+    module = "mne_nodes.gui.dialogs.dataset_folders_dialog"
+    monkeypatch.setattr(f"{module}.get_user_input", lambda *a, **k: folder)
     error_dialog = Mock()
-    monkeypatch.setattr("mne_nodes.gui.main_window.ErrorDialog", error_dialog)
-    getattr(main_window, f"change_{storage}")()
+    monkeypatch.setattr(f"{module}.ErrorDialog", error_dialog)
+    main_window.show_dataset_folders()
+    rows = main_window.findChild(DatasetFoldersDialog).rows
+    if case == "local":
+        rows.set_folder(storage, None)
+    else:
+        rows.choose(storage)
     expected = {
         "local": ct.bids_root
         / "derivatives"
@@ -224,7 +224,20 @@ def test_change_derivative_storage(main_window, monkeypatch, tmp_path, case, sto
     }.get(case, previous)
     assert getattr(ct, storage) == expected
     assert getattr(ct, unchanged_storage) == unchanged
+    assert rows.edits[storage].text() == str(expected)
     assert error_dialog.called == (case == "missing_folder")
+
+    # The FreeSurfer dialog links to the folders and shows changes afterwards.
+    if case == "separate" and storage == "subjects_dir":
+        main_window.show_freesurfer()
+        freesurfer = main_window.findChild(FreeSurferDialog)
+        for part in ("mri", "surf", "label"):
+            (tmp_path / "other" / "sub-new" / part).mkdir(parents=True)
+        freesurfer.reconstructions.location.clicked.emit()
+        folders = freesurfer.findChild(DatasetFoldersDialog)
+        folders.rows.set_folder(storage, tmp_path / "other")
+        folders.close()
+        assert freesurfer.reconstructions.subjects.model._data == ["sub-new"]
 
 
 def test_replacing_input_node_removes_previous_dataset(main_window):
@@ -443,7 +456,8 @@ def test_app_start(ct, main_window, qtbot, monkeypatch):
     monkeypatch.setattr(
         "mne_nodes.gui.main_window.get_user_input", lambda *a, **k: ct.bids_root
     )
-    retry_window.change_bids_root()
+    retry_window.show_dataset_folders()
+    retry_window.findChild(DatasetFoldersDialog).rows.choose("bids_root")
     assert retry_window.viewer.node(node_name="test_epochs") is not None
     # Save and Save As write the shown graph; Save As keeps it loaded.
     retry_window.viewer.add_function_node("test_evokeds")

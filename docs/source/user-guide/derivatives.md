@@ -19,7 +19,9 @@ files, the node's function and its parameters, following the
 [BIDS derivatives](https://bids-specification.readthedocs.io/en/stable/derivatives/introduction.html)
 standard. When you run the pipeline again, a saved file is only
 overwritten if a parameter of its node or of a previous node changed, or if its
-input data changed. Otherwise, the existing file is kept. To overwrite an
+input data changed. For nodes that use the `subject` or `trans` output of the input
+node, also another FreeSurfer subject or a changed head-to-MRI transformation counts.
+Otherwise, the existing file is kept. To overwrite an
 output on every run, also turn on **Overwrite**, the button with the file icon
 next to its **Save** button; the input node's smart Run also updates affected downstream outputs.
 Its [run preview](pipelines.md#5-run) counts new, updated and skipped saved outputs.
@@ -38,7 +40,7 @@ as if they had been produced with current parameters.
 
 Results are stored in `<BIDS-root>/derivatives/mne-nodes`, which mne-nodes
 describes as a BIDS derivative dataset in its `dataset_description.json`. To
-use another folder, choose **BIDS > Derivative storage...**. Existing results are not
+use another folder, choose it in **BIDS > Dataset folders...**. Existing results are not
 moved. Coregistration transformations are stored in the same folder.
 
 Each saved output gets its own file, named after its recording and its node with

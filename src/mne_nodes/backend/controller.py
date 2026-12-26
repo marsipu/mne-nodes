@@ -9,6 +9,7 @@ import sys
 import tempfile
 from collections import defaultdict
 from collections.abc import Callable
+from contextlib import suppress
 from copy import copy, deepcopy
 from importlib import import_module
 from importlib.util import find_spec, module_from_spec, spec_from_file_location
@@ -108,7 +109,7 @@ from mne_nodes.backend.plugin_package import (
     plugin_source_is_installed,
     plugin_version,
 )
-from mne_nodes.backend.provenance import Provenance, condition_paths
+from mne_nodes.backend.provenance import Provenance, condition_paths, fingerprint
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
@@ -1021,8 +1022,42 @@ class Controller:
         """Return the provenance record of a pipeline item from ``sources``."""
         return Provenance(item, sources, self.bids_root, self.deriv_root)
 
-    def processing_context(self, name: str, node_info: dict, recordings) -> dict:
-        """Describe the parameters and graph that actually produce a node result."""
+    def _recording_anatomy(self, port: str, recording: BIDSPath, cache: dict):
+        """Identify the FreeSurfer subject or transformation of a recording.
+
+        The transformation is identified by its content, so that copying or saving
+        it again changes nothing. Returns None if there is none.
+        """
+        key = (port, recording.basename)
+        if key not in cache:
+            value = None
+            if port == "subject":
+                if port not in cache:
+                    cache[port] = self.get_datatype_items(port)
+                with suppress(FileNotFoundError):
+                    value = self.resolve_recording_subject(
+                        recording, available=cache[port]
+                    )
+            else:
+                if port not in cache:
+                    cache[port] = (self.deriv_root, self.other_derivative_roots())
+                # Several or unreadable transformations fail when they are loaded.
+                with suppress(OSError, ValueError):
+                    path = find_trans(recording, *cache[port])
+                    if path is not None:
+                        matrix = mne.read_trans(path)["trans"].tolist()
+                        value = fingerprint(port, {}, [matrix])[:8]
+            cache[key] = value
+        return cache[key]
+
+    def processing_context(
+        self, name: str, node_info: dict, recordings, anatomy: dict | None = None
+    ) -> dict:
+        """Describe the parameters and graph that actually produce a node result.
+
+        Pass the same ``anatomy`` dictionary to repeated calls to look up the
+        FreeSurfer subjects and transformations only once.
+        """
         recordings = recordings if isinstance(recordings, list) else [recordings]
         meta = self.get_function_meta(name)
         parameters = self.func_parameters(name)
@@ -1082,6 +1117,18 @@ class Controller:
         # Only if used, so that results of earlier versions stay current.
         if any(changes):
             context["EventIDChanges"] = changes
+        anatomy = {} if anatomy is None else anatomy
+        used = {
+            source
+            for port in dataset_inputs
+            for source in node_info.get("input_ports", {}).get(port) or [port]
+        }
+        for port, key in (("subject", "Subjects"), ("trans", "Transformations")):
+            if port in used:
+                context[key] = [
+                    self._recording_anatomy(port, recording, anatomy)
+                    for recording in recordings
+                ]
         return context
 
     def analysis_copy(self) -> "Controller":
@@ -1440,7 +1487,7 @@ class Controller:
                     f"The settings of the dataset could not be saved in "
                     f"{root / PROFILE_NAME}:\n{error}\n\nThey are kept until "
                     "mne-nodes is closed, but pipelines don't run with them. "
-                    "Choose another folder with BIDS > Code storage..."
+                    "Choose another folder with BIDS > Dataset folders..."
                 )
             return
         self._unwritable_profile = None
@@ -1845,6 +1892,21 @@ class Controller:
         raise FileNotFoundError(
             f"No matching FreeSurfer subject for {recording.basename}."
         )
+
+    def assign_subject(self, recordings: list[str], subject: str | None) -> None:
+        """Save the FreeSurfer subject of recordings, given by their file names.
+
+        ``None`` removes the assignment, so that the subject is found by the
+        participant's label again.
+        """
+        mapping = self.get("coreg_subjects", {}).copy()
+        for name in recordings:
+            if subject is None:
+                mapping.pop(name, None)
+            else:
+                mapping[name] = subject
+        self.set("coreg_subjects", mapping)
+        self.refresh_input_outputs()
 
     def input_output_availability(
         self, *, inventory: dict[str, list[str]] | None = None, worker_signals=None

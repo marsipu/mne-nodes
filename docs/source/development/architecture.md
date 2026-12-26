@@ -100,7 +100,13 @@ assume an in-process object is available in a child process.
 `backend.io` handles typed JSON and data I/O. `backend.data_import` prepares
 sample BIDS data and `backend.example_datasets` lists all example datasets. `backend.coregistration` discovers digitization groups,
 fits transformations, and saves them; `gui.dialogs.coreg_dialog` manages
-interaction and the manual MNE window.
+interaction and the manual MNE window. `backend.template_brain` finds participants
+without a reconstruction and provides fsaverage. The controller saves which FreeSurfer
+subject each recording uses (`Controller.assign_subject`).
+`gui.dialogs.recordings_dialog` combines the overview, import and editor of recordings
+and the example datasets. `gui.dialogs.freesurfer_coregistration_dialog` contains
+reconstructions and coregistration as tabs. It stays open while a coregistration is
+running. The FreeSurfer setup is part of the settings.
 
 `backend.function_parser` and `gui.function_widgets` interpret Python
 functions and configure their node definitions. `backend.package_utils`

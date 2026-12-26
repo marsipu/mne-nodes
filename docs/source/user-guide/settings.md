@@ -14,6 +14,7 @@ only the window size needs a restart.
 | **Console** | Word wrap |
 | **Plots** | Keep plot windows open or close them immediately |
 | **Pipeline** | Free memory early: delete results after their last use in long pipelines |
+| **FreeSurfer** | [Installation instructions and a check](freesurfer.md#run-freesurfer-from-mne-nodes) of FreeSurfer |
 
 The connection style, compact nodes, snapping and word wrap are also in the
 **View** menu.
@@ -30,12 +31,18 @@ theme.
 
 Settings and folders belong to this device, not to the pipeline file.
 
-| Menu entry | Sets |
-| --- | --- |
-| **BIDS > Set BIDS root...** | The [dataset](data.md) |
-| **BIDS > Derivative storage...** | The folder for [results](derivatives.md) |
-| **BIDS > Code storage...** | The folder for the settings of the dataset and the pipeline code |
-| **BIDS > FreeSurfer subjects directory...** | The folder with [reconstructions](freesurfer.md) |
+**BIDS > Dataset folders...** shows and changes all of them. Changes apply
+immediately, and existing files are not moved.
+
+![The dataset folders](../_static/screenshots/linux/dataset-folders.png#only-light)
+![The dataset folders](../_static/screenshots/linux/dataset-folders-dark.png#only-dark)
+
+| Folder | Contains | Default in the dataset |
+| --- | --- | --- |
+| **BIDS dataset** | The [dataset](data.md) | |
+| **Results (derivatives)** | The [results](derivatives.md) | `derivatives/mne-nodes` |
+| **Settings and code** | The settings of the dataset and the pipeline code | `code/mne-nodes` |
+| **FreeSurfer subjects** | The [reconstructions](freesurfer.md) | `derivatives/freesurfer` |
 
 When you open another pipeline, you choose whether to keep the current dataset.
 
@@ -61,4 +68,4 @@ choose between the folder inside the dataset and another folder.
 
 If setup cannot finish, for example at startup or when you open another
 pipeline, the window stays open with the error. The node graph is locked until
-you have fixed the folders from the **BIDS** menu.
+you have fixed the folders with **BIDS > Dataset folders...**.

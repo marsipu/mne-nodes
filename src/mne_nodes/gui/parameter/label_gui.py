@@ -255,7 +255,7 @@ class LabelGui(Param):
         if not self.data.get_datatype_items("subject"):
             raise_user_attention(
                 "There are no FreeSurfer subjects to choose labels from. Add them "
-                "with BIDS > Import FreeSurfer subjects.",
+                "with BIDS > FreeSurfer and coregistration.",
                 parent=self,
             )
             return

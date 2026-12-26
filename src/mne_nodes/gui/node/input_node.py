@@ -20,13 +20,11 @@ from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.backend.selection_analysis import RunPlan, inspect_input_availability
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.colors import datatype_color, datatype_order
-from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
 from mne_nodes.gui.dialogs.parameter_history_dialog import (
     ApplyParametersDialog,
     ParameterHistoryDialog,
 )
-from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
-from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
+from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
 from mne_nodes.gui.dialogs.run_plan_dialog import (
     OUTPUT_STATUS,
     RunPlanDialog,
@@ -36,7 +34,7 @@ from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.gui_theme import set_style_property, theme_color
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import BaseNode
-from mne_nodes.gui.widget_registry import dialog_parent, get_widget
+from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.gui.widgets.tree_widgets import (
     CustomGroupTreeWidget,
     RecordingTreeWidget,
@@ -77,13 +75,17 @@ class InputWidget(QWidget):
         layout.addLayout(hbox)
         self.root_bt = self._tool_button("bids_root", "Set BIDS root", self.set_root)
         self.import_bt = self._tool_button(
-            "import", "Import recordings...", self.import_recordings
+            "import", "Import recordings...", lambda: self.show_recordings("import")
         )
         self.manage_bt = self._tool_button(
-            "manage", "Manage recordings...", self.manage_recordings
+            "manage",
+            "Relabel or remove recordings...",
+            lambda: self.show_recordings("manage"),
         )
         self.overview_bt = self._tool_button(
-            "overview", "Data overview", self.show_data_overview
+            "overview",
+            "Overview of the recordings...",
+            lambda: self.show_recordings("overview"),
         )
         for button in (self.root_bt, self.import_bt, self.manage_bt, self.overview_bt):
             hbox.addWidget(button)
@@ -312,13 +314,9 @@ class InputWidget(QWidget):
         # Update enable/disable of start button
         self.ct.check_selection_enable()
 
-    def import_recordings(self) -> None:
-        """Import original recordings into a source dataset."""
-        RecordingImportDialog(self.ct, dialog_parent(self)).exec()
-
-    def manage_recordings(self) -> None:
-        """Relabel or remove recordings of the current dataset."""
-        RecordingEditorDialog(self.ct, dialog_parent(self)).exec()
+    def show_recordings(self, tab: str) -> None:
+        """Open a tab of the recordings dialog outside the node graph."""
+        RecordingsDialog(self.ct, self, tab).open()
 
     def set_root(self):
         new_root = get_user_input(
@@ -405,12 +403,6 @@ class InputWidget(QWidget):
             if names
             else {}
         )
-
-    def show_data_overview(self) -> None:
-        """Show availability in a native dialog outside the node's graphics proxy."""
-        dialog = DataOverviewDialog(self.ct, get_widget("viewer"))
-        dialog.open()
-        dialog.update_widgets()
 
 
 class InputNode(BaseNode):

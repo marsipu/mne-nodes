@@ -109,21 +109,38 @@ name = "coregistration"
 capture = "coreg"
 size = [1000, 650]
 steps = [
-    { create = "mne_nodes.gui.dialogs.coreg_dialog.CoregDialog", args = ["@controller", "@window"], store = "coreg" },
-    { recipe = "synthetic_coregistration", kwargs = { dialog = "@coreg" } },
+    { create = "mne_nodes.gui.dialogs.freesurfer_coregistration_dialog.FreeSurferDialog", args = ["@controller", "@window", "coregistration"], store = "coreg" },
+    { recipe = "synthetic_coregistration", kwargs = { widget = "@coreg.coregistration" } },
 ]
 
 [[screenshots.highlights]]
-target = "coreg.group_list.view"
+target = "coreg.coregistration.group_list.view"
 item = "sub-01 / ses-01 / digitization 1 (2 recordings)"
 text = "1. Select a group"
 position = "bottom"
 
 [[screenshots.highlights]]
-target = "coreg.mri_subject"
+target = "coreg.coregistration.mri_subject"
 text = "2. Choose its MRI"
 color = "#1e88e5"
 position = "top"
+
+[[screenshots]]
+name = "template-brain"
+capture = "template"
+size = [560, 460]
+steps = [
+    { create = "mne_nodes.backend.template_brain.ParticipantWithoutMRI", args = ["02", { "a" = "", "b" = "" }, true], store = "second" },
+    { create = "mne_nodes.gui.dialogs.template_brain_dialog.TemplateBrainDialog", args = ["@controller", ["@second"], "@window"], store = "template" },
+]
+
+[[screenshots]]
+name = "dataset-folders"
+capture = "folders"
+size = [850, 260]
+steps = [
+    { create = "mne_nodes.gui.dialogs.dataset_folders_dialog.DatasetFoldersDialog", args = ["@controller", "@window.change_bids_root", "@window"], store = "folders" },
+]
 
 [[screenshots]]
 name = "select-recordings"
@@ -163,12 +180,20 @@ steps = [
 [[screenshots]]
 name = "data-overview"
 capture = "overview"
-size = [1100, 320]
+size = [1100, 540]
 steps = [
-    { create = "mne_nodes.gui.dialogs.data_overview_dialog.DataOverviewDialog", args = ["@controller", "@window"], store = "overview" },
+    { create = "mne_nodes.gui.dialogs.recordings_dialog.RecordingsDialog", args = ["@controller", "@window", "overview"], store = "overview" },
     # Scan directly instead of through the dialog's background worker.
     { create = "mne_nodes.backend.data_overview.discover_data_overview", args = ["@controller"], store = "scan" },
-    { call = "overview._discovered", args = ["@scan"] },
+    { call = "overview.overview._discovered", args = ["@scan"] },
+]
+
+[[screenshots]]
+name = "example-datasets"
+capture = "recordings"
+size = [800, 590]
+steps = [
+    { create = "mne_nodes.gui.dialogs.recordings_dialog.RecordingsDialog", args = ["@controller", "@window", "examples"], store = "recordings" },
 ]
 
 [[screenshots]]
@@ -332,13 +357,6 @@ steps = [
 ]
 
 [[screenshots]]
-name = "bids-menu"
-window_size = [1000, 340]
-steps = [
-    { menu = "window.BIDS", item = "Add Example Dataset..." },
-]
-
-[[screenshots]]
 name = "plugins-menu"
 window_size = [1000, 340]
 steps = [
@@ -374,13 +392,15 @@ steps = [
 [[screenshots]]
 name = "freesurfer-setup"
 capture = "setup"
-size = [620, 340]
+size = [650, 560]
 steps = [
-    { create = "mne_nodes.gui.dialogs.freesurfer_dialogs.FreeSurferSetupDialog", args = ["@controller", "@window"], store = "setup" },
+    { create = "mne_nodes.gui.dialogs.settings_dialog.SettingsDlg", args = ["@controller.settings", "@window"], store = "setup" },
+    { call = "setup.tabs.setCurrentWidget", args = ["@setup.freesurfer"] },
+    { call = "setup.freesurfer.instructions.set_expanded", args = [true] },
 ]
 
 [[screenshots.highlights]]
-target = "setup.discover_button"
+target = "setup.freesurfer.discover_button"
 text = "Check the installation"
 position = "top"
 

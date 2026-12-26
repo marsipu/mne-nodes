@@ -6,33 +6,58 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Compatibility
+
+* Saved results of nodes that use the FreeSurfer subject or the head-to-MRI
+  transformation, and of the nodes after them, are computed again once, unless you
+  allow mixed parameters. Results of earlier versions don't tell which brain and
+  transformation they used. If you open the dataset with an earlier version of mne-nodes,
+  it computes these results again too.
+
 ### Added
 
+* Trees, e.g. of recordings and groups, have buttons to expand and collapse all
+  branches.
 * Choose the dataset for the welcome tour: the MNE sample data, a small EEG
   dataset of three participants (about 25 MB) or the tiny BIDS dataset, which
   comes with mne-nodes and needs no download. The dialog shows which datasets
   are already on your computer. See
   [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
+* Assign fsaverage or another brain to participants without an MRI with **Assign
+  template brain...** in the **Coregistration** tab. fsaverage is downloaded if
+  necessary. See
+  [Participants without an MRI](https://marsipu.github.io/mne-nodes/user-guide/coregistration.html#participants-without-an-mri).
 
 ### Changed
 
-* **BIDS > Add Example Dataset...** replaces **Add Sample BIDS Data** and offers
+* The **BIDS** menu is shorter. **Set BIDS root**, **Derivative storage**, **Code
+  storage** and **FreeSurfer subjects directory** are now in **BIDS > Dataset
+  folders...**, which shows all folders of the dataset. **Import recordings**,
+  **Manage recordings**, **Data overview** and the example datasets are tabs of
+  **BIDS > Recordings...**. **Import FreeSurfer subjects** and **Coregistration** are
+  in **BIDS > FreeSurfer and coregistration...**.
+* The FreeSurfer setup is in **Settings > FreeSurfer**, since it belongs to your
+  computer and not to a dataset. **Check FreeSurfer** also runs a short FreeSurfer
+  command and tells you if the license is missing. The installation instructions can be
+  collapsed, and the found FreeSurfer and Python are shown in separate fields. See
+  [Run FreeSurfer from mne-nodes](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
+* The **Example datasets** tab replaces **Add Sample BIDS Data** and offers
   the same datasets. It only writes to an empty folder or an earlier copy of the
   dataset, so files of another dataset are not replaced.
-* The coregistration dialog lists the recordings of the selected group next to
+* The coregistration view lists the recordings of the selected group next to
   the groups, with a check mark for each that has a transformation, and shows the
   path of the transformation in a field of its own. Both were part of a long text
   before.
-* The FreeSurfer setup dialog shows short installation steps and the found
-  FreeSurfer and Python in separate fields. Details are in the
-  [documentation](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
 
 ### Fixed
 
+* Saved results are updated when you assign another FreeSurfer subject or change the
+  head-to-MRI transformation. Before, e.g. forward solutions of the previous brain
+  still counted as up to date.
 * Long texts are wrapped instead of making dialogs wider than the screen, e.g.
   after **Add Package API...** in the function importer, when editing the code of
   a plugin or when loading a plugin from a long path.
-* The coregistration dialog reads the digitization of recordings that are not FIF
+* The coregistration view reads the digitization of recordings that are not FIF
   files, e.g. BrainVision. It showed an error for them before.
 * Adding a node no longer fails if one of its parameters has no default value,
   e.g. an argument without a default that you turned into a parameter in the

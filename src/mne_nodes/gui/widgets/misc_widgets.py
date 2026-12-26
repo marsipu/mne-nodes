@@ -1,6 +1,7 @@
 import re
+from html import escape
 
-from qtpy.QtCore import Qt, QTimer
+from qtpy.QtCore import Qt, QTimer, Signal
 from qtpy.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -9,6 +10,7 @@ from qtpy.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -30,6 +32,41 @@ class ComboBox(QComboBox):
     def wheelEvent(self, event):
         if self.scrollable:
             super().wheelEvent(event)
+
+
+class CollapsibleSection(QWidget):
+    """A title that shows or hides the widget below it, which starts hidden."""
+
+    def __init__(self, title: str, content: QWidget, parent=None) -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.button = QToolButton()
+        self.button.setText(title)
+        self.button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.button.clicked.connect(lambda: self.set_expanded(content.isHidden()))
+        layout.addWidget(self.button)
+        self.content = content
+        layout.addWidget(content)
+        self.set_expanded(False)
+
+    def set_expanded(self, expanded: bool) -> None:
+        """Show or hide the content."""
+        self.content.setVisible(expanded)
+        self.button.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+
+
+class LinkLabel(QLabel):
+    """A text ending with a link, e.g. to the dialog where something is set."""
+
+    clicked = Signal()
+
+    def __init__(self, text: str, link: str, parent=None) -> None:
+        super().__init__(f'{escape(text)} <a href="#">{escape(link)}</a>', parent)
+        self.setWordWrap(True)
+        self.linkActivated.connect(lambda _link: self.clicked.emit())
 
 
 class SimpleDialog(BaseDialog):

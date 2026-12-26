@@ -1,10 +1,11 @@
-"""Coregistration dialog."""
+"""Coregistration tab of the FreeSurfer and coregistration dialog."""
 
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import mne
+from qtpy.QtCore import Signal
 from qtpy.QtWidgets import (
     QComboBox,
     QGridLayout,
@@ -13,6 +14,7 @@ from qtpy.QtWidgets import (
     QLineEdit,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from mne_nodes.backend.coregistration import (
@@ -23,18 +25,27 @@ from mne_nodes.backend.coregistration import (
     trans_path,
 )
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
+from mne_nodes.backend.template_brain import (
+    ParticipantWithoutMRI,
+    find_participants_without_mri,
+)
 from mne_nodes.gui.background_task import BackgroundTask
-from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
-from mne_nodes.gui.dialogs.user_interaction import ask_user, warning_message
+from mne_nodes.gui.dialogs.template_brain_dialog import TemplateBrainDialog
+from mne_nodes.gui.dialogs.user_interaction import ask_user, raise_user_attention
 from mne_nodes.gui.icons import icon
-from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.gui.widgets.list_widgets import MarkList
 
 
-class CoregDialog(BaseDialog):
-    """Manage transformations for raw recordings with verified shared digitization."""
+class CoregWidget(QWidget):
+    """Manage transformations for raw recordings with verified shared digitization.
+
+    The containing dialog must stay open while the widget is ``busy``.
+    """
+
+    # The available FreeSurfer subjects or their assignments changed
+    subjects_changed = Signal()
 
     def __init__(self, controller, parent=None) -> None:
         super().__init__(parent)
@@ -43,8 +54,6 @@ class CoregDialog(BaseDialog):
         self._worker = None
         self._manual = None
         self._manual_files = None
-        self.setWindowTitle("Head-to-MRI Coregistration")
-        self.resize(850, 650)
 
         layout = QVBoxLayout(self)
         description = QLabel(
@@ -70,11 +79,17 @@ class CoregDialog(BaseDialog):
         self.import_button = QPushButton(icon("brain"), "Import FreeSurfer subjects...")
         self.import_button.clicked.connect(self._import_subjects)
         details.addWidget(self.import_button, 0, 2)
+        self.template_button = QPushButton(icon("subjects"), "Assign template brain...")
+        self.template_button.setToolTip(
+            "Use fsaverage or another brain for participants without an MRI."
+        )
+        self.template_button.clicked.connect(self._find_participants)
+        details.addWidget(self.template_button, 0, 3)
         details.addWidget(QLabel("Transformation:"), 1, 0)
         # A field keeps long paths in one line and lets users copy them.
         self.trans_edit = QLineEdit()
         self.trans_edit.setReadOnly(True)
-        details.addWidget(self.trans_edit, 1, 1, 1, 2)
+        details.addWidget(self.trans_edit, 1, 1, 1, 3)
         layout.addLayout(details)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -90,16 +105,50 @@ class CoregDialog(BaseDialog):
         self.manual_button.clicked.connect(self._open_manual)
         for button in (self.refresh_button, self.auto_button, self.manual_button):
             buttons.addWidget(button)
-        self.add_close_button(buttons)
         layout.addLayout(buttons)
         self._update_buttons()
 
+    @property
+    def busy(self) -> bool:
+        """Whether a worker or the manual window is active."""
+        return self._worker is not None or self._manual is not None
+
     def _import_subjects(self) -> None:
         dialog = FreeSurferImportDialog(self.ct, self)
-        dialog.subjects_imported.connect(self._subjects_imported)
+        dialog.subjects_imported.connect(self.subjects_changed)
         dialog.open()
 
-    def _subjects_imported(self) -> None:
+    def _find_participants(self) -> None:
+        with gui_error():
+            self.ct.ensure_subjects_dir()
+            self._start_worker(
+                find_participants_without_mri,
+                self._choose_template,
+                title="Looking for participants without an MRI",
+                controller=self.ct,
+            )
+
+    def _choose_template(self, participants: list[ParticipantWithoutMRI] | None):
+        if participants is None:
+            return
+        if not participants:
+            raise_user_attention(
+                "All participants have their own FreeSurfer reconstruction, so no "
+                "template brain is needed.",
+                "info",
+                parent=self,
+            )
+            return
+        dialog = TemplateBrainDialog(self.ct, participants, self)
+        dialog.assigned.connect(self._template_assigned)
+        dialog.open()
+
+    def _template_assigned(self, message: str) -> None:
+        self.subjects_changed.emit()
+        self.status.setText(message)
+
+    def refresh_subjects(self) -> None:
+        """List the available subjects and select the one of the current group."""
         selected = self.mri_subject.currentText()
         self.mri_subject.blockSignals(True)
         self.mri_subject.clear()
@@ -108,9 +157,6 @@ class CoregDialog(BaseDialog):
         self.mri_subject.setCurrentText(selected)
         self.mri_subject.blockSignals(False)
         self._group_changed(self.group_list.get_current())
-        viewer = get_widget("viewer")
-        if viewer is not None and viewer.input_node is not None:
-            viewer.input_node.update_widgets()
 
     def update_widgets(self) -> None:
         """Discover recordings in a worker, without loading raw signal samples."""
@@ -218,18 +264,17 @@ class CoregDialog(BaseDialog):
     def _subject_changed(self, subject: str) -> None:
         group = self._current_group()
         if group and subject:
-            mapping = self.ct.get("coreg_subjects", {}).copy()
-            mapping.update({r.bids_path.basename: subject for r in group.recordings})
-            self.ct.set("coreg_subjects", mapping)
-            self.ct.refresh_input_outputs()
+            names = [r.bids_path.basename for r in group.recordings]
+            self.ct.assign_subject(names, subject)
         self._update_buttons()
 
     def _update_buttons(self) -> None:
-        available = self._worker is None and self._manual is None
+        available = not self.busy
         group = self._current_group()
         usable = available and group is not None and not group.recordings[0].error
         self.refresh_button.setEnabled(available)
         self.import_button.setEnabled(available)
+        self.template_button.setEnabled(available)
         self.group_list.setEnabled(available)
         self.mri_subject.setEnabled(available)
         self.auto_button.setEnabled(bool(usable and self.mri_subject.currentText()))
@@ -342,15 +387,3 @@ class CoregDialog(BaseDialog):
             self._manual_files.cleanup()
             self._manual_files = None
         self._update_buttons()
-
-    def reject(self) -> None:
-        """Apply the running-operation close guard to Escape."""
-        self.close()
-
-    def closeEvent(self, event) -> None:
-        """Keep worker and manual-GUI resources alive until their operations finish."""
-        if self._worker is not None or self._manual is not None:
-            warning_message("Close the coregistration operation first.", parent=self)
-            event.ignore()
-        else:
-            event.accept()

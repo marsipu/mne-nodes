@@ -2,20 +2,31 @@
 
 MRI-based steps such as BEM models and
 [coregistration](coregistration.md) need a FreeSurfer reconstruction of the
-participant, called a subject.
+participant, called a subject. For participants without an MRI, you can
+[assign a template brain](coregistration.md#participants-without-an-mri) such as
+fsaverage.
+
+Reconstructions are in **BIDS > FreeSurfer and coregistration...**. The setup of
+FreeSurfer itself belongs to your computer and is in **Settings > FreeSurfer**.
 
 ## Use existing reconstructions
 
 mne-nodes looks for subjects in `<BIDS-root>/derivatives/freesurfer`, or in
-its `subjects` folder if there is one.
+its `subjects` folder if there is one. The **Reconstructions** tab lists them.
 
 | Your reconstructions are | Do this |
 | --- | --- |
-| In another folder you want to keep using | **BIDS > FreeSurfer subjects directory...** |
-| To be copied into the dataset | **BIDS > Import FreeSurfer subjects...** |
+| In another folder you want to keep using | Choose it as **FreeSurfer subjects** in **BIDS > Dataset folders...**, which the **Reconstructions** tab links to |
+| To be copied into the dataset | Click **Import FreeSurfer subjects...** |
 
 The import copies the checked subjects. It never overwrites existing subjects
 and never changes the originals.
+
+The fsaverage of MNE-Python already includes BEM surfaces, a BEM solution and source
+spaces. An fsaverage from a FreeSurfer installation can lack them. mne-nodes uses an
+existing fsaverage as it is. On Windows, a
+link to fsaverage that `recon-all` created inside WSL can't be read. Replace it with a
+copy of the folder.
 
 ![The import dialog with two checked subjects](../_static/screenshots/linux/freesurfer-import.png#only-light)
 ![The import dialog with two checked subjects](../_static/screenshots/linux/freesurfer-import-dark.png#only-dark)
@@ -28,11 +39,14 @@ You need:
   [WSL](https://learn.microsoft.com/windows/wsl/install), together with MNE.
 * The `mne-nodes_freesurfer` [plugin](plugins.md).
 
-**BIDS > FreeSurfer setup...** lists the installation steps, and **Discover**
-checks whether FreeSurfer and Python are found. It never installs anything.
+Open **Settings > FreeSurfer**, or click **Set up FreeSurfer in the settings** in
+**BIDS > FreeSurfer and coregistration...**. Expand **Installation instructions** for
+the steps. **Check FreeSurfer** searches for FreeSurfer and Python and runs a short
+FreeSurfer command, which fails if something is missing, e.g. the license. It never
+installs anything.
 
-![The FreeSurfer setup dialog](../_static/screenshots/linux/freesurfer-setup.png#only-light)
-![The FreeSurfer setup dialog](../_static/screenshots/linux/freesurfer-setup-dark.png#only-dark)
+![The FreeSurfer settings](../_static/screenshots/linux/freesurfer-setup.png#only-light)
+![The FreeSurfer settings](../_static/screenshots/linux/freesurfer-setup-dark.png#only-dark)
 
 On Linux and macOS, Python functions run in the Python environment of mne-nodes.
 On Windows, they need a Python environment with MNE inside WSL:
@@ -47,7 +61,11 @@ watershed BEM.
 
 If something is not found:
 
-* **Discover** loads your interactive login shell first, including `.bashrc`, the
+* A missing license: get a
+  [free license](https://surfer.nmr.mgh.harvard.edu/registration.html) and save it as
+  `license.txt` in the FreeSurfer folder, or set `FS_LICENSE` to its path in the
+  startup file of your shell.
+* **Check FreeSurfer** loads your interactive login shell first, including `.bashrc`, the
   Conda setup and `FS_LICENSE`. It then checks `FREESURFER_HOME`, `recon-all` on
   the `PATH` and the standard FreeSurfer locations.
 * Inside WSL, it searches for Python on the `PATH`, in the environments of Conda

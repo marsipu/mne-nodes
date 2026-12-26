@@ -91,7 +91,7 @@ def _dataset_name(root: Path) -> str | None:
     return load_json(path, no_gui=True).get("Name") if path.is_file() else None
 
 
-def _mne_data_folder(key: str) -> Path:
+def mne_data_folder(key: str) -> Path:
     """Return where MNE-Python looks for a dataset, without creating the folder."""
     folder = mne.get_config(key, mne.get_config("MNE_DATA"))
     return Path(folder or Path.home() / "mne_data").expanduser()
@@ -99,7 +99,7 @@ def _mne_data_folder(key: str) -> Path:
 
 def _sample_is_downloaded() -> bool:
     raw = Path("MNE-sample-data", "MEG", "sample", "sample_audvis_raw.fif")
-    return (_mne_data_folder("MNE_DATASETS_SAMPLE_PATH") / raw).is_file()
+    return (mne_data_folder("MNE_DATASETS_SAMPLE_PATH") / raw).is_file()
 
 
 def _sample_has_files(root: Path) -> bool:
@@ -166,7 +166,7 @@ def _eegbci_items() -> list[tuple[int, int]]:
 
 
 def _eegbci_is_downloaded() -> bool:
-    folder = _mne_data_folder("MNE_DATASETS_EEGBCI_PATH")
+    folder = mne_data_folder("MNE_DATASETS_EEGBCI_PATH")
     folder = folder / "MNE-eegbci-data" / "files" / "eegmmidb" / "1.0.0"
     return all(
         (folder / f"S{subject:03}" / f"S{subject:03}R{run:02}.edf").is_file()
