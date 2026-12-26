@@ -884,6 +884,7 @@ class PipelineItem:
                 },
             },
             sorted(upstream),
+            ct.get_function_meta(name).get("subject_files", []),
         )
 
     def _call(self, name, meta, inputs, origins, context, route=None, force=False):
@@ -1014,9 +1015,9 @@ class PipelineItem:
             files is not None
             and not force
             and key not in self.pipeline.subject_cache
-            and files.up_to_date()
+            and (files.up_to_date() or files.exist_unrecorded())
         ):
-            process_log.files_kept(label, files.folder.name)
+            process_log.files_kept(label, files.folder.name, recorded=files.recorded)
             values = tuple(args.get(output, files.folder.name) for output in outputs)
             result = values if len(outputs) > 1 else next(iter(values), None)
         elif subject_level:

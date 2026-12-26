@@ -7,6 +7,7 @@ whether these files are up to date, so the node only runs again if something cha
 
 import json
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -28,8 +29,12 @@ def _file_states(folder: Path) -> dict[Path, tuple[int, int]]:
     return states
 
 
+def _record_path(folder: Path, node: str) -> Path:
+    return folder / RECORD_FOLDER / f"{node}.json"
+
+
 def _read_record(folder: Path, node: str) -> dict:
-    path = folder / RECORD_FOLDER / f"{node}.json"
+    path = _record_path(folder, node)
     if not path.is_file():
         return {}
     try:
@@ -49,9 +54,19 @@ def file_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def expected_up_to_date(folder: Path, node: str, parameters: dict[str, Any]) -> bool:
+def _declared_paths(folder: Path, declared: Sequence[str]) -> list[Path]:
+    """Return the files the metadata of a node lists in ``subject_files``."""
+    return [folder / name.replace("{subject}", folder.name) for name in declared]
+
+
+def expected_up_to_date(
+    folder: Path, node: str, parameters: dict[str, Any], declared: Sequence[str] = ()
+) -> bool:
     """Whether a node is probably skipped, without knowing its inputs yet."""
     record = _read_record(folder, node)
+    if not record:
+        paths = _declared_paths(folder, declared)
+        return bool(paths) and all(path.is_file() for path in paths)
     return bool(record.get("Complete")) and record.get("Parameters") == fingerprint(
         node, file_parameters(parameters), []
     )
@@ -73,6 +88,8 @@ class SubjectFiles:
     upstream : list of str
         The nodes before it. If one of them wrote files of the subject again, the
         files of this node are outdated, too.
+    declared : sequence of str
+        The files the node writes, relative to the folder, see ``exist_unrecorded``.
     """
 
     def __init__(
@@ -82,6 +99,7 @@ class SubjectFiles:
         parameters: dict[str, Any],
         settings: dict[str, Any],
         upstream: list[str],
+        declared: Sequence[str] = (),
     ):
         self.folder = folder
         self.node = node
@@ -91,6 +109,8 @@ class SubjectFiles:
             node, {**settings, "Runs": runs}, [self._parameters]
         )
         self._record = _read_record(folder, node)
+        self._upstream = [_record_path(folder, name) for name in upstream]
+        self._declared = _declared_paths(folder, declared)
         self._before: dict[Path, tuple[int, int]] = {}
 
     @property
@@ -104,6 +124,21 @@ class SubjectFiles:
             bool(self._record.get("Complete"))
             and self._record.get("Fingerprint") == self.fingerprint
             and all((self.folder / name).is_file() for name in self._record["Files"])
+        )
+
+    def exist_unrecorded(self) -> bool:
+        """Whether the files of the node exist, but were not made by a run.
+
+        They can come from FreeSurfer, another tool or an earlier version. They are
+        outdated if a node before it wrote files of the subject later.
+        """
+        if self._record or not self._declared:
+            return False
+        if not all(path.is_file() for path in self._declared):
+            return False
+        oldest = min(path.stat().st_mtime for path in self._declared)
+        return all(
+            path.stat().st_mtime <= oldest for path in self._upstream if path.is_file()
         )
 
     def start(self) -> None:
@@ -137,6 +172,6 @@ class SubjectFiles:
 
     def _write(self, record: dict) -> None:
         self._record = record
-        path = self.folder / RECORD_FOLDER / f"{self.node}.json"
+        path = _record_path(self.folder, self.node)
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(record, indent=1), encoding="utf-8")

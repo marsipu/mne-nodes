@@ -384,11 +384,14 @@ def save_skipped(name: str, target) -> None:
     _State.last = "save"
 
 
-def files_kept(name: str, subject: str) -> None:
-    """Announce skipping a node whose files of a subject are up to date."""
+def files_kept(name: str, subject: str, *, recorded: bool = True) -> None:
+    """Announce skipping a node whose files of a subject exist.
+
+    Without a record of a run, their parameters are unknown.
+    """
     _separate()
-    g = _glyphs()
-    _emit(style(f"{g['cached']} {name} (files of {subject} are up to date)", GRAY))
+    state = "are up to date" if recorded else "exist, made with unknown parameters"
+    _emit(style(f"{_glyphs()['cached']} {name} (files of {subject} {state})", GRAY))
     _State.last = "function"
 
 

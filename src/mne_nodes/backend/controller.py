@@ -2703,6 +2703,11 @@ class Controller:
             expand_function_meta(func_meta)
             if not isinstance(func_meta.get("uses_freesurfer", False), bool):
                 raise TypeError(f"uses_freesurfer must be boolean for '{func}'.")
+            subject_files = func_meta.get("subject_files", [])
+            if not isinstance(subject_files, list) or not all(
+                isinstance(name, str) for name in subject_files
+            ):
+                raise TypeError(f"subject_files must be a list of paths for '{func}'.")
             if "command" in func_meta:
                 build_command(func_meta, {})
                 if func_meta.get("class_name"):

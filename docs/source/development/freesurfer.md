@@ -17,6 +17,20 @@ If a function fails, the console shows its traceback from the FreeSurfer
 environment, not that of the pipeline script which started it. If its Python
 crashes, or a command node fails, it shows the exit code below the output.
 
+## Files of a subject
+
+A node that only writes files of the subject is skipped if a record of an earlier run
+shows that they are up to date. To also skip it if the files were made without
+mne-nodes, list them in `subject_files`, relative to the folder of the subject:
+
+```json
+"subject_files": ["bem/watershed/{subject}_inner_skull_surface", "bem/{subject}-head.fif"]
+```
+
+`{subject}` is replaced by the name of the subject. The node is skipped if all of them
+exist, so include the file it writes last. Leave `subject_files` out for functions that
+are meant to change existing files.
+
 ## Command nodes
 
 Define `command` as an argument list and `command_args` as a mapping from

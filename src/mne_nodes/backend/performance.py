@@ -570,7 +570,10 @@ class RunPerformance:
                 and self.ct.writes_subject_files(name)
                 and any(
                     expected_up_to_date(
-                        root / subject, name, self.ct.func_parameters(name)
+                        root / subject,
+                        name,
+                        self.ct.func_parameters(name),
+                        self.ct.get_function_meta(name).get("subject_files", []),
                     )
                     for subject in subjects
                 )

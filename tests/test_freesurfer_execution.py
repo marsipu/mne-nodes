@@ -429,6 +429,13 @@ def test_subject_files_up_to_date(qtbot, ct, monkeypatch, external_plugin):
     for _ in range(2):
         with pytest.raises(freesurfer.ExternalError, match="already exists"):
             run()
+    # If the node declares them, it is skipped and they are used.
+    meta["subject_files"] = ["{subject}.done", "bem.surf"]
+    with pytest.raises(freesurfer.ExternalError, match="already exists"):
+        run()
+    (folder / "shared.done").touch()
+    assert run() == run() == 0
+    assert expected_up_to_date(folder, name, {}, meta["subject_files"])
     assert surface.read_text() == "edited by hand"
     assert run(force=True) == 1
     assert run() == 1

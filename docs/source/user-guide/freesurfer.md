@@ -80,10 +80,12 @@ To run the node every time, turn on **Overwrite files**, the button with the fil
 icon in the upper-right corner of the node. This also updates the saved results of
 the following nodes.
 
-Surfaces that were not created by a run of this version, e.g. edited ones, are not
-replaced on their own. If they exist, `make_watershed_bem` stops with an error. Turn on
-**Overwrite files** for one run to replace them, or connect `subject` directly to
-the following nodes to use them.
+Surfaces that were not created by a run of this version, e.g. by FreeSurfer or MNE
+directly, are used as they are: the watershed node is skipped if all its files exist.
+mne-nodes doesn't know their parameters, so changing a parameter has no effect on them.
+Turn on **Overwrite files** for one run to replace them. If only some of the files
+exist, or `recon-all` ran again after they were made, the node fails instead of
+replacing them unasked.
 
 For your own functions that need FreeSurfer, enable **Run in FreeSurfer
 environment** in the [function importer](function_importer.md).
