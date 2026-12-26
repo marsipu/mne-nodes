@@ -103,8 +103,9 @@ fits transformations, and saves them; `gui.dialogs.coreg_dialog` manages
 interaction and the manual MNE window. `backend.template_brain` finds participants
 without a reconstruction and provides fsaverage. The controller saves which FreeSurfer
 subject each recording uses (`Controller.assign_subject`).
-`gui.dialogs.freesurfer_coregistration_dialog` contains reconstructions, coregistration
-and the FreeSurfer setup as tabs. It stays open while a coregistration is running.
+`gui.dialogs.freesurfer_coregistration_dialog` contains reconstructions
+and coregistration as tabs. It stays open while a coregistration is running. The
+FreeSurfer setup is part of the settings.
 
 `backend.function_parser` and `gui.function_widgets` interpret Python
 functions and configure their node definitions. `backend.package_utils`

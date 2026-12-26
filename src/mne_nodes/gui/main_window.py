@@ -6,7 +6,7 @@ from pathlib import Path
 import mne
 from qtpy.QtCore import QMimeData, QProcess, QSignalBlocker, Qt, QTimer, QUrl, Signal
 from qtpy.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
-from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox
+from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox, QWidget
 
 import mne_nodes
 from mne_nodes import ismac, iswin
@@ -235,7 +235,7 @@ class MainWindow(QMainWindow):
             parent=self,
             icon=icon("freesurfer"),
             statusTip="Manage reconstructions, template brains, head-to-MRI "
-            "transformations and the FreeSurfer setup.",
+            "transformations.",
         )
         freesurfer_action.triggered.connect(
             lambda _checked=False: self.show_freesurfer()
@@ -400,6 +400,18 @@ class MainWindow(QMainWindow):
         dialog = FreeSurferDialog(self.controller, self, tab)
         dialog.folder_changed.connect(self._dataset_folder_changed)
         dialog.subjects_changed.connect(self._refresh_dataset_inputs)
+        dialog.setup_requested.connect(lambda: self.show_freesurfer_setup(dialog))
+        dialog.open()
+
+    def show_freesurfer_setup(self, parent: QWidget) -> None:
+        """Open the FreeSurfer setup in settings of their own above *parent*.
+
+        On macOS, a second dialog of the main window would wait for the first.
+        """
+        dialog = SettingsDlg(self.settings, parent)
+        dialog.setting_changed.connect(self._apply_setting)
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.tabs.setCurrentWidget(dialog.freesurfer)
         dialog.open()
 
     def _dataset_folder_changed(self, key: str) -> None:

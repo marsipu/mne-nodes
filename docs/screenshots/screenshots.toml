@@ -391,13 +391,15 @@ steps = [
 [[screenshots]]
 name = "freesurfer-setup"
 capture = "setup"
-size = [900, 500]
+size = [650, 560]
 steps = [
-    { create = "mne_nodes.gui.dialogs.freesurfer_coregistration_dialog.FreeSurferDialog", args = ["@controller", "@window", "setup"], store = "setup" },
+    { create = "mne_nodes.gui.dialogs.settings_dialog.SettingsDlg", args = ["@controller.settings", "@window"], store = "setup" },
+    { call = "setup.tabs.setCurrentWidget", args = ["@setup.freesurfer"] },
+    { call = "setup.freesurfer.instructions.set_expanded", args = [true] },
 ]
 
 [[screenshots.highlights]]
-target = "setup.setup.discover_button"
+target = "setup.freesurfer.discover_button"
 text = "Check the installation"
 position = "top"
 

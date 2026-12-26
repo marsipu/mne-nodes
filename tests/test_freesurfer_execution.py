@@ -122,6 +122,17 @@ def test_discovery_uses_environment_and_distro(monkeypatch, windows):
     assert runtime == freesurfer.FreeSurferRuntime(
         "/opt/fs", "/env/bin/python", "Ubuntu"
     )
+    # A test command shows e.g. a missing license, still returning what was found.
+    assert freesurfer.check_freesurfer("Ubuntu").error == ""
+
+    def without_license(argv):
+        if freesurfer._TEST in argv:
+            raise RuntimeError("FreeSurfer license file not found")
+        return capture(argv)
+
+    monkeypatch.setattr(freesurfer, "_capture", without_license)
+    check = freesurfer.check_freesurfer("Ubuntu")
+    assert check.runtime == runtime and "license" in check.error
     assert calls[0][-2:] == ["mne-nodes", "" if windows else sys.executable]
     if windows:
         assert calls[0][:4] == ["wsl.exe", "--distribution", "Ubuntu", "--exec"]

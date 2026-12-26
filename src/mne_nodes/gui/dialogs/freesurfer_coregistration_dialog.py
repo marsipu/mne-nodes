@@ -1,4 +1,4 @@
-"""Dialog for FreeSurfer reconstructions, coregistration and FreeSurfer setup."""
+"""Dialog for FreeSurfer reconstructions and coregistration."""
 
 from qtpy.QtCore import QSize, Signal
 from qtpy.QtWidgets import QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget
@@ -6,10 +6,7 @@ from qtpy.QtWidgets import QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregWidget
 from mne_nodes.gui.dialogs.dataset_folders_dialog import FolderRows
-from mne_nodes.gui.dialogs.freesurfer_dialogs import (
-    FreeSurferImportDialog,
-    FreeSurferSetupWidget,
-)
+from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
 from mne_nodes.gui.dialogs.user_interaction import warning_message
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
@@ -70,6 +67,8 @@ class FreeSurferDialog(BaseDialog):
     folder_changed = Signal(str)
     # The available FreeSurfer subjects or their assignments changed
     subjects_changed = Signal()
+    # The FreeSurfer setup belongs to the device, so it is in the settings
+    setup_requested = Signal()
 
     def __init__(self, controller, parent=None, tab: str = "reconstructions") -> None:
         super().__init__(parent)
@@ -77,19 +76,23 @@ class FreeSurferDialog(BaseDialog):
         self._recordings_read = False
         self.reconstructions = ReconstructionsWidget(controller)
         self.coregistration = CoregWidget(controller)
-        self.setup = FreeSurferSetupWidget(controller)
         self.tab_widgets = {
             "reconstructions": self.reconstructions,
             "coregistration": self.coregistration,
-            "setup": self.setup,
         }
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.reconstructions, icon("brain"), "Reconstructions")
         self.tabs.addTab(self.coregistration, icon("coregistration"), "Coregistration")
-        self.tabs.addTab(self.setup, icon("freesurfer"), "FreeSurfer setup")
         self.tabs.setCurrentWidget(self.tab_widgets[tab])
         layout.addWidget(self.tabs)
+        setup = QLabel(
+            'Creating reconstructions needs FreeSurfer. <a href="#">Set up '
+            "FreeSurfer in the settings</a>"
+        )
+        setup.setWordWrap(True)
+        setup.linkActivated.connect(lambda _link: self.setup_requested.emit())
+        layout.addWidget(setup)
         self.tabs.currentChanged.connect(self._read_recordings)
         self.reconstructions.folder.folder_changed.connect(self._folder_changed)
         for widget in (self.reconstructions, self.coregistration):

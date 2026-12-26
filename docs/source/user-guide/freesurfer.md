@@ -6,7 +6,8 @@ participant, called a subject. For participants without an MRI, you can
 [assign a template brain](coregistration.md#participants-without-an-mri) such as
 fsaverage.
 
-Everything about FreeSurfer is in **BIDS > FreeSurfer and coregistration...**.
+Reconstructions are in **BIDS > FreeSurfer and coregistration...**. The setup of
+FreeSurfer itself belongs to your computer and is in **Settings > FreeSurfer**.
 
 ## Use existing reconstructions
 
@@ -38,10 +39,14 @@ You need:
   [WSL](https://learn.microsoft.com/windows/wsl/install), together with MNE.
 * The `mne-nodes_freesurfer` [plugin](plugins.md).
 
-The **FreeSurfer setup** tab lists the installation steps, and **Discover** checks whether FreeSurfer and Python are found. It never installs anything.
+Open **Settings > FreeSurfer**, or click **Set up FreeSurfer in the settings** in
+**BIDS > FreeSurfer and coregistration...**. Expand **Installation instructions** for
+the steps. **Check FreeSurfer** searches for FreeSurfer and Python and runs a short
+FreeSurfer command, which fails if something is missing, e.g. the license. It never
+installs anything.
 
-![The FreeSurfer setup tab](../_static/screenshots/linux/freesurfer-setup.png#only-light)
-![The FreeSurfer setup tab](../_static/screenshots/linux/freesurfer-setup-dark.png#only-dark)
+![The FreeSurfer settings](../_static/screenshots/linux/freesurfer-setup.png#only-light)
+![The FreeSurfer settings](../_static/screenshots/linux/freesurfer-setup-dark.png#only-dark)
 
 On Linux and macOS, Python functions run in the Python environment of mne-nodes.
 On Windows, they need a Python environment with MNE inside WSL:
@@ -56,7 +61,11 @@ watershed BEM.
 
 If something is not found:
 
-* **Discover** loads your interactive login shell first, including `.bashrc`, the
+* A missing license: get a
+  [free license](https://surfer.nmr.mgh.harvard.edu/registration.html) and save it as
+  `license.txt` in the FreeSurfer folder, or set `FS_LICENSE` to its path in the
+  startup file of your shell.
+* **Check FreeSurfer** loads your interactive login shell first, including `.bashrc`, the
   Conda setup and `FS_LICENSE`. It then checks `FREESURFER_HOME`, `recon-all` on
   the `PATH` and the standard FreeSurfer locations.
 * Inside WSL, it searches for Python on the `PATH`, in the environments of Conda

@@ -14,6 +14,7 @@ only the window size needs a restart.
 | **Console** | Word wrap |
 | **Plots** | Keep plot windows open or close them immediately |
 | **Pipeline** | Free memory early: delete results after their last use in long pipelines |
+| **FreeSurfer** | [Installation instructions and a check](freesurfer.md#run-freesurfer-from-mne-nodes) of FreeSurfer |
 
 The connection style, compact nodes, snapping and word wrap are also in the
 **View** menu.

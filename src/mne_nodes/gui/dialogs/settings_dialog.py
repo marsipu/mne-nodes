@@ -7,6 +7,7 @@ from qtpy.QtWidgets import QDialog, QLabel, QTabWidget, QVBoxLayout, QWidget
 
 from mne_nodes.backend.settings import Settings, settings_config
 from mne_nodes.gui.colors import DEFAULT_DATATYPE_COLORS
+from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferSetupWidget
 from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.parameter import (
     BoolGui,
@@ -42,7 +43,7 @@ class SettingsDlg(QDialog):
         )
         notice.setWordWrap(True)
         layout.addWidget(notice)
-        tabs = QTabWidget()
+        self.tabs = tabs = QTabWidget()
         layout.addWidget(tabs)
         tab_layouts: dict[str, QVBoxLayout] = {}
         for name, details in settings_config.items():
@@ -81,6 +82,8 @@ class SettingsDlg(QDialog):
                 content_layout.itemAt(index).widget()
                 for index in range(content_layout.count() - 1)
             )
+        self.freesurfer = FreeSurferSetupWidget(settings)
+        tabs.addTab(self.freesurfer, "FreeSurfer")
         add_close_button(self, layout)
         self.resize(550, 650)
 
