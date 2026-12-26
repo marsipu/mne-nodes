@@ -5,27 +5,31 @@ from qtpy.QtWidgets import QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregWidget
-from mne_nodes.gui.dialogs.dataset_folders_dialog import FolderRows
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
 from mne_nodes.gui.dialogs.user_interaction import warning_message
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import SimpleList
+from mne_nodes.gui.widgets.misc_widgets import LinkLabel
 
 
 class ReconstructionsWidget(QWidget):
-    """Show the available FreeSurfer subjects and where they are."""
+    """Show the available FreeSurfer subjects."""
 
     subjects_changed = Signal()
+    folders_requested = Signal()
 
     def __init__(self, controller, parent=None) -> None:
         super().__init__(parent)
         self.ct = controller
         layout = QVBoxLayout(self)
-        self.folder = FolderRows(controller, ("subjects_dir",), parent=self)
-        layout.addWidget(self.folder)
         self.subjects = SimpleList([], title="Available subjects")
         layout.addWidget(self.subjects, 1)
+        self.location = LinkLabel(
+            "Are they in another folder?", "Choose it in the dataset folders"
+        )
+        self.location.clicked.connect(self.folders_requested)
+        layout.addWidget(self.location)
         self.empty = QLabel(
             "No reconstructions found. Import them, choose the folder containing them "
             "or create them with the FreeSurfer nodes."
@@ -43,8 +47,8 @@ class ReconstructionsWidget(QWidget):
         dialog.open()
 
     def refresh_subjects(self) -> None:
-        """Show the subjects directory and the subjects in it."""
-        self.folder.refresh()
+        """Show the subjects in the subjects directory."""
+        self.location.setToolTip(str(self.ct.subjects_dir or ""))
         subjects = self.ct.get_datatype_items("subject")
         self.subjects.replace_data(subjects)
         self.empty.setVisible(not subjects)
@@ -64,11 +68,12 @@ class FreeSurferDialog(BaseDialog):
         The tab to open, a key of ``tab_widgets``.
     """
 
-    folder_changed = Signal(str)
     # The available FreeSurfer subjects or their assignments changed
     subjects_changed = Signal()
     # The FreeSurfer setup belongs to the device, so it is in the settings
     setup_requested = Signal()
+    # The folders are chosen in the dialog of the dataset folders
+    folders_requested = Signal()
 
     def __init__(self, controller, parent=None, tab: str = "reconstructions") -> None:
         super().__init__(parent)
@@ -86,15 +91,14 @@ class FreeSurferDialog(BaseDialog):
         self.tabs.addTab(self.coregistration, icon("coregistration"), "Coregistration")
         self.tabs.setCurrentWidget(self.tab_widgets[tab])
         layout.addWidget(self.tabs)
-        setup = QLabel(
-            'Creating reconstructions needs FreeSurfer. <a href="#">Set up '
-            "FreeSurfer in the settings</a>"
+        setup = LinkLabel(
+            "Creating reconstructions needs FreeSurfer.",
+            "Set up FreeSurfer in the settings",
         )
-        setup.setWordWrap(True)
-        setup.linkActivated.connect(lambda _link: self.setup_requested.emit())
+        setup.clicked.connect(self.setup_requested)
         layout.addWidget(setup)
         self.tabs.currentChanged.connect(self._read_recordings)
-        self.reconstructions.folder.folder_changed.connect(self._folder_changed)
+        self.reconstructions.folders_requested.connect(self._request_folders)
         for widget in (self.reconstructions, self.coregistration):
             widget.subjects_changed.connect(self._refresh_subjects)
         self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
@@ -117,9 +121,18 @@ class FreeSurferDialog(BaseDialog):
         self._recordings_read = True
         self.coregistration.update_widgets()
 
-    def _folder_changed(self, key: str) -> None:
+    def _request_folders(self) -> None:
+        # A running coregistration saves to the current folders.
+        if self.coregistration.busy:
+            warning_message("Close the coregistration operation first.", parent=self)
+        else:
+            self.folders_requested.emit()
+
+    def reload(self) -> None:
+        """Read everything again, since the folders or the dataset changed."""
         self._refresh_subjects()
-        self.folder_changed.emit(key)
+        self._recordings_read = False
+        self._read_recordings()
 
     def _refresh_subjects(self) -> None:
         self.reconstructions.refresh_subjects()

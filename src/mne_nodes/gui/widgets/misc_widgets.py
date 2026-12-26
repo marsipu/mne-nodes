@@ -1,6 +1,7 @@
 import re
+from html import escape
 
-from qtpy.QtCore import Qt, QTimer
+from qtpy.QtCore import Qt, QTimer, Signal
 from qtpy.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -55,6 +56,17 @@ class CollapsibleSection(QWidget):
         self.button.setArrowType(
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
+
+
+class LinkLabel(QLabel):
+    """A text ending with a link, e.g. to the dialog where something is set."""
+
+    clicked = Signal()
+
+    def __init__(self, text: str, link: str, parent=None) -> None:
+        super().__init__(f'{escape(text)} <a href="#">{escape(link)}</a>', parent)
+        self.setWordWrap(True)
+        self.linkActivated.connect(lambda _link: self.clicked.emit())
 
 
 class SimpleDialog(BaseDialog):

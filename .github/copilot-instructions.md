@@ -168,6 +168,11 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   dialogs opened with `open()` have no title bar, and none elsewhere. Set
   `close_button = False` only if the dialog has a **Cancel** button. Never create
   Close buttons in another way than with `add_close_button`.
+- Set each thing in one place. Other dialogs that need it link there with
+  `LinkLabel` (`gui/widgets/misc_widgets.py`) instead of repeating its widgets.
+  Open the linked dialog with the linking dialog as its parent: on macOS, a second
+  dialog of the main window would wait until the first is closed. Refresh the
+  linking dialog when the linked one is closed.
 - Size docks and dialogs to their contents with `fit_to_window` from
   `gui/gui_utils.py`. It caps them, so on small displays they never open, or
   have a minimum, larger than their share of the main window or screen. Declare

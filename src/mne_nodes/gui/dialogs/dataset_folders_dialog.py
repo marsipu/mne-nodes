@@ -1,4 +1,4 @@
-"""Dialog and rows to choose the folders of the BIDS dataset."""
+"""Dialog to choose the folders of the BIDS dataset."""
 
 from collections.abc import Callable
 from functools import partial
@@ -77,7 +77,7 @@ class FolderRows(QWidget):
             choose.clicked.connect(partial(self.choose, key))
             layout.addWidget(choose, row, 2)
             if default is not None:
-                reset = QPushButton(icon("reset"), "Use default")
+                reset = QPushButton(icon("reset"), "Default location")
                 reset.setAutoDefault(False)
                 reset.setToolTip(f"Use {default} in the BIDS dataset.")
                 reset.clicked.connect(partial(self.set_folder, key, None))

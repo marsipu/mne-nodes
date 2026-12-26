@@ -16,7 +16,7 @@ its `subjects` folder if there is one. The **Reconstructions** tab lists them.
 
 | Your reconstructions are | Do this |
 | --- | --- |
-| In another folder you want to keep using | Click **Choose...** in the **Reconstructions** tab |
+| In another folder you want to keep using | Choose it as **FreeSurfer subjects** in **BIDS > Dataset folders...**, which the **Reconstructions** tab links to |
 | To be copied into the dataset | Click **Import FreeSurfer subjects...** |
 
 The import copies the checked subjects. It never overwrites existing subjects

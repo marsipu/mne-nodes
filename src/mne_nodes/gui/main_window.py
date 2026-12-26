@@ -186,7 +186,9 @@ class MainWindow(QMainWindow):
             statusTip="Choose the BIDS dataset and the folders for results, settings "
             "and FreeSurfer subjects.",
         )
-        folders_action.triggered.connect(self.show_dataset_folders)
+        folders_action.triggered.connect(
+            lambda _checked=False: self.show_dataset_folders()
+        )
         bids_menu.addAction(folders_action)
         recordings_action = QAction(
             "&Recordings...",
@@ -358,25 +360,32 @@ class MainWindow(QMainWindow):
                     self.windowHandle().setScreen(screen)
                     break
 
-    def show_dataset_folders(self) -> None:
-        """Open the folders of the dataset, which also unlocks the node graph."""
-        dialog = DatasetFoldersDialog(self.controller, self.change_bids_root, self)
+    def show_dataset_folders(self, parent: QWidget | None = None) -> QDialog:
+        """Open the folders of the dataset, which also unlocks the node graph.
+
+        A dialog linking to the folders has to be the *parent*, so that they open
+        above it. On macOS, a second dialog of the main window would wait for the
+        first.
+        """
+        dialog = DatasetFoldersDialog(
+            self.controller, self.change_bids_root, parent or self
+        )
         dialog.folder_changed.connect(self._dataset_folder_changed)
         dialog.open()
+        return dialog
 
     def show_freesurfer(self, tab: str = "reconstructions") -> None:
         """Open a tab of the FreeSurfer and coregistration dialog."""
         dialog = FreeSurferDialog(self.controller, self, tab)
-        dialog.folder_changed.connect(self._dataset_folder_changed)
+        dialog.folders_requested.connect(
+            lambda: self.show_dataset_folders(dialog).finished.connect(dialog.reload)
+        )
         dialog.subjects_changed.connect(self._refresh_dataset_inputs)
         dialog.setup_requested.connect(lambda: self.show_freesurfer_setup(dialog))
         dialog.open()
 
     def show_freesurfer_setup(self, parent: QWidget) -> None:
-        """Open the FreeSurfer setup in settings of their own above *parent*.
-
-        On macOS, a second dialog of the main window would wait for the first.
-        """
+        """Open the FreeSurfer setup in settings of their own above *parent*."""
         dialog = SettingsDlg(self.settings, parent)
         dialog.setting_changed.connect(self._apply_setting)
         dialog.finished.connect(dialog.deleteLater)
