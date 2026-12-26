@@ -37,8 +37,29 @@ class BaseTree(Base):
     def __init__(self, model, view, parent=None, title=None):
         super().__init__(model=model, view=view, parent=parent, title=title)
         self._expanded = set()
+        # Whether the user collapsed all branches, which a rebuilt tree keeps
+        self._collapsed = False
+        self.view.expanded.connect(self._branch_expanded)
         self.model.modelAboutToBeReset.connect(self._save_expanded)
         self.model.modelReset.connect(self._restore_expanded)
+
+    def add_expand_buttons(self, toolbar: ItemToolBar) -> None:
+        """Add the buttons expanding and collapsing all branches."""
+        toolbar.add_button("expand_all", "Expand all branches", self.expand_all)
+        toolbar.add_button("collapse_all", "Collapse all branches", self.collapse_all)
+
+    def _branch_expanded(self, _index) -> None:
+        self._collapsed = False
+
+    def expand_all(self) -> None:
+        """Show all branches and items."""
+        self.view.expandAll()
+        self._collapsed = False
+
+    def collapse_all(self) -> None:
+        """Show only the first level."""
+        self.view.collapseAll()
+        self._collapsed = True
 
     def _paths(self, parent=None, path=()):
         """Yield the key paths and indexes of the expanded branches."""
@@ -97,6 +118,8 @@ class TreeWidget(BaseTree):
         Tooltips of leaves by their value.
     dimmed : set of tuple | None
         Key paths of branches shown dimmed, see ``TreeModel``.
+    ui_buttons : bool
+        Show the buttons expanding and collapsing all branches below the tree.
 
     Notes
     -----
@@ -120,7 +143,9 @@ class TreeWidget(BaseTree):
         checked=None,
         tooltips=None,
         dimmed=None,
+        ui_buttons=True,
     ):
+        self.ui_buttons = ui_buttons
         # Initialize the tree view
         view = QTreeView()
         view.setAlternatingRowColors(True)
@@ -148,6 +173,13 @@ class TreeWidget(BaseTree):
         # Expand the first level by default
         self.view.expandToDepth(0)
 
+    def init_ui(self):
+        toolbar = None
+        if self.ui_buttons:
+            toolbar = ItemToolBar("bottom")
+            self.add_expand_buttons(toolbar)
+        self.build_layout(toolbar)
+
 
 class _RecordingLevels(QObject):
     """Announce new levels of recording trees, so that all trees follow them."""
@@ -174,7 +206,8 @@ class RecordingTreeWidget(BaseTree):
         Checking a branch checks all its recordings. Without a list, the
         recordings have no check boxes.
     ui_buttons : bool
-        Show the buttons grouping the tree and checking all or no recordings.
+        Show the buttons grouping and expanding the tree and checking all or no
+        recordings.
     ui_button_pos : str
         "top" shows the buttons above the tree, any other value below it.
     parent : QWidget | None
@@ -231,6 +264,7 @@ class RecordingTreeWidget(BaseTree):
             )
             self.names_button.setCheckable(True)
             self.names_button.setChecked(Settings().get("recording_file_names"))
+            self.add_expand_buttons(toolbar)
             if self.model.checkable:
                 toolbar.add_stretch()
                 toolbar.add_button("check_all", "Check all recordings", self.select_all)
@@ -260,7 +294,7 @@ class RecordingTreeWidget(BaseTree):
         self.model.rebuild_tree()
         if self.ui_buttons:
             self.names_button.setChecked(Settings().get("recording_file_names"))
-        if not any(True for _ in self._paths()):
+        if not self._collapsed and not any(True for _ in self._paths()):
             self._expand()
 
     def replace_data(self, recordings):
@@ -343,7 +377,8 @@ class ShallowTreeWidget(BaseTree):
 
     Top-level keys are checkable and mirrored in ``checked`` similarly to
     :class:`CheckList`. With ``editable``, group names and items are edited by
-    double-clicking them, and added items are edited in place.
+    double-clicking them, and added items are edited in place. Without
+    ``ui_buttons``, only the buttons to expand and collapse the groups are shown.
     """
 
     checkedChanged = Signal(list)
@@ -382,9 +417,8 @@ class ShallowTreeWidget(BaseTree):
         self.model.dataChanged.connect(self._checked_changed)
 
     def init_ui(self):
-        toolbar = None
+        toolbar = ItemToolBar(self.ui_button_pos)
         if self.ui_buttons:
-            toolbar = ItemToolBar(self.ui_button_pos)
             toolbar.add_button(
                 "mdi6.folder-plus-outline", "Add a group", self.add_group
             )
@@ -396,6 +430,9 @@ class ShallowTreeWidget(BaseTree):
             toolbar.add_separator()
             toolbar.add_button("add", "Add items to the current group", self.add_item)
             toolbar.add_button("remove", "Remove the selected items", self.remove_items)
+            toolbar.add_separator()
+        self.add_expand_buttons(toolbar)
+        if self.ui_buttons:
             toolbar.add_stretch()
             toolbar.add_button("check_all", "Check all groups", self.select_all)
             toolbar.add_button("check_none", "Uncheck all groups", self.clear_all)

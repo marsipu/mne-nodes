@@ -16,6 +16,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Added
 
+* Trees, e.g. of recordings and groups, have buttons to expand and collapse all
+  branches.
 * Choose the dataset for the welcome tour: the MNE sample data, a small EEG
   dataset of three participants (about 25 MB) or the tiny BIDS dataset, which
   comes with mne-nodes and needs no download. The dialog shows which datasets

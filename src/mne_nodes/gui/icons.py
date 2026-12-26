@@ -65,6 +65,8 @@ ICONS = {
     "reanalyze": "mdi6.reload",
     "description": "mdi6.file-document-edit-outline",
     "move": "mdi6.swap-horizontal",
+    "expand_all": "mdi6.expand-all-outline",
+    "collapse_all": "mdi6.collapse-all-outline",
     "move_up": "mdi6.arrow-up",
     "move_down": "mdi6.arrow-down",
     "group_by": "mdi6.file-tree-outline",
