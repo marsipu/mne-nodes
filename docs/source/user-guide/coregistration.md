@@ -63,9 +63,8 @@ Keep in mind:
 * Recordings without digitization can be assigned a brain, but can't be
   coregistered here.
 * A transformation belongs to one brain. If you assign another one, fit the
-  transformation again. Results saved before are not recognized as outdated, so
-  overwrite the forward solutions and what depends on them, see
-  [Save results](derivatives.md#when-results-are-overwritten).
+  transformation again. The next run then updates the forward solutions and what
+  depends on them, see [Save results](derivatives.md#when-results-are-overwritten).
 
 To remove an assignment, choose **None (remove the assignment)** as the brain. If the
 participant's own reconstruction becomes available later, the assigned brain stays in

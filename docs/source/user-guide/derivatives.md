@@ -19,7 +19,9 @@ files, the node's function and its parameters, following the
 [BIDS derivatives](https://bids-specification.readthedocs.io/en/stable/derivatives/introduction.html)
 standard. When you run the pipeline again, a saved file is only
 overwritten if a parameter of its node or of a previous node changed, or if its
-input data changed. Otherwise, the existing file is kept. To overwrite an
+input data changed. For nodes that use the `subject` or `trans` output of the input
+node, also another FreeSurfer subject or a changed head-to-MRI transformation counts.
+Otherwise, the existing file is kept. To overwrite an
 output on every run, also turn on **Overwrite**, the button with the file icon
 next to its **Save** button; the input node's smart Run also updates affected downstream outputs.
 Its [run preview](pipelines.md#5-run) counts new, updated and skipped saved outputs.

@@ -6,6 +6,14 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Compatibility
+
+* Saved results of nodes that use the FreeSurfer subject or the head-to-MRI
+  transformation, and of the nodes after them, are computed again once, unless you
+  allow mixed parameters. Results of earlier versions don't tell which brain and
+  transformation they used. If you open the dataset with an earlier version of mne-nodes,
+  it computes these results again too.
+
 ### Added
 
 * Choose the dataset for the welcome tour: the MNE sample data, a small EEG
@@ -38,6 +46,9 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* Saved results are updated when you assign another FreeSurfer subject or change the
+  head-to-MRI transformation. Before, e.g. forward solutions of the previous brain
+  still counted as up to date.
 * Long texts are wrapped instead of making dialogs wider than the screen, e.g.
   after **Add Package API...** in the function importer, when editing the code of
   a plugin or when loading a plugin from a long path.

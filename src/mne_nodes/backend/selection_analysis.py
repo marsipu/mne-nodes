@@ -57,6 +57,8 @@ def inspect_selection_history(
                 groups.extend(((scope, name), name, available[name]) for name in names)
     by_name = {node.name: node for node in nodes}
     contexts = {}
+    # FreeSurfer subjects and transformations, looked up once per recording
+    anatomy = {}
     reports = {}
     report_owners = {}
     total = sum(
@@ -115,7 +117,10 @@ def inspect_selection_history(
                             "Item": entry_item,
                             "Node": name,
                             "Context": controller.processing_context(
-                                name, ancestor.description, recordings_for_entry
+                                name,
+                                ancestor.description,
+                                recordings_for_entry,
+                                anatomy,
                             ),
                         }
                     expected.append(contexts[key])
