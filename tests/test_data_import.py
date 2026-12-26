@@ -162,7 +162,7 @@ def test_import_selects_converted_recording(main_window, tmp_path, monkeypatch):
     """The input node can immediately use a newly converted source recording."""
     import mne_nodes
     from mne_nodes.gui.dialogs import recording_import_dialog
-    from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
+    from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
 
     monkeypatch.setattr(mne_nodes, "gui_mode", True)
     warnings = []
@@ -181,7 +181,9 @@ def test_import_selects_converted_recording(main_window, tmp_path, monkeypatch):
     (originals / "notes.bad").write_text("ignored", encoding="utf-8")
     root = tmp_path / "converted"
     root.mkdir()
-    dialog = RecordingImportDialog(main_window.controller, main_window)
+    main_window.show_recordings("import")
+    recordings_dialog = main_window.findChild(RecordingsDialog)
+    dialog = recordings_dialog.importer
     dialog.destination.setText(str(root))
     # Unreadable files in a folder are skipped and reported, not fatal.
     dialog.add_sources([originals])
@@ -191,6 +193,7 @@ def test_import_selects_converted_recording(main_window, tmp_path, monkeypatch):
     dialog._apply_pattern()
     dialog._infer_sessions()
     dialog._import()
+    assert not recordings_dialog.isVisible()
     controller = main_window.controller
     assert controller.bids_root == root
     selected = controller.selected_recordings()
@@ -211,10 +214,11 @@ def test_relabel_and_remove_recordings(main_window, tmp_path, monkeypatch):
 
     import mne_nodes
     from mne_nodes.gui.dialogs import recording_editor_dialog
-    from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
+    from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
 
     monkeypatch.setattr(mne_nodes, "gui_mode", True)
-    monkeypatch.setattr(recording_editor_dialog, "ask_user", lambda *a, **k: True)
+    answer = Mock(return_value=True)
+    monkeypatch.setattr(recording_editor_dialog, "ask_user", answer)
     monkeypatch.setattr(
         recording_editor_dialog, "ask_user_custom", lambda *a, **k: True
     )
@@ -247,7 +251,9 @@ def test_relabel_and_remove_recordings(main_window, tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
-    dialog = RecordingEditorDialog(controller, main_window)
+    main_window.show_recordings("manage")
+    recordings_dialog = main_window.findChild(RecordingsDialog)
+    dialog = recordings_dialog.editor
     assert [path.fpath.name for path in dialog.recordings] == [
         first.fpath.name,
         second.fpath.name,
@@ -255,6 +261,11 @@ def test_relabel_and_remove_recordings(main_window, tmp_path, monkeypatch):
     model = dialog.table.model
     model.setData(model.index(0, 2), "02", Qt.ItemDataRole.EditRole)
     model.setData(model.index(0, 4), "a", Qt.ItemDataRole.EditRole)
+    # Closing asks before it discards edits, and reading again keeps them.
+    answer.return_value = False
+    assert not recordings_dialog.close()
+    dialog.reload()
+    answer.return_value = True
     dialog._apply()
     moved = BIDSPath(
         subject="02",
@@ -584,17 +595,17 @@ def test_clean_input_node_refresh_after_import_or_root_selection(
     monkeypatch.setattr(
         "mne_nodes.backend.controller.ask_user", lambda *args, **kwargs: True
     )
-    monkeypatch.setattr(
-        "mne_nodes.gui.main_window.get_user_input", lambda *args, **kwargs: target
-    )
     if action == "import-new":
         monkeypatch.setattr(
-            "mne_nodes.gui.main_window.choose_example_dataset",
-            lambda *args, **kwargs: "sample",
+            "mne_nodes.gui.dialogs.example_dataset_dialog.get_user_input",
+            lambda *args, **kwargs: target,
         )
+        from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
+
         # Use the real BackgroundTask dialog, not a mocked factory.
         monkeypatch.setattr("mne_nodes.gui_mode", True)
-        window.add_example_dataset()
+        window.show_recordings("examples")
+        window.findChild(RecordingsDialog).examples.add("sample")
     else:
         controller.bids_root = target
     assert controller.bids_root == target

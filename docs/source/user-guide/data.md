@@ -4,13 +4,19 @@ mne-nodes reads recordings from a [BIDS](https://bids.neuroimaging.io/) source
 dataset. You can use an existing dataset or import original recordings into a
 new or existing dataset.
 
+**BIDS > Recordings...** contains everything about the recordings in tabs. The
+buttons at the top of the input node open its **Overview**, **Import** and
+**Relabel or remove** tabs directly.
+
+![The recordings dialog with the overview](../_static/screenshots/linux/data-overview.png#only-light)
+![The recordings dialog with the overview](../_static/screenshots/linux/data-overview-dark.png#only-dark)
+
 ## Import recordings
 
-Choose **Import recordings...**, a button at the top of the input node or
-under **BIDS**. Select an
+Open **BIDS > Recordings...** and select the **Import** tab. Select an
 empty folder for a new source dataset, or an existing raw BIDS dataset to add
 to it. Add one or more original MEG, EEG or intracranial EEG recordings with
-**Add recordings...**, or drop files and folders onto the dialog. **Add
+**Add recordings...**, or drop files and folders onto the tab or the main window. **Add
 folder...** adds a directory-based recording such as CTF `.ds`, or all
 recordings in a folder and its subfolders. Files that MNE-Python cannot read
 as a recording are skipped and listed. Keep companion files together, for
@@ -28,7 +34,7 @@ Review the suggested labels:
 * **Line Hz** is the power-line frequency; a value already present in the
   recording is filled in. Leave it empty if unknown.
 
-Under **Label assistance**, apply a filename pattern such as
+Expand **Label assistance** to apply a filename pattern such as
 `{subject}_{task}_{run}` to the complete filename without its extension.
 Python regular expressions with named groups also work. **Infer sessions**
 groups recordings of the same participant by digitization, or by recording
@@ -52,9 +58,9 @@ Processing results are separate from the source recordings; see
 
 ## Relabel or remove recordings
 
-**Manage recordings...** on the input node or under **BIDS** lists the
+The **Relabel or remove** tab lists the
 recordings of the dataset. Edit their participant, task, session or run and
-choose **Apply**, or select recordings and choose **Remove selected...**.
+choose **Apply labels**, or select recordings and choose **Remove selected...**.
 
 Relabelling rewrites a recording under its new name with MNE-BIDS and keeps
 its sidecars, events and table rows. Its [saved results](derivatives.md) are
@@ -70,7 +76,7 @@ saved results as well. Removal cannot be undone.
 
 ## Example datasets
 
-**BIDS > Add Example Dataset...** offers public datasets to try mne-nodes with. It
+The **Example datasets** tab of **BIDS > Recordings...** offers public datasets to try mne-nodes with. It
 writes the dataset you choose to an empty folder in BIDS format and selects it.
 
 | Dataset | Contents | Download |
@@ -83,8 +89,8 @@ Datasets you prepared before, e.g. for the welcome tour, are marked **Ready to
 use** and are selected where they are. Data that MNE-Python already downloaded are
 only converted to BIDS.
 
-![The BIDS menu with Add Example Dataset](../_static/screenshots/linux/bids-menu.png#only-light)
-![The BIDS menu with Add Example Dataset](../_static/screenshots/linux/bids-menu-dark.png#only-dark)
+![The example datasets](../_static/screenshots/linux/example-datasets.png#only-light)
+![The example datasets](../_static/screenshots/linux/example-datasets-dark.png#only-dark)
 
 ## Use your own dataset
 
@@ -165,12 +171,9 @@ with `mne.find_events`, see [Events and conditions](conditions.md).
 
 ## Check what is available
 
-**Data overview** on the input node lists what was found for every recording.
+The **Overview** tab of **BIDS > Recordings...** lists what was found for every recording.
 Hover over a cell for details, and click **Refresh** after adding files outside
 the application.
-
-![The data overview table](../_static/screenshots/linux/data-overview.png#only-light)
-![The data overview table](../_static/screenshots/linux/data-overview-dark.png#only-dark)
 
 !!! warning
     A match by file name does not prove that an MRI or a transformation belongs

@@ -13,7 +13,7 @@ names when you hover over them.
 ![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings.png#only-light)
 ![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings-dark.png#only-dark)
 
-No data at hand? **BIDS > Add Example Dataset...** offers
+No data at hand? The **Example datasets** tab of **BIDS > Recordings...** offers
 [example datasets](data.md#example-datasets).
 See [Datasets and recordings](data.md) for details.
 

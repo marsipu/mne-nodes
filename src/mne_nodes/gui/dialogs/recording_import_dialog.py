@@ -4,19 +4,17 @@ from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
-from qtpy.QtCore import QSize, Qt, QTimer
+from qtpy.QtCore import Qt, QTimer, Signal
 from qtpy.QtWidgets import (
     QAbstractItemView,
-    QDialog,
-    QDialogButtonBox,
     QFileDialog,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from mne_nodes.backend.bids_conversion import (
@@ -40,13 +38,10 @@ from mne_nodes.gui.dialogs.user_interaction import (
     information_message,
     warning_message,
 )
-from mne_nodes.gui.gui_utils import (
-    DIALOG_MAX_SCREEN_SHARE,
-    fit_to_window,
-    recording_mime_paths,
-)
+from mne_nodes.gui.gui_utils import recording_mime_paths
 from mne_nodes.gui.icons import icon
-from mne_nodes.gui.widget_registry import dialog_parent, get_widget
+from mne_nodes.gui.widget_registry import get_widget
+from mne_nodes.gui.widgets.misc_widgets import CollapsibleSection
 from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
 
 # Table columns of the BIDS labels, in the order of BIDSRecording
@@ -55,14 +50,15 @@ _READ_ONLY_COLUMNS = ("Recording", "Type")
 _COLUMNS = (*_READ_ONLY_COLUMNS, *_LABEL_COLUMNS, "Line Hz")
 
 
-class RecordingImportDialog(QDialog):
+class RecordingImportWidget(QWidget):
     """Choose original files and supply only missing BIDS recording labels."""
 
+    imported = Signal()
+
     def __init__(self, controller, parent=None) -> None:
-        super().__init__(dialog_parent(parent))
+        super().__init__(parent)
         self.ct = controller
         self._infos: dict[str, RecordingInfo] = {}
-        self.setWindowTitle("Import recordings into BIDS")
         self._accepts_drop = False
         self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
@@ -71,7 +67,7 @@ class RecordingImportDialog(QDialog):
             "are not changed. Participant and task are required; session and run "
             "distinguish repeated recordings. Suggested participant IDs and the "
             "task label are placeholders: review them before importing. You can "
-            "also drop recordings or folders onto this dialog.\n"
+            "also drop recordings or folders here.\n"
             "The converted data are not anonymized and may contain personal information."
         )
         help_text.setWordWrap(True)
@@ -123,7 +119,7 @@ class RecordingImportDialog(QDialog):
         table_help.setWordWrap(True)
         layout.addWidget(table_help)
 
-        assistance = QGroupBox("Label assistance", self)
+        assistance = QWidget()
         assist_layout = QVBoxLayout(assistance)
         assist_help = QLabel(
             "Use a filename pattern such as {subject}_{task}_{run}, or named "
@@ -147,27 +143,16 @@ class RecordingImportDialog(QDialog):
         self.pattern_status = QLabel()
         self.pattern_status.setWordWrap(True)
         assist_layout.addWidget(self.pattern_status)
-        layout.addWidget(assistance)
-        footer = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        footer.button(QDialogButtonBox.StandardButton.Ok).setText("Import")
-        footer.accepted.connect(self._import)
-        footer.rejected.connect(self.reject)
-        layout.addWidget(footer)
+        # Collapsed, since it makes the dialog too high for small screens.
+        layout.addWidget(CollapsibleSection("Label assistance", assistance))
+        import_button = QPushButton(icon("import"), "Import")
+        import_button.clicked.connect(self._import)
+        layout.addWidget(import_button)
 
     @property
     def infos(self) -> list[RecordingInfo]:
         """The recordings in the order of the table rows."""
         return [self._infos[source] for source in self.table.dataframe["Recording"]]
-
-    def sizeHint(self) -> QSize:
-        """Prefer a readable table without exceeding the available screen."""
-        return super().sizeHint().expandedTo(QSize(900, 480))
-
-    def showEvent(self, event) -> None:
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
-        super().showEvent(event)
 
     def _choose_destination(self) -> None:
         path = QFileDialog.getExistingDirectory(
@@ -420,7 +405,7 @@ class RecordingImportDialog(QDialog):
                     f"Recordings were imported to {root}, but the dataset was not selected.",
                     parent=self,
                 )
-                self.accept()
+                self.imported.emit()
                 return
             selected = self.ct.get("selected_inputs")
             for path in written:
@@ -432,4 +417,4 @@ class RecordingImportDialog(QDialog):
             if viewer is not None and viewer.input_node is not None:
                 viewer.input_node.input_widget.update_widgets()
                 self.ct.refresh_input_outputs()
-            self.accept()
+            self.imported.emit()

@@ -180,12 +180,20 @@ steps = [
 [[screenshots]]
 name = "data-overview"
 capture = "overview"
-size = [1100, 320]
+size = [1100, 540]
 steps = [
-    { create = "mne_nodes.gui.dialogs.data_overview_dialog.DataOverviewDialog", args = ["@controller", "@window"], store = "overview" },
+    { create = "mne_nodes.gui.dialogs.recordings_dialog.RecordingsDialog", args = ["@controller", "@window", "overview"], store = "overview" },
     # Scan directly instead of through the dialog's background worker.
     { create = "mne_nodes.backend.data_overview.discover_data_overview", args = ["@controller"], store = "scan" },
-    { call = "overview._discovered", args = ["@scan"] },
+    { call = "overview.overview._discovered", args = ["@scan"] },
+]
+
+[[screenshots]]
+name = "example-datasets"
+capture = "recordings"
+size = [800, 590]
+steps = [
+    { create = "mne_nodes.gui.dialogs.recordings_dialog.RecordingsDialog", args = ["@controller", "@window", "examples"], store = "recordings" },
 ]
 
 [[screenshots]]
@@ -346,13 +354,6 @@ capture = "export"
 size = [520, 470]
 steps = [
     { create = "mne_nodes.gui.dialogs.export_dialog.ExportDialog", args = ["@window"], store = "export" },
-]
-
-[[screenshots]]
-name = "bids-menu"
-window_size = [1000, 340]
-steps = [
-    { menu = "window.BIDS", item = "Add Example Dataset..." },
 ]
 
 [[screenshots]]

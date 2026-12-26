@@ -11,7 +11,6 @@ from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox, QWid
 import mne_nodes
 from mne_nodes import ismac, iswin
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, export_project
-from mne_nodes.backend.example_datasets import EXAMPLE_DATASETS, example_dataset_root
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.package_utils import (
     install_local_plugin,
@@ -37,17 +36,11 @@ from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
 from mne_nodes.gui.dialogs.about_dialog import AboutDialog
 from mne_nodes.gui.dialogs.add_plugin_dialog import AddPluginDialog
 from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
-from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
 from mne_nodes.gui.dialogs.dataset_folders_dialog import FOLDERS, DatasetFoldersDialog
-from mne_nodes.gui.dialogs.example_dataset_dialog import (
-    choose_example_dataset,
-    prepare_example_dataset,
-)
 from mne_nodes.gui.dialogs.export_dialog import ExportDialog
 from mne_nodes.gui.dialogs.freesurfer_coregistration_dialog import FreeSurferDialog
 from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
-from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
-from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
+from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
 from mne_nodes.gui.dialogs.user_interaction import (
@@ -195,41 +188,17 @@ class MainWindow(QMainWindow):
         )
         folders_action.triggered.connect(self.show_dataset_folders)
         bids_menu.addAction(folders_action)
-        bids_menu.addSeparator()
-        import_recordings_action = QAction(
-            "&Import recordings...",
-            parent=self,
-            icon=icon("import"),
-            statusTip="Convert recordings to BIDS and add them to the dataset.",
-        )
-        import_recordings_action.triggered.connect(self.import_recordings)
-        bids_menu.addAction(import_recordings_action)
-        manage_recordings_action = QAction(
-            "&Manage recordings...",
-            parent=self,
-            icon=icon("manage"),
-            statusTip="Relabel or remove recordings of the dataset.",
-        )
-        manage_recordings_action.triggered.connect(self.manage_recordings)
-        bids_menu.addAction(manage_recordings_action)
-        sample_action = QAction(
-            "&Add Example Dataset...",
-            parent=self,
-            icon=icon("sample"),
-            statusTip="Choose a public dataset to try mne-nodes with.",
-        )
-        sample_action.triggered.connect(self.add_example_dataset)
-        bids_menu.addAction(sample_action)
-        overview_action = QAction(
-            "&Data overview...",
+        recordings_action = QAction(
+            "&Recordings...",
             parent=self,
             icon=icon("overview"),
-            statusTip="Show which recordings have anatomy, a transformation and "
-            "empty-room data.",
+            statusTip="View, import, relabel or remove recordings, or add an "
+            "example dataset.",
         )
-        overview_action.triggered.connect(self.show_data_overview)
-        bids_menu.addAction(overview_action)
-        bids_menu.addSeparator()
+        recordings_action.triggered.connect(
+            lambda _checked=False: self.show_recordings()
+        )
+        bids_menu.addAction(recordings_action)
         freesurfer_action = QAction(
             "Free&Surfer and coregistration...",
             parent=self,
@@ -436,11 +405,13 @@ class MainWindow(QMainWindow):
         """Open the event IDs and conditions of the condition sets."""
         ConditionsDialog(self.controller, self).open()
 
-    def show_data_overview(self) -> None:
-        """Open the dataset-wide recording and auxiliary-data overview."""
-        dialog = DataOverviewDialog(self.controller, self)
-        dialog.open()
-        dialog.update_widgets()
+    def show_recordings(
+        self, tab: str | None = None, sources: list[Path] | None = None
+    ) -> None:
+        """Open a tab of the recordings dialog, optionally adding *sources*."""
+        dialog = RecordingsDialog(self.controller, self, tab)
+        dialog.dataset_changed.connect(self.retry_controller_setup)
+        dialog.open(sources)
 
     def open_documentation(self) -> None:
         """Open the online mne-nodes documentation in the default browser."""
@@ -917,7 +888,7 @@ class MainWindow(QMainWindow):
             self.import_function_mime(mime)
         elif paths := recording_mime_paths(mime):
             # Let the file manager finish the drop before the dialog opens.
-            QTimer.singleShot(0, lambda: self.import_recordings(paths))
+            QTimer.singleShot(0, lambda: self.show_recordings("import", paths))
 
     def import_function_mime(self, mime: QMimeData) -> None:
         """Open an importer for each Python file, or for dropped code text."""
@@ -941,46 +912,6 @@ class MainWindow(QMainWindow):
         from mne_nodes.gui.dialogs.plugin_manager import PluginManagerDlg
 
         PluginManagerDlg(self, self.controller)
-
-    def import_recordings(self, sources: list[Path] | None = None) -> None:
-        """Create or extend a source dataset from original recordings."""
-        dialog = RecordingImportDialog(self.controller, self)
-        if sources:
-            QTimer.singleShot(0, dialog, lambda: dialog.add_sources(sources))
-        dialog.exec()
-
-    def manage_recordings(self) -> None:
-        """Relabel or remove recordings of the current dataset."""
-        RecordingEditorDialog(self.controller, self).exec()
-
-    def add_example_dataset(self) -> None:
-        """Choose an example dataset, write it to a folder and select it."""
-        key = choose_example_dataset(self.settings, self)
-        if key is None:
-            return
-        dataset = EXAMPLE_DATASETS[key]
-        root = example_dataset_root(self.settings, key)
-        if not dataset.is_complete(root):
-            folder = get_user_input(
-                f"Select an empty folder for the {dataset.title}", "folder", parent=self
-            )
-            if folder is None:
-                return
-            root = Path(folder)
-            if not dataset.can_write_to(root):
-                raise_user_attention(
-                    f"{root} contains other files. Please choose an empty folder.",
-                    parent=self,
-                )
-                return
-        try:
-            prepare_example_dataset(self.settings, self, key, root)
-        except Exception:  # noqa: BLE001
-            title = f"Could not load the {dataset.title}"
-            ErrorDialog(get_exception_tuple(), self, title).exec()
-            return
-        self.controller.bids_root = root
-        self.retry_controller_setup()
 
     def change_bids_root(self):
         """Choose a dataset using the same cancelable action as the input node."""

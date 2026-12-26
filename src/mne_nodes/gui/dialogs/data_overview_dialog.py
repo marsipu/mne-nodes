@@ -1,16 +1,16 @@
-"""Dialog with a read-only overview of the auxiliary data of recordings."""
+"""Read-only overview of the auxiliary data of recordings."""
 
 import pandas as pd
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QAbstractItemView,
-    QDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
     QStyle,
     QVBoxLayout,
+    QWidget,
 )
 
 from mne_nodes.backend.data_overview import (
@@ -21,7 +21,6 @@ from mne_nodes.backend.data_overview import (
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
-from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
 
@@ -54,15 +53,13 @@ def _overview_frame(overview: DataOverview) -> pd.DataFrame:
     )
 
 
-class DataOverviewDialog(QDialog):
+class DataOverviewWidget(QWidget):
     """Show recording associations and all discovered auxiliary data."""
 
     def __init__(self, controller, parent=None) -> None:
         super().__init__(parent)
         self.ct = controller
         self._worker = None
-        self.setWindowTitle("Data overview")
-        self.resize(1100, 650)
         layout = QVBoxLayout(self)
         description = QLabel(
             "One row per participant recording. Anatomy indicates subject/session "
@@ -122,7 +119,7 @@ class DataOverviewDialog(QDialog):
         self.refresh_button = QPushButton(icon("refresh"), "Refresh")
         self.refresh_button.clicked.connect(self.update_widgets)
         buttons.addWidget(self.refresh_button)
-        add_close_button(self, buttons)
+        buttons.addStretch()
         layout.addLayout(buttons)
 
     def update_widgets(self) -> None:

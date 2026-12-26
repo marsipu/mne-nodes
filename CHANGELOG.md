@@ -32,15 +32,16 @@ authors. Versions up to 0.1.1 are described on the
 
 * The **BIDS** menu is shorter. **Set BIDS root**, **Derivative storage**, **Code
   storage** and **FreeSurfer subjects directory** are now in **BIDS > Dataset
-  folders...**, which shows all folders of the dataset. **Import FreeSurfer
-  subjects** and **Coregistration** are now in
-  **BIDS > FreeSurfer and coregistration...**.
+  folders...**, which shows all folders of the dataset. **Import recordings**,
+  **Manage recordings**, **Data overview** and the example datasets are tabs of
+  **BIDS > Recordings...**. **Import FreeSurfer subjects** and **Coregistration** are
+  in **BIDS > FreeSurfer and coregistration...**.
 * The FreeSurfer setup is in **Settings > FreeSurfer**, since it belongs to your
   computer and not to a dataset. **Check FreeSurfer** also runs a short FreeSurfer
   command and tells you if the license is missing. The installation instructions can be
   collapsed, and the found FreeSurfer and Python are shown in separate fields. See
   [Run FreeSurfer from mne-nodes](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
-* **BIDS > Add Example Dataset...** replaces **Add Sample BIDS Data** and offers
+* The **Example datasets** tab replaces **Add Sample BIDS Data** and offers
   the same datasets. It only writes to an empty folder or an earlier copy of the
   dataset, so files of another dataset are not replaced.
 * The coregistration view lists the recordings of the selected group next to

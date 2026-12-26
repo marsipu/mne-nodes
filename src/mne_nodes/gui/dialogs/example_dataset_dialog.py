@@ -2,22 +2,110 @@
 
 from pathlib import Path
 
+from qtpy.QtCore import Signal
 from qtpy.QtWidgets import (
     QButtonGroup,
     QDialog,
     QDialogButtonBox,
     QLabel,
+    QPushButton,
     QRadioButton,
     QVBoxLayout,
     QWidget,
 )
 
 from mne_nodes.backend.example_datasets import EXAMPLE_DATASETS, example_dataset_root
+from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.base_dialog import BaseDialog
+from mne_nodes.gui.dialogs import ErrorDialog
+from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
+
+
+class ExampleDatasetChoices(QWidget):
+    """Radio buttons of the example datasets, showing which need a download."""
+
+    def __init__(self, settings: Settings, parent: QWidget | None = None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self._group = QButtonGroup(self)
+        self._buttons: dict[str, QRadioButton] = {}
+        for key, dataset in EXAMPLE_DATASETS.items():
+            if dataset.is_complete(example_dataset_root(settings, key)):
+                status = "Ready to use"
+            elif dataset.is_downloaded():
+                status = "No download needed"
+            else:
+                status = dataset.size
+            button = QRadioButton(f"{dataset.title} ({status})")
+            button.setChecked(not self._buttons)
+            self._group.addButton(button)
+            self._buttons[key] = button
+            layout.addWidget(button)
+            description = QLabel(dataset.description)
+            description.setWordWrap(True)
+            description.setIndent(24)
+            layout.addWidget(description)
+
+    @property
+    def dataset(self) -> str:
+        """The chosen dataset, a key of ``EXAMPLE_DATASETS``."""
+        return next(key for key, b in self._buttons.items() if b.isChecked())
+
+
+class ExampleDatasetWidget(QWidget):
+    """Write an example dataset to a folder and select it."""
+
+    dataset_added = Signal()
+
+    def __init__(self, controller, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.ct = controller
+        layout = QVBoxLayout(self)
+        prompt = QLabel(
+            "Try mne-nodes with a public dataset. It is written to an empty folder "
+            "and replaces the current dataset, whose files stay unchanged."
+        )
+        prompt.setWordWrap(True)
+        layout.addWidget(prompt)
+        self.choices = ExampleDatasetChoices(controller.settings)
+        layout.addWidget(self.choices)
+        layout.addStretch()
+        self.add_button = QPushButton(icon("sample"), "Add dataset")
+        self.add_button.clicked.connect(lambda: self.add(self.choices.dataset))
+        layout.addWidget(self.add_button)
+
+    def add(self, key: str) -> None:
+        """Write an example dataset, unless it is there already, and select it."""
+        dataset = EXAMPLE_DATASETS[key]
+        root = example_dataset_root(self.ct.settings, key)
+        if not dataset.is_complete(root):
+            folder = get_user_input(
+                f"Select an empty folder for the {dataset.title}", "folder", parent=self
+            )
+            if folder is None:
+                return
+            root = Path(folder)
+            if not dataset.can_write_to(root):
+                raise_user_attention(
+                    f"{root} contains other files. Please choose an empty folder.",
+                    parent=self,
+                )
+                return
+        try:
+            prepare_example_dataset(self.ct.settings, self, key, root)
+        except Exception:  # noqa: BLE001
+            title = f"Could not load the {dataset.title}"
+            ErrorDialog(get_exception_tuple(), self, title).exec()
+            return
+        self.ct.bids_root = root
+        if self.ct.bids_root == root:
+            self.dataset_added.emit()
 
 
 class ExampleDatasetDialog(BaseDialog):
@@ -53,25 +141,8 @@ class ExampleDatasetDialog(BaseDialog):
         prompt_label = QLabel(prompt)
         prompt_label.setWordWrap(True)
         layout.addWidget(prompt_label)
-        self._group = QButtonGroup(self)
-        self._buttons: dict[str, QRadioButton] = {}
-        for key, dataset in EXAMPLE_DATASETS.items():
-            if dataset.is_complete(example_dataset_root(settings, key)):
-                status = "Ready to use"
-            elif dataset.is_downloaded():
-                status = "No download needed"
-            else:
-                status = dataset.size
-            button = QRadioButton(f"{dataset.title} ({status})")
-            button.setChecked(not self._buttons)
-            self._group.addButton(button)
-            self._buttons[key] = button
-            layout.addWidget(button)
-            description = QLabel(dataset.description)
-            description.setWordWrap(True)
-            description.setIndent(24)
-            layout.addWidget(description)
-
+        self.choices = ExampleDatasetChoices(settings)
+        layout.addWidget(self.choices)
         buttons = QDialogButtonBox()
         accept_button = buttons.addButton(
             accept_text, QDialogButtonBox.ButtonRole.AcceptRole
@@ -86,7 +157,7 @@ class ExampleDatasetDialog(BaseDialog):
     @property
     def dataset(self) -> str:
         """The chosen dataset, a key of ``EXAMPLE_DATASETS``."""
-        return next(key for key, b in self._buttons.items() if b.isChecked())
+        return self.choices.dataset
 
 
 def choose_example_dataset(
