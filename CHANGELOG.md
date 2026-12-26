@@ -13,6 +13,10 @@ authors. Versions up to 0.1.1 are described on the
   comes with mne-nodes and needs no download. The dialog shows which datasets
   are already on your computer. See
   [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
+* Assign fsaverage or another brain to participants without an MRI with **Assign
+  template brain...** in the **Coregistration** tab. fsaverage is downloaded if
+  necessary. See
+  [Participants without an MRI](https://marsipu.github.io/mne-nodes/user-guide/coregistration.html#participants-without-an-mri).
 
 ### Changed
 

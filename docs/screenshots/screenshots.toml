@@ -126,6 +126,15 @@ color = "#1e88e5"
 position = "top"
 
 [[screenshots]]
+name = "template-brain"
+capture = "template"
+size = [560, 460]
+steps = [
+    { create = "mne_nodes.backend.template_brain.ParticipantWithoutMRI", args = ["02", { "a" = "", "b" = "" }, true], store = "second" },
+    { create = "mne_nodes.gui.dialogs.template_brain_dialog.TemplateBrainDialog", args = ["@controller", ["@second"], "@window"], store = "template" },
+]
+
+[[screenshots]]
 name = "dataset-folders"
 capture = "folders"
 size = [850, 260]

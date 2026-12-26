@@ -2,7 +2,9 @@
 
 MRI-based steps such as BEM models and
 [coregistration](coregistration.md) need a FreeSurfer reconstruction of the
-participant, called a subject.
+participant, called a subject. For participants without an MRI, you can
+[assign a template brain](coregistration.md#participants-without-an-mri) such as
+fsaverage.
 
 Everything about FreeSurfer is in **BIDS > FreeSurfer and coregistration...**.
 
@@ -18,6 +20,12 @@ its `subjects` folder if there is one. The **Reconstructions** tab lists them.
 
 The import copies the checked subjects. It never overwrites existing subjects
 and never changes the originals.
+
+The fsaverage of MNE-Python already includes BEM surfaces, a BEM solution and source
+spaces. An fsaverage from a FreeSurfer installation can lack them. mne-nodes uses an
+existing fsaverage as it is. On Windows, a
+link to fsaverage that `recon-all` created inside WSL can't be read. Replace it with a
+copy of the folder.
 
 ![The import dialog with two checked subjects](../_static/screenshots/linux/freesurfer-import.png#only-light)
 ![The import dialog with two checked subjects](../_static/screenshots/linux/freesurfer-import-dark.png#only-dark)

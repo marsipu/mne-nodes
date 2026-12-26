@@ -1846,6 +1846,21 @@ class Controller:
             f"No matching FreeSurfer subject for {recording.basename}."
         )
 
+    def assign_subject(self, recordings: list[str], subject: str | None) -> None:
+        """Save the FreeSurfer subject of recordings, given by their file names.
+
+        ``None`` removes the assignment, so that the subject is found by the
+        participant's label again.
+        """
+        mapping = self.get("coreg_subjects", {}).copy()
+        for name in recordings:
+            if subject is None:
+                mapping.pop(name, None)
+            else:
+                mapping[name] = subject
+        self.set("coreg_subjects", mapping)
+        self.refresh_input_outputs()
+
     def input_output_availability(
         self, *, inventory: dict[str, list[str]] | None = None, worker_signals=None
     ) -> dict[str, str]:

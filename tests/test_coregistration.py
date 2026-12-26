@@ -15,7 +15,8 @@ from qtpy.QtWidgets import QPushButton
 from mne_nodes.backend import coregistration as backend
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.execution import WorkerSignals
-from mne_nodes.gui.dialogs import coreg_dialog
+from mne_nodes.backend.template_brain import find_participants_without_mri
+from mne_nodes.gui.dialogs import coreg_dialog, template_brain_dialog
 
 
 def make_info(offset=0.0):
@@ -519,3 +520,71 @@ def test_manual_real_mne_gui(qtbot, tmp_path, monkeypatch):
         ui.close()
     assert dialog._manual is None
     assert dialog._manual_files is None
+
+
+def test_assign_template_brain(ct, qtbot, tmp_path, monkeypatch):
+    """Only participants without an MRI get a brain, once fsaverage is in place."""
+
+    def make_subject(folder, name):
+        for part in ("mri", "surf", "label"):
+            (folder / name / part).mkdir(parents=True)
+        return folder / name
+
+    def assign(brain):
+        """Assign a brain with the dialog and return the listed participants."""
+        listed = find_participants_without_mri(ct, WorkerSignals())
+        dialog = template_brain_dialog.TemplateBrainDialog(ct, listed)
+        qtbot.addWidget(dialog)
+        dialog.checked[:] = list(dialog.participants)
+        dialog.brain.setCurrentIndex(dialog.brain.findData(brain))
+        dialog.assign()
+        return listed
+
+    subjects_dir = ct.ensure_subjects_dir(False)
+    recordings = ct.available_recordings()
+    own = next(r for r in recordings if r.subject == "01").basename
+    others = [r for r in recordings if r.subject != "01"]
+    assert others
+    make_subject(subjects_dir, "sub-01")
+    ct.assign_subject([own], "sub-01")
+    # An assignment to a missing subject counts as unresolved.
+    ct.assign_subject([others[0].basename], "removed-mri")
+    write_trans_file(backend.trans_path(others[0], ct.ensure_deriv_root(False)))
+    monkeypatch.setenv("MNE_DATA", str(tmp_path / "mne-data"))
+    cache = tmp_path / "mne-data" / "MNE-fsaverage-data"
+    questions = Mock(return_value=False)
+    monkeypatch.setattr(template_brain_dialog, "ask_user", questions)
+    warnings = Mock()
+    monkeypatch.setattr(template_brain_dialog, "raise_user_attention", warnings)
+    fetch = Mock(side_effect=ConnectionError("offline"))
+    monkeypatch.setattr(mne.datasets, "fetch_fsaverage", fetch)
+    before = ct.get("coreg_subjects").copy()
+
+    # Keeping an old transformation of another MRI needs a confirmation.
+    listed = assign("fsaverage")
+    assert {p.label for p in listed} == {r.subject for r in others}
+    assert all(p.unresolved for p in listed)
+    questions.assert_called_once()
+    fetch.assert_not_called()
+    # A failed download and a broken link or folder change nothing.
+    questions.return_value = True
+    assign("fsaverage")
+    (subjects_dir / "fsaverage").mkdir()
+    assign("fsaverage")
+    (subjects_dir / "fsaverage").rmdir()
+    fetch.assert_called_once_with(subjects_dir=cache)
+    assert warnings.call_count == 2
+    assert ct.get("coreg_subjects") == before
+
+    fetch.side_effect = lambda subjects_dir: make_subject(subjects_dir, "fsaverage")
+    assign("fsaverage")
+    assert "fsaverage" in ct.get_datatype_items("subject")
+    names = {r.basename for r in others}
+    assigned = dict.fromkeys(names, "fsaverage")
+    assert ct.get("coreg_subjects") == {own: "sub-01"} | assigned
+    # An existing fsaverage is used as it is.
+    listed = assign("fsaverage")
+    assert not any(p.unresolved for p in listed)
+    assert fetch.call_count == 2
+    assign(None)
+    assert ct.get("coreg_subjects") == {own: "sub-01"}

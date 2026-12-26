@@ -234,8 +234,8 @@ class MainWindow(QMainWindow):
             "Free&Surfer and coregistration...",
             parent=self,
             icon=icon("freesurfer"),
-            statusTip="Manage reconstructions, head-to-MRI transformations "
-            "and the FreeSurfer setup.",
+            statusTip="Manage reconstructions, template brains, head-to-MRI "
+            "transformations and the FreeSurfer setup.",
         )
         freesurfer_action.triggered.connect(
             lambda _checked=False: self.show_freesurfer()

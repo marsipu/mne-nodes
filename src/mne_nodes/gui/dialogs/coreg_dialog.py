@@ -25,10 +25,15 @@ from mne_nodes.backend.coregistration import (
     trans_path,
 )
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
+from mne_nodes.backend.template_brain import (
+    ParticipantWithoutMRI,
+    find_participants_without_mri,
+)
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
-from mne_nodes.gui.dialogs.user_interaction import ask_user
+from mne_nodes.gui.dialogs.template_brain_dialog import TemplateBrainDialog
+from mne_nodes.gui.dialogs.user_interaction import ask_user, raise_user_attention
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import MarkList
 
@@ -39,7 +44,7 @@ class CoregWidget(QWidget):
     The containing dialog must stay open while the widget is ``busy``.
     """
 
-    # The available FreeSurfer subjects changed
+    # The available FreeSurfer subjects or their assignments changed
     subjects_changed = Signal()
 
     def __init__(self, controller, parent=None) -> None:
@@ -74,11 +79,17 @@ class CoregWidget(QWidget):
         self.import_button = QPushButton(icon("brain"), "Import FreeSurfer subjects...")
         self.import_button.clicked.connect(self._import_subjects)
         details.addWidget(self.import_button, 0, 2)
+        self.template_button = QPushButton(icon("subjects"), "Assign template brain...")
+        self.template_button.setToolTip(
+            "Use fsaverage or another brain for participants without an MRI."
+        )
+        self.template_button.clicked.connect(self._find_participants)
+        details.addWidget(self.template_button, 0, 3)
         details.addWidget(QLabel("Transformation:"), 1, 0)
         # A field keeps long paths in one line and lets users copy them.
         self.trans_edit = QLineEdit()
         self.trans_edit.setReadOnly(True)
-        details.addWidget(self.trans_edit, 1, 1, 1, 2)
+        details.addWidget(self.trans_edit, 1, 1, 1, 3)
         layout.addLayout(details)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -106,6 +117,35 @@ class CoregWidget(QWidget):
         dialog = FreeSurferImportDialog(self.ct, self)
         dialog.subjects_imported.connect(self.subjects_changed)
         dialog.open()
+
+    def _find_participants(self) -> None:
+        with gui_error():
+            self.ct.ensure_subjects_dir()
+            self._start_worker(
+                find_participants_without_mri,
+                self._choose_template,
+                title="Looking for participants without an MRI",
+                controller=self.ct,
+            )
+
+    def _choose_template(self, participants: list[ParticipantWithoutMRI] | None):
+        if participants is None:
+            return
+        if not participants:
+            raise_user_attention(
+                "All participants have their own FreeSurfer reconstruction, so no "
+                "template brain is needed.",
+                "info",
+                parent=self,
+            )
+            return
+        dialog = TemplateBrainDialog(self.ct, participants, self)
+        dialog.assigned.connect(self._template_assigned)
+        dialog.open()
+
+    def _template_assigned(self, message: str) -> None:
+        self.subjects_changed.emit()
+        self.status.setText(message)
 
     def refresh_subjects(self) -> None:
         """List the available subjects and select the one of the current group."""
@@ -224,10 +264,8 @@ class CoregWidget(QWidget):
     def _subject_changed(self, subject: str) -> None:
         group = self._current_group()
         if group and subject:
-            mapping = self.ct.get("coreg_subjects", {}).copy()
-            mapping.update({r.bids_path.basename: subject for r in group.recordings})
-            self.ct.set("coreg_subjects", mapping)
-            self.ct.refresh_input_outputs()
+            names = [r.bids_path.basename for r in group.recordings]
+            self.ct.assign_subject(names, subject)
         self._update_buttons()
 
     def _update_buttons(self) -> None:
@@ -236,6 +274,7 @@ class CoregWidget(QWidget):
         usable = available and group is not None and not group.recordings[0].error
         self.refresh_button.setEnabled(available)
         self.import_button.setEnabled(available)
+        self.template_button.setEnabled(available)
         self.group_list.setEnabled(available)
         self.mri_subject.setEnabled(available)
         self.auto_button.setEnabled(bool(usable and self.mri_subject.currentText()))

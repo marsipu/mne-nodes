@@ -68,7 +68,7 @@ class FreeSurferDialog(BaseDialog):
     """
 
     folder_changed = Signal(str)
-    # The available FreeSurfer subjects changed
+    # The available FreeSurfer subjects or their assignments changed
     subjects_changed = Signal()
 
     def __init__(self, controller, parent=None, tab: str = "reconstructions") -> None:
