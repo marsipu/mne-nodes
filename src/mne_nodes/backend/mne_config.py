@@ -83,6 +83,9 @@ documented_types = {
     "epochs_list": "list of Epochs",
     "instances": _several_inst,
     "insts": _several_inst,
+    "fit_dipole:trans": "path-like | Transform | None",
+    "make_forward_dipole:bem": "path-like | ConductorModel",
+    "make_forward_dipole:trans": "path-like | Transform | None",
     "pick_channels_cov:res": "Covariance",
     "pick_channels_forward:orig": "Forward",
     "pick_channels_forward:res": "Forward",
@@ -94,7 +97,8 @@ documented_types = {
     "prepare_inverse_operator:orig": "InverseOperator",
     "restrict_forward_to_label:fwd_out": "Forward",
     "simulate_raw:trans": "path-like | Transform | None",
-    "SourceSpaces.export_volume:trans": "path-like | Transform | None",
+    # MNE's decorator removes the class from the name of the method
+    "export_volume:trans": "path-like | Transform | None",
     "unify_bad_channels:insts": _several_inst,
 }
 
