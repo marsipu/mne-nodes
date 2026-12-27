@@ -76,6 +76,7 @@ from mne_nodes.gui.node.node_viewer import (
     MissingInputError,
     NodeViewer,
 )
+from mne_nodes.gui.system_usage import SystemUsage
 from mne_nodes.gui.widget_registry import widget_registry
 
 DOCUMENTATION_URL = "https://marsipu.github.io/mne-nodes/"
@@ -111,6 +112,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self.ui_progress = UIProgress(self.statusBar())
         self.statusBar().addPermanentWidget(self.ui_progress)
+        self.statusBar().addPermanentWidget(SystemUsage())
         widget_registry().register("ui_progress", self.ui_progress)
 
         # Initialize properties

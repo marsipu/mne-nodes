@@ -228,6 +228,8 @@ are finished, the estimated time left and how many are processed in parallel. Cl
 next to it shows or hides the recordings being processed, with their current node.
 There you also see if one waits for you to close a plot or for memory. The bar of a
 recording moves on with each finished node, so it stands still during long ones.
+The CPU and memory in use on your device are at the right end of the status bar of the
+main window.
 
 Recordings that need different nodes, e.g. because some already have results, are
 processed in sets, one after another. The progress and the estimated time include all

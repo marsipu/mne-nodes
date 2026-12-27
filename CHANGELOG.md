@@ -42,6 +42,7 @@ authors. Versions up to 0.1.1 are described on the
 * A dialog explains why a run processes recordings in parallel or one after another,
   with the expected time of each option. Click on e.g. **4 in parallel** in the status
   bar or on **Why?** in the overview.
+* The status bar of the main window shows the CPU and memory in use on the device.
 * Tracebacks are colored in the console, the overview of a run and error dialogs.
 * To follow a recording processed in parallel, open its output with the button next to
   its progress bar.
