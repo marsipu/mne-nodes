@@ -79,6 +79,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* mne-nodes no longer crashes in rare cases when work in the background ends, e.g.
+  loading a file.
 * Errors of FreeSurfer functions show only the traceback of the function, with the
   error in the last line, instead of a second one with the internals of mne-nodes.
 * Nodes no longer show the parameter `subjects_dir`, which had no effect. They use
