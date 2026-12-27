@@ -201,6 +201,7 @@ class WelcomeTourWidget(QWidget):
         btns = QHBoxLayout()
         btns.setSpacing(8)
         btns.addWidget(self.cancel_btn)
+        btns.addStretch()
         btns.addWidget(self.prev_btn)
         btns.addWidget(self.next_btn)
 
@@ -209,7 +210,7 @@ class WelcomeTourWidget(QWidget):
         layout.setSpacing(12)
         layout.addWidget(self.label)
         layout.addWidget(self.status_label)
-        layout.addWidget(self.action_btn)
+        layout.addWidget(self.action_btn, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addLayout(btns)
         self._button_layout = btns
         self._content_layout = layout
