@@ -48,6 +48,7 @@ from mne_nodes.gui.dialogs.export_dialog import ExportDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import (
     FreeSurferImportDialog,
     FreeSurferSetupDialog,
+    FreeViewDialog,
 )
 from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
 from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
@@ -233,6 +234,11 @@ class MainWindow(QMainWindow):
         )
         import_subjects_action.triggered.connect(self.import_freesurfer_subjects)
         bids_menu.addAction(import_subjects_action)
+        freeview_action = QAction(
+            "Open subject in Free&View...", parent=self, icon=icon("overview")
+        )
+        freeview_action.triggered.connect(self.show_freeview)
+        bids_menu.addAction(freeview_action)
         setup_action = QAction(
             "FreeSurfer &setup...", parent=self, icon=icon("freesurfer")
         )
@@ -428,8 +434,21 @@ class MainWindow(QMainWindow):
         dialog.subjects_imported.connect(self._refresh_dataset_inputs)
         dialog.open()
 
+    def show_freeview(self) -> None:
+        """Choose a FreeSurfer subject of the dataset to open in FreeView."""
+        subjects = self.controller.get_datatype_items("subject")
+        if not subjects:
+            raise_user_attention(
+                "The dataset has no FreeSurfer subjects yet. Import them with BIDS > "
+                "Import FreeSurfer subjects... or create them with the recon-all node.",
+                message_type="info",
+                parent=self,
+            )
+            return
+        FreeViewDialog(self.controller, subjects, self).show()
+
     def show_freesurfer_setup(self) -> None:
-        """Open read-only installation discovery and optional node registration."""
+        """Open read-only installation discovery."""
         FreeSurferSetupDialog(self.controller, self).open()
 
     def _refresh_dataset_inputs(self):

@@ -1,0 +1,38 @@
+{
+ "recon-all": {
+  "command": [
+   "recon-all"
+  ],
+  "command_args": {
+   "subject": "-s",
+   "anat": "-i",
+   "all": "-all",
+   "extra_args": null
+  },
+  "uses_freesurfer": true,
+  "bids_subject_from": "anat",
+  "inputs": {
+   "anat": {}
+  },
+  "parameters": {
+   "all": {
+    "gui": "BoolGui",
+    "default": true
+   },
+   "extra_args": {
+    "gui": "ListGui",
+    "default": [],
+    "description": "Additional argv tokens, not a shell command string."
+   }
+  },
+  "outputs": {
+   "subject": {}
+  },
+  "category": "FreeSurfer",
+  "description": "Reconstruct a BIDS T1 image connected through anat, deriving the subject from its BIDS label. Outputs the FreeSurfer subject. Full reconstruction takes hours and modifies that subject.",
+  "subject_files": [
+   "mri/aparc+aseg.mgz",
+   "scripts/recon-all.done"
+  ]
+ }
+}

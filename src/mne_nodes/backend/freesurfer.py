@@ -14,13 +14,43 @@ from contextlib import suppress
 from dataclasses import dataclass
 from inspect import getmodule, unwrap
 from pathlib import Path, PureWindowsPath
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from typing import Any
 
 from mne_nodes import iswin
 from mne_nodes.backend.execution import WorkerSignals
+from mne_nodes.backend.function_meta import expand_plugin_config
 from mne_nodes.backend.plugin_package import plugin_source_is_installed
 from mne_nodes.logger import logger
+
+NODES_PATH = Path(__file__).parents[1] / "resources" / "freesurfer_nodes.json"
+# Images and surfaces shown in FreeView, with their options
+_FREEVIEW_VOLUMES = {
+    "mri/T1.mgz": "",
+    "mri/aseg.mgz": ":colormap=lut:opacity=0.4:visible=0",
+}
+_FREEVIEW_SURFACES = {
+    "surf/lh.white": ":edgecolor=yellow",
+    "surf/rh.white": ":edgecolor=yellow",
+    "surf/lh.pial": ":edgecolor=red",
+    "surf/rh.pial": ":edgecolor=red",
+    "bem/inner_skull.surf": ":color=blue:edgecolor=blue",
+    "bem/outer_skull.surf": ":color=cyan:edgecolor=cyan",
+    "bem/outer_skin.surf": ":color=255,170,127:edgecolor=255,170,127",
+}
+
+
+def freesurfer_nodes() -> dict[str, dict]:
+    """Return the metadata of the built-in FreeSurfer nodes.
+
+    They keep the name of the former plugin ``freesurfer``, so results saved with
+    it stay valid.
+    """
+    nodes = expand_plugin_config(json.loads(NODES_PATH.read_text(encoding="utf-8")))
+    return {
+        name: {**meta, "plugin": "freesurfer", "builtin": True}
+        for name, meta in nodes.items()
+    }
 
 
 def is_freesurfer_subject(path: Path) -> bool:
@@ -303,6 +333,15 @@ def run_freesurfer_subprocess(
     if isinstance(command, (str, bytes)) or not command:
         raise ValueError("Command must be a nonempty argument sequence, not a string.")
     runtime = runtime or discover_freesurfer(distribution=distribution)
+    stream_subprocess(
+        _freesurfer_command(command, subjects_dir, runtime), new_session=True
+    )
+
+
+def _freesurfer_command(
+    command: Sequence[str | Path], subjects_dir: str | Path, runtime: FreeSurferRuntime
+) -> list[str]:
+    """Return the argv running a command after FreeSurfer was set up."""
     argv = [str(arg) for arg in command]
     directory = str(subjects_dir)
     prefix = []
@@ -310,19 +349,65 @@ def run_freesurfer_subprocess(
         prefix = _wsl_prefix(runtime.distribution)
         directory = _linux_path(directory, runtime.distribution)
         argv = [_linux_path(arg, runtime.distribution) for arg in argv]
-    stream_subprocess(
-        [
-            *prefix,
-            "bash",
-            "-lic",
-            _SETUP,
-            "mne-nodes",
-            runtime.fs_path,
-            directory,
-            *argv,
-        ],
-        new_session=True,
+    return [
+        *prefix,
+        "bash",
+        "-lic",
+        _SETUP,
+        "mne-nodes",
+        runtime.fs_path,
+        directory,
+        *argv,
+    ]
+
+
+def freeview_command(
+    subject: str, subjects_dir: Path, distribution: str | None = None
+) -> list[str]:
+    """Return the FreeView command for the existing images of a subject."""
+    folder = subjects_dir / subject
+    root = _linux_path(subjects_dir, distribution) if iswin else subjects_dir
+    command = ["freeview"]
+    for flag, files in (("-v", _FREEVIEW_VOLUMES), ("-f", _FREEVIEW_SURFACES)):
+        found = [
+            f"{root}/{subject}/{name}{options}"
+            for name, options in files.items()
+            if (folder / name).is_file()
+        ]
+        if found:
+            command += [flag, *found]
+    if len(command) == 1:
+        raise FileNotFoundError(f"The subject {subject} has no images to show.")
+    return command
+
+
+def start_freeview(
+    subject: str, subjects_dir: Path, distribution: str | None = None
+) -> subprocess.Popen:
+    """Open a subject in FreeView without waiting until its window is closed.
+
+    Raises a RuntimeError with the output if FreeView ends with an error at once.
+    """
+    runtime = discover_freesurfer(distribution)
+    command = _freesurfer_command(
+        freeview_command(subject, subjects_dir, distribution), subjects_dir, runtime
     )
+    with TemporaryFile("w+", encoding="utf-8", errors="replace") as output:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=not iswin,
+            creationflags=subprocess.CREATE_NO_WINDOW if iswin else 0,
+        )
+        with suppress(subprocess.TimeoutExpired):
+            if process.wait(timeout=5):
+                output.seek(0)
+                raise RuntimeError(
+                    f"FreeView could not be opened:\n{output.read().strip()}"
+                )
+    return process
 
 
 def run_freesurfer_function(

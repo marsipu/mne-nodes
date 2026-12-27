@@ -69,14 +69,13 @@ from mne_nodes.backend.freesurfer import (
     ExternalError,
     discover_freesurfer,
     find_freesurfer_subjects,
+    freesurfer_nodes,
     run_freesurfer_function,
     run_freesurfer_subprocess,
     stream_subprocess,
 )
 from mne_nodes.backend.function_conflicts import (
     can_ask_user,
-    can_rename_plugin_source,
-    rename_plugin_functions,
     resolve_function_conflicts,
 )
 from mne_nodes.backend.function_meta import (
@@ -270,7 +269,8 @@ class Controller:
         self.plugins = {}
         # Source files of installed plugins, found again in each session
         self.package_plugin_paths: dict[str, dict[str, Any]] = {}
-        self.function_meta = {}
+        # Functions of plugins, which replace built-in nodes of the same name
+        self.function_meta = freesurfer_nodes()
         # Built-in read/write functions, which are not shown as nodes
         self.io_meta = io_functions()
         self.installed_plugins: dict[str, dict[str, Any]] = {}
@@ -2757,11 +2757,13 @@ class Controller:
             for fn in functions
             if fn in self.function_meta
             and self.function_meta[fn].get("plugin") != plugin_name
+            and not self.function_meta[fn].get("builtin")
         ]
         old_functions = {
             fn: deepcopy(meta)
             for fn, meta in self.function_meta.items()
             if meta.get("plugin") == plugin_name
+            or (meta.get("builtin") and fn in functions)
         }
         if duplicate_functions:
             if not can_ask_user():
@@ -2771,86 +2773,25 @@ class Controller:
                     "interactive terminal first."
                 )
 
-            def origin(name, meta):
-                source = meta.get("script_path") or meta.get("module_name")
-                return f"{name}\n{source or meta.get('config_path', '')}"
-
-            def existing_origin(name):
-                meta = self.get("plugin_meta")[name]
-                return origin(name, {**meta, **self.plugin_paths(name)})
-
-            conflicts = {
-                name: (
-                    existing_origin(self.function_meta[name]["plugin"]),
-                    origin(plugin_name, plugin_meta),
-                )
-                for name in duplicate_functions
-            }
-            while True:
-                choices = resolve_function_conflicts(
-                    conflicts,
-                    set(self.function_meta) | set(functions),
-                    source_renamable={
-                        name
-                        for name in duplicate_functions
-                        if "command" not in functions[name]
-                        and not functions[name].get("class_name")
-                    }
-                    if can_rename_plugin_source(plugin_meta)
-                    else set(),
-                )
-                if choices is None:
-                    raise RuntimeError(f"Loading plugin {plugin_name!r} was cancelled.")
-                occupied = set(self.function_meta) | set(functions)
-                source_renames = {}
-                source_callables = {}
-                for name in duplicate_functions:
-                    mode, new_name = choices[name]
-                    if mode not in ("existing", "incoming", "alias", "source"):
-                        raise ValueError(f"Invalid conflict resolution: {mode!r}.")
-                    if mode in ("alias", "source"):
-                        if (
-                            not new_name.isidentifier()
-                            or keyword.iskeyword(new_name)
-                            or new_name in occupied
-                        ):
-                            raise ValueError(f"Invalid or occupied name: {new_name!r}.")
-                        occupied.add(new_name)
-                    if mode == "source":
-                        metadata = functions[name]
-                        if "command" in metadata or metadata.get("class_name"):
-                            raise ValueError(
-                                "Use a node alias for command nodes or class methods."
-                            )
-                        original_name = metadata.get("callable_name", name)
-                        source_callables[new_name] = getattr(plugin, original_name)
-                        source_renames[original_name] = new_name
-                if source_renames and not rename_plugin_functions(
-                    plugin_meta, source_renames
-                ):
-                    continue
-                break
-            for new_name, function in source_callables.items():
-                setattr(plugin, new_name, function)
+            choices = resolve_function_conflicts(
+                {
+                    name: (self.function_meta[name]["plugin"], plugin_name)
+                    for name in duplicate_functions
+                }
+            )
+            if choices is None:
+                raise RuntimeError(f"Loading plugin {plugin_name!r} was cancelled.")
+            # The version that is not used is saved with the alias None.
             for name in duplicate_functions:
-                mode, new_name = choices[name]
-                original_name = functions[name].get("callable_name", name)
-                if mode == "existing":
-                    plugin_aliases[original_name] = None
-                    functions.pop(name)
-                elif mode == "incoming":
+                if choices[name] == plugin_name:
                     existing = self.function_meta[name]
                     aliases.setdefault(existing["plugin"], {})[
                         existing.get("callable_name", name)
                     ] = None
                     old_functions[name] = deepcopy(existing)
-                elif mode in ("alias", "source"):
-                    metadata = functions.pop(name)
-                    metadata["callable_name"] = (
-                        new_name if mode == "source" else original_name
-                    )
-                    functions[new_name] = metadata
-                    plugin_aliases[original_name] = new_name
+                else:
+                    unused = functions.pop(name)
+                    plugin_aliases[unused.get("callable_name", name)] = None
             self.set("function_aliases", aliases)
             logger.info("Resolved function conflicts for plugin %s", plugin_name)
         self._unload_plugin_session(plugin_name, remove_nodes=False)
@@ -3203,6 +3144,8 @@ class Controller:
             missing = {n: r for n, r in missing.items() if n not in self.plugins}
             failed = {n: r for n, r in failed.items() if n not in self.plugins}
             self.missing_plugins = missing | failed
+            # Its nodes are now part of mne-nodes and mne-functions.
+            missing.pop("freesurfer", None)
             if missing:
                 self._report_missing_plugins(missing)
             if failed:
@@ -3454,15 +3397,19 @@ class Controller:
             Function names that were removed from ``function_meta``.
         """
         self.plugins.pop(plugin_name, None)
-        functions_to_remove = [
-            fn
-            for fn, pm in self.function_meta.items()
-            if pm.get("plugin") == plugin_name
-        ]
-        for fn in functions_to_remove:
-            self.function_meta.pop(fn, None)
+        removed = {
+            fn: self.function_meta.pop(fn)
+            for fn, pm in list(self.function_meta.items())
+            if pm.get("plugin") == plugin_name and not pm.get("builtin")
+        }
+        # Built-in nodes are available again without the plugin replacing them.
+        builtin = {fn: pm for fn, pm in freesurfer_nodes().items() if fn in removed}
+        self.function_meta.update(builtin)
+        functions_to_remove = [fn for fn in removed if fn not in builtin]
 
         if remove_nodes:
+            if builtin:
+                self.signals.functions_changed.emit({fn: removed[fn] for fn in builtin})
             self.signals.functions_removed.emit(functions_to_remove)
 
         return functions_to_remove
@@ -3518,7 +3465,7 @@ class Controller:
             Name of the plugin to remove.
         """
         # Unload from current session (also removes viewer nodes)
-        self._unload_plugin_session(plugin_name)
+        removed = self._unload_plugin_session(plugin_name)
 
         # Remove from config
         plugin_meta_config = self.get("plugin_meta", {})
@@ -3529,6 +3476,19 @@ class Controller:
         disabled_plugins = set(self.settings.get("disabled_plugins", []))
         disabled_plugins.discard(plugin_name)
         self.settings.set("disabled_plugins", list(disabled_plugins))
+        # Other plugins provide the functions again that this one was chosen for.
+        aliases = deepcopy(self.get("function_aliases", {}))
+        aliases.pop(plugin_name, None)
+        restored = []
+        for name, functions in aliases.items():
+            hidden = [fn for fn in removed if functions.get(fn, fn) is None]
+            for fn in hidden:
+                functions.pop(fn)
+            if hidden and name in self.plugins:
+                restored.append(name)
+        self.set("function_aliases", aliases)
+        for name in restored:
+            self.load_recent_plugins(name)
 
     def reload_plugins(self, plugin_name: str | None = None) -> None:
         """Reload all plugins in the controller.

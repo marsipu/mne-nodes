@@ -12,6 +12,10 @@ authors. Versions up to 0.1.1 are described on the
   e.g. `watershed_bem`, is replaced by the **Overwrite files** button. Pipelines
   with this parameter turned on open with the button turned on. Older versions of
   mne-nodes ignore the button, so turn the parameter on there again if needed.
+* The `mne-nodes_freesurfer` plugin is no longer needed: `recon-all` is built in, and a
+  current `mne-functions` plugin provides `make_watershed_bem`. Pipelines keep their
+  nodes and results. The plugin still works, remove it in **Plugins > Manage Plugins**.
+  Older versions of mne-nodes need the plugin for the `recon-all` node.
 
 ### Added
 
@@ -69,6 +73,16 @@ authors. Versions up to 0.1.1 are described on the
   comes with mne-nodes and needs no download. The dialog shows which datasets
   are already on your computer. See
   [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
+* **Add from events...** in **BIDS > Events and conditions** turns events into
+  conditions of the same name, so that you don't have to define each. See
+  [Define conditions](https://marsipu.github.io/mne-nodes/user-guide/conditions.html#define-conditions).
+* `recon-all` is a built-in node, so FreeSurfer reconstructions need no plugin. It is
+  skipped for subjects that already have a finished reconstruction. See
+  [Run FreeSurfer](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
+* **BIDS > Open subject in FreeView...** shows the T1 image and surfaces of a
+  FreeSurfer subject.
+* Functions of MNE-Python that need FreeSurfer, e.g. `make_scalp_surfaces`, are
+  detected by **Add Package API...** and run in the FreeSurfer environment.
 
 ### Changed
 
@@ -89,6 +103,17 @@ authors. Versions up to 0.1.1 are described on the
 * Unavailable outputs of the input node are always shown dimmed, with the reason in
   their tooltip, instead of being hidden or folded behind **+N**. See
   [Associated data](https://marsipu.github.io/mne-nodes/user-guide/data.html#associated-data).
+* **Edit...** in the plugin manager shows the code of one function at a time. Choose
+  it above the code or type to search for it. Code outside of functions and the files
+  of the package, e.g. `pyproject.toml`, are kept, but no longer shown. Edit them with
+  another editor and import packages within the functions. See
+  [Edit a plugin](https://marsipu.github.io/mne-nodes/user-guide/plugins.html#edit-a-plugin).
+* If two plugins provide the same function, you only choose which plugin's version to
+  use, for each function or for all at once. Keeping both under another name is no
+  longer offered, but pipelines that already do so still work. Rename a function in
+  the editor of its plugin instead.
+* The Python console opens right away and tells what it is waiting for and which data
+  it loads.
 
 ### Fixed
 

@@ -1,6 +1,8 @@
 """Dialogs for FreeSurfer setup and subject import."""
 
+import subprocess
 from pathlib import Path
+from typing import ClassVar
 
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (
@@ -22,13 +24,15 @@ from mne_nodes.backend.freesurfer import (
     find_freesurfer_subjects,
     import_freesurfer_subjects,
     is_freesurfer_subject,
+    start_freeview,
 )
 from mne_nodes.gui.background_task import BackgroundTask
+from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, warning_message
-from mne_nodes.gui.gui_utils import add_close_button
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon
-from mne_nodes.gui.widgets.list_widgets import CheckList
+from mne_nodes.gui.widgets.list_widgets import CheckList, SimpleList
 
 _LINKS = {
     "wsl": "https://learn.microsoft.com/windows/wsl/install",
@@ -54,10 +58,6 @@ def _installation_steps() -> str:
         ]
     else:
         steps = [f"Install {freesurfer} and its license."]
-    steps.append(
-        "Add the <b>mne-nodes_freesurfer</b> plugin with <b>Plugins &gt; Add "
-        "Plugin...</b>. It provides the FreeSurfer nodes."
-    )
     items = "".join(f"<li>{step}</li>" for step in steps)
     return (
         f'<ol style="margin: 0px 0px 0px -20px;">{items}</ol>'
@@ -163,6 +163,56 @@ class FreeSurferSetupDialog(QDialog):
         self.details.show()
         height = self.layout().totalHeightForWidth(self.width())
         self.resize(self.width(), max(self.height(), height))
+
+
+class FreeViewDialog(BaseDialog):
+    """Open the FreeSurfer subjects of the dataset in FreeView."""
+
+    # Keep the processes, whose windows stay open without the dialog
+    processes: ClassVar[list[subprocess.Popen]] = []
+
+    def __init__(self, controller, subjects: list[str], parent=None) -> None:
+        super().__init__(parent)
+        self.ct = controller
+        self.setWindowTitle("Open Subject in FreeView")
+        layout = QVBoxLayout(self)
+        label = QLabel(
+            "FreeView shows the T1 image with the white (yellow) and pial (red) "
+            "surfaces, the BEM surfaces and the segmentation (hidden), if they exist."
+        )
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        self.subjects = SimpleList(subjects)
+        self.subjects.view.doubleClicked.connect(self.open_subject)
+        layout.addWidget(self.subjects)
+        button = QPushButton(icon("brain"), "Open in FreeView")
+        button.clicked.connect(self.open_subject)
+        layout.addWidget(button)
+        self.subjects.select(subjects[:1])
+        self.resize(fit_to_window(self, 0.7))
+
+    def open_subject(self) -> None:
+        """Open the current subject, reporting problems of the setup as a warning."""
+        subject = self.subjects.get_current()
+        if subject is None:
+            return
+        try:
+            process = BackgroundTask.run(
+                self,
+                start_freeview,
+                title=f"Opening {subject} in FreeView",
+                subject=subject,
+                subjects_dir=self.ct.subjects_dir,
+                distribution=self.ct.settings.get("wsl_distribution"),
+            )
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            warning_message(
+                f"{error}\n\nCheck the installation with BIDS > FreeSurfer setup...",
+                parent=self,
+            )
+            return
+        self.processes[:] = [p for p in self.processes if p.poll() is None]
+        self.processes.append(process)
 
 
 class FreeSurferImportDialog(QDialog):

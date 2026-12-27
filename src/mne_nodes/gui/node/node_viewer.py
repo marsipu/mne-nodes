@@ -664,6 +664,10 @@ class NodeViewer(QGraphicsView):
                     self.find_saved_outputs
                 )
                 self._update_data_console()
+            # Before the data is planned, which can take a while
+            self.data_console.show()
+            self.data_console.raise_()
+            self.data_console.activateWindow()
             if output is not None:
                 self._preselect_console_data(output)
                 sidebar = self.data_console.sidebar
@@ -671,9 +675,6 @@ class NodeViewer(QGraphicsView):
                 self.load_console_data(
                     [sidebar.add_output(output.node.name, output.name, dataset)]
                 )
-            self.data_console.show()
-            self.data_console.raise_()
-            self.data_console.activateWindow()
 
     def _data_console_closed(self) -> None:
         self.data_console = None

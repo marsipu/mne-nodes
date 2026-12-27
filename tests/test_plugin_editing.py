@@ -542,23 +542,51 @@ def test_plugin_reload_refreshes_nodes_in_place(qtbot, main_window, source):
     assert not {"scaled", "consume", "keep", "keep-1"} & set(viewer.function_nodes)
 
 
-def test_editor_saves_source_configuration_and_package_files(qtbot, source):
+def test_editor_shows_only_the_selected_function(qtbot, source, monkeypatch):
+    """Edits of a function keep the rest of the module, also with syntax errors."""
+    monkeypatch.setattr(
+        "mne_nodes.gui.function_widgets.raise_user_attention", lambda *a, **k: None
+    )
+    second = "@staticmethod\ndef second(value):\n    return value\n"
+    module = f"import math\n\n{CODE}\nLIMIT = math.pi\n\n{second}\n# end\n"
+    source.script_path.write_text(module, encoding="utf-8")
+    config = {**CONFIG, "second": CONFIG["transform"], "tool": {"command": ["tool"]}}
+    for name in ("second", "tool"):
+        config[name] = {**CONFIG["transform"], "parameters": {}, **config[name]}
+    config["second"]["parameters"] = {}
+    source.config_path.write_text(json.dumps(config), encoding="utf-8")
+    editor = FunctionImporter(source=source)
+    qtbot.addWidget(editor)
+    assert set(editor.package_editors) == {source.script_path}
+    code = editor.function_editor
+    choose = editor.function_cmbx.setCurrentText
+    assert code.toPlainText() + "\n" == CODE
+    # Unfinished code doesn't get lost or mixed up with other functions.
+    code.setPlainText(code.toPlainText() + "\n    x = (")
+    choose("second")
+    assert code.toPlainText() + "\n" == second
+    assert not editor.save()
+    assert editor.current_func == "transform"
+    code.setPlainText(CODE.replace("scale=2", "scale=3") + "    # note")
+    choose("second")
+    code.setPlainText(second.replace("return value", "return  value").rstrip())
+    # Commands have no code to edit.
+    choose("tool")
+    assert code.isReadOnly()
+    assert editor.save()
+    expected = module.replace("scale=2", "scale=3")
+    expected = expected.replace("result\n\n", "result\n    # note\n\n")
+    expected = expected.replace("return value", "return  value")
+    assert source.script_path.read_text(encoding="utf-8") == expected
+    editor.close()
+
+
+def test_editor_saves_source_and_configuration(qtbot, source):
     original_config = source.config_path.read_bytes()
-    project = source.project_root / "pyproject.toml"
-    readme = source.project_root / "README.md"
     editor = FunctionImporter(source=source)
     qtbot.addWidget(editor)
     assert editor.save()
     assert source.config_path.read_bytes() == original_config
-    editor.package_editors[project].setPlainText(
-        project.read_text(encoding="utf-8").replace(
-            'version = "0.1.0"', 'version = "0.2.0"'
-        )
-    )
-    editor.package_editors[readme].setPlainText("Updated README\n")
-    assert editor.save()
-    assert 'version = "0.2.0"' in project.read_text(encoding="utf-8")
-    assert readme.read_text() == "Updated README\n"
     assert source.script_path.read_text(encoding="utf-8") == CODE
     editor.source_editor.setPlainText(CODE.replace("scale=2", "scale=7"))
     editor.reanalyze()
@@ -647,7 +675,7 @@ def test_editor_keeps_imported_function_configuration(
     editor.close()
 
 
-@pytest.mark.parametrize("invalid", ["source", "json", "toml", "external"])
+@pytest.mark.parametrize("invalid", ["source", "json", "external"])
 def test_editor_writes_nothing_when_invalid_or_changed_externally(
     qtbot, source, errors, invalid, monkeypatch
 ):
@@ -656,7 +684,6 @@ def test_editor_writes_nothing_when_invalid_or_changed_externally(
         "mne_nodes.gui.function_widgets.raise_user_attention",
         lambda message, *args, **kwargs: warnings.append(message),
     )
-    project = source.project_root / "pyproject.toml"
     editor = FunctionImporter(source=source)
     qtbot.addWidget(editor)
     editor.source_editor.setPlainText(CODE.replace("scale=2", "scale=5"))
@@ -664,13 +691,10 @@ def test_editor_writes_nothing_when_invalid_or_changed_externally(
         editor.source_editor.setPlainText("def broken(:")
     elif invalid == "json":
         editor.func_config["transform"] = []
-    elif invalid == "toml":
-        editor.package_editors[project].setPlainText("[broken")
     else:
         source.script_path.write_text("# external edit\n" + CODE, encoding="utf-8")
     originals = {
-        path: path.read_bytes()
-        for path in (source.script_path, source.config_path, project)
+        path: path.read_bytes() for path in (source.script_path, source.config_path)
     }
     assert not editor.save()
     # Syntax errors are marked in the code and reported as a warning.
@@ -701,6 +725,7 @@ def test_installed_sources_are_protected(qtbot, source, info, monkeypatch):
         qtbot.addWidget(viewer)
         assert viewer.read_only
         assert all(editor.isReadOnly() for editor in viewer.package_editors.values())
+        assert viewer.function_editor.isReadOnly()
         with pytest.raises(ValueError, match="viewed"):
             viewer._save_existing_plugin()
         with pytest.raises(ValueError, match="environment file"):
