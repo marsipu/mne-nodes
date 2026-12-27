@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from qtpy.QtCore import QTimer
-from qtpy.QtWidgets import QWidget
+from qtpy.QtWidgets import QMainWindow, QWidget
 
 from mne_nodes.backend import plot_collection
 from mne_nodes.backend.pipeline_utils import (
@@ -124,8 +124,29 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     assert shown() == [("audvis", "left"), ("rest", "left")]
     assert manager.plots[1].figure.axes[0].get_ylim() == limits[1]
 
+    # Other windows, e.g. 3D plots, are compared too, but not sent by workers.
+    def plot_window(condition):
+        with plot_labels(Node="window", Condition=condition):
+            window = QMainWindow()
+            window.show()
+        return window
+
+    worker_window = plot_window("worker")
+    assert worker_window.isWindow()
+    show_window = plot_collection._show_window_in_manager
+    monkeypatch.setattr(collection, "_receive_window", show_window)
+    windows = [plot_window(condition) for condition in ("left", "right")]
+    assert [plot.window for plot in manager.plots[-2:]] == windows
+    assert set(open_plot_windows()) == {manager, worker_window}
+    worker_window.close()
+    n_plots = len(manager.plots)
+    windows[0].close()
+    qtbot.waitUntil(lambda: len(manager.plots) == n_plots - 1)
+    assert windows[1] in [plot.window for plot in manager.plots]
+
     manager.close()
     assert plt.get_fignums() == []
+    assert windows[1].isHidden()
     plt.switch_backend(backend)
 
 
@@ -361,12 +382,12 @@ def test_pipeline_plots_stay_open(
             line = _wait_for_line(
                 queue, "plot window(s) to be closed", 60, output, process
             )
-            # Raw browser (Qt) and evoked figure (Matplotlib)
-            assert int(line.split("Waiting for ")[1].split()[0]) >= 2
+            # The raw browser and the evoked figure are compared in one window.
+            assert int(line.split("Waiting for ")[1].split()[0]) == 1
             time.sleep(3)
             assert process.poll() is None, "Plots were closed with the process."
             # The app can close them, after which the run ends normally.
-            assert plots.count() >= 2
+            assert plots.count() == 1
             plots.close_windows()
             assert process.wait(timeout=30) == 0, "".join(output)
             assert plots.count() == 0

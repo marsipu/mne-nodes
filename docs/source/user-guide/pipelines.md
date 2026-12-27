@@ -218,22 +218,25 @@ you prefer to look at one after another.
 
 ### Compare plots
 
-The Matplotlib figures of a run open next to each other in one window. Choose the
+The plots of a run open next to each other in one window: Matplotlib figures, 3D plots,
+e.g. of source estimates on the brain, and the Qt data browser of MNE. Choose the
 node at the top and what to **Compare**, e.g. routes, conditions, tasks, sessions or
-subjects. Everything else that differs between the figures gets a selection of its
+subjects. Everything else that differs between the plots gets a selection of its
 own. For example, compare the tasks and select the subject and the condition for
 which to compare them.
 
-If a node opens several figures, e.g. one per channel type, they are shown in rows.
-**Same scale** gives the lines in figures next to each other the same y-axis. The
-toolbar and interactive functions of each figure work as usual.
+If a node opens several plots, e.g. one per channel type, they are shown in rows.
+The toolbar and interactive functions of each plot work as usual. **Same scale** gives
+the lines in Matplotlib figures next to each other the same y-axis.
 
-Figures of [recordings processed in parallel](#run-recordings-in-parallel) are copies.
+Matplotlib figures of
+[recordings processed in parallel](#run-recordings-in-parallel) are copies.
 You can zoom in them, but not e.g. click on channels. Figures with sliders or buttons
-and those that can't be copied, e.g. topographies of `plot_topo`, open in windows of
-their own then. The raw data browser of Qt and 3D plots always do.
+and those that can't be copied, e.g. topographies of `plot_topo`, 3D plots and the data
+browser, open in windows of their own then. To compare them, disable parallel
+recordings.
 
-To open each figure in a window of its own, disable **Compare plots in one window** in
+To open each plot in a window of its own, disable **Compare plots in one window** in
 the [settings](settings.md).
 
 ### Close plot windows

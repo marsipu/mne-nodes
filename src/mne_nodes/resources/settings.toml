@@ -81,7 +81,7 @@ tab = "Plots"
 gui_type = "BoolGui"
 default = true
 alias = "Compare plots in one window"
-description = "Show the Matplotlib figures of a run next to each other in one window, where you choose what to compare, e.g. conditions or tasks. Otherwise, each figure opens in a window of its own."
+description = "Show the plots of a run next to each other in one window, where you choose what to compare, e.g. conditions or tasks. Otherwise, each plot opens in a window of its own."
 
 [free_memory_early]
 tab = "Pipeline"

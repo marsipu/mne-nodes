@@ -1,9 +1,9 @@
-"""A window showing the Matplotlib figures of a run next to each other."""
+"""A window showing the plots of a run next to each other."""
 
+from contextlib import suppress
 from dataclasses import dataclass, field
 
-import matplotlib.pyplot as plt
-from qtpy.QtCore import QSize, Qt, QTimer
+from qtpy.QtCore import QEvent, QSize, Qt, QTimer
 from qtpy.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -28,9 +28,11 @@ _PANE_SIZE = (380, 300)
 
 @dataclass(eq=False)
 class _Plot:
-    """A figure with its labels, in the pane showing it."""
+    """A plot window with its labels, in the pane showing it."""
 
-    figure: object
+    window: QWidget
+    # Only for Matplotlib
+    figure: object | None
     labels: dict[str, str]
     pane: QWidget
     title: QLabel
@@ -38,12 +40,21 @@ class _Plot:
     limits: dict = field(default_factory=dict)
 
 
-class PlotManager(QWidget):
-    """Compares the figures of a node, e.g. by route, condition or task.
+def _is_closed(window: QWidget) -> bool:
+    try:
+        return window.isHidden()
+    except RuntimeError:
+        # Some windows are deleted when they are closed.
+        return True
 
-    Each label of the figures with several values can be compared. The others are
-    selected above the figures. A pane keeps the window Matplotlib made for the
-    figure, so its toolbar and interactive functions work as usual.
+
+class PlotManager(QWidget):
+    """Compares the plots of a node, e.g. by route, condition or task.
+
+    Each label of the plots with several values can be compared. The others are
+    selected above the plots. A pane keeps the window made for the plot, e.g. by
+    Matplotlib, PyVista or the data browser of MNE, so its toolbar and interactive
+    functions work as usual.
     """
 
     _instance: "PlotManager | None" = None
@@ -100,7 +111,11 @@ class PlotManager(QWidget):
 
     # Figures ##########################################################################
     def add_figure(self, figure, labels: dict[str, str]) -> None:
-        """Add a figure, which is closed together with this window."""
+        """Add a Matplotlib figure, which is closed together with this window."""
+        self.add_window(figure.canvas.manager.window, labels, figure)
+
+    def add_window(self, window: QWidget, labels: dict[str, str], figure=None) -> None:
+        """Add a plot window, which is closed together with this window."""
         pane = QWidget(self._container)
         pane.setMinimumSize(*_PANE_SIZE)
         pane.hide()
@@ -109,15 +124,12 @@ class PlotManager(QWidget):
         title = QLabel()
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
-        window = figure.canvas.manager.window
-        window.setWindowFlags(Qt.WindowType.Widget)
+        # In a single step, otherwise some 3D plots stay black.
+        window.setParent(pane, Qt.WindowType.Widget)
         layout.addWidget(window, 1)
         window.show()
-        plot = _Plot(figure, labels, pane, title)
-        figure.canvas.mpl_connect(
-            "close_event", lambda _event: self._figure_closed(plot)
-        )
-        self.plots.append(plot)
+        window.installEventFilter(self)
+        self.plots.append(_Plot(window, figure, labels, pane, title))
         self.update_view()
         if not self.isVisible():
             self.resize(fit_to_window(self, 0.8))
@@ -125,26 +137,35 @@ class PlotManager(QWidget):
         # The run keeps the event loop from drawing it until it waits.
         QApplication.processEvents()
 
-    def _figure_closed(self, plot: _Plot) -> None:
-        """Remove a figure closed by its function or a key of Matplotlib."""
-        if self._closing or plot not in self.plots:
+    def eventFilter(self, watched, event) -> bool:
+        """Notice plots closed by their function or a key, e.g. of Matplotlib."""
+        if event.type() == QEvent.Type.Close and not self._closing:
+            # The window is still in use while it closes.
+            QTimer.singleShot(0, self._remove_closed)
+        return super().eventFilter(watched, event)
+
+    def _remove_closed(self) -> None:
+        """Remove the plots whose windows were closed."""
+        closed = [plot for plot in self.plots if _is_closed(plot.window)]
+        if self._closing or not closed:
             return
-        self.plots.remove(plot)
-        # Matplotlib still uses the window in the pane.
-        QTimer.singleShot(0, plot.pane.deleteLater)
+        self.plots = [plot for plot in self.plots if plot not in closed]
+        for plot in closed:
+            plot.pane.deleteLater()
         if self.plots:
             self.update_view()
         else:
-            QTimer.singleShot(0, self.close)
+            self.close()
 
     def closeEvent(self, event) -> None:
-        """Close all figures. Later ones open a new window."""
+        """Close all plots. Later ones open a new window."""
         if not self._closing:
             self._closing = True
             if PlotManager._instance is self:
                 PlotManager._instance = None
             for plot in self.plots:
-                plt.close(plot.figure)
+                with suppress(RuntimeError):
+                    plot.window.close()
             self.plots = []
             self._rows = []
             self.deleteLater()
@@ -229,7 +250,11 @@ class PlotManager(QWidget):
             self._grid.takeAt(0)
         numbers = self._values(plots, FIGURE)
         columns = self._values(plots, compared) if compared else [""]
-        self._rows = [[p for p in plots if p.labels.get(FIGURE) == n] for n in numbers]
+        self._rows = [
+            [p for p in plots if p.figure and p.labels.get(FIGURE) == n]
+            for n in numbers
+        ]
+        self.scale_box.setVisible(any(self._rows))
         # A single row or column is wrapped to use the space of the window.
         n_wrapped = 1
         while n_wrapped**2 < len(plots):

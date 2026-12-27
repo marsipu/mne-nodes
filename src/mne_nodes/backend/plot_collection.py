@@ -1,9 +1,13 @@
-"""Collect the Matplotlib figures of a run to compare them in one window.
+"""Collect the plots of a run to compare them in one window.
 
-Functions show their figures as usual. While a node runs, windows that Matplotlib
+Functions show their plots as usual. While a node runs, windows that Matplotlib
 would open are held back and handed over with labels, e.g. the node, recording,
-route and condition they belong to. Workers for parallel recordings send copies of
-theirs to the run, so figures of all recordings end up in the same process.
+route and condition they belong to. Other windows of Qt, e.g. 3D plots of PyVista and
+the data browser of MNE, open first and are handed over when the function returns.
+
+Workers for parallel recordings send copies of their Matplotlib figures to the run,
+so figures of all recordings end up in the same process. Other plots can't be copied
+and stay in windows of their own.
 """
 
 import os
@@ -13,6 +17,9 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
+from mne_nodes.backend.pipeline_utils import open_plot_windows
+
+# Gets a figure or window with its labels
 Receiver = Callable[[object, dict[str, str]], None]
 
 _collection: "PlotCollection | None" = None
@@ -21,13 +28,16 @@ _collection: "PlotCollection | None" = None
 class PlotCollection:
     """Hands figures shown by nodes to ``receive`` instead of opening windows.
 
-    Only figures of the Qt backend are collected, others open as usual.
+    Only figures of the Qt backend are collected, others open as usual. Other plot
+    windows are handed to ``receive_window``, or left alone without it.
     """
 
-    def __init__(self, receive: Receiver):
+    def __init__(self, receive: Receiver, receive_window: Receiver | None = None):
         from matplotlib.backends.backend_qt import FigureManagerQT
 
         self._receive = receive
+        self._receive_window = receive_window
+        self._known_windows: list = []
         self._labels: list[dict[str, str | None]] = []
         self._pending: list = []
         self._show = FigureManagerQT.show
@@ -55,6 +65,8 @@ class PlotCollection:
     @contextmanager
     def labels(self, **labels: str | None):
         """Collect the figures shown in this context with these labels."""
+        if not self._labels:
+            self._known_windows = open_plot_windows()
         self._labels.append(labels)
         try:
             yield
@@ -71,6 +83,23 @@ class PlotCollection:
         opened = [manager for manager in pending if plt.fignum_exists(manager.num)]
         for number, manager in enumerate(opened, 1):
             self.receive(manager.canvas.figure, {**labels, "Figure": str(number)})
+        if self._receive_window is None:
+            return
+        for number, window in enumerate(self._new_windows(), len(opened) + 1):
+            self._receive_window(window, {**labels, "Figure": str(number)})
+        self._known_windows = open_plot_windows()
+
+    def _new_windows(self) -> list:
+        """Return the windows the function opened, without dialogs of others."""
+        from qtpy.QtCore import Qt
+
+        return [
+            window
+            for window in open_plot_windows()
+            if window not in self._known_windows
+            and window.windowType() == Qt.WindowType.Window
+            and window.parentWidget() is None
+        ]
 
     def receive(self, figure, labels: dict[str, str]) -> None:
         """Hand over a figure, which is not opened anymore."""
@@ -159,7 +188,7 @@ def start_collection(folder: Path | None = None) -> None:
     if folder is not None:
         _collection = PlotCollection(FigureSender(folder))
     else:
-        _collection = PlotCollection(_show_in_manager)
+        _collection = PlotCollection(_show_in_manager, _show_window_in_manager)
 
 
 def _show_in_manager(figure, labels: dict[str, str]) -> None:
@@ -167,6 +196,12 @@ def _show_in_manager(figure, labels: dict[str, str]) -> None:
     from mne_nodes.gui.plot_manager import PlotManager
 
     PlotManager.instance().add_figure(figure, labels)
+
+
+def _show_window_in_manager(window, labels: dict[str, str]) -> None:
+    from mne_nodes.gui.plot_manager import PlotManager
+
+    PlotManager.instance().add_window(window, labels)
 
 
 @contextmanager

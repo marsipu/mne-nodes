@@ -130,8 +130,11 @@ recording, and the run stops workers if the memory is almost used up.
 
 While a node runs, `backend.plot_collection` holds back the windows of its Matplotlib
 figures and labels the figures with the node, route, condition and the BIDS entities
-of the recording. `gui.plot_manager.PlotManager` shows them in the process of the run.
-Workers for parallel recordings send pickled copies to it. With
+of the recording. Other plot windows, e.g. of PyVista or the data browser of MNE, are
+taken over with the same labels after the function returned.
+`gui.plot_manager.PlotManager` shows all of them in the process of the run, embedding
+the original windows. Workers for parallel recordings send pickled copies of their
+Matplotlib figures to it and keep other windows, which can't be copied. With
 `backend.plot_windows`, the app counts and closes the windows of all processes of a
 run through a temporary folder.
 
