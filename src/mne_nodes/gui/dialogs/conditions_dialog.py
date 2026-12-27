@@ -413,7 +413,9 @@ class ConditionsDialog(QDialog):
             "Use events as conditions with the same name, without further settings"
         )
         self.from_events_bt.clicked.connect(self._choose_event_conditions)
-        conditions_layout.addWidget(self.from_events_bt)
+        conditions_layout.addWidget(
+            self.from_events_bt, alignment=Qt.AlignmentFlag.AlignLeft
+        )
         form = QFormLayout()
         self.events_list = CheckList(self.tags, [], ui_buttons=False)
         self.events_list.setToolTip(

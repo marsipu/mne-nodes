@@ -134,6 +134,7 @@ class InputWidget(QWidget):
         )
         self.apply_button.clicked.connect(self.show_apply_parameters)
         actions.addWidget(self.apply_button)
+        actions.addStretch()
         self.run_summary = QWidget()
         self.run_summary.setToolTip(
             "Planned saved outputs based on parameter and upstream history, "
@@ -178,7 +179,7 @@ class InputWidget(QWidget):
             "inputs. Reuse unchanged saved results."
         )
         self.run_button.clicked.connect(self.runRequested.emit)
-        run_layout.addWidget(self.run_button)
+        run_layout.addWidget(self.run_button, alignment=Qt.AlignmentFlag.AlignRight)
         layout.addWidget(run_box)
 
         self.apply_font()

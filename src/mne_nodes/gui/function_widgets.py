@@ -595,11 +595,14 @@ class FunctionImporter(BaseDialog):
         load_bt = QPushButton(icon("load"), "Load File")
         load_bt.clicked.connect(self._load_file_clicked)
         load_bt.setEnabled(source is None)
-        tab_layout.addWidget(load_bt)
         api_bt = QPushButton(icon("package"), "Add Package API...")
         api_bt.setEnabled(function is None)
         api_bt.clicked.connect(self._add_api_clicked)
-        tab_layout.addWidget(api_bt)
+        source_layout = QHBoxLayout()
+        source_layout.addWidget(load_bt)
+        source_layout.addWidget(api_bt)
+        source_layout.addStretch()
+        tab_layout.addLayout(source_layout)
         # Selects the function of a plugin source or of a wildcard placeholder
         # Shown before it is in the layout, it would open as a window otherwise.
         self.function_row = QWidget(self)
@@ -639,6 +642,7 @@ class FunctionImporter(BaseDialog):
         layout.addLayout(tab_layout)
         # Reanalyze button
         bt_layout = QHBoxLayout()
+        bt_layout.addStretch()
         analyze_bt = QPushButton(icon("reanalyze"), "Re-analyze Code")
         analyze_bt.clicked.connect(self.reanalyze)
         bt_layout.addWidget(analyze_bt)

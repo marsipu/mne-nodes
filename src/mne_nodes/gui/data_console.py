@@ -101,7 +101,7 @@ class DataSidebar(QWidget):
         self.load_button.setToolTip(
             "Load the checked variables for the checked recordings or groups"
         )
-        layout.addWidget(self.load_button)
+        layout.addWidget(self.load_button, alignment=Qt.AlignmentFlag.AlignRight)
         self._selection_timer = QTimer(self, singleShot=True, interval=200)
         self._selection_timer.timeout.connect(self.selectionChanged)
         self.scope_cmbx.currentIndexChanged.connect(self._show_items)

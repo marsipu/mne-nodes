@@ -118,11 +118,14 @@ authors. Versions up to 0.1.1 are described on the
   use, for each function or for all at once. Keeping both under another name is no
   longer offered, but pipelines that already do so still work. Rename a function in
   the editor of its plugin instead.
+* Buttons keep their size instead of filling the width of dialogs and panels.
 * The Python console opens right away and tells what it is waiting for and which data
   it loads.
 
 ### Fixed
 
+* Dialogs for installing, updating or uninstalling packages have a **Close** button
+  once they are done, instead of a disabled **Cancel** button.
 * mne-nodes no longer crashes in rare cases when work in the background ends, e.g.
   loading a file.
 * Runs no longer crash at the end after you closed 3D plots and the Qt data browser,
