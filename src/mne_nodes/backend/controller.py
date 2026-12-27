@@ -75,8 +75,6 @@ from mne_nodes.backend.freesurfer import (
 )
 from mne_nodes.backend.function_conflicts import (
     can_ask_user,
-    can_rename_plugin_source,
-    rename_plugin_functions,
     resolve_function_conflicts,
 )
 from mne_nodes.backend.function_meta import (
@@ -2771,86 +2769,25 @@ class Controller:
                     "interactive terminal first."
                 )
 
-            def origin(name, meta):
-                source = meta.get("script_path") or meta.get("module_name")
-                return f"{name}\n{source or meta.get('config_path', '')}"
-
-            def existing_origin(name):
-                meta = self.get("plugin_meta")[name]
-                return origin(name, {**meta, **self.plugin_paths(name)})
-
-            conflicts = {
-                name: (
-                    existing_origin(self.function_meta[name]["plugin"]),
-                    origin(plugin_name, plugin_meta),
-                )
-                for name in duplicate_functions
-            }
-            while True:
-                choices = resolve_function_conflicts(
-                    conflicts,
-                    set(self.function_meta) | set(functions),
-                    source_renamable={
-                        name
-                        for name in duplicate_functions
-                        if "command" not in functions[name]
-                        and not functions[name].get("class_name")
-                    }
-                    if can_rename_plugin_source(plugin_meta)
-                    else set(),
-                )
-                if choices is None:
-                    raise RuntimeError(f"Loading plugin {plugin_name!r} was cancelled.")
-                occupied = set(self.function_meta) | set(functions)
-                source_renames = {}
-                source_callables = {}
-                for name in duplicate_functions:
-                    mode, new_name = choices[name]
-                    if mode not in ("existing", "incoming", "alias", "source"):
-                        raise ValueError(f"Invalid conflict resolution: {mode!r}.")
-                    if mode in ("alias", "source"):
-                        if (
-                            not new_name.isidentifier()
-                            or keyword.iskeyword(new_name)
-                            or new_name in occupied
-                        ):
-                            raise ValueError(f"Invalid or occupied name: {new_name!r}.")
-                        occupied.add(new_name)
-                    if mode == "source":
-                        metadata = functions[name]
-                        if "command" in metadata or metadata.get("class_name"):
-                            raise ValueError(
-                                "Use a node alias for command nodes or class methods."
-                            )
-                        original_name = metadata.get("callable_name", name)
-                        source_callables[new_name] = getattr(plugin, original_name)
-                        source_renames[original_name] = new_name
-                if source_renames and not rename_plugin_functions(
-                    plugin_meta, source_renames
-                ):
-                    continue
-                break
-            for new_name, function in source_callables.items():
-                setattr(plugin, new_name, function)
+            choices = resolve_function_conflicts(
+                {
+                    name: (self.function_meta[name]["plugin"], plugin_name)
+                    for name in duplicate_functions
+                }
+            )
+            if choices is None:
+                raise RuntimeError(f"Loading plugin {plugin_name!r} was cancelled.")
+            # The version that is not used is saved with the alias None.
             for name in duplicate_functions:
-                mode, new_name = choices[name]
-                original_name = functions[name].get("callable_name", name)
-                if mode == "existing":
-                    plugin_aliases[original_name] = None
-                    functions.pop(name)
-                elif mode == "incoming":
+                if choices[name] == plugin_name:
                     existing = self.function_meta[name]
                     aliases.setdefault(existing["plugin"], {})[
                         existing.get("callable_name", name)
                     ] = None
                     old_functions[name] = deepcopy(existing)
-                elif mode in ("alias", "source"):
-                    metadata = functions.pop(name)
-                    metadata["callable_name"] = (
-                        new_name if mode == "source" else original_name
-                    )
-                    functions[new_name] = metadata
-                    plugin_aliases[original_name] = new_name
+                else:
+                    unused = functions.pop(name)
+                    plugin_aliases[unused.get("callable_name", name)] = None
             self.set("function_aliases", aliases)
             logger.info("Resolved function conflicts for plugin %s", plugin_name)
         self._unload_plugin_session(plugin_name, remove_nodes=False)

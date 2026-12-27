@@ -26,7 +26,8 @@ folder.
 
 The functions of a loaded plugin appear in the menu that opens with a
 right-click on the canvas. If two plugins define a function with the same name,
-a dialog asks which one to use. Without the GUI (`--nogui`), the terminal asks
+a dialog asks which plugin's version to use. The choice is saved in the pipeline.
+To use both, rename one of them in the [editor](#edit-a-plugin). Without the GUI (`--nogui`), the terminal asks
 instead. A pipeline running in the background stops with an error, so resolve
 such conflicts before you start it.
 

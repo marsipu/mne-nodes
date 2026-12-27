@@ -87,6 +87,10 @@ authors. Versions up to 0.1.1 are described on the
   of the package, e.g. `pyproject.toml`, are kept, but no longer shown. Edit them with
   another editor and import packages within the functions. See
   [Edit a plugin](https://marsipu.github.io/mne-nodes/user-guide/plugins.html#edit-a-plugin).
+* If two plugins provide the same function, you only choose which plugin's version to
+  use, for each function or for all at once. Keeping both under another name is no
+  longer offered, but pipelines that already do so still work. Rename a function in
+  the editor of its plugin instead.
 * The Python console opens right away and tells what it is waiting for and which data
   it loads.
 
