@@ -291,6 +291,9 @@ def wait_for_plots(poll_interval: int = 200) -> None:
             plt.show(block=False)
         else:
             print("Waiting for Matplotlib figures to be closed...", flush=True)
+            if sync_plot_windows():
+                # Also opens figures the functions did not show, like the call below.
+                plt.show(block=False)
             # Requests of the app are handled first, as they can close all figures.
             while sync_plot_windows() and plt.get_fignums():
                 # Unlike plt.pause(), this doesn't raise the windows each time.

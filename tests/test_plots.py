@@ -5,6 +5,7 @@ import sys
 import time
 from queue import Empty, Queue
 from threading import Thread
+from types import SimpleNamespace
 
 import pytest
 from qtpy.QtCore import QTimer
@@ -39,6 +40,18 @@ def test_init_plotting_keeps_show_nonblocking_without_interactive_mode(monkeypat
     calls.clear()
     wait_for_plots()
     assert calls == [{"block": True}]
+
+    # So the app can close them, it doesn't block, but still opens all figures.
+    figures = [1]
+    canvas = SimpleNamespace(start_event_loop=lambda _timeout: figures.clear())
+    monkeypatch.setattr(plt, "get_fignums", lambda: figures)
+    monkeypatch.setattr(plt, "gcf", lambda: SimpleNamespace(canvas=canvas))
+    monkeypatch.setattr(
+        "mne_nodes.backend.plot_windows.sync_plot_windows", lambda: True
+    )
+    calls.clear()
+    wait_for_plots()
+    assert calls == [{"block": False}]
 
 
 PLOT_PLUGIN_CODE = '''
@@ -114,8 +127,6 @@ def test_wait_for_plots_blocks_until_closed(qtbot, ct):
 
 def test_wait_for_plots_pumps_non_qt_matplotlib_with_qt_windows(qtbot, monkeypatch):
     """Wait for non-Qt Matplotlib figures without blocking Qt windows."""
-    from types import SimpleNamespace
-
     widget = QWidget()
     qtbot.addWidget(widget)
     widget.show()
