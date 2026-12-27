@@ -59,6 +59,9 @@ authors. Versions up to 0.1.1 are described on the
   comes with mne-nodes and needs no download. The dialog shows which datasets
   are already on your computer. See
   [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
+* **Add from events...** in **BIDS > Events and conditions** turns events into
+  conditions of the same name, so that you don't have to define each. See
+  [Define conditions](https://marsipu.github.io/mne-nodes/user-guide/conditions.html#define-conditions).
 
 ### Changed
 

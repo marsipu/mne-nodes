@@ -561,3 +561,13 @@ def test_conditions_dialog_keeps_event_id_changes(ct, qtbot):
             "a": {"name": "c", "value": 1},
             "b": {"name": "a", "value": 2},
         }
+    # Events become conditions of the same name, which never replace others.
+    own = {"events": ["b"], "query": "x > 1"}
+    dialog.current_set["conditions"]["a"] = own
+    dialog.dataset_event_ids[recordings[0].basename] = {"a": 1, "b/c": 2}
+    dialog._restore_dataset_ids()
+    dialog.add_event_conditions(["a", "b/c"])
+    assert dialog.current_set["conditions"] == {
+        "a": own,
+        "b/c": {"events": ["b/c"], "query": ""},
+    }
