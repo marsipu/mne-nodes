@@ -13,7 +13,7 @@ only the window size needs a restart.
 | **Node Editor** | Style of the connections between nodes, compact nodes and snapping of dropped nodes |
 | **Console** | Word wrap |
 | **Plots** | Keep plot windows open or close them immediately |
-| **Pipeline** | Free memory early: delete results after their last use in long pipelines |
+| **Pipeline** | Free memory early: delete results after their last use in long pipelines. [Continue after errors](errors.md#when-a-node-fails). CPU cores and [process recordings in parallel](pipelines.md#run-recordings-in-parallel). [Watch memory](pipelines.md#time-and-memory-of-a-run) |
 | **FreeSurfer** | [Installation instructions and a check](freesurfer.md#run-freesurfer-from-mne-nodes) of FreeSurfer |
 
 The connection style, compact nodes, snapping and word wrap are also in the

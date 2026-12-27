@@ -147,14 +147,132 @@ mne-nodes, use the overwrite box on the first affected node.
 
 When selections or parameters change, the plan and input-data availability are
 checked in background workers, keeping the interface responsive. Their progress
-appears in the dedicated **UI** area at the right end of the status bar, without
+appears in the dedicated **UI** area on the right of the status bar, without
 opening progress dialogs. This is separate from generated pipeline execution:
 the console continues to show progress and errors from processing subprocesses.
 Run checks the plan again before starting.
 
 Run requires selected inputs. The console shows progress and errors;
-press `C` to show or hide it. Indicators clear only after a successful run;
-changes made during a run remain pending.
+press `C` or use **View > Console** to show or hide it. Drag its title bar to
+detach it from the main window or to dock it at the left, right or bottom edge.
+Each run has a tab, e.g. **Run 1**, which replaces the one of the previous run; a
+second tab opens only while another run is still in progress. **Stop** below the
+output ends the run with all its processes. Results already saved are kept. Indicators clear only after a successful
+run; changes made during a run remain pending.
+
+### See the results of a run
+
+When a run ends or you stop it, its tab shows an overview instead of the output:
+
+* what was processed in which time, or how far the run got,
+* why recordings were processed in parallel or one after another,
+* the result, time and memory of each recording and group,
+* all [errors](errors.md#when-a-node-fails) and skipped nodes with their traceback.
+
+**Show console** opens the whole output again and **Show overview** leads back. If a
+run ends before it starts to process anything, its output stays open, as it tells the
+reason.
+
+### Run recordings in parallel
+
+By default, a run processes one recording after another. To process several at
+the same time, enable **Process recordings in parallel** in the **Pipeline** tab of
+the [settings](settings.md). Each recording then runs through all its nodes in a
+process of its own.
+
+mne-nodes chooses the number of recordings for each run. It estimates from
+[earlier runs](#time-and-memory-of-a-run) how long different numbers would take and
+uses the smallest that is almost as fast as the fastest, as far as the recordings
+fit into the available memory. If this saves less than 10 % of the time, e.g. with
+short recordings, they are processed one after another. If a node was never measured,
+the first recording is processed alone to measure it, and the others are divided
+afterwards. So a run with new nodes never starts in parallel. The first runs use up to 4
+recordings in parallel, later ones at most twice the number measured before.
+
+To see how a run was decided, click **One at a time** or e.g. **4 in parallel** in
+the status bar, or **Why?** in the overview of the run. A dialog explains the choice and
+lists the expected time for each number of recordings that was compared.
+
+**CPU cores** limits the cores of the whole run, which are
+divided among these processes: with 16 cores and 4 recordings in parallel, each
+gets 4. A single recording gets all of them. **Automatic** uses the physical
+cores detected on your device, shown in parentheses.
+
+* Nodes for groups wait for all recordings and then run one after another with
+  all cores.
+* Steps that only depend on the FreeSurfer subject, e.g. the watershed BEM
+  surfaces, run once per run and subject. Other recordings of the subject wait for
+  the result and reuse it.
+* The console shows the output of each recording when it is finished. To follow one
+  while it is processed, click the console button next to its progress bar below. This
+  opens the output of its process in a window, which you can leave open.
+* If a node fails, only what needs its result is skipped, see
+  [When a node fails](errors.md#when-a-node-fails). If **Continue after errors** is
+  disabled, recordings already started are finished, but no others and no groups run.
+
+Interactive plots work as well. Each recording opens its windows when it gets there,
+so several can be open at once; their titles contain the name of the recording. If a
+node waits until you close its window, e.g. to mark bad channels, only this recording
+waits, and your time is not counted in the estimates. Disable parallel recordings if
+you prefer to look at one after another.
+
+Leave the parameter `n_jobs` of nodes empty. Functions then use the cores available
+to their recording. A smaller number is kept, e.g. `1` for a function that is
+faster on a single core, and a larger one is limited. Without **CPU cores** and
+parallel recordings, `n_jobs` is passed to the function unchanged.
+
+### Follow the progress
+
+The status bar below the output shows how many recordings and groups of the whole run
+are finished, the estimated time left and how many are processed in parallel. Click on the number in parallel to see why it was chosen. The arrow
+next to it shows or hides the recordings being processed, with their current node.
+There you also see if one waits for you to close a plot or for memory. The bar of a
+recording moves on with each finished node, so it stands still during long ones.
+The CPU and memory in use on your device are at the right end of the status bar of the
+main window.
+
+Recordings that need different nodes, e.g. because some already have results, are
+processed in sets, one after another. The progress and the estimated time include all
+of them, but whether to process recordings in parallel is decided for each set.
+
+If you run the pipeline script in a terminal, the same status stays below the output
+there. In log files, e.g. of a computing cluster, and in notebooks there is no status
+bar; scripts write lines with their progress to the output instead.
+
+### Time and memory of a run
+
+mne-nodes measures the time and memory of each node on your device and uses them
+to estimate how long the next runs take. The [status bar](#follow-the-progress) shows
+the time left, and the output the memory used by each recording. The estimate needs
+one earlier run of each node.
+
+A first estimate assumes that twice the data takes twice the time. With recordings
+of different length and number of channels, or source spaces of different size,
+mne-nodes learns how each node really behaves. Measurements with the current
+parameters count most. Those taken while other applications kept the processor busy
+count less, so for a good start run your pipeline for one or two recordings while
+nothing else is running.
+
+The memory a recording is expected to need comes from earlier recordings with the same
+nodes. If there are none, it comes from the single nodes, which can be too high if they
+were part of larger pipelines before. It is that of the whole process, including data
+kept from the recording before. The overview shows the memory a recording really used,
+which is less if nodes failed or were skipped.
+
+Runs also watch the memory, unless you disable **Watch memory** in the settings:
+
+* A recording only starts next to others if the memory it is expected to need is
+  available. Otherwise it waits.
+* If the memory is still almost used up, the recording started last is stopped and
+  processed again later in the run. Recordings with open plot windows are stopped
+  only if there is no other.
+* If a single recording doesn't fit into the memory, the run stops with a message
+  before the system freezes.
+
+The measurements are in `performance.jsonl` next to the
+[settings file](settings.md). They contain names of functions and the size of the
+data, but not of recordings, and never leave your device. Delete the file to start
+over, e.g. after changing the hardware.
 
 ### Parameter policy
 

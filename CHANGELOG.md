@@ -13,9 +13,56 @@ authors. Versions up to 0.1.1 are described on the
   allow mixed parameters. Results of earlier versions don't tell which brain and
   transformation they used. If you open the dataset with an earlier version of mne-nodes,
   it computes these results again too.
+* The parameter `overwrite` of nodes only writing files of a FreeSurfer subject,
+  e.g. `watershed_bem`, is replaced by the **Overwrite files** button. Pipelines
+  with this parameter turned on open with the button turned on. Older versions of
+  mne-nodes ignore the button, so turn the parameter on there again if needed.
+* The `mne-nodes_freesurfer` plugin is no longer needed: `recon-all` is built in, and a
+  current `mne-functions` plugin provides `make_watershed_bem`. Pipelines keep their
+  nodes and results. The plugin still works, remove it in **Plugins > Manage Plugins**.
+  Older versions of mne-nodes need the plugin for the `recon-all` node.
 
 ### Added
 
+* Runs continue after errors. Only nodes that need the result of a failed node are
+  skipped, all others run, also for the other recordings and groups. A button below
+  the console opens an overview of all errors and skipped nodes. Scripts print it at
+  the end and still end with exit code 1. Disable **Continue after errors** in the
+  settings to stop at the first error as before. See
+  [When a node fails](https://marsipu.github.io/mne-nodes/user-guide/errors.html#when-a-node-fails).
+* Plugins can list the files a FreeSurfer node writes in `subject_files`. If they
+  exist, but were not made by mne-nodes, the node is skipped instead of failing. See
+  [Files of a subject](https://marsipu.github.io/mne-nodes/development/freesurfer.html#files-of-a-subject).
+* Nodes that only write files of a FreeSurfer subject, e.g. `watershed_bem` or
+  `recon-all`, are skipped if their files exist and no parameter of them or a
+  previous node changed. See
+  [When nodes run again](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#when-nodes-run-again).
+* Runs can process several recordings at the same time and divide a configurable
+  number of CPU cores among them. Steps shared by recordings of a subject, e.g.
+  watershed, run only once. Enable **Process recordings in parallel** in the
+  settings and leave `n_jobs` of nodes empty. The number of recordings is chosen
+  from the time they are expected to take and the memory available. Plugin functions should have an
+  `n_jobs` parameter instead of setting it in the code. See
+  [Run recordings in parallel](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#run-recordings-in-parallel).
+* When a run ends, its tab shows an overview with the result, time and memory of each
+  recording and all errors. **Show console** opens the output again. See
+  [See the results of a run](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#see-the-results-of-a-run).
+* A **Stop** button below the output ends a run and shows its overview.
+* A dialog explains why a run processes recordings in parallel or one after another,
+  with the expected time of each option. Click on e.g. **4 in parallel** in the status
+  bar or on **Why?** in the overview.
+* The status bar of the main window shows the CPU and memory in use on the device.
+* Tracebacks are colored in the console, the overview of a run and error dialogs.
+* To follow a recording processed in parallel, open its output with the button next to
+  its progress bar.
+* A status bar in the console shows the progress of a run, the recordings being
+  processed and the estimated time left, based on the time each node took on your
+  device before. Scripts run in a terminal show the same with progress bars. See
+  [Follow the progress](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#follow-the-progress)
+  and
+  [Time and memory of a run](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#time-and-memory-of-a-run).
+* Runs stop or postpone recordings before the memory is used up, which can freeze
+  the system. Disable **Watch memory** in the settings to turn this off.
 * Trees, e.g. of recordings and groups, have buttons to expand and collapse all
   branches.
 * Choose the dataset for the welcome tour: the MNE sample data, a small EEG
@@ -27,6 +74,16 @@ authors. Versions up to 0.1.1 are described on the
   template brain...** in the **Coregistration** tab. fsaverage is downloaded if
   necessary. See
   [Participants without an MRI](https://marsipu.github.io/mne-nodes/user-guide/coregistration.html#participants-without-an-mri).
+* **Add from events...** in **BIDS > Events and conditions** turns events into
+  conditions of the same name, so that you don't have to define each. See
+  [Define conditions](https://marsipu.github.io/mne-nodes/user-guide/conditions.html#define-conditions).
+* `recon-all` is a built-in node, so FreeSurfer reconstructions need no plugin. It is
+  skipped for subjects that already have a finished reconstruction. See
+  [Run FreeSurfer](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
+* **Open in FreeView** in **BIDS > FreeSurfer and coregistration...** shows the T1
+  image and surfaces of a FreeSurfer subject.
+* Functions of MNE-Python that need FreeSurfer, e.g. `make_scalp_surfaces`, are
+  detected by **Add Package API...** and run in the FreeSurfer environment.
 
 ### Changed
 
@@ -41,6 +98,10 @@ authors. Versions up to 0.1.1 are described on the
   command and tells you if the license is missing. The installation instructions can be
   collapsed, and the found FreeSurfer and Python are shown in separate fields. See
   [Run FreeSurfer from mne-nodes](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
+* A new run reuses the tab of a finished run and replaces its output. Another
+  tab opens only while a run is still in progress. The tabs are named **Run 1**,
+  **Run 2** and so on instead of **Process 0**.
+* The console has a close button. Show it again with **View > Console** or `C`.
 * The **Example datasets** tab replaces **Add Sample BIDS Data** and offers
   the same datasets. It only writes to an empty folder or an earlier copy of the
   dataset, so files of another dataset are not replaced.
@@ -48,12 +109,40 @@ authors. Versions up to 0.1.1 are described on the
   the groups, with a check mark for each that has a transformation, and shows the
   path of the transformation in a field of its own. Both were part of a long text
   before.
+* Unavailable outputs of the input node are always shown dimmed, with the reason in
+  their tooltip, instead of being hidden or folded behind **+N**. See
+  [Associated data](https://marsipu.github.io/mne-nodes/user-guide/data.html#associated-data).
+* **Edit...** in the plugin manager shows the code of one function at a time. Choose
+  it above the code or type to search for it. Code outside of functions and the files
+  of the package, e.g. `pyproject.toml`, are kept, but no longer shown. Edit them with
+  another editor and import packages within the functions. See
+  [Edit a plugin](https://marsipu.github.io/mne-nodes/user-guide/plugins.html#edit-a-plugin).
+* If two plugins provide the same function, you only choose which plugin's version to
+  use, for each function or for all at once. Keeping both under another name is no
+  longer offered, but pipelines that already do so still work. Rename a function in
+  the editor of its plugin instead.
+* Buttons keep their size instead of filling the width of dialogs and panels.
+* The Python console opens right away and tells what it is waiting for and which data
+  it loads.
 
 ### Fixed
 
 * Saved results are updated when you assign another FreeSurfer subject or change the
   head-to-MRI transformation. Before, e.g. forward solutions of the previous brain
   still counted as up to date.
+* Dialogs for installing, updating or uninstalling packages have a **Close** button
+  once they are done, instead of a disabled **Cancel** button.
+* mne-nodes no longer crashes in rare cases when work in the background ends, e.g.
+  loading a file.
+* Errors of FreeSurfer functions show only the traceback of the function, with the
+  error in the last line, instead of a second one with the internals of mne-nodes.
+* Nodes no longer show the parameter `subjects_dir`, which had no effect. They use
+  the directory set with **BIDS > Dataset folders...**, also for similar names like
+  `fs_subjects_dir`.
+* Parameters named like a folder, e.g. `output_dir`, ask for a folder instead of a
+  file, and canceling the dialog keeps the path.
+* A detached console can be dragged back into the main window, to its left, right
+  or bottom edge.
 * Long texts are wrapped instead of making dialogs wider than the screen, e.g.
   after **Add Package API...** in the function importer, when editing the code of
   a plugin or when loading a plugin from a long path.
@@ -65,6 +154,10 @@ authors. Versions up to 0.1.1 are described on the
   as an empty list of labels.
 * Starting a pipeline with unconnected required inputs shows a warning that names
   them, instead of an error dialog.
+* Connections to data that the current dataset lacks, e.g. `raw_er` after switching to
+  a dataset without empty-room recordings, are no longer hidden while still being
+  used. If none of the selected recordings has the data, **Run** shows a warning that
+  names the inputs instead of starting.
 
 ## 0.2.2 (2026-12-23)
 

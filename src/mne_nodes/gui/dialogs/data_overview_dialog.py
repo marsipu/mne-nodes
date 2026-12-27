@@ -116,6 +116,7 @@ class DataOverviewWidget(QWidget):
         view.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         layout.addWidget(self.table, 1)
         buttons = QHBoxLayout()
+        buttons.addStretch()
         self.refresh_button = QPushButton(icon("refresh"), "Refresh")
         self.refresh_button.clicked.connect(self.update_widgets)
         buttons.addWidget(self.refresh_button)

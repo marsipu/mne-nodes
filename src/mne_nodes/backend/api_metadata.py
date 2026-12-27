@@ -1,10 +1,12 @@
 """Derive node metadata from documented Python API objects."""
 
+import ast
 import inspect
 import io
 import json
 import keyword
 import re
+import textwrap
 import tokenize
 from collections import defaultdict
 from collections.abc import Iterable
@@ -595,6 +597,59 @@ def _is_data_port(builder: ApiMetadataBuilder, param: inspect.Parameter) -> bool
     )
 
 
+def _always_called(function: Any) -> list[str]:
+    """Return the names of functions that a function calls whatever its arguments.
+
+    Branches are left out, except those for arguments that are None by default.
+    """
+    try:
+        source = textwrap.dedent(inspect.getsource(function))
+        statements = list(ast.parse(source).body[0].body)
+    except (OSError, SyntaxError, AttributeError):
+        return []
+    defaults = {
+        name
+        for name, param in inspect.signature(function).parameters.items()
+        if param.default is None
+    }
+    names = []
+    while statements:
+        statement = statements.pop(0)
+        if isinstance(statement, ast.If):
+            match statement.test:
+                case ast.Compare(
+                    left=ast.Name(id=name),
+                    ops=[ast.Is()],
+                    comparators=[ast.Constant(value=None)],
+                ) if name in defaults:
+                    statements[:0] = statement.body
+            continue
+        value = getattr(statement, "value", None)
+        while isinstance(value, ast.Subscript | ast.Attribute):
+            value = value.value
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+            names.append(value.func.id)
+    return names
+
+
+def needs_freesurfer(function: Any, _checked: set | None = None) -> bool:
+    """Whether a function of MNE-Python only works in a FreeSurfer environment.
+
+    Such functions check for it at their start, directly or in a helper function.
+    """
+    checked = set() if _checked is None else _checked
+    function = inspect.unwrap(function)
+    if not inspect.isfunction(function) or function in checked:
+        return False
+    checked.add(function)
+    if function.__module__.split(".")[0] != "mne":
+        return False
+    return function.__name__ == "_check_freesurfer_home" or any(
+        needs_freesurfer(function.__globals__.get(name), checked)
+        for name in _always_called(function)
+    )
+
+
 def _build_api_config(
     builder: ApiMetadataBuilder,
     module_name: str,
@@ -696,6 +751,16 @@ def _build_api_config(
             builder.get_param_config(doc_param, signature, config)
     if outputs is not None:
         config["outputs"] = {output: {"accepted_ports": [output]} for output in outputs}
+    if class_name is None and needs_freesurfer(obj):
+        config["uses_freesurfer"] = True
+        if config["parameters"].pop("subject", None) is not None:
+            config["inputs"]["subject"] = {
+                "accepted_ports": ["subject"],
+                "optional": False,
+            }
+        if outputs is None and not config["outputs"] and "subject" in config["inputs"]:
+            # It writes files of the subject, which following nodes need.
+            config["outputs"] = {"subject": {"accepted_ports": ["subject"]}}
     for output in config["outputs"]:
         if (
             not output.isidentifier()

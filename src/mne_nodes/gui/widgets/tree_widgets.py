@@ -578,6 +578,7 @@ class _SelectFilesDialog(QDialog):
         layout.addLayout(self.list_layout)
 
         bt_layout = QHBoxLayout()
+        bt_layout.addStretch()
         ok_bt = QPushButton("OK")
         ok_bt.clicked.connect(self.accept)
         bt_layout.addWidget(ok_bt)

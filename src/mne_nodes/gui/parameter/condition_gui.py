@@ -3,6 +3,7 @@
 import re
 from typing import Any
 
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from mne_nodes.backend.conditions import condition_entry, condition_names, split_entry
@@ -263,7 +264,7 @@ class ConditionGui(CheckListGui):
             layout.addWidget(tree)
             define_bt = QPushButton(icon("conditions"), "Define conditions…")
             define_bt.clicked.connect(lambda: self._define_conditions(tree))
-            layout.addWidget(define_bt)
+            layout.addWidget(define_bt, alignment=Qt.AlignmentFlag.AlignLeft)
 
             def finished():
                 self._apply_checked()

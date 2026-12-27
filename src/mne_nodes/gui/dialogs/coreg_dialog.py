@@ -95,6 +95,7 @@ class CoregWidget(QWidget):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         buttons = QHBoxLayout()
+        buttons.addStretch()
         self.refresh_button = QPushButton(icon("refresh"), "Refresh")
         self.refresh_button.clicked.connect(self.update_widgets)
         self.auto_button = QPushButton(icon("auto"), "Automatic coregistration")

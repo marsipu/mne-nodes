@@ -147,7 +147,7 @@ class RecordingImportWidget(QWidget):
         layout.addWidget(CollapsibleSection("Label assistance", assistance))
         import_button = QPushButton(icon("import"), "Import")
         import_button.clicked.connect(self._import)
-        layout.addWidget(import_button)
+        layout.addWidget(import_button, alignment=Qt.AlignmentFlag.AlignRight)
 
     @property
     def infos(self) -> list[RecordingInfo]:

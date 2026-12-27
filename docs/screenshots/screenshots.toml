@@ -162,8 +162,8 @@ color = "#1e88e5"
 position = "left"
 
 [[screenshots.highlights]]
-target = "node:input.fold_marker"
-text = "Unavailable outputs, click to show"
+target = "output:input.raw_er"
+text = "Unavailable outputs are dimmed"
 color = "#757575"
 position = "right"
 

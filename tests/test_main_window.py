@@ -10,7 +10,10 @@ from qtpy.QtWidgets import QDialog, QMenu
 from mne_nodes.backend.example_datasets import EXAMPLE_DATASETS
 from mne_nodes.backend.io import type_json_hook
 from mne_nodes.gui.dialogs.dataset_folders_dialog import DatasetFoldersDialog
-from mne_nodes.gui.dialogs.freesurfer_coregistration_dialog import FreeSurferDialog
+from mne_nodes.gui.dialogs.freesurfer_coregistration_dialog import (
+    FreeSurferDialog,
+    ReconstructionsWidget,
+)
 from mne_nodes.gui.main_window import DOCUMENTATION_URL, MainWindow
 from mne_nodes.gui.node.node_viewer import GraphState
 from mne_nodes.gui.welcome_tour import WELCOME_CONFIG_PATH
@@ -238,6 +241,14 @@ def test_change_derivative_storage(main_window, monkeypatch, tmp_path, case, sto
         folders.rows.set_folder(storage, tmp_path / "other")
         folders.close()
         assert freesurfer.reconstructions.subjects.model._data == ["sub-new"]
+        opened = []
+        monkeypatch.setattr(
+            "mne_nodes.gui.dialogs.freesurfer_coregistration_dialog.start_freeview",
+            lambda subject, **_kwargs: opened.append(subject) or Mock(),
+        )
+        monkeypatch.setattr(ReconstructionsWidget, "processes", [])
+        freesurfer.reconstructions.open_freeview()
+        assert opened == ["sub-new"]
 
 
 def test_replacing_input_node_removes_previous_dataset(main_window):

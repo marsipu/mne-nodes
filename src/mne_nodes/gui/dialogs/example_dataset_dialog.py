@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from qtpy.QtCore import Signal
+from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (
     QButtonGroup,
     QDialog,
@@ -78,7 +78,7 @@ class ExampleDatasetWidget(QWidget):
         layout.addStretch()
         self.add_button = QPushButton(icon("sample"), "Add dataset")
         self.add_button.clicked.connect(lambda: self.add(self.choices.dataset))
-        layout.addWidget(self.add_button)
+        layout.addWidget(self.add_button, alignment=Qt.AlignmentFlag.AlignRight)
 
     def add(self, key: str) -> None:
         """Write an example dataset, unless it is there already, and select it."""

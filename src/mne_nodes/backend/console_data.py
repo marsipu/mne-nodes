@@ -120,7 +120,14 @@ def _computation(controller, nodes, outputs, items, target, worker_signals) -> d
     needed = {a for node in nodes if node.name in names for a in node.ancestors}
     # Results marked to be overwritten on every run are still up to date.
     nodes = [
-        replace(node, description={**node.description, "force_overwrite": False})
+        replace(
+            node,
+            description={
+                **node.description,
+                "force_overwrite": False,
+                "overwrite_files": False,
+            },
+        )
         for node in nodes
         if node.name in needed
     ]
@@ -431,6 +438,8 @@ def load_data(*names: str):
 
 def _load(plan: dict, names: list[str]) -> dict:
     """Return the data of the outputs of one plan by name."""
+    # Importing and opening the pipeline already take a while.
+    print(f"Loading {', '.join(names)}...", flush=True)
     import mne
 
     from mne_nodes.backend.pipeline_script import Pipeline
@@ -442,10 +451,10 @@ def _load(plan: dict, names: list[str]) -> dict:
     with process_log.quiet(), mne.use_log_level("warning"):
         pipeline = Pipeline(plan["config_path"])
         _register(pipeline.ct, plan["function_meta"])
-        for entry in plan["saved"]:
+        saved = [entry for entry in plan["saved"] if entry["variable"] in data]
+        for index, entry in enumerate(saved, 1):
             name = entry["variable"]
-            if name not in data:
-                continue
+            print(f"  {index}/{len(saved)} {name} of {entry['item']}", flush=True)
             data[name][entry["item"]] = _load_saved(pipeline, entry, outputs[name])
             if entry["outdated"]:
                 outdated.add(name)
@@ -456,6 +465,11 @@ def _load(plan: dict, names: list[str]) -> dict:
                 print(
                     f"Computing {', '.join(step['variables'])} with "
                     f"{', '.join(step['nodes'])}, as there is no saved file...",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"  Reading {', '.join(step['variables'])} from the dataset...",
                     flush=True,
                 )
             result = {"pipeline": pipeline, "loaded": {}}

@@ -19,6 +19,9 @@ its `subjects` folder if there is one. The **Reconstructions** tab lists them.
 | In another folder you want to keep using | Choose it as **FreeSurfer subjects** in **BIDS > Dataset folders...**, which the **Reconstructions** tab links to |
 | To be copied into the dataset | Click **Import FreeSurfer subjects...** |
 
+Nodes always use this directory. Functions with a parameter for it, e.g.
+`subjects_dir`, get it from mne-nodes, so their nodes don't show the parameter.
+
 The import copies the checked subjects. It never overwrites existing subjects
 and never changes the originals.
 
@@ -33,11 +36,14 @@ copy of the folder.
 
 ## Run FreeSurfer from mne-nodes
 
-You need:
+You need FreeSurfer with a license. On Windows, install it inside
+[WSL](https://learn.microsoft.com/windows/wsl/install), together with MNE.
 
-* FreeSurfer with a license. On Windows, install it inside
-  [WSL](https://learn.microsoft.com/windows/wsl/install), together with MNE.
-* The `mne-nodes_freesurfer` [plugin](plugins.md).
+The `recon-all` node is part of mne-nodes. The `mne-functions`
+[plugin](plugins.md) adds the functions of MNE that use FreeSurfer, such as
+`make_watershed_bem` and `make_scalp_surfaces`. They run in the FreeSurfer
+environment without further settings. The former `mne-nodes_freesurfer` plugin is no
+longer needed.
 
 Open **Settings > FreeSurfer**, or click **Set up FreeSurfer in the settings** in
 **BIDS > FreeSurfer and coregistration...**. Expand **Installation instructions** for
@@ -82,7 +88,35 @@ Then connect the input node to the FreeSurfer nodes:
 
 !!! warning
     `recon-all` can take hours and needs a lot of disk space. Check the inputs
-    before you start it.
+    before you start it. It is skipped for subjects that already have a finished
+    reconstruction.
+
+### Look at a subject in FreeView
+
+Select a subject in the **Reconstructions** tab and click **Open in FreeView**, the
+viewer of FreeSurfer. It shows the T1 image with the white, pial and BEM surfaces, so
+you can check `recon-all` and `make_watershed_bem`. You can close the
+dialog and keep working in mne-nodes while FreeView is open. On Windows, this needs WSL 2 with support for
+[Linux GUI apps](https://learn.microsoft.com/windows/wsl/tutorials/gui-apps).
+
+### When nodes run again
+
+Nodes such as `make_watershed_bem` or `recon-all` have no output that can be saved.
+They write files into the folder of the subject instead. mne-nodes records the
+settings in `mne-nodes/<node>.json` in this folder and skips the node in later runs,
+until a parameter of it or of a previous node changes, or one of its files is missing.
+
+To run the node every time, turn on **Overwrite files**, the button with the file
+icon in the upper-right corner of the node. This also updates the saved results of
+the following nodes.
+
+Surfaces that were not created by a run of this version, e.g. by FreeSurfer or MNE
+directly, are used as they are: the watershed node is skipped if all its files exist.
+mne-nodes doesn't know their parameters, so changing a parameter has no effect on them.
+Turn on **Overwrite files** for one run to replace them. If only some of the files
+exist, or `recon-all` ran again after they were made, the node fails instead of
+replacing them unasked.
 
 For your own functions that need FreeSurfer, enable **Run in FreeSurfer
-environment** in the [function importer](function_importer.md).
+environment** in the [function importer](function_importer.md). It is enabled
+automatically for functions of MNE-Python added with **Add Package API...**.

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import atexit
 import codecs
+import json
 import queue
 import re
 import sys
 import time
+from contextlib import suppress
 from functools import wraps
 from html import escape
 from threading import Event, Lock
@@ -19,6 +21,7 @@ from qtpy.QtWidgets import (
     QLabel,
     QMainWindow,
     QPlainTextEdit,
+    QStackedWidget,
     QTabBar,
     QTabWidget,
     QVBoxLayout,
@@ -29,9 +32,12 @@ from rich.ansi import AnsiDecoder
 from mne_nodes.backend.execution import Process
 from mne_nodes.backend.settings import Settings
 from mne_nodes.backend.streams import init_streams
+from mne_nodes.gui.dialogs.process_output_dialog import ProcessOutputDialog
 from mne_nodes.gui.dialogs.user_interaction import ask_user
 from mne_nodes.gui.gui_theme import code_font
 from mne_nodes.gui.gui_utils import fit_to_window
+from mne_nodes.gui.run_overview import RunOverview
+from mne_nodes.gui.run_status_bar import RunStatusBar
 from mne_nodes.logger import logger
 
 # Maximum initial share of the main window, keeping the node canvas usable.
@@ -54,6 +60,9 @@ def _close_running_workers() -> None:
 class StreamWorkerSignals(QObject):
     text_ready = Signal(str)
     progress_ready = Signal(str, bool)  # progress line + finished flag
+    # Status, error, result or parallel output of a run, see backend.run_status
+    message_ready = Signal(object)
+    finished = Signal()  # all output was emitted
 
 
 class StreamWorker(QRunnable):
@@ -66,6 +75,8 @@ class StreamWorker(QRunnable):
     - If a segment contains newlines, the first line is progress, remaining
       lines are normal output (emitted AFTER progress update).
     - A newline finishes the current progress line.
+    - Lines with messages of a run, e.g. its status, are emitted separately and not
+      shown.
     - Queue size is limited to prevent memory issues on massive output bursts.
 
     ``stop`` finishes after emitting queued output. ``close`` discards it and
@@ -78,6 +89,8 @@ class StreamWorker(QRunnable):
         r"|\x1b\[(?![\d;:]*m)[0-?]*[ -/]*[@-~]"
     )
     _RE_INCOMPLETE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?$")
+    _RE_STATUS = re.compile(r"\x1e(\{[^\x1e\n]*\})\x1e\r?\n")
+    _RE_INCOMPLETE_STATUS = re.compile(r"\x1e[^\x1e\n]*(?:\x1e\r?)?$")
 
     def __init__(self, flush_interval_ms: int = 50, max_chunk_size: int = 5000):
         super().__init__()
@@ -110,6 +123,8 @@ class StreamWorker(QRunnable):
         self._carriage_return = dict.fromkeys(self._decoders, "")
         self._converter = Ansi2HTMLConverter(inline=True)
         _running_workers.add(self)
+        # It mostly waits, so it must not take a thread from background tasks.
+        QThreadPool.globalInstance().releaseThread()
         QThreadPool.globalInstance().start(self)
 
     # Public API ---------------------------------------------------------
@@ -200,6 +215,8 @@ class StreamWorker(QRunnable):
         try:
             self._process_queue()
         finally:
+            self._emit("finished")
+            QThreadPool.globalInstance().reserveThread()
             _running_workers.discard(self)
             self._done.set()
 
@@ -222,7 +239,13 @@ class StreamWorker(QRunnable):
                 data = self._decoders[kind].decode(data)
             data = self._incomplete[kind] + data
             self._incomplete[kind] = ""
-            if match := self._RE_INCOMPLETE.search(data):
+            for message in self._RE_STATUS.findall(data):
+                # It can be incomplete if output was dropped.
+                with suppress(ValueError):
+                    self._emit("message_ready", json.loads(message))
+            data = self._RE_STATUS.sub("", data)
+            incomplete = self._RE_INCOMPLETE_STATUS.search(data)
+            if match := incomplete or self._RE_INCOMPLETE.search(data):
                 self._incomplete[kind] = match.group()
                 data = data[: match.start()]
             data = self._carriage_return[kind] + self._RE_CONTROL.sub("", data)
@@ -435,12 +458,121 @@ class NotificationTabs(QTabWidget):
         bubble.setVisible(count != 0)
 
 
-class ConsoleDock(QDockWidget):
-    """A Console Dock containing multiple consoles.
+class RunView(QWidget):
+    """A run with its console and status, and its overview when it ended.
 
-    Rather than having error resolution here, it would be better to
-    generate a report from the script and handling errors there too.
+    The output of each process of a parallel run can be opened in a dialog.
     """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.process: Process | None = None
+        self.items: list[dict] = []
+        self._exited = False
+        self._stopped_by_user = False
+        # Those of parallel processes, by their number
+        self._outputs: dict[int, ProcessOutputDialog] = {}
+        self.console = ConsoleWidget()
+        self.status_bar = RunStatusBar()
+        self.status_bar.stop_requested.connect(self.stop)
+        self.status_bar.overview_requested.connect(self.show_overview)
+        self.status_bar.output_requested.connect(self.show_output)
+        console_page = QWidget()
+        layout = QVBoxLayout(console_page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.console, 1)
+        layout.addWidget(self.status_bar)
+        self.overview = RunOverview()
+        self.overview.console_requested.connect(self.show_console)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(console_page)
+        self.pages.addWidget(self.overview)
+        QVBoxLayout(self).addWidget(self.pages)
+        signals = self.console.stream_worker.signals
+        signals.message_ready.connect(self._show_message)
+        signals.finished.connect(self._output_finished)
+
+    def set_process(self, process: Process) -> None:
+        """Follow the process of the run, which writes to ``console``."""
+        self.process = process
+        process.allFinished.connect(self._process_finished)
+
+    @property
+    def is_running(self) -> bool:
+        """Whether the process of the run has not ended."""
+        try:
+            return self.process.state() != QProcess.ProcessState.NotRunning
+        except RuntimeError:
+            # Finished processes delete themselves.
+            return False
+
+    def stop(self) -> bool:
+        """Stop the run if the user confirms. Returns whether it ended."""
+        if self.is_running:
+            text = f"Do you really want to stop run {self.process.proc_id}?"
+            if not ask_user(text, parent=self):
+                return False
+            # It may have finished and deleted itself while asking.
+            if self.is_running:
+                self._stopped_by_user = True
+                self.process.kill_tree()
+        return True
+
+    def show_overview(self) -> None:
+        """Show the results of the run instead of its console."""
+        self.pages.setCurrentWidget(self.overview)
+
+    def show_console(self) -> None:
+        """Show the output of the run instead of its overview."""
+        self.pages.setCurrentIndex(0)
+
+    def _output(self, process: int) -> ProcessOutputDialog:
+        """Return the dialog with the output of a process, created if needed."""
+        if process not in self._outputs:
+            dialog = ProcessOutputDialog(process, ConsoleWidget(), self)
+            self._outputs[process] = dialog
+        return self._outputs[process]
+
+    def show_output(self, process: int) -> None:
+        """Open the output of a parallel process, which stays usable next to others."""
+        dialog = self._output(process)
+        dialog.show()
+        dialog.raise_()
+
+    def _show_message(self, message: dict) -> None:
+        if "run_error" in message:
+            self.status_bar.add_error(message["run_error"])
+        elif "run_item" in message:
+            self.items.append(message["run_item"])
+        elif "run_output" in message:
+            output = message["run_output"]
+            dialog = self._output(output["process"])
+            if output["item"] is not None:
+                dialog.set_item(output["item"])
+            dialog.console.push_stdout(output["text"])
+        else:
+            self.status_bar.set_status(message)
+
+    def _process_finished(self) -> None:
+        self._exited = True
+        self.status_bar.stop(by_user=self._stopped_by_user)
+
+    def _output_finished(self) -> None:
+        """Show the overview when all messages of the run arrived."""
+        for dialog in self._outputs.values():
+            dialog.console.stop_streams()
+        status, errors = self.status_bar.status, self.status_bar.errors
+        # Otherwise, only the console tells why the run did not start.
+        if self._exited and (status or errors or self._stopped_by_user):
+            self.overview.show_run(
+                status, self.items, errors, stopped=self._stopped_by_user
+            )
+            self.status_bar.overview_button.show()
+            self.show_overview()
+
+
+class ConsoleDock(QDockWidget):
+    """A dock with the runs, each in a tab with its console and overview."""
 
     process_started = Signal()
 
@@ -448,12 +580,19 @@ class ConsoleDock(QDockWidget):
         super().__init__("Console", parent)
         self.ct = controller
         self.processes = []
+        self._n_runs = 0
         self.setAllowedAreas(
             Qt.DockWidgetArea.LeftDockWidgetArea
             | Qt.DockWidgetArea.RightDockWidgetArea
             | Qt.DockWidgetArea.BottomDockWidgetArea
         )
-        self.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+        # Without DockWidgetMovable, a detached dock cannot be dragged back.
+        feature = QDockWidget.DockWidgetFeature
+        self.setFeatures(
+            feature.DockWidgetClosable
+            | feature.DockWidgetMovable
+            | feature.DockWidgetFloatable
+        )
         self.tab_widget = QTabWidget(self)
         self.tab_widget.setMovable(False)
         self.tab_widget.setDocumentMode(False)
@@ -477,45 +616,47 @@ class ConsoleDock(QDockWidget):
         main_window.resizeDocks([self], [extent], orientation)
 
     def start_process(self, program, arguments):
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
-        console = ConsoleWidget()
-        process_idx = self.tab_widget.count()
-        layout.addWidget(console)
-        self.tab_widget.addTab(widget, f"Process {process_idx}")
-        self.tab_widget.setCurrentWidget(widget)
+        """Start a run in the tab of a finished one, or in a new one if all are busy.
+
+        The output and overview of the finished run are removed.
+        """
+        self._n_runs += 1
+        view = RunView()
+        process_idx = next(
+            (
+                index
+                for index in range(self.tab_widget.count())
+                if not self.tab_widget.widget(index).is_running
+            ),
+            len(self.processes),
+        )
+        if process_idx < len(self.processes):
+            self._remove_run(process_idx)
+        self.tab_widget.insertTab(process_idx, view, f"Run {self._n_runs}")
+        self.tab_widget.setCurrentWidget(view)
         # Show after adding the console, so its size hint sizes the dock.
         if not self.isVisible():
             self.setVisible(True)
         # Create process
         process = Process(
-            proc_id=process_idx,
-            console=console,
+            proc_id=self._n_runs,
+            console=view.console,
             working_directory=self.ct.deriv_root,
             self_destruct=True,
         )
-        self.processes.append(process)
+        self.processes.insert(process_idx, process)
         process.started.connect(self.process_started)
+        view.set_process(process)
         # Start process
         process.start(program, arguments)
         return process
 
     def _close_process(self, process_idx):
-        process = self.processes[process_idx]
-        try:
-            if process.state() != QProcess.ProcessState.NotRunning:
-                ans = ask_user(f"Do you really want to stop process {process_idx}?")
-                if ans:
-                    # Kill process
-                    process.kill()
-                else:
-                    return
-        except RuntimeError:
-            logger.debug(f"Process {process_idx} already deleted.")
-        # Remove process
+        if self.tab_widget.widget(process_idx).stop():
+            self._remove_run(process_idx)
+
+    def _remove_run(self, process_idx: int) -> None:
         self.processes.pop(process_idx)
-        # Remove tab
-        widget = self.tab_widget.widget(process_idx)
+        view = self.tab_widget.widget(process_idx)
         self.tab_widget.removeTab(process_idx)
-        if widget is not None:
-            widget.deleteLater()
+        view.deleteLater()

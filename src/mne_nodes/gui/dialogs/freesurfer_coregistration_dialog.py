@@ -1,8 +1,20 @@
 """Dialog for FreeSurfer reconstructions and coregistration."""
 
-from qtpy.QtCore import QSize, Signal
-from qtpy.QtWidgets import QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget
+import subprocess
+from typing import ClassVar
 
+from qtpy.QtCore import QSize, Signal
+from qtpy.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mne_nodes.backend.freesurfer import start_freeview
+from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregWidget
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
@@ -18,12 +30,15 @@ class ReconstructionsWidget(QWidget):
 
     subjects_changed = Signal()
     folders_requested = Signal()
+    # Keep the processes of FreeView, whose windows stay open without the dialog
+    processes: ClassVar[list[subprocess.Popen]] = []
 
     def __init__(self, controller, parent=None) -> None:
         super().__init__(parent)
         self.ct = controller
         layout = QVBoxLayout(self)
         self.subjects = SimpleList([], title="Available subjects")
+        self.subjects.view.doubleClicked.connect(self.open_freeview)
         layout.addWidget(self.subjects, 1)
         self.location = LinkLabel(
             "Are they in another folder?", "Choose it in the dataset folders"
@@ -38,7 +53,18 @@ class ReconstructionsWidget(QWidget):
         layout.addWidget(self.empty)
         self.import_button = QPushButton(icon("brain"), "Import FreeSurfer subjects...")
         self.import_button.clicked.connect(self._import_subjects)
-        layout.addWidget(self.import_button)
+        self.freeview_button = QPushButton(icon("overview"), "Open in FreeView")
+        self.freeview_button.setToolTip(
+            "Show the T1 image with the white (yellow) and pial (red) surfaces, the BEM "
+            "surfaces and the segmentation (hidden) of the selected subject, if they "
+            "exist."
+        )
+        self.freeview_button.clicked.connect(self.open_freeview)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.import_button)
+        buttons.addWidget(self.freeview_button)
+        buttons.addStretch()
+        layout.addLayout(buttons)
         self.refresh_subjects()
 
     def _import_subjects(self) -> None:
@@ -46,11 +72,38 @@ class ReconstructionsWidget(QWidget):
         dialog.subjects_imported.connect(self.subjects_changed)
         dialog.open()
 
+    def open_freeview(self) -> None:
+        """Open the selected subject, reporting problems of the setup as a warning."""
+        # Not the current one, which is unset until a subject is clicked.
+        selected = self.subjects.get_selected()
+        if not selected:
+            return
+        subject = selected[0]
+        try:
+            process = BackgroundTask.run(
+                self,
+                start_freeview,
+                title=f"Opening {subject} in FreeView",
+                subject=subject,
+                subjects_dir=self.ct.subjects_dir,
+                distribution=self.ct.settings.get("wsl_distribution"),
+            )
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            warning_message(
+                f"{error}\n\nCheck the installation in Settings > FreeSurfer.",
+                parent=self,
+            )
+            return
+        self.processes[:] = [p for p in self.processes if p.poll() is None]
+        self.processes.append(process)
+
     def refresh_subjects(self) -> None:
         """Show the subjects in the subjects directory."""
         self.location.setToolTip(str(self.ct.subjects_dir or ""))
         subjects = self.ct.get_datatype_items("subject")
         self.subjects.replace_data(subjects)
+        self.subjects.select(subjects[:1])
+        self.freeview_button.setEnabled(bool(subjects))
         self.empty.setVisible(not subjects)
         self.import_button.setEnabled(self.ct.bids_root is not None)
 

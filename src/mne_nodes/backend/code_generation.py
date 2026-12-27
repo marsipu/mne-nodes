@@ -652,6 +652,8 @@ class CodeGenerator:
                 for label, value in zip(labels, values, strict=True)
             )
             calls.append(f"{parameter}=routes({{{entries}}})")
+        if n.get("overwrite_files"):
+            calls.append("force=True")
         call = f"nodes.{self._functions[n['name']]}({', '.join(calls)})"
         return f"{', '.join(outputs)} = {call}\n" if outputs else f"{call}\n"
 

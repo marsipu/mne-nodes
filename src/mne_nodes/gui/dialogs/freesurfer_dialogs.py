@@ -58,10 +58,6 @@ def _installation_steps() -> str:
         ]
     else:
         steps = [f"Install {freesurfer} and its license."]
-    steps.append(
-        "Add the <b>mne-nodes_freesurfer</b> plugin with <b>Plugins &gt; Add "
-        "Plugin...</b>. It provides the FreeSurfer nodes."
-    )
     items = "".join(f"<li>{step}</li>" for step in steps)
     return (
         f'<ol style="margin: 0px 0px 0px -20px;">{items}</ol>'
@@ -118,7 +114,7 @@ class FreeSurferSetupWidget(QWidget):
             "which needs a valid license. Nothing is installed or changed."
         )
         self.discover_button.clicked.connect(self.discover)
-        layout.addWidget(self.discover_button)
+        layout.addWidget(self.discover_button, alignment=Qt.AlignmentFlag.AlignRight)
 
     def _save_distribution(self) -> None:
         if iswin:
@@ -221,6 +217,7 @@ class FreeSurferImportDialog(QDialog):
         )
         self.directory_button.clicked.connect(self._choose_directory)
         choices.addWidget(self.directory_button)
+        choices.addStretch()
         layout.addLayout(choices)
         self.subjects = CheckList([], checked=self.checked, ui_button_pos="bottom")
         self.subjects.checkedChanged.connect(self._selection_changed)
@@ -231,7 +228,7 @@ class FreeSurferImportDialog(QDialog):
         self.import_button = QPushButton(icon("import"), "Import selected subjects")
         self.import_button.clicked.connect(self._import)
         self.import_button.setEnabled(False)
-        layout.addWidget(self.import_button)
+        layout.addWidget(self.import_button, alignment=Qt.AlignmentFlag.AlignRight)
         add_close_button(self, layout)
 
     def _choose_subject(self) -> None:

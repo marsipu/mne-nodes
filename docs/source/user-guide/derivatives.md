@@ -36,6 +36,9 @@ determines whether
 different saved histories may be reused; the policy does not relabel old results
 as if they had been produced with current parameters.
 
+Nodes that only write files of a FreeSurfer subject have
+[their own button](freesurfer.md#when-nodes-run-again) for this.
+
 ## Where results go
 
 Results are stored in `<BIDS-root>/derivatives/mne-nodes`, which mne-nodes

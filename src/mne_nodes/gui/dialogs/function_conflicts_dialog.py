@@ -1,131 +1,114 @@
-"""Dialog for resolving function names shared by different plugins."""
+"""Dialog for choosing between functions shared by different plugins."""
 
 import pandas as pd
 from qtpy.QtWidgets import (
     QAbstractItemView,
+    QAbstractScrollArea,
     QDialog,
     QDialogButtonBox,
+    QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
-from mne_nodes.backend.function_conflicts import new_name_error
+from mne_nodes.gui.base_dialog import BaseDialog
+from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
 
-# Resolutions by their text in the table
-RESOLUTIONS = {
-    "Choose...": "",
-    "Keep existing": "existing",
-    "Use incoming": "incoming",
-    "Keep both: node alias": "alias",
-    "Keep both: rename Python source": "source",
-}
-_COLUMNS = (
-    "Function",
-    "Existing plugin / source",
-    "Incoming plugin / source",
-    "Resolution",
-    "New name",
-)
+UNDECIDED = "Choose..."
 
 
-class FunctionConflictDialog(QDialog):
-    """Choose a plugin implementation or retain both with a unique name."""
+class FunctionConflictDialog(BaseDialog):
+    """Choose which plugin's version of each shared function to use."""
+
+    close_button = False
 
     def __init__(
-        self,
-        conflicts: dict[str, tuple[str, str]],
-        occupied: set[str],
-        parent: QWidget | None = None,
-        *,
-        source_renamable: set[str] | None = None,
+        self, conflicts: dict[str, tuple[str, str]], parent: QWidget | None = None
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Conflicting Plugin Functions")
-        self.resize(1000, 400)
-        self.choices: dict[str, tuple[str, str]] | None = None
-        self.occupied = occupied
-        self.source_renamable = source_renamable or set()
+        self.setWindowTitle("Functions in Several Plugins")
+        self.conflicts = conflicts
+        self.choices: dict[str, str] | None = None
         layout = QVBoxLayout(self)
         label = QLabel(
-            "These plugins provide the same node name, not necessarily identical "
-            "code. Choose an implementation or rename the incoming function.\n"
-            "Aliases only affect this pipeline. Source renames update local Python "
-            "and JSON files, keeping the old Python name as a compatibility alias. "
-            "Enter a new name only to keep both."
+            "Several plugins provide these functions. Which version should this "
+            "pipeline use?"
         )
         label.setWordWrap(True)
         layout.addWidget(label)
-        rows = [
-            [name, *origins, "Choose...", ""] for name, origins in conflicts.items()
-        ]
         self.table = EditPandasTable(
-            pd.DataFrame(rows, columns=_COLUMNS),
+            pd.DataFrame(
+                [[name, UNDECIDED] for name in conflicts],
+                columns=["Function", "Use version of"],
+            ),
             ui_buttons=False,
             parent=self,
             resize_rows=True,
             resize_columns=True,
-            read_only_columns=_COLUMNS[:3],
+            read_only_columns=["Function"],
             parse_values=False,
-            choices={"Resolution": self.options},
+            choices={"Use version of": self.options},
         )
-        self.table.view.setEditTriggers(QAbstractItemView.EditTrigger.AllEditTriggers)
+        view = self.table.view
+        view.setEditTriggers(QAbstractItemView.EditTrigger.AllEditTriggers)
+        view.setSizeAdjustPolicy(QAbstractScrollArea.SizeAdjustPolicy.AdjustToContents)
+        view.horizontalHeader().setStretchLastSection(True)
+        view.verticalHeader().hide()
         layout.addWidget(self.table)
-        self.error = QLabel()
-        self.error.setWordWrap(True)
-        layout.addWidget(self.error)
+        if len(conflicts) > 1:
+            all_layout = QHBoxLayout()
+            all_layout.addWidget(QLabel("Use all of:"))
+            for plugin in dict.fromkeys(p for pair in conflicts.values() for p in pair):
+                button = QPushButton(plugin)
+                button.setAutoDefault(False)
+                button.clicked.connect(lambda _, plugin=plugin: self.use_all(plugin))
+                all_layout.addWidget(button)
+            all_layout.addStretch()
+            layout.addLayout(all_layout)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        self.ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self.table.model.dataChanged.connect(self._update_ok)
+        self._update_ok()
+        self.resize(fit_to_window(self, (0.5, 0.7)))
 
     def options(self, row: int) -> list[str]:
-        """Return the resolutions for the function in a row of the table."""
-        name = self.table.dataframe["Function"].iloc[row]
-        return [
-            text
-            for text, mode in RESOLUTIONS.items()
-            if mode != "source" or name in self.source_renamable
-        ]
+        """Return the plugins providing the function in a row of the table."""
+        return [UNDECIDED, *self.conflicts[self.table.dataframe["Function"].iloc[row]]]
+
+    def use_all(self, plugin: str) -> None:
+        """Choose a plugin for all functions it provides."""
+        for row, plugins in enumerate(self.conflicts.values()):
+            if plugin in plugins:
+                self.table.model.set_row(row, {"Use version of": plugin})
+        self._update_ok()
+
+    def _chosen(self) -> dict[str, str]:
+        table = self.table.dataframe
+        return dict(zip(table["Function"], table["Use version of"], strict=True))
+
+    def _update_ok(self) -> None:
+        self.ok_button.setEnabled(UNDECIDED not in self._chosen().values())
 
     def accept(self) -> None:
-        """Require an explicit choice and unique, valid names before accepting."""
-        choices = {}
-        occupied = set(self.occupied)
-        resolutions = self.table.dataframe[["Function", "Resolution", "New name"]]
-        for name, resolution, new_name in resolutions.itertuples(index=False):
-            mode = RESOLUTIONS[resolution]
-            new_name = new_name.strip()
-            if not mode:
-                self.error.setText(f"Choose a resolution for {name}.")
-                return
-            if mode in ("alias", "source"):
-                error = new_name_error(name, new_name, occupied)
-                if error is not None:
-                    self.error.setText(error)
-                    return
-                occupied.add(new_name)
-            else:
-                new_name = ""
-            choices[name] = (mode, new_name)
-        self.choices = choices
+        """Keep the choices, which are complete once **OK** is enabled."""
+        self.choices = self._chosen()
         super().accept()
 
 
 def ask_function_conflicts(
     conflicts: dict[str, tuple[str, str]],
-    occupied: set[str],
-    *,
-    source_renamable: set[str] | None = None,
-) -> dict[str, tuple[str, str]] | None:
-    """Return explicit resolutions, or None if loading was cancelled."""
-    dialog = FunctionConflictDialog(
-        conflicts, occupied, dialog_parent(None), source_renamable=source_renamable
-    )
+) -> dict[str, str] | None:
+    """Return the chosen plugins, or None if loading was cancelled."""
+    dialog = FunctionConflictDialog(conflicts, dialog_parent(None))
     if dialog.exec() == QDialog.DialogCode.Accepted:
         return dialog.choices
     return None
