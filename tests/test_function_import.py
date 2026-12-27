@@ -656,6 +656,29 @@ def test_explicit_package_api_import(
     assert set(skipped) == {"selected_api:Data.create"}
 
 
+def test_functions_needing_freesurfer_are_detected():
+    """Only functions that never work without FreeSurfer run in its environment."""
+    configs, _ = generate_api_configs(
+        parse_api_placeholders(
+            "# mne-nodes: mne.bem:make_watershed_bem\n"
+            "# mne-nodes: mne.bem:make_scalp_surfaces\n"
+            "# mne-nodes: mne:create_default_subject\n"
+            # Needs it for one of its methods
+            "# mne-nodes: mne:decimate_surface\n"
+            "# mne-nodes: mne:make_bem_model\n"
+        ),
+        "x",
+    )
+    assert {name for name in configs if configs[name].get("uses_freesurfer")} == {
+        "make_watershed_bem",
+        "make_scalp_surfaces",
+        "create_default_subject",
+    }
+    # Following nodes get the subject.
+    assert list(configs["make_watershed_bem"]["outputs"]) == ["subject"]
+    assert "subject" in configs["make_watershed_bem"]["inputs"]
+
+
 def test_mne_api_generation_keeps_io_registry(tmp_path):
     """The MNE placeholders build node and derivative-I/O configurations."""
     from mne_nodes.backend.api_metadata import ApiMetadataBuilder

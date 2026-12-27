@@ -69,6 +69,7 @@ from mne_nodes.backend.freesurfer import (
     ExternalError,
     discover_freesurfer,
     find_freesurfer_subjects,
+    freesurfer_nodes,
     run_freesurfer_function,
     run_freesurfer_subprocess,
     stream_subprocess,
@@ -268,7 +269,8 @@ class Controller:
         self.plugins = {}
         # Source files of installed plugins, found again in each session
         self.package_plugin_paths: dict[str, dict[str, Any]] = {}
-        self.function_meta = {}
+        # Functions of plugins, which replace built-in nodes of the same name
+        self.function_meta = freesurfer_nodes()
         # Built-in read/write functions, which are not shown as nodes
         self.io_meta = io_functions()
         self.installed_plugins: dict[str, dict[str, Any]] = {}
@@ -2755,11 +2757,13 @@ class Controller:
             for fn in functions
             if fn in self.function_meta
             and self.function_meta[fn].get("plugin") != plugin_name
+            and not self.function_meta[fn].get("builtin")
         ]
         old_functions = {
             fn: deepcopy(meta)
             for fn, meta in self.function_meta.items()
             if meta.get("plugin") == plugin_name
+            or (meta.get("builtin") and fn in functions)
         }
         if duplicate_functions:
             if not can_ask_user():
@@ -3140,6 +3144,8 @@ class Controller:
             missing = {n: r for n, r in missing.items() if n not in self.plugins}
             failed = {n: r for n, r in failed.items() if n not in self.plugins}
             self.missing_plugins = missing | failed
+            # Its nodes are now part of mne-nodes and mne-functions.
+            missing.pop("freesurfer", None)
             if missing:
                 self._report_missing_plugins(missing)
             if failed:
@@ -3391,15 +3397,19 @@ class Controller:
             Function names that were removed from ``function_meta``.
         """
         self.plugins.pop(plugin_name, None)
-        functions_to_remove = [
-            fn
-            for fn, pm in self.function_meta.items()
-            if pm.get("plugin") == plugin_name
-        ]
-        for fn in functions_to_remove:
-            self.function_meta.pop(fn, None)
+        removed = {
+            fn: self.function_meta.pop(fn)
+            for fn, pm in list(self.function_meta.items())
+            if pm.get("plugin") == plugin_name and not pm.get("builtin")
+        }
+        # Built-in nodes are available again without the plugin replacing them.
+        builtin = {fn: pm for fn, pm in freesurfer_nodes().items() if fn in removed}
+        self.function_meta.update(builtin)
+        functions_to_remove = [fn for fn in removed if fn not in builtin]
 
         if remove_nodes:
+            if builtin:
+                self.signals.functions_changed.emit({fn: removed[fn] for fn in builtin})
             self.signals.functions_removed.emit(functions_to_remove)
 
         return functions_to_remove
@@ -3455,7 +3465,7 @@ class Controller:
             Name of the plugin to remove.
         """
         # Unload from current session (also removes viewer nodes)
-        self._unload_plugin_session(plugin_name)
+        removed = self._unload_plugin_session(plugin_name)
 
         # Remove from config
         plugin_meta_config = self.get("plugin_meta", {})
@@ -3466,6 +3476,19 @@ class Controller:
         disabled_plugins = set(self.settings.get("disabled_plugins", []))
         disabled_plugins.discard(plugin_name)
         self.settings.set("disabled_plugins", list(disabled_plugins))
+        # Other plugins provide the functions again that this one was chosen for.
+        aliases = deepcopy(self.get("function_aliases", {}))
+        aliases.pop(plugin_name, None)
+        restored = []
+        for name, functions in aliases.items():
+            hidden = [fn for fn in removed if functions.get(fn, fn) is None]
+            for fn in hidden:
+                functions.pop(fn)
+            if hidden and name in self.plugins:
+                restored.append(name)
+        self.set("function_aliases", aliases)
+        for name in restored:
+            self.load_recent_plugins(name)
 
     def reload_plugins(self, plugin_name: str | None = None) -> None:
         """Reload all plugins in the controller.

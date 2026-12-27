@@ -349,6 +349,19 @@ def _file_extension(func_name, func_config):
     return None
 
 
+# Files of the FreeSurfer subject by the functions writing them, see "Files of a
+# subject" in docs/source/development/freesurfer.md
+SUBJECT_FILES = {
+    "make_watershed_bem": [
+        *(
+            f"bem/watershed/{{subject}}_{surface}_surface"
+            for surface in ("brain", "inner_skull", "outer_skull", "outer_skin")
+        ),
+        "bem/{subject}-head.fif",
+    ]
+}
+
+
 def generate(script_path):
     """Return the function config, the I/O registry and a generation report.
 
@@ -379,6 +392,10 @@ def generate(script_path):
     config, skipped = generate_api_configs(
         placeholders, PLUGIN_CATEGORY, builder=_metadata, skip_unsupported=True
     )
+
+    for name, files in SUBJECT_FILES.items():
+        if name in config:
+            config[name]["subject_files"] = files
 
     # Fallback for objects with no free write_* function (e.g. Epochs, saved via
     # Epochs.save()): map each class's accepted port names to "<Class>.save".

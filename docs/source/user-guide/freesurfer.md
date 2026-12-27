@@ -25,11 +25,14 @@ and never changes the originals.
 
 ## Run FreeSurfer from mne-nodes
 
-You need:
+You need FreeSurfer with a license. On Windows, install it inside
+[WSL](https://learn.microsoft.com/windows/wsl/install), together with MNE.
 
-* FreeSurfer with a license. On Windows, install it inside
-  [WSL](https://learn.microsoft.com/windows/wsl/install), together with MNE.
-* The `mne-nodes_freesurfer` [plugin](plugins.md).
+The `recon-all` node is part of mne-nodes. The `mne-functions`
+[plugin](plugins.md) adds the functions of MNE that use FreeSurfer, such as
+`make_watershed_bem` and `make_scalp_surfaces`. They run in the FreeSurfer
+environment without further settings. The former `mne-nodes_freesurfer` plugin is no
+longer needed.
 
 **BIDS > FreeSurfer setup...** lists the installation steps, and **Discover**
 checks whether FreeSurfer and Python are found. It never installs anything.
@@ -67,7 +70,16 @@ Then connect the input node to the FreeSurfer nodes:
 
 !!! warning
     `recon-all` can take hours and needs a lot of disk space. Check the inputs
-    before you start it.
+    before you start it. It is skipped for subjects that already have a finished
+    reconstruction.
+
+### Look at a subject in FreeView
+
+**BIDS > Open subject in FreeView...** opens a subject of the dataset in FreeView, the
+viewer of FreeSurfer. It shows the T1 image with the white, pial and BEM surfaces, so
+you can check `recon-all` and `make_watershed_bem`. You can keep working in mne-nodes
+while it is open. On Windows, this needs WSL 2 with support for
+[Linux GUI apps](https://learn.microsoft.com/windows/wsl/tutorials/gui-apps).
 
 ### When nodes run again
 
@@ -88,4 +100,5 @@ exist, or `recon-all` ran again after they were made, the node fails instead of
 replacing them unasked.
 
 For your own functions that need FreeSurfer, enable **Run in FreeSurfer
-environment** in the [function importer](function_importer.md).
+environment** in the [function importer](function_importer.md). It is enabled
+automatically for functions of MNE-Python added with **Add Package API...**.

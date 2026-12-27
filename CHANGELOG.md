@@ -12,6 +12,10 @@ authors. Versions up to 0.1.1 are described on the
   e.g. `watershed_bem`, is replaced by the **Overwrite files** button. Pipelines
   with this parameter turned on open with the button turned on. Older versions of
   mne-nodes ignore the button, so turn the parameter on there again if needed.
+* The `mne-nodes_freesurfer` plugin is no longer needed: `recon-all` is built in, and a
+  current `mne-functions` plugin provides `make_watershed_bem`. Pipelines keep their
+  nodes and results. The plugin still works, remove it in **Plugins > Manage Plugins**.
+  Older versions of mne-nodes need the plugin for the `recon-all` node.
 
 ### Added
 
@@ -62,6 +66,13 @@ authors. Versions up to 0.1.1 are described on the
 * **Add from events...** in **BIDS > Events and conditions** turns events into
   conditions of the same name, so that you don't have to define each. See
   [Define conditions](https://marsipu.github.io/mne-nodes/user-guide/conditions.html#define-conditions).
+* `recon-all` is a built-in node, so FreeSurfer reconstructions need no plugin. It is
+  skipped for subjects that already have a finished reconstruction. See
+  [Run FreeSurfer](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
+* **BIDS > Open subject in FreeView...** shows the T1 image and surfaces of a
+  FreeSurfer subject.
+* Functions of MNE-Python that need FreeSurfer, e.g. `make_scalp_surfaces`, are
+  detected by **Add Package API...** and run in the FreeSurfer environment.
 
 ### Changed
 

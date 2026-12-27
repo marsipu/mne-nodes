@@ -298,6 +298,56 @@ def test_command_nodes_pipeline_and_roundtrip(qtbot, ct, monkeypatch, external_p
     assert (nodes.recon_all.name, nodes.recon_all_1.name) == (node.name, duplicate.name)
 
 
+def test_builtin_recon_all_reconstructs_the_anatomy(ct, monkeypatch, tmp_path):
+    """The built-in node gets the subject from the T1 image and never repeats it."""
+    image = tmp_path / "sub-01_T1w.nii.gz"
+    commands = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.run_freesurfer_subprocess",
+        lambda argv, *args, **kwargs: commands.append(argv),
+    )
+    monkeypatch.setattr(ct, "freesurfer_runtime", lambda: None)
+    parameters = ct.func_parameters("recon-all")
+    assert ct.execute_external("recon-all", anat=image, **parameters) == "sub-01"
+    assert commands == [["recon-all", "-s", "sub-01", "-i", str(image), "-all"]]
+    with pytest.raises(ValueError, match="requires 'anat'"):
+        ct.execute_external("recon-all")
+    # A finished reconstruction from elsewhere is used as it is.
+    files = ct.get_function_meta("recon-all")["subject_files"]
+    folder = tmp_path / "sub-01"
+    assert not expected_up_to_date(folder, "recon-all", parameters, files)
+    for name in files:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).touch()
+    assert expected_up_to_date(folder, "recon-all", parameters, files)
+
+
+def test_plugin_replaces_builtin_recon_all(ct, external_plugin):
+    """Plugins providing the node, as the former FreeSurfer plugin, take its place."""
+    assert ct.get_plugin_from_function("recon-all") == "external_test"
+    ct.remove_plugin("external_test")
+    assert ct.get_function_meta("recon-all")["bids_subject_from"] == "anat"
+    assert "make_watershed_bem" not in ct.function_meta
+
+
+def test_freeview_shows_existing_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(freesurfer, "_linux_path", lambda path, _: "/subjects")
+    monkeypatch.setattr(freesurfer, "iswin", True)
+    with pytest.raises(FileNotFoundError, match="no images"):
+        freesurfer.freeview_command("sub-01", tmp_path)
+    for name in ("mri/T1.mgz", "surf/lh.pial"):
+        path = tmp_path / "sub-01" / name
+        path.parent.mkdir(parents=True)
+        path.touch()
+    assert freesurfer.freeview_command("sub-01", tmp_path) == [
+        "freeview",
+        "-v",
+        "/subjects/sub-01/mri/T1.mgz",
+        "-f",
+        "/subjects/sub-01/surf/lh.pial:edgecolor=red",
+    ]
+
+
 def test_controller_routes_commands_and_python(ct, monkeypatch, external_plugin):
     runtime = freesurfer.FreeSurferRuntime("/fs", "/python")
     monkeypatch.setattr(ct, "freesurfer_runtime", lambda: runtime)

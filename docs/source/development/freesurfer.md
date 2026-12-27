@@ -4,7 +4,8 @@
 
 Set `uses_freesurfer` to `true` for a plugin function that must run in a
 FreeSurfer environment. The importer exposes this as **Run in FreeSurfer
-environment**. Use importable module-level callables, not closures or instance
+environment**. It is set automatically for functions of MNE-Python that check for
+FreeSurfer whatever their arguments, see `api_metadata.needs_freesurfer`. Use importable module-level callables, not closures or instance
 methods. Arguments and results cross a subprocess boundary through temporary
 pickle files: do not pass Qt objects or rely on in-place input mutation.
 
@@ -41,7 +42,8 @@ evaluated. Command outputs pass through matching supplied arguments.
 
 `bids_subject_from` names the anatomical image argument from which a
 `sub-<label>` subject is derived. Use it instead of an explicit subject.
-See the FreeSurfer plugin for complete metadata examples.
+See the built-in `recon-all` node in `resources/freesurfer_nodes.json` for a complete
+example. A plugin with a node of the same name replaces it.
 
 ## Tests
 

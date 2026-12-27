@@ -57,6 +57,20 @@ def test_choices_persist_and_survive_reverse_load_order(ct, monkeypatch, chosen)
     assert ct.get_plugin_from_function("shared") == chosen
 
 
+def test_removing_the_chosen_plugin_restores_the_other_version(ct, monkeypatch):
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.resolve_function_conflicts",
+        lambda conflicts: {"shared": "second"},
+    )
+    monkeypatch.setattr("mne_nodes.backend.controller.can_ask_user", lambda: True)
+    first = _plugin("first", 1)
+    _load(ct, first)
+    _load(ct, _plugin("second", 2))
+    monkeypatch.setattr(ct, "load_recent_plugins", lambda name: _load(ct, first))
+    ct.remove_plugin("second")
+    assert ct.get_plugin_from_function("shared") == "first"
+
+
 def test_cancel_and_headless_conflicts_do_not_replace(ct, monkeypatch):
     first, second = _plugin("first", 1), _plugin("second", 2)
     _load(ct, first)

@@ -893,6 +893,8 @@ class FunctionImporter(BaseDialog):
         # Where the API places the node follows the placeholder
         for key in ("category", "sub_category", "api_optional_arguments"):
             merged[key] = generated[key]
+        if "uses_freesurfer" in generated:
+            merged.setdefault("uses_freesurfer", generated["uses_freesurfer"])
         # A function may move between a wildcard and an explicit placeholder
         merged.pop("api_placeholder", None)
         if "api_placeholder" in generated:
