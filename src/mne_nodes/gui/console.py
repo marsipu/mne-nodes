@@ -375,7 +375,12 @@ class ConsoleWidget(QPlainTextEdit):
             position = end.position() if position_at_end else cursor.position()
             cursor.setPosition(end.position() if anchor_at_end else cursor.anchor())
             cursor.setPosition(position, QTextCursor.MoveMode.KeepAnchor)
+            # Setting the cursor scrolls to it.
+            scroll_bars = (self.verticalScrollBar(), self.horizontalScrollBar())
+            values = [scroll_bar.value() for scroll_bar in scroll_bars]
             self.setTextCursor(cursor)
+            for scroll_bar, value in zip(scroll_bars, values, strict=True):
+                scroll_bar.setValue(value)
 
     def add_text(self, text):
         with self._keep_selection():

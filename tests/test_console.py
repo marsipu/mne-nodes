@@ -135,6 +135,13 @@ def test_console_copy(qtbot, settings):
         assert scroll_bar.value() == position
         qtbot.keyClick(console, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
         assert clipboard.text() == "last"
+        # Nor does it scroll back to a selection at the end.
+        console.selectAll()
+        scroll_bar.triggerAction(scroll_bar.SliderAction.SliderToMinimum)
+        console.push_stdout("\nabove")
+        qtbot.waitUntil(lambda: "above" in console.toPlainText())
+        assert scroll_bar.value() == 0
+        scroll_bar.triggerAction(scroll_bar.SliderAction.SliderToMaximum)
         text = console.toPlainText()
         qtbot.keyClicks(console, "typed")
         qtbot.keyClick(console, Qt.Key.Key_Delete)
