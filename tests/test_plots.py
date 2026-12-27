@@ -11,10 +11,16 @@ import pytest
 from qtpy.QtCore import QTimer
 from qtpy.QtWidgets import QWidget
 
+from mne_nodes.backend import plot_collection
 from mne_nodes.backend.pipeline_utils import (
     init_plotting,
     open_plot_windows,
     wait_for_plots,
+)
+from mne_nodes.backend.plot_collection import (
+    plot_labels,
+    receive_figures,
+    start_collection,
 )
 from mne_nodes.backend.plot_windows import FOLDER_ENV, RunPlots
 
@@ -52,6 +58,75 @@ def test_init_plotting_keeps_show_nonblocking_without_interactive_mode(monkeypat
     calls.clear()
     wait_for_plots()
     assert calls == [{"block": False}]
+
+
+def test_compare_plots(qtbot, tmp_path, monkeypatch):
+    """Figures of all recordings are compared, also those of parallel processes."""
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_qt import FigureManagerQT
+    from matplotlib.widgets import Slider
+
+    from mne_nodes.gui.plot_manager import PlotManager
+
+    monkeypatch.setattr(FigureManagerQT, "show", FigureManagerQT.show)
+    monkeypatch.setattr(plot_collection, "_collection", None)
+    monkeypatch.setattr(PlotManager, "_instance", None)
+    monkeypatch.setitem(plt.rcParams, "figure.max_open_warning", 20)
+    backend = plt.get_backend()
+    plt.close("all")
+    plt.switch_backend("qtagg")
+
+    def plot_recording(task, slider=False):
+        with plot_labels(Node="plot", Task=task):
+            for condition, high in (("left", 1), ("right", 5)):
+                with plot_labels(Condition=condition):
+                    figure, axis = plt.subplots()
+                    axis.plot([0, high])
+                    axis.set_ylabel("µV")
+                    if slider:
+                        area = figure.add_axes((0, 0, 1, 0.1))
+                        figure.slider = Slider(area, "", 0, 1)
+                    # Not shown by the function, so it isn't opened.
+                    hidden = plt.figure()
+                    figure.show()
+                    plt.close(hidden)
+
+    # A worker sends copies, except of figures that only work in its process.
+    start_collection(tmp_path)
+    plot_recording("rest")
+    assert plt.get_fignums() == []
+    plot_recording("slider", slider=True)
+    assert len(open_plot_windows()) == 2
+    plt.close("all")
+
+    collection = plot_collection._collection
+    monkeypatch.setattr(collection, "_receive", plot_collection._show_in_manager)
+    plot_recording("audvis")
+    receive_figures(tmp_path)
+    # It deletes itself when it is closed.
+    manager = PlotManager.instance()
+    assert open_plot_windows() == [manager]
+
+    def shown():
+        return [
+            (plot.labels["Task"], plot.labels["Condition"])
+            for plot in manager.plots
+            if plot.pane.isVisible()
+        ]
+
+    assert shown() == [("audvis", "left"), ("audvis", "right")]
+    limits = [plot.figure.axes[0].get_ylim() for plot in manager.plots]
+    manager.scale_box.setChecked(True)
+    scaled = [plot.figure.axes[0].get_ylim() for plot in manager.plots]
+    assert scaled[0] == scaled[1] == limits[1]
+    manager.compare_combo.setCurrentText("Task")
+    manager.compare_combo.activated.emit(1)
+    assert shown() == [("audvis", "left"), ("rest", "left")]
+    assert manager.plots[1].figure.axes[0].get_ylim() == limits[1]
+
+    manager.close()
+    assert plt.get_fignums() == []
+    plt.switch_backend(backend)
 
 
 PLOT_PLUGIN_CODE = '''

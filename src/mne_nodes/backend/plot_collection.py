@@ -1,0 +1,185 @@
+"""Collect the Matplotlib figures of a run to compare them in one window.
+
+Functions show their figures as usual. While a node runs, windows that Matplotlib
+would open are held back and handed over with labels, e.g. the node, recording,
+route and condition they belong to. Workers for parallel recordings send copies of
+theirs to the run, so figures of all recordings end up in the same process.
+"""
+
+import os
+import pickle
+import sys
+from collections.abc import Callable
+from contextlib import contextmanager
+from pathlib import Path
+
+Receiver = Callable[[object, dict[str, str]], None]
+
+_collection: "PlotCollection | None" = None
+
+
+class PlotCollection:
+    """Hands figures shown by nodes to ``receive`` instead of opening windows.
+
+    Only figures of the Qt backend are collected, others open as usual.
+    """
+
+    def __init__(self, receive: Receiver):
+        from matplotlib.backends.backend_qt import FigureManagerQT
+
+        self._receive = receive
+        self._labels: list[dict[str, str | None]] = []
+        self._pending: list = []
+        self._show = FigureManagerQT.show
+        collection = self
+
+        def show(manager):
+            collection._show_later(manager)
+
+        FigureManagerQT.show = show
+
+    def _show_later(self, manager) -> None:
+        # Showing all figures, e.g. with plt.show(), must not open them again.
+        if getattr(manager, "collected", False):
+            return
+        if not self._labels:
+            self._show(manager)
+        elif manager not in self._pending:
+            self._pending.append(manager)
+
+    def show_now(self) -> None:
+        """Open figures held back, as the function waits for the user."""
+        for manager in self._pending:
+            self._show(manager)
+
+    @contextmanager
+    def labels(self, **labels: str | None):
+        """Collect the figures shown in this context with these labels."""
+        self._labels.append(labels)
+        try:
+            yield
+        finally:
+            merged = {k: v for part in self._labels for k, v in part.items() if v}
+            self._labels.pop()
+            self._collect(merged)
+
+    def _collect(self, labels: dict[str, str]) -> None:
+        import matplotlib.pyplot as plt
+
+        pending, self._pending = self._pending, []
+        # The user may have closed some while the function waited.
+        opened = [manager for manager in pending if plt.fignum_exists(manager.num)]
+        for number, manager in enumerate(opened, 1):
+            self.receive(manager.canvas.figure, {**labels, "Figure": str(number)})
+
+    def receive(self, figure, labels: dict[str, str]) -> None:
+        """Hand over a figure, which is not opened anymore."""
+        figure.canvas.manager.collected = True
+        self._receive(figure, labels)
+
+
+class FigureSender:
+    """Sends copies of the figures of a worker process to its run."""
+
+    def __init__(self, folder: Path):
+        self._folder = folder
+        self._count = 0
+
+    def __call__(self, figure, labels: dict[str, str]) -> None:
+        import matplotlib.pyplot as plt
+
+        data = None if _has_controls(figure) else _pickled(figure)
+        if data is None:
+            # It only works in this process, so it stays in a window of its own.
+            figure.canvas.manager.window.show()
+            return
+        self._count += 1
+        path = self._folder / f"figure-{os.getpid()}-{self._count:06}"
+        temporary = path.with_name(f".{path.name}")
+        temporary.write_bytes(pickle.dumps((labels, data)))
+        temporary.replace(path)
+        plt.close(figure)
+
+
+def receive_figures(folder: Path) -> None:
+    """Collect the figures that workers sent to this run."""
+    if _collection is None:
+        return
+    for path in sorted(folder.glob("figure-*")):
+        labels, data = pickle.loads(path.read_bytes())
+        path.unlink()
+        _collection.receive(pickle.loads(data), labels)
+
+
+def _pickled(figure) -> bytes | None:
+    try:
+        return pickle.dumps(figure)
+    except (pickle.PicklingError, TypeError, AttributeError):
+        # E.g. figures of the MNE browser or with callbacks in local functions
+        return None
+
+
+def _has_controls(figure) -> bool:
+    """Whether a figure has controls, e.g. a slider, which copies would lose."""
+    from matplotlib import widgets
+
+    controls = (
+        widgets.SliderBase,
+        widgets.Button,
+        widgets.CheckButtons,
+        widgets.RadioButtons,
+        widgets.TextBox,
+    )
+    references = [
+        reference
+        for callbacks in figure.canvas.callbacks.callbacks.values()
+        for reference in callbacks.values()
+    ]
+    return any(
+        isinstance(getattr(reference(), "__self__", None), controls)
+        for reference in references
+    )
+
+
+def start_collection(folder: Path | None = None) -> None:
+    """Collect the figures of all following nodes.
+
+    They are shown in the plot manager, or sent to the run if this is a worker, for
+    which ``folder`` is shared with the run.
+    """
+    global _collection
+    import matplotlib.pyplot as plt
+
+    if sys.platform == "darwin" and "MPLBACKEND" not in os.environ:
+        # The default there has no windows of Qt.
+        if plt.get_backend().lower() == "macosx":
+            plt.switch_backend("qtagg")
+    # All figures stay open on purpose.
+    plt.rcParams["figure.max_open_warning"] = 0
+    if folder is not None:
+        _collection = PlotCollection(FigureSender(folder))
+    else:
+        _collection = PlotCollection(_show_in_manager)
+
+
+def _show_in_manager(figure, labels: dict[str, str]) -> None:
+    # Only runs with plots need the window.
+    from mne_nodes.gui.plot_manager import PlotManager
+
+    PlotManager.instance().add_figure(figure, labels)
+
+
+@contextmanager
+def plot_labels(**labels: str | None):
+    """Label the figures shown in this context, if figures are collected."""
+    if _collection is None:
+        yield
+        return
+    with _collection.labels(**labels):
+        yield
+
+
+def show_held_back() -> None:
+    """Open figures of the current node, e.g. as it waits for the user."""
+    if _collection is not None:
+        _collection.show_now()

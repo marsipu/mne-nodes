@@ -32,6 +32,7 @@ from filelock import FileLock
 
 from mne_nodes.backend import performance, process_log, run_status
 from mne_nodes.backend.pipeline_utils import open_plot_windows, sleep_with_plots
+from mne_nodes.backend.plot_collection import receive_figures
 from mne_nodes.backend.run_errors import RunErrors, SubjectFailedError
 
 WORKER_ENV = "MNENODES_WORKER"
@@ -348,6 +349,7 @@ class ParallelRun:
         unfinished = list(range(len(items)))
         failed = []
         while unfinished and not all(w.closed for w in self._workers):
+            receive_figures(self.folder)
             if self.guard_memory and not failed:
                 self._check_memory(items)
             try:
@@ -425,6 +427,7 @@ class ParallelRun:
                 self._finish(worker, items)
                 worker.current = None
                 remaining(unfinished)
+        receive_figures(self.folder)
         if unfinished:
             n_finished = n_done + len(items) - len(unfinished)
             self.close()

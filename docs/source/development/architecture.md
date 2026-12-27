@@ -126,6 +126,15 @@ compared numbers and its reasons to `decide`, which the status sends to the
 in event loops of Qt, i.e. by the user at a window, is not measured. Workers use the memory estimate before claiming a
 recording, and the run stops workers if the memory is almost used up.
 
+### Plots of a run
+
+While a node runs, `backend.plot_collection` holds back the windows of its Matplotlib
+figures and labels the figures with the node, route, condition and the BIDS entities
+of the recording. `gui.plot_manager.PlotManager` shows them in the process of the run.
+Workers for parallel recordings send pickled copies to it. With
+`backend.plot_windows`, the app counts and closes the windows of all processes of a
+run through a temporary folder.
+
 ### Python console
 
 `gui.data_console.DataConsole` shows the data of outputs in a console

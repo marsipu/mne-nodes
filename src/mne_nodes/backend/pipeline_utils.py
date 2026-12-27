@@ -253,6 +253,7 @@ class UserTime:
         QApplication.exec = staticmethod(self._measured(QApplication.exec))
 
     def _measured(self, execute: Callable) -> Callable:
+        from mne_nodes.backend.plot_collection import show_held_back
         from mne_nodes.backend.plot_windows import sync_plot_windows
 
         def measured(*args, **kwargs):
@@ -260,6 +261,7 @@ class UserTime:
                 return execute(*args, **kwargs)
             self._waiting = True
             start = time.monotonic()
+            show_held_back()
             # The app can close the window this waits for.
             sync_plot_windows()
             try:

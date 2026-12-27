@@ -43,6 +43,7 @@ from mne_nodes.backend.parallel_run import (
     limit_n_jobs,
 )
 from mne_nodes.backend.performance import RunPerformance, stop_process
+from mne_nodes.backend.plot_collection import plot_labels, start_collection
 from mne_nodes.backend.plot_windows import sync_plot_windows
 from mne_nodes.backend.provenance import adopt_legacy_result, route_paths
 from mne_nodes.backend.routes import (
@@ -205,6 +206,9 @@ class Pipeline:
             self._parallel = create_run(script, self.ct.settings)
             self._performance = None
             if script is not None:
+                if self.ct.settings.get("plot_manager"):
+                    is_worker = isinstance(self._parallel, RunWorker)
+                    start_collection(self._parallel.folder if is_worker else None)
                 sys.excepthook = _show_error
                 self._measure(script)
         # In notebooks, an error stops the cell.
@@ -744,6 +748,10 @@ class PipelineItem:
         return self._dataset("anat", anat, subject=True)
 
     # Derivatives ######################################################################
+    def plot_labels(self) -> dict[str, str]:
+        """Return what tells the figures of the item from those of others."""
+        raise NotImplementedError
+
     def _path(self, fields: dict, condition=None, route=None):
         raise NotImplementedError
 
@@ -979,12 +987,13 @@ class PipelineItem:
                 needed.append(value)
             elif meta["inputs"].get(param, {}).get("all_routes"):
                 needed += value.values()
-        result = self._unless_failed(
-            name,
-            len(meta["outputs"]),
-            needed,
-            partial(self._call_routes, name, meta, inputs, force),
-        )
+        with plot_labels(Node=name, **self.plot_labels()):
+            result = self._unless_failed(
+                name,
+                len(meta["outputs"]),
+                needed,
+                partial(self._call_routes, name, meta, inputs, force),
+            )
         sync_plot_windows()
         return result
 
@@ -1025,13 +1034,14 @@ class PipelineItem:
                 route_args[param] = deepcopy(value) if route != names[-1] else value
                 origins[param] = context[param]
             call = partial(self._call, name, meta, route_args, origins, context)
-            result = self._unless_failed(
-                name,
-                len(outputs),
-                [route_args[param] for param in routed],
-                partial(call, route=route, force=force),
-                route,
-            )
+            with plot_labels(Route=route):
+                result = self._unless_failed(
+                    name,
+                    len(outputs),
+                    [route_args[param] for param in routed],
+                    partial(call, route=route, force=force),
+                    route,
+                )
             values = result if len(outputs) > 1 else (result,)
             for output, value in zip(results, values, strict=False):
                 output[route] = value
@@ -1343,6 +1353,13 @@ class Recording(PipelineItem):
         source = get_bids_path_from_fname(item) if is_datatype else None
         super().__init__(pipeline, selection_type, item, source)
 
+    def plot_labels(self) -> dict[str, str]:
+        if self.source is None:
+            return {"Recording": self.name}
+        entities = self.source.entities.items()
+        labels = {name.capitalize(): str(value) for name, value in entities if value}
+        return {**labels, "Data type": self.selection_type}
+
     def _path(self, fields, condition=None, route=None):
         if self.source is None:
             raise ValueError(f"No recording is known to save results of {self.name}.")
@@ -1367,6 +1384,9 @@ class Group(PipelineItem):
 
     def __init__(self, pipeline, selection_type, item, members):
         super().__init__(pipeline, selection_type, item, list(members))
+
+    def plot_labels(self) -> dict[str, str]:
+        return {"Group": self.name}
 
     def _member_names(self) -> list[str]:
         return [member.basename for member in self.source]

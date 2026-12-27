@@ -76,6 +76,13 @@ default = true
 alias = "Keep Plots open"
 description = "If plots are immediately closed or kept open until closed manually."
 
+[plot_manager]
+tab = "Plots"
+gui_type = "BoolGui"
+default = true
+alias = "Compare plots in one window"
+description = "Show the Matplotlib figures of a run next to each other in one window, where you choose what to compare, e.g. conditions or tasks. Otherwise, each figure opens in a window of its own."
+
 [free_memory_early]
 tab = "Pipeline"
 gui_type = "BoolGui"

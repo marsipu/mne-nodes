@@ -21,6 +21,11 @@ authors. Versions up to 0.1.1 are described on the
   the end and still end with exit code 1. Disable **Continue after errors** in the
   settings to stop at the first error as before. See
   [When a node fails](https://marsipu.github.io/mne-nodes/user-guide/errors.html#when-a-node-fails).
+* The Matplotlib figures of a run open next to each other in one window, where you
+  compare them e.g. by route, condition, task or subject and can give them the same
+  scale. Disable **Compare plots in one window** in the settings to open each figure
+  in a window of its own as before. See
+  [Compare plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#compare-plots).
 * Close the plot windows of a run with **Close plots** below its output, or those of
   all runs with **Close all plots** next to the tabs or in the **View** menu. The run
   then ends as if you closed them one by one. See
