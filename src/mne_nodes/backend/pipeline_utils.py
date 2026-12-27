@@ -204,6 +204,15 @@ def open_plot_windows() -> list:
     ]
 
 
+def non_qt_figures() -> list[int]:
+    """Return the numbers of Matplotlib figures in windows of another GUI toolkit."""
+    plt = sys.modules.get("matplotlib.pyplot")
+    if plt is None or not plt.get_fignums():
+        return []
+    toolkits = ("gtk", "macosx", "tk", "wx")
+    return plt.get_fignums() if plt.get_backend().lower().startswith(toolkits) else []
+
+
 def label_plot_windows(name: str) -> None:
     """Add the name of a recording to the titles of its new plot windows."""
     for window in open_plot_windows():
@@ -244,11 +253,15 @@ class UserTime:
         QApplication.exec = staticmethod(self._measured(QApplication.exec))
 
     def _measured(self, execute: Callable) -> Callable:
+        from mne_nodes.backend.plot_windows import sync_plot_windows
+
         def measured(*args, **kwargs):
             if self._waiting:
                 return execute(*args, **kwargs)
             self._waiting = True
             start = time.monotonic()
+            # The app can close the window this waits for.
+            sync_plot_windows()
             try:
                 self._on_wait(True)
                 return execute(*args, **kwargs)
@@ -268,19 +281,22 @@ def wait_for_plots(poll_interval: int = 200) -> None:
     poll_interval : int
         Interval in milliseconds to check for remaining open windows.
     """
+    from mne_nodes.backend.plot_windows import sync_plot_windows
+
     plt = sys.modules.get("matplotlib.pyplot")
-    non_qt_matplotlib = (
-        plt is not None
-        and plt.get_fignums()
-        and plt.get_backend().lower().startswith(("gtk", "macosx", "tk", "wx"))
-    )
+    non_qt_matplotlib = bool(non_qt_figures())
     windows = open_plot_windows()
     if non_qt_matplotlib:
         if windows:
             plt.show(block=False)
         else:
             print("Waiting for Matplotlib figures to be closed...", flush=True)
-            getattr(plt.show, "original", plt.show)(block=True)
+            # Requests of the app are handled first, as they can close all figures.
+            while sync_plot_windows() and plt.get_fignums():
+                # Unlike plt.pause(), this doesn't raise the windows each time.
+                plt.gcf().canvas.start_event_loop(0.2)
+            if plt.get_fignums():
+                getattr(plt.show, "original", plt.show)(block=True)
     windows = open_plot_windows()
     if len(windows) == 0:
         return
@@ -306,6 +322,7 @@ def wait_for_plots(poll_interval: int = 200) -> None:
             lambda: plt.pause(0.001) if plt.get_fignums() else None
         )
         matplotlib_timer.start()
+    sync_plot_windows()
     loop.exec()
     timer.stop()
     if matplotlib_timer is not None:

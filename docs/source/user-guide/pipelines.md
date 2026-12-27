@@ -216,6 +216,17 @@ node waits until you close its window, e.g. to mark bad channels, only this reco
 waits, and your time is not counted in the estimates. Disable parallel recordings if
 you prefer to look at one after another.
 
+### Close plot windows
+
+If **Keep Plots open** is enabled in the [settings](settings.md), a run ends when all its plot
+windows are closed. **Close plots** below the output closes those of one run. With
+**Close all plots** next to the tabs, you close them for all runs.
+**View > Close All Plots** also closes those of the
+[Python console](console.md).
+
+The run then ends as usual, unlike with **Stop**. While a node is running, the windows
+stay open until it is finished. Windows it opened in the meantime are kept.
+
 Leave the parameter `n_jobs` of nodes empty. Functions then use the cores available
 to their recording. A smaller number is kept, e.g. `1` for a function that is
 faster on a single core, and a larger one is limited. Without **CPU cores** and

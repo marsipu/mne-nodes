@@ -15,6 +15,7 @@ from mne_nodes.backend.pipeline_utils import (
     open_plot_windows,
     wait_for_plots,
 )
+from mne_nodes.backend.plot_windows import FOLDER_ENV, RunPlots
 
 
 def test_init_plotting_keeps_show_nonblocking_without_interactive_mode(monkeypatch):
@@ -253,6 +254,8 @@ def test_pipeline_plots_stay_open(
     env.pop("MPLBACKEND", None)
     env.pop("PYTEST_CURRENT_TEST", None)
     env["PYTHONUNBUFFERED"] = "1"
+    plots = RunPlots()
+    env[FOLDER_ENV] = str(plots.folder)
     process = subprocess.Popen(
         [sys.executable, str(script_path)],
         stdout=subprocess.PIPE,
@@ -276,6 +279,11 @@ def test_pipeline_plots_stay_open(
             assert int(line.split("Waiting for ")[1].split()[0]) >= 2
             time.sleep(3)
             assert process.poll() is None, "Plots were closed with the process."
+            # The app can close them, after which the run ends normally.
+            assert plots.count() >= 2
+            plots.close_windows()
+            assert process.wait(timeout=30) == 0, "".join(output)
+            assert plots.count() == 0
         else:
             assert process.wait(timeout=60) == 0, "".join(output)
             while not queue.empty():
@@ -285,3 +293,4 @@ def test_pipeline_plots_stay_open(
         if process.poll() is None:
             process.kill()
             process.wait(timeout=30)
+        plots.cleanup()

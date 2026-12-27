@@ -13,7 +13,16 @@ from html import escape
 from threading import Event, Lock
 
 from ansi2html import Ansi2HTMLConverter
-from qtpy.QtCore import QObject, QProcess, QRunnable, QSize, Qt, QThreadPool, Signal
+from qtpy.QtCore import (
+    QObject,
+    QProcess,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import (
     QDockWidget,
@@ -24,24 +33,29 @@ from qtpy.QtWidgets import (
     QStackedWidget,
     QTabBar,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 from rich.ansi import AnsiDecoder
 
 from mne_nodes.backend.execution import Process
+from mne_nodes.backend.plot_windows import FOLDER_ENV, RunPlots
 from mne_nodes.backend.settings import Settings
 from mne_nodes.backend.streams import init_streams
 from mne_nodes.gui.dialogs.process_output_dialog import ProcessOutputDialog
 from mne_nodes.gui.dialogs.user_interaction import ask_user
 from mne_nodes.gui.gui_theme import code_font
 from mne_nodes.gui.gui_utils import fit_to_window
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.run_overview import RunOverview
 from mne_nodes.gui.run_status_bar import RunStatusBar
 from mne_nodes.logger import logger
 
 # Maximum initial share of the main window, keeping the node canvas usable.
 CONSOLE_DOCK_SHARE = 0.3
+# Interval in ms to look for open plot windows of a run
+PLOTS_INTERVAL = 500
 
 
 # ---------------------------------------------------------------------------
@@ -464,6 +478,9 @@ class RunView(QWidget):
     The output of each process of a parallel run can be opened in a dialog.
     """
 
+    # With the number of open plot windows
+    plots_changed = Signal(int)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.process: Process | None = None
@@ -472,10 +489,16 @@ class RunView(QWidget):
         self._stopped_by_user = False
         # Those of parallel processes, by their number
         self._outputs: dict[int, ProcessOutputDialog] = {}
+        self.plots = RunPlots()
+        self.n_plots = 0
+        self._plots_timer = QTimer(self)
+        self._plots_timer.setInterval(PLOTS_INTERVAL)
+        self._plots_timer.timeout.connect(self._update_plots)
         self.console = ConsoleWidget()
         self.status_bar = RunStatusBar()
         self.status_bar.stop_requested.connect(self.stop)
         self.status_bar.overview_requested.connect(self.show_overview)
+        self.status_bar.close_plots_requested.connect(self.plots.close_windows)
         self.status_bar.output_requested.connect(self.show_output)
         console_page = QWidget()
         layout = QVBoxLayout(console_page)
@@ -495,7 +518,20 @@ class RunView(QWidget):
     def set_process(self, process: Process) -> None:
         """Follow the process of the run, which writes to ``console``."""
         self.process = process
+        environment = process.processEnvironment()
+        environment.insert(FOLDER_ENV, str(self.plots.folder))
+        process.setProcessEnvironment(environment)
         process.allFinished.connect(self._process_finished)
+        self._plots_timer.start()
+
+    def _update_plots(self) -> None:
+        self._set_n_plots(self.plots.count())
+
+    def _set_n_plots(self, count: int) -> None:
+        if count != self.n_plots:
+            self.n_plots = count
+            self.status_bar.set_plots(count)
+            self.plots_changed.emit(count)
 
     @property
     def is_running(self) -> bool:
@@ -555,6 +591,9 @@ class RunView(QWidget):
 
     def _process_finished(self) -> None:
         self._exited = True
+        self._plots_timer.stop()
+        self._set_n_plots(0)
+        self.plots.cleanup()
         self.status_bar.stop(by_user=self._stopped_by_user)
 
     def _output_finished(self) -> None:
@@ -598,7 +637,34 @@ class ConsoleDock(QDockWidget):
         self.tab_widget.setDocumentMode(False)
         self.tab_widget.setTabsClosable(True)
         self.tab_widget.tabCloseRequested.connect(self._close_process)
+        self.plots_button = QToolButton()
+        self.plots_button.setAutoRaise(True)
+        self.plots_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.plots_button.setIcon(icon("close"))
+        self.plots_button.setToolTip(
+            "Close the plot windows of all runs. If a node is running, those of its "
+            "run are closed when it is finished."
+        )
+        self.plots_button.clicked.connect(self.close_plots)
+        self.tab_widget.setCornerWidget(self.plots_button)
+        self.plots_button.hide()
         self.setWidget(self.tab_widget)
+
+    def _runs(self) -> list[RunView]:
+        return [self.tab_widget.widget(i) for i in range(self.tab_widget.count())]
+
+    def close_plots(self) -> None:
+        """Close the plot windows of all runs."""
+        for run in self._runs():
+            if run.n_plots:
+                run.plots.close_windows()
+
+    def _update_plots(self) -> None:
+        count = sum(run.n_plots for run in self._runs())
+        self.plots_button.setText(f"Close all plots ({count})")
+        self.plots_button.setVisible(count > 0)
 
     def showEvent(self, event) -> None:
         """Open the docked console no wider than its share of the main window."""
@@ -622,6 +688,7 @@ class ConsoleDock(QDockWidget):
         """
         self._n_runs += 1
         view = RunView()
+        view.plots_changed.connect(self._update_plots)
         process_idx = next(
             (
                 index
@@ -659,4 +726,5 @@ class ConsoleDock(QDockWidget):
         self.processes.pop(process_idx)
         view = self.tab_widget.widget(process_idx)
         self.tab_widget.removeTab(process_idx)
+        self._update_plots()
         view.deleteLater()

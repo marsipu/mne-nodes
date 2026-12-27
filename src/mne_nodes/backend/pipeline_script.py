@@ -43,6 +43,7 @@ from mne_nodes.backend.parallel_run import (
     limit_n_jobs,
 )
 from mne_nodes.backend.performance import RunPerformance, stop_process
+from mne_nodes.backend.plot_windows import sync_plot_windows
 from mne_nodes.backend.provenance import adopt_legacy_result, route_paths
 from mne_nodes.backend.routes import (
     RouteResults,
@@ -978,12 +979,14 @@ class PipelineItem:
                 needed.append(value)
             elif meta["inputs"].get(param, {}).get("all_routes"):
                 needed += value.values()
-        return self._unless_failed(
+        result = self._unless_failed(
             name,
             len(meta["outputs"]),
             needed,
             partial(self._call_routes, name, meta, inputs, force),
         )
+        sync_plot_windows()
+        return result
 
     def _call_routes(self, name, meta, inputs, force):
         """Run a node function once, or per route if its data is per route."""

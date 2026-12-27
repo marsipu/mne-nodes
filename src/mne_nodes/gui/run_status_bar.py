@@ -39,6 +39,7 @@ class RunStatusBar(QWidget):
 
     stop_requested = Signal()
     overview_requested = Signal()
+    close_plots_requested = Signal()
     # With the number of a parallel process
     output_requested = Signal(int)
 
@@ -83,6 +84,14 @@ class RunStatusBar(QWidget):
         self.errors_button.clicked.connect(self.show_errors)
         self.errors_button.hide()
         summary_layout.addWidget(self.errors_button)
+        self.plots_button = QPushButton(icon("close"), "Close plots")
+        self.plots_button.setToolTip(
+            "Close the plot windows of this run. If a node is running, they are "
+            "closed when it is finished."
+        )
+        self.plots_button.clicked.connect(self.close_plots_requested)
+        self.plots_button.hide()
+        summary_layout.addWidget(self.plots_button)
         summary_layout.addWidget(self.expand_button)
         self.expand_button.hide()
         self.stop_button = QPushButton(icon("stop"), "Stop")
@@ -131,6 +140,11 @@ class RunStatusBar(QWidget):
         self.errors_button.show()
         if self._errors_dialog is not None:
             self._errors_dialog.errors.set_entries(self.errors)
+
+    def set_plots(self, count: int) -> None:
+        """Offer to close the open plot windows of the run, if there are any."""
+        self.plots_button.setText(f"Close plots ({count})")
+        self.plots_button.setVisible(count > 0)
 
     def show_errors(self) -> None:
         """Open the error overview, which follows the run while it is open."""

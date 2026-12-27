@@ -364,6 +364,14 @@ class MainWindow(QMainWindow):
         console_wrap_action.toggled.connect(self.set_console_word_wrap)
         view_menu.addAction(console_wrap_action)
         self.console_wrap_action = console_wrap_action
+        close_plots_action = QAction(
+            "Close All &Plots",
+            parent=self,
+            icon=icon("close"),
+            statusTip="Close the plot windows of all runs and the Python console.",
+        )
+        close_plots_action.triggered.connect(self.close_plots)
+        view_menu.addAction(close_plots_action)
 
         # Settings Menu
         settings_action = QAction(
@@ -614,6 +622,12 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
+    def close_plots(self) -> None:
+        """Close the plot windows of all runs and the Python console."""
+        self.console_dock.close_plots()
+        if self.viewer.data_console is not None:
+            self.viewer.data_console.close_plots()
+
     def restart_welcome_tour(self) -> None:
         """Start the welcome tour again without restarting the application."""
         self.initialize_welcome_tour(force=True)

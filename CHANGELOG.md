@@ -21,6 +21,10 @@ authors. Versions up to 0.1.1 are described on the
   the end and still end with exit code 1. Disable **Continue after errors** in the
   settings to stop at the first error as before. See
   [When a node fails](https://marsipu.github.io/mne-nodes/user-guide/errors.html#when-a-node-fails).
+* Close the plot windows of a run with **Close plots** below its output, or those of
+  all runs with **Close all plots** next to the tabs or in the **View** menu. The run
+  then ends as if you closed them one by one. See
+  [Close plot windows](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#close-plot-windows).
 * Plugins can list the files a FreeSurfer node writes in `subject_files`. If they
   exist, but were not made by mne-nodes, the node is skipped instead of failing. See
   [Files of a subject](https://marsipu.github.io/mne-nodes/development/freesurfer.html#files-of-a-subject).
