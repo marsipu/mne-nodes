@@ -261,15 +261,21 @@ def test_wait_for_plots_pumps_non_qt_matplotlib_with_qt_windows(qtbot, monkeypat
 
 
 @pytest.mark.parametrize("keep_plots_open", [True, False])
-def test_controller_wait_for_plots_setting(ct, monkeypatch, keep_plots_open):
+def test_controller_wait_for_plots_setting(qtbot, ct, monkeypatch, keep_plots_open):
     """The controller only waits for plots if enabled in the settings."""
     calls = []
+    # Closed windows that still exist when the process ends can crash it.
+    deleted = []
+    closed_window = QWidget()
+    closed_window.destroyed.connect(lambda: deleted.append(True))
+    closed_window.deleteLater()
     monkeypatch.setattr(
         "mne_nodes.backend.controller.wait_for_plots", lambda: calls.append(True)
     )
     ct.settings.set("keep_plots_open", keep_plots_open)
     ct.wait_for_plots()
     assert calls == ([True] if keep_plots_open else [])
+    assert deleted == [True]
 
 
 def test_keep_plots_open_setting(main_window):

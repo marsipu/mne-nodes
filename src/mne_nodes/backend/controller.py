@@ -101,7 +101,7 @@ from mne_nodes.backend.package_utils import (
     unload_plugin_modules,
     update_pip_packages,
 )
-from mne_nodes.backend.pipeline_utils import wait_for_plots
+from mne_nodes.backend.pipeline_utils import delete_closed_windows, wait_for_plots
 from mne_nodes.backend.plugin_package import (
     FunctionSource,
     check_plugin_import_name,
@@ -3864,6 +3864,7 @@ class Controller:
         """Keep plot windows open until closed, if enabled in the settings."""
         if self.settings.get("keep_plots_open"):
             wait_for_plots()
+        delete_closed_windows()
 
     def prepare_process(self) -> Path | None:
         """Save what another process running this pipeline reads from its files.

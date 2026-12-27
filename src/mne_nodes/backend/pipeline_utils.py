@@ -3,6 +3,7 @@ import multiprocessing
 import os
 import sys
 import time
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 
@@ -168,6 +169,11 @@ def init_plotting() -> None:
     """Show Matplotlib figures without blocking the pipeline execution."""
     import matplotlib.pyplot as plt
 
+    # mne-qt-browser up to 0.7.5 shows this harmless warning several times for each
+    # closed data browser.
+    warnings.filterwarnings(
+        "ignore", "libpyside: Failed to disconnect", category=RuntimeWarning
+    )
     show = plt.show
 
     def show_nonblocking(*args, **kwargs):
@@ -333,6 +339,24 @@ def wait_for_plots(poll_interval: int = 200) -> None:
     if matplotlib_timer is not None:
         matplotlib_timer.stop()
     print("All plot windows closed.", flush=True)
+
+
+def delete_closed_windows() -> None:
+    """Delete windows that are closed, but not deleted yet.
+
+    Otherwise, Python may delete them after the application of Qt when the process
+    ends, which can crash it, e.g. after using 3D plots and the data browser of MNE.
+    """
+    if "qtpy" not in sys.modules:
+        return
+    from qtpy.QtCore import QCoreApplication, QEvent
+
+    if QCoreApplication.instance() is not None:
+        # PyQt needs the event type as a number.
+        event_type = QEvent.Type.DeferredDelete
+        QCoreApplication.sendPostedEvents(
+            None, getattr(event_type, "value", event_type)
+        )
 
 
 def is_test():
