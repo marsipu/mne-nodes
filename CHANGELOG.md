@@ -82,6 +82,11 @@ authors. Versions up to 0.1.1 are described on the
 * Unavailable outputs of the input node are always shown dimmed, with the reason in
   their tooltip, instead of being hidden or folded behind **+N**. See
   [Associated data](https://marsipu.github.io/mne-nodes/user-guide/data.html#associated-data).
+* **Edit...** in the plugin manager shows the code of one function at a time. Choose
+  it above the code or type to search for it. Code outside of functions and the files
+  of the package, e.g. `pyproject.toml`, are kept, but no longer shown. Edit them with
+  another editor and import packages within the functions. See
+  [Edit a plugin](https://marsipu.github.io/mne-nodes/user-guide/plugins.html#edit-a-plugin).
 * The Python console opens right away and tells what it is waiting for and which data
   it loads.
 
