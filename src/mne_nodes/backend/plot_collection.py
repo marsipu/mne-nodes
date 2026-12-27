@@ -14,10 +14,11 @@ import os
 import pickle
 import sys
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from mne_nodes.backend.pipeline_utils import open_plot_windows
+from mne_nodes.backend.report_figures import capture_labels
 
 # Gets a figure or window with its labels
 Receiver = Callable[[object, dict[str, str]], None]
@@ -209,11 +210,12 @@ def _show_window_in_manager(window, labels: dict[str, str]) -> None:
 
 @contextmanager
 def plot_labels(**labels: str | None):
-    """Label the figures shown in this context, if figures are collected."""
-    if _collection is None:
-        yield
-        return
-    with _collection.labels(**labels):
+    """Label the figures shown in this context, if figures are collected.
+
+    Images for reports are taken before the figures are handed over.
+    """
+    collected = nullcontext() if _collection is None else _collection.labels(**labels)
+    with collected, capture_labels(**labels):
         yield
 
 

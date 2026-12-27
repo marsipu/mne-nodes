@@ -35,6 +35,11 @@ def test_console_dock_processes(main_window, qtbot, monkeypatch):
     )
     assert process.exitCode() == 0
 
+    opened = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.console.QDesktopServices.openUrl",
+        lambda url: opened.append(Path(url.toLocalFile())) or True,
+    )
     # A finished run's console is reused, a running one's is not.
     code = (
         "import os; os.environ['MNE_NODES_GUI_CONSOLE'] = '1'\n"
@@ -42,6 +47,8 @@ def test_console_dock_processes(main_window, qtbot, monkeypatch):
         "status = RunStatus(); status.begin('recordings', 3, 1, 2)\n"
         "from mne_nodes.backend.run_status import send_output\n"
         "send_output(1, 'sub-02', 'live output\\n')\n"
+        "from mne_nodes.backend.run_status import send_report\n"
+        f"send_report({{'path': {__file__!r}, 'open': True}})\n"
         "status.start('sub-00'); status.finish('sub-00', memory=2**30)\n"
         "from mne_nodes.backend.run_errors import RunErrors\n"
         "errors = RunErrors(True)\n"
@@ -58,6 +65,8 @@ def test_console_dock_processes(main_window, qtbot, monkeypatch):
     status_bar = view.status_bar
     assert status_bar.label.text().startswith("2 of 3 recordings")
     assert "\x1e" not in second.console.toPlainText()
+    # Its report opens in the default browser.
+    assert opened == [Path(__file__)]
     # Its errors are listed in an overview, with their traceback.
     assert [entry["step"] for entry in status_bar.errors] == ["filter", "save"]
     status_bar.show_errors()

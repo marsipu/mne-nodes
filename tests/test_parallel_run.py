@@ -23,7 +23,8 @@ from mne_nodes.backend.performance import (
 # Nodes after others in SCRIPT, see test_continue_after_errors
 BRANCHES = {
     "# Branches of the recording": """nodes.compare(result=result)
-    nodes.report(info=recording.load_info())""",
+    nodes.report(info=recording.load_info())
+    nodes.html_report(contents=routes({"analyze": result}))""",
     "# Branches of the group": """nodes.compare(
         result=group.load("compare", "result", "analyze:result")
     )""",
@@ -103,7 +104,7 @@ import os
 
 from mne_nodes.backend import performance
 from mne_nodes.backend.controller import Controller
-from mne_nodes.backend.pipeline_script import Pipeline
+from mne_nodes.backend.pipeline_script import Pipeline, routes
 
 Controller.load_recent_plugins = lambda self: self.plugins
 Controller.load_info = lambda self, source, raw=None: (
@@ -323,6 +324,15 @@ def test_continue_after_errors(ct, pipeline_run, mode):
     assert sorted(logged("report")) == sorted(names)
     assert len(logged("compare")) == 3
     assert logged("summarize") == ["4"]
+
+    # The overview links the reports of all processes, also of the failed recording.
+    overview = (ct.deriv_root / "reports.html").read_text(encoding="utf-8")
+    reports = list(ct.deriv_root.rglob("*_report.html"))
+    assert len(reports) == 4
+    assert all(path.name in overview for path in reports)
+    assert "Earlier reports" not in overview
+    failed = [p for p in reports if "analyze failed" in p.read_text(encoding="utf-8")]
+    assert len(failed) == 1
 
     # A node of the subject is not run again for its other recordings.
     completed = run(NO_SURFACES="1")

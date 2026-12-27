@@ -348,6 +348,8 @@ def test_pipeline_plots_stay_open(
             "make_epochs",
             "make_evokeds",
             "plot_evoked_figure",
+            "html_report",
+            "group_html_report",
         )
     }
     eeg_out = in_node.output(port_name="eeg")
@@ -360,6 +362,28 @@ def test_pipeline_plots_stay_open(
         nodes[source].output(port_name=port).connect_to(
             nodes[target].input(port_name=port)
         )
+    # Reports take results of any type and the figures of plot nodes.
+    contents = nodes["html_report"].input(port_name="contents")
+    for source, port in (
+        ("plot_raw_browser", "figures"),
+        ("make_epochs", "epochs"),
+        ("make_evokeds", "evokeds"),
+        ("plot_evoked_figure", "figures"),
+    ):
+        output = nodes[source].output(port_name=port)
+        assert viewer._validate_execution_connection(output, contents, output)
+        output.connect_to(contents)
+    eeg_out.connect_to(contents)
+    for source, port in (
+        ("make_evokeds", "evokeds"),
+        ("plot_evoked_figure", "figures"),
+    ):
+        nodes[source].output(port_name=port).connect_to(
+            nodes["group_html_report"].input(port_name="contents")
+        )
+    ct.ensure_deriv_root()
+    ct.set("selected_inputs", {"eeg": [recording.name], "subject": ["01"]})
+    ct.flush()
     node_sequence = viewer.get_node_sequence([viewer.input_node])
     for sequence in node_sequence.values():
         for node in sequence:
@@ -391,6 +415,27 @@ def test_pipeline_plots_stay_open(
     output = []
     try:
         _wait_for_line(queue, "Pipeline finished.", 300, output, process)
+        folder = ct.deriv_root / "sub-01"
+        report = next(folder.rglob("*_desc-htmlReport_report.html"))
+        text = report.read_text(encoding="utf-8")
+        titles = (
+            "Dataset: eeg",
+            "plot_raw_browser",
+            "make_epochs",
+            "plot_evoked_figure",
+        )
+        assert all(title in text for title in titles)
+        assert "This could not be shown" not in text
+        assert "Not available" not in text
+        # Only the figures of plot nodes are saved, not the evoked data.
+        group = next(folder.rglob("*_desc-groupHtmlReport_report.html"))
+        text = group.read_text(encoding="utf-8")
+        assert "no results of make_evokeds are saved" in text
+        assert "plot_evoked_figure" in text and "x89PNG" not in text
+        # The nodes the figures depend on are listed with their parameters.
+        assert "make_epochs" in text
+        overview = (ct.deriv_root / "reports.html").read_text(encoding="utf-8")
+        assert report.name in overview and group.name in overview
         if keep_plots_open:
             line = _wait_for_line(
                 queue, "plot window(s) to be closed", 60, output, process

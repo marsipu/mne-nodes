@@ -40,6 +40,7 @@ class RunStatusBar(QWidget):
     stop_requested = Signal()
     overview_requested = Signal()
     close_plots_requested = Signal()
+    report_requested = Signal()
     # With the number of a parallel process
     output_requested = Signal(int)
 
@@ -92,6 +93,11 @@ class RunStatusBar(QWidget):
         self.plots_button.clicked.connect(self.close_plots_requested)
         self.plots_button.hide()
         summary_layout.addWidget(self.plots_button)
+        self.report_button = QPushButton(icon("browser"), "Open report")
+        self.report_button.setToolTip("Open the reports of this run in the browser")
+        self.report_button.clicked.connect(self.report_requested)
+        self.report_button.hide()
+        summary_layout.addWidget(self.report_button)
         summary_layout.addWidget(self.expand_button)
         self.expand_button.hide()
         self.stop_button = QPushButton(icon("stop"), "Stop")

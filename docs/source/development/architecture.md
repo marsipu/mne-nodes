@@ -138,6 +138,17 @@ Matplotlib figures to it and keep other windows, which can't be copied. With
 `backend.plot_windows`, the app counts and closes the windows of all processes of a
 run through a temporary folder.
 
+### Reports
+
+`backend.html_report` defines the built-in report nodes, which the controller adds to the
+functions of plugins, and writes `mne.Report` files. Their input has `"accepts_any": true`
+in its metadata: it accepts outputs of all types and reads each source by the type of its
+output. Plot nodes offer an output `figures`, which is only part of the pipeline while it
+is connected. The generated script then calls them with `capture_figures=True` and
+`backend.report_figures` takes images of their figures, saved in a zip file for later runs
+and groups. Paths of reports are sent like the status, from workers to the run and from
+there to the app, which opens them. Standalone scripts leave out reports.
+
 ### Python console
 
 `gui.data_console.DataConsole` shows the data of outputs in a console

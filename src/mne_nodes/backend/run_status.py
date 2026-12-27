@@ -186,6 +186,12 @@ def send_error(entry: dict) -> None:
         _send({"run_error": entry})
 
 
+def send_report(report: dict) -> None:
+    """Send the report to show for a run, or one created by a worker."""
+    if in_app():
+        _send({"run_report": report})
+
+
 def send_output(process: int, item: str | None, text: str) -> None:
     """Send new output of a parallel process, shown in a window of its own."""
     if in_app():

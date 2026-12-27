@@ -419,7 +419,7 @@ class BaseNode(QGraphicsItem):
         include_accepted : bool
             If True and no port with a matching name is found, fall back to a
             port compatible via ``accepted_ports``: either a candidate whose
-            own ``accepted_ports`` contains ``port_name``, or (if
+            own ``accepted_ports`` contains ``port_name`` or is empty, or (if
             ``accepted_ports`` is given) a candidate whose name is in it.
             Default is False.
         accepted_ports : list, optional
@@ -465,7 +465,8 @@ class BaseNode(QGraphicsItem):
                     accepted_matches = [
                         p
                         for p in port_list
-                        if (p.accepted_ports and port_name in p.accepted_ports)
+                        if (not p.accepted_ports and p.port_type == "in")
+                        or (p.accepted_ports and port_name in p.accepted_ports)
                         or (accepted_ports and p.name in accepted_ports)
                     ]
                     if accepted_matches:

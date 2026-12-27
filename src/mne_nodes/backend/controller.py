@@ -86,6 +86,7 @@ from mne_nodes.backend.function_meta import (
     pop_plugin_format,
 )
 from mne_nodes.backend.function_parser import fallback_default
+from mne_nodes.backend.html_report import report_nodes
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
 from mne_nodes.backend.io_registry import (
     IO_KINDS,
@@ -270,7 +271,7 @@ class Controller:
         # Source files of installed plugins, found again in each session
         self.package_plugin_paths: dict[str, dict[str, Any]] = {}
         # Functions of plugins, which replace built-in nodes of the same name
-        self.function_meta = freesurfer_nodes()
+        self.function_meta = {**freesurfer_nodes(), **report_nodes()}
         # Built-in read/write functions, which are not shown as nodes
         self.io_meta = io_functions()
         self.installed_plugins: dict[str, dict[str, Any]] = {}
@@ -2538,7 +2539,7 @@ class Controller:
             for func_name, func_meta in self.function_meta.items()
             if input_name in func_meta.get("inputs", {})
             or any(
-                input_name in ip["accepted_ports"]
+                ip.get("accepts_any") or input_name in ip["accepted_ports"]
                 for ip in func_meta.get("inputs", {}).values()
             )
         ]
@@ -3403,7 +3404,8 @@ class Controller:
             if pm.get("plugin") == plugin_name and not pm.get("builtin")
         }
         # Built-in nodes are available again without the plugin replacing them.
-        builtin = {fn: pm for fn, pm in freesurfer_nodes().items() if fn in removed}
+        nodes = {**freesurfer_nodes(), **report_nodes()}
+        builtin = {fn: pm for fn, pm in nodes.items() if fn in removed}
         self.function_meta.update(builtin)
         functions_to_remove = [fn for fn in removed if fn not in builtin]
 
@@ -3719,6 +3721,8 @@ class Controller:
         metadata = self.get_function_meta(function_name)
         if "command" in metadata:
             raise TypeError("This node runs a command, not a Python function.")
+        if metadata.get("report"):
+            raise TypeError("This node is part of mne-nodes.")
         plugin_name = self.get_plugin_from_function(function_name)
         name = metadata.get(
             "callable_name", CodeGenerator.base_func_name(function_name)

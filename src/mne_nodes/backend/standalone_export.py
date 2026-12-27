@@ -25,6 +25,7 @@ from pathlib import Path
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, _Statement
 from mne_nodes.backend.conditions import ALL_TRIALS, Condition, condition_parameter
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.function_meta import offers_figures
 from mne_nodes.backend.io_registry import resolve_function_object
 from mne_nodes.backend.pipeline_script import DATASET, node_identifier
 from mne_nodes.backend.routes import member_names, route_names
@@ -324,7 +325,25 @@ class StandaloneCodeGenerator(CodeGenerator):
         self._subject_level: set[tuple] = set()
         self._uses_deepcopy = False
         self._problems: list[str] = []
+        node_sequence = {
+            target: self._without_reports(controller, nodes)
+            for target, nodes in node_sequence.items()
+        }
         super().__init__(controller, node_sequence, comments=comments)
+
+    @staticmethod
+    def _without_reports(controller, nodes: list[dict]) -> list[dict]:
+        """Leave out report nodes and the figures for them, which need mne-nodes."""
+        kept = []
+        for node in nodes:
+            if node.get("function_meta") is not None:
+                meta = controller.get_function_meta(node["name"])
+                if meta.get("report"):
+                    continue
+                if offers_figures(meta):
+                    node = {**node, "outputs": {}, "output_ports": {}}
+            kept.append(node)
+        return kept
 
     @cached_property
     def _installed_modules(self) -> dict[str, list[str]]:

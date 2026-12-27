@@ -33,6 +33,17 @@ _SUBJECTS_DIR = re.compile(
 PLUGIN_FORMAT_VERSION = 1
 
 
+# Output of nodes without results for reports, see ``offers_figures``
+FIGURES = "figures"
+
+
+def offers_figures(func_meta: dict[str, Any]) -> bool:
+    """Whether a node has an output with the figures it shows, for reports."""
+    return not (
+        func_meta.get("outputs") or func_meta.get("report") or "command" in func_meta
+    )
+
+
 def is_subjects_dir(parameter_name: str) -> bool:
     """Whether a parameter is the FreeSurfer directory set in mne-nodes."""
     return _SUBJECTS_DIR.fullmatch(parameter_name) is not None

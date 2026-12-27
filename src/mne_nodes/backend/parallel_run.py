@@ -246,6 +246,8 @@ class ParallelRun:
         self.guard_memory = False
         self.status: run_status.RunStatus | None = None
         self.errors = RunErrors(enabled=False)
+        # Reports of the workers, see Pipeline.add_report
+        self.reports: list[dict] = []
         self._memory_checked = 0.0
         self._waiting = False
         self.cores = cores
@@ -390,6 +392,9 @@ class ParallelRun:
             if (status := run_status.parse(line)) is not None:
                 if "run_error" in status:
                     worker.errors.append(status["run_error"])
+                    continue
+                if "run_report" in status:
+                    self.reports.append(status["run_report"])
                     continue
                 if "run_item" in status:
                     worker.memory = status["run_item"]["memory"]

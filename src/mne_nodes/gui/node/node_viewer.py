@@ -1610,7 +1610,13 @@ class NodeViewer(QGraphicsView):
             visiting.discard(node)
             order[node] = None
 
-        for node in sorted(selected, key=lambda candidate: bool(candidate.outputs)):
+        def has_results(node):
+            return any(
+                not CodeGenerator.is_figures(self.ct, node.name, port.name)
+                for port in node.outputs
+            )
+
+        for node in sorted(selected, key=has_results):
             if node not in order:
                 visit(node)
         # Given nodes are only missing, if each of them has a given ancestor.
@@ -1876,11 +1882,21 @@ class NodeViewer(QGraphicsView):
         recordings: list[BIDSPath],
         history_reports: list[SavedParameterHistory],
     ) -> bool:
+        description, _ = node.get_description()
+        outputs = [
+            cp.name for cp in port.execution_connected_ports if cp.node is upstream
+        ]
+        if not port.accepted_ports:
+            # Each source of a report is read by its own type.
+            description["input_ports"][port.name] = outputs
         # These inputs are loaded from the dataset, not derivatives, by codegen.
         if (
             port.name
             in {"raw", "raw_er", "event_id", "info", "anat", "subject", "trans"}
-            or len(port.execution_connected_ports) != 1
+            or len(
+                outputs if not port.accepted_ports else port.execution_connected_ports
+            )
+            != 1
             or upstream.dirty
             or self.ct.deriv_root is None
             or not any(
@@ -1894,16 +1910,12 @@ class NodeViewer(QGraphicsView):
             )
         ):
             return False
-        description, _ = node.get_description()
         match, fields, _ = CodeGenerator.resolve_read(
             self.ct, node.name, port.name, description
         )
         if match is None or fields is None or not recordings:
             return False
-        output = next(
-            cp.name for cp in port.execution_connected_ports if cp.node is upstream
-        )
-        fields = CodeGenerator.saved_fields(self.ct, fields, upstream.name, output)
+        fields = CodeGenerator.saved_fields(self.ct, fields, upstream.name, outputs[0])
         for recording in recordings:
             path = (
                 recording.copy()
@@ -2330,7 +2342,9 @@ class NodeViewer(QGraphicsView):
             return
         menu = QMenu(self)
         menus = {}
-        if port.port_type == "out":
+        if port.port_type == "out" and not CodeGenerator.is_figures(
+            self.ct, port.node.name, port.name
+        ):
             console_action = QAction(icon("console"), "Open in console", menu)
             console_action.triggered.connect(lambda: self.open_data_console(port))
             menu.addAction(console_action)
@@ -3021,7 +3035,7 @@ class NodeViewer(QGraphicsView):
         """Warn and return False if the connection makes the data flow invalid.
 
         Connections must not form a cycle, outputs converging on an input must
-        have the same data type, and the inputs of a node must not come from
+        have the same data type, unless it accepts any, and the inputs of a node must not come from
         different routes.
         """
         inputs = self._connected_inputs()
@@ -3048,7 +3062,7 @@ class NodeViewer(QGraphicsView):
                 f"Connecting {output_port.node.name} to {input_port.node.name} "
                 "would form a cycle, which can't run."
             )
-        elif len(datatypes) > 1:
+        elif len(datatypes) > 1 and input_port.accepted_ports:
             message = (
                 f"Only outputs of the same data type can converge on the input "
                 f"{input_port.name} of {input_port.node.name}, not "

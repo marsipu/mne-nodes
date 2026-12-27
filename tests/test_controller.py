@@ -1002,6 +1002,20 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     started = len(processes)
     assert not any(viewer.run_pipeline().values())
     assert len(processes) == started
+    # A report of several nodes loads each of their saved results.
+    ct.function_meta["html_report"]["inputs"]["contents"].update(
+        {key: port[key] for key in ("read", "suffix", "extension")}
+    )
+    report = viewer.add_function_node("html_report")
+    for node, name in ((source, "epochs"), (step, "evoked")):
+        node.output(port_name=name).connect_to(report.input(port_name="contents"))
+    assert set(viewer.run_plan().runs) == {"html_report"}
+    code = CodeGenerator(ct, viewer.run_pipeline()).code
+    assert "'contents', 'history_source:epochs')" in code
+    assert "'contents', 'history_step:evoked')" in code
+    selected = {report}
+    assert viewer._include_required_dependencies(selected) == []
+    viewer.remove_node(report)
 
     ct.set("allow_mixed_parameters", True)
     ct.flush()

@@ -84,7 +84,8 @@ looks up when a pipeline runs is written into the script at export: the
 parameters that differ from the functions' defaults, the selected recordings and
 groups, event IDs, the conditions each node runs for and the paths of the
 dataset. Reading and saving results is written out with MNE's functions, and
-the nodes are imported from their plugins:
+the nodes are imported from their plugins.
+[Report nodes](pipelines.md#create-reports) are left out, as they need mne-nodes:
 
 ```python
 from my_plugin import compute_evoked, filter_raw, make_epochs

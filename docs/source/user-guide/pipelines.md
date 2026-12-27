@@ -239,6 +239,32 @@ recordings.
 To open each plot in a window of its own, disable **Compare plots in one window** in
 the [settings](settings.md).
 
+### Create reports
+
+A report shows the results of a recording in one HTML file, which you can open in any
+browser and share. Add the node `html_report` from the category **Report** and connect
+everything you want to see to its input: outputs of any type, e.g. raw data, epochs,
+evoked data or an ICA, data of the input node, and the **figures** output of plot nodes.
+Each one becomes a section, in the order of the nodes on the canvas. The last section
+lists the parameters of all nodes the results depend on. If a node failed, the report
+shows the reason in its place.
+
+`group_html_report` creates one report per selected group with the results of all its
+recordings, e.g. to compare the plots of all subjects. It loads what the recordings
+saved, so turn on [Save](derivatives.md) for the outputs connected to it. Figures are
+saved automatically if a plot node is connected to a report.
+
+When the run is finished, its report opens in the default browser of your system. If it
+created several, an overview with links to all of them opens instead. **Open report**
+below the output and in the overview of the run opens it again. The parameters of the
+node turn this off (`open_report`), set a `title` and leave out the power spectrum of raw
+data (`raw_psd`), which takes long for large files.
+
+Reports are saved next to the other [derivatives](derivatives.md), e.g. as
+`sub-01_task-rest_desc-htmlReport_report.html`, and the overview as `reports.html` in the
+derivatives folder. Each run writes them again, using saved results where possible. Plots
+are images in the report, also 3D plots and the data browser.
+
 ### Close plot windows
 
 If **Keep Plots open** is enabled in the [settings](settings.md), a run ends when all its plot

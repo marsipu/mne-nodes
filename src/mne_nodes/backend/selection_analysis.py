@@ -268,24 +268,39 @@ def plan_run(
     root = controller.deriv_root
 
     def can_load(node, port, upstream, item, source):
+        meta = controller.get_input_meta(node.name, port)
+        outputs = node.description["input_ports"].get(port) or [port]
+        if not meta.get("accepts_any"):
+            return _can_load(node, port, upstream, item, source, outputs[0])
+        # Each source of a report is loaded on its own.
+        names = node.description["inputs"][port]
+        return all(
+            _can_load(node, port, upstream, item, source, output, single=True)
+            for name, output in zip(names, outputs, strict=True)
+            if name == upstream.name
+        )
+
+    def _can_load(node, port, upstream, item, source, output, single=False):
         if (
             port in {"raw", "raw_er", "event_id", "info", "anat", "subject", "trans"}
             or upstream.target == "group"
             or not upstream.inspect_output
-            or len(node.description["inputs"][port]) != 1
+            or (not single and len(node.description["inputs"][port]) != 1)
         ):
             return False
-        key = (node.name, port)
+        key = (node.name, port, output if single else None)
         if key not in reads:
+            description = node.description
+            if single:
+                description = {"input_ports": {port: [output]}}
             reads[key] = CodeGenerator.resolve_read(
-                controller, node.name, port, node.description
+                controller, node.name, port, description, warn=not single
             )
         match, fields, _ = reads[key]
         if match is None or fields is None:
             return False
         if root is None:
             return False
-        output = (node.description["input_ports"].get(port) or [port])[0]
         fields = CodeGenerator.saved_fields(controller, fields, upstream.name, output)
         path = source[0].copy().update(**fields, root=root, check=False).fpath
         scope, name = item if isinstance(item, tuple) else (None, item)

@@ -10,6 +10,7 @@ import time
 from contextlib import suppress
 from functools import wraps
 from html import escape
+from pathlib import Path
 from threading import Event, Lock
 
 from ansi2html import Ansi2HTMLConverter
@@ -21,9 +22,10 @@ from qtpy.QtCore import (
     Qt,
     QThreadPool,
     QTimer,
+    QUrl,
     Signal,
 )
-from qtpy.QtGui import QTextCursor
+from qtpy.QtGui import QDesktopServices, QTextCursor
 from qtpy.QtWidgets import (
     QDockWidget,
     QHBoxLayout,
@@ -44,7 +46,7 @@ from mne_nodes.backend.plot_windows import FOLDER_ENV, RunPlots
 from mne_nodes.backend.settings import Settings
 from mne_nodes.backend.streams import init_streams
 from mne_nodes.gui.dialogs.process_output_dialog import ProcessOutputDialog
-from mne_nodes.gui.dialogs.user_interaction import ask_user
+from mne_nodes.gui.dialogs.user_interaction import ask_user, raise_user_attention
 from mne_nodes.gui.gui_theme import code_font
 from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.gui.icons import icon
@@ -489,6 +491,8 @@ class RunView(QWidget):
         self._stopped_by_user = False
         # Those of parallel processes, by their number
         self._outputs: dict[int, ProcessOutputDialog] = {}
+        # The report of the run or an overview of several
+        self.report: Path | None = None
         self.plots = RunPlots()
         self.n_plots = 0
         self._plots_timer = QTimer(self)
@@ -500,6 +504,7 @@ class RunView(QWidget):
         self.status_bar.overview_requested.connect(self.show_overview)
         self.status_bar.close_plots_requested.connect(self.plots.close_windows)
         self.status_bar.output_requested.connect(self.show_output)
+        self.status_bar.report_requested.connect(self.open_report)
         console_page = QWidget()
         layout = QVBoxLayout(console_page)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -507,6 +512,7 @@ class RunView(QWidget):
         layout.addWidget(self.status_bar)
         self.overview = RunOverview()
         self.overview.console_requested.connect(self.show_console)
+        self.overview.report_requested.connect(self.open_report)
         self.pages = QStackedWidget()
         self.pages.addWidget(console_page)
         self.pages.addWidget(self.overview)
@@ -554,6 +560,18 @@ class RunView(QWidget):
                 self.process.kill_tree()
         return True
 
+    def open_report(self) -> None:
+        """Open the report of the run in the default web browser."""
+        if not self.report.is_file():
+            raise_user_attention(
+                f"The report {self.report} does not exist anymore.", parent=self
+            )
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.report))):
+            raise_user_attention(
+                f"No web browser could be opened. The report is in {self.report}.",
+                parent=self,
+            )
+
     def show_overview(self) -> None:
         """Show the results of the run instead of its console."""
         self.pages.setCurrentWidget(self.overview)
@@ -580,6 +598,12 @@ class RunView(QWidget):
             self.status_bar.add_error(message["run_error"])
         elif "run_item" in message:
             self.items.append(message["run_item"])
+        elif "run_report" in message:
+            self.report = Path(message["run_report"]["path"])
+            self.status_bar.report_button.show()
+            self.overview.report_button.show()
+            if message["run_report"]["open"]:
+                self.open_report()
         elif "run_output" in message:
             output = message["run_output"]
             dialog = self._output(output["process"])

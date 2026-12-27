@@ -30,6 +30,7 @@ ICONS = {
     "import": "mdi6.database-import-outline",
     "manage": "mdi6.database-edit-outline",
     "overview": "mdi6.table-eye",
+    "browser": "mdi6.open-in-new",
     "sample": "mdi6.database-arrow-down-outline",
     "subjects": "mdi6.head-outline",
     "brain": "mdi6.brain",

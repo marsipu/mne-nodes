@@ -18,6 +18,7 @@ import sys
 import time
 import weakref
 from collections.abc import Iterator
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import partial, reduce, wraps
@@ -28,6 +29,7 @@ from mne_bids import get_bids_path_from_fname
 
 import mne_nodes
 from mne_nodes.backend import process_log, run_status
+from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.conditions import (
     ConditionResults,
     _per_condition,
@@ -35,6 +37,14 @@ from mne_nodes.backend.conditions import (
     call_per_condition,
     condition_parameter,
     input_conditions,
+)
+from mne_nodes.backend.function_meta import FIGURES
+from mne_nodes.backend.html_report import (
+    REPORT_SUFFIX,
+    ReportContext,
+    ReportSection,
+    write_overview,
+    write_report,
 )
 from mne_nodes.backend.parallel_run import (
     ParallelRun,
@@ -45,7 +55,12 @@ from mne_nodes.backend.parallel_run import (
 from mne_nodes.backend.performance import RunPerformance, stop_process
 from mne_nodes.backend.plot_collection import plot_labels, start_collection
 from mne_nodes.backend.plot_windows import sync_plot_windows
-from mne_nodes.backend.provenance import adopt_legacy_result, route_paths
+from mne_nodes.backend.provenance import (
+    adopt_legacy_result,
+    condition_paths,
+    route_paths,
+)
+from mne_nodes.backend.report_figures import ReportFigures, capture_figures
 from mne_nodes.backend.routes import (
     RouteResults,
     combine_routes,
@@ -221,6 +236,8 @@ class Pipeline:
         # Results of subject-level nodes, reused for all recordings of a subject
         self.subject_cache: dict[tuple, Any] = {}
         self._failed_subjects: set[tuple] = set()
+        # Reports created by the run and whether to open them
+        self.reports: list[dict] = []
         self.free_memory = bool(self.ct.settings.get("free_memory_early"))
         self._start = process_log.pipeline_start(self.ct.name)
 
@@ -471,6 +488,7 @@ class Pipeline:
             return
         if self._performance is not None:
             self._performance.status.end()
+        self._finish_reports()
         if self.errors.entries:
             process_log.pipeline_finished(self._start, self.errors.overview())
         else:
@@ -481,6 +499,31 @@ class Pipeline:
             self._parallel.finish()
         if self.errors.entries:
             sys.exit(1)
+
+    def add_report(self, path: Path, *, open_report: bool) -> None:
+        """Remember a report, of a worker in the run it belongs to."""
+        report = {"path": str(path), "open": open_report}
+        self.reports.append(report)
+        if isinstance(self._parallel, RunWorker):
+            run_status.send_report(report)
+
+    def _finish_reports(self) -> None:
+        """Link the reports of the run in an overview and tell the app about them."""
+        reports = list(self.reports)
+        if isinstance(self._parallel, ParallelRun):
+            reports += self._parallel.reports
+        if not reports:
+            return
+        paths = [Path(report["path"]) for report in reports]
+        path = paths[0]
+        if self.ct.deriv_root is not None:
+            overview = write_overview(self.ct.deriv_root, paths)
+            if len(set(paths)) > 1:
+                path = overview
+        process_log.save("reports", path)
+        if run_status.in_app():
+            open_report = any(report["open"] for report in reports)
+            run_status.send_report({"path": str(path), "open": open_report})
 
     def resolve(self, name: str, *, builtin: bool = False):
         """Return the callable of a node function or of an I/O function."""
@@ -513,14 +556,17 @@ class PipelineFunction:
     def __repr__(self) -> str:
         return f"<pipeline function {self.name}>"
 
-    def __call__(self, *, force: bool = False, **inputs):
-        """Run the node. With ``force``, it also replaces up-to-date files."""
+    def __call__(self, *, force: bool = False, capture_figures: bool = False, **inputs):
+        """Run the node. With ``force``, it also replaces up-to-date files.
+
+        With ``capture_figures``, a plot node returns images of its figures.
+        """
         if _active is None or _active.pipeline is not self.pipeline:
             raise RuntimeError(
                 f"Start a recording or group of the pipeline before calling "
                 f"{self.name}, e.g. with 'for recording in pipeline.recordings(...)'."
             )
-        return _active.call(self.name, inputs, force=force)
+        return _active.call(self.name, inputs, force=force, figures=capture_figures)
 
 
 class PipelineNodes:
@@ -792,7 +838,11 @@ class PipelineItem:
         from the source's output. With ``conditions``, the data is read from its
         files per condition.
         """
-        producer = source.rpartition(":")[0]
+        from mne_nodes.backend.code_generation import CodeGenerator
+
+        producer, _, port = source.rpartition(":")
+        if CodeGenerator.is_figures(self.ct, producer, port):
+            return self._load_figures(producer)
         for name in self._member_names():
             cause = self.errors.cause(name, producer)
             if cause is not None:
@@ -800,9 +850,44 @@ class PipelineItem:
         try:
             return self._load_result(node, input, source, ports, conditions)
         except Exception as error:
+            if isinstance(error, FileNotFoundError) and self.ct.get_input_meta(
+                node, input
+            ).get("accepts_any"):
+                # A report shows this instead of the data.
+                return FailedResult(
+                    f"no results of {producer} are saved. Turn on Save in this node"
+                )
             if not self.errors.enabled:
                 raise
             return FailedResult(self._report(None, f"Loading {source}", error))
+
+    def _figure_fields(self, node: str) -> dict[str, str]:
+        """Return the BIDS fields of the file with the figures of a plot node."""
+        from mne_nodes.backend.code_generation import CodeGenerator
+
+        label = CodeGenerator.output_label(self.ct, node, FIGURES, FIGURES)
+        return {"suffix": FIGURES, "extension": ".zip", "description": label}
+
+    def _load_figures(self, node: str):
+        """Load the figures of a plot node, of all group members it has some for."""
+        paths = self._paths(self._figure_fields(node))
+        found = []
+        for name, path in zip(self._member_names(), paths, strict=True):
+            if self.errors.cause(name, node) is None and path.is_file():
+                found.append(path)
+        if not found:
+            cause = self.errors.cause(self.name, node)
+            return FailedResult(cause or f"{node} has not run yet")
+        with process_log.loading(FIGURES, found):
+            loaded = [ReportFigures.load(path) for path in found]
+        figures = ReportFigures(
+            [figure for member in loaded for figure in member],
+            [entry for member in loaded for entry in member.history],
+        )
+        origin = _Origin(node, FIGURES)
+        self.provenance.histories[origin.name] = figures.history
+        self.registry.add(figures, origin)
+        return figures
 
     def _load_result(self, node, input, source, ports, conditions):
         from mne_nodes.backend.code_generation import CodeGenerator
@@ -829,6 +914,8 @@ class PipelineItem:
 
         paths = self._paths(fields)
         manifests = [route_paths(path) for path in paths]
+        if self.ct.get_input_meta(node, input).get("accepts_any"):
+            conditions = any(condition_paths(path) for path in paths)
         if any(manifests):
             return self._load_routes(
                 producer, port, manifests, reader, match.function, kwargs, name
@@ -967,7 +1054,14 @@ class PipelineItem:
             save_one(value)
 
     # Node calls #######################################################################
-    def call(self, name: str, inputs: dict[str, Any], *, force: bool = False):
+    def call(
+        self,
+        name: str,
+        inputs: dict[str, Any],
+        *,
+        force: bool = False,
+        figures: bool = False,
+    ):
         """Run a node function with the given data and record its results.
 
         Nodes only writing files of the FreeSurfer subject are skipped if these are
@@ -978,8 +1072,13 @@ class PipelineItem:
 
         If the run continues after errors, a node that fails or misses data
         returns ``FailedResult`` for each output.
+
+        With ``figures``, a node without outputs returns images of its figures.
         """
         meta = self.ct.get_function_meta(name)
+        if meta.get("report"):
+            run = partial(self._write_report, name, meta, inputs)
+            return self._unless_failed(name, 0, [], run)
         # Missing data of a route only affects this route.
         needed = []
         for param, value in inputs.items():
@@ -987,7 +1086,8 @@ class PipelineItem:
                 needed.append(value)
             elif meta["inputs"].get(param, {}).get("all_routes"):
                 needed += value.values()
-        with plot_labels(Node=name, **self.plot_labels()):
+        capture = capture_figures() if figures else nullcontext()
+        with capture as captured, plot_labels(Node=name, **self.plot_labels()):
             result = self._unless_failed(
                 name,
                 len(meta["outputs"]),
@@ -995,7 +1095,85 @@ class PipelineItem:
                 partial(self._call_routes, name, meta, inputs, force),
             )
         sync_plot_windows()
+        if figures and not isinstance(result, FailedResult):
+            return self._keep_figures(name, inputs, captured)
         return result
+
+    def _keep_figures(self, name: str, inputs: dict[str, Any], figures: ReportFigures):
+        """Save the figures of a node for the reports of later runs and groups."""
+        origins = [o for value in inputs.values() for o in self._origins(value)]
+        origin = _Origin(name, FIGURES)
+        self.provenance.compute(
+            [origin.name],
+            name,
+            self.ct.func_parameters(name),
+            sorted(known.name for known in origins),
+        )
+        figures.history = self.provenance.histories[origin.name]
+        self.registry.add(figures, origin)
+        try:
+            figures.save(Path(self._path(self._figure_fields(name))))
+        except OSError as error:
+            if not self.errors.enabled:
+                raise
+            self._report(name, f"Saving {origin.name}", error)
+        return figures
+
+    def _write_report(self, name: str, meta: dict, inputs: dict[str, Any]) -> None:
+        """Write the report of a report node."""
+        contents = inputs.get("contents", {})
+        if not isinstance(contents, RouteResults):
+            contents = {"contents": contents}
+        parameters = self.ct.func_parameters(name)
+        nodes: dict[str, dict] = {}
+        for value in contents.values():
+            for origin in self._origins(value):
+                for entry in self.provenance.histories.get(origin.name, []):
+                    nodes[entry["Node"]] = entry["Context"].get("Parameters") or {}
+
+        def first(load):
+            """Return the data of the recording, or the first one of a group."""
+            data = load()
+            if isinstance(data, FailedResult):
+                raise ValueError(data.cause)  # noqa: TRY004
+            return data[0] if self.target == "group" else data
+
+        context = ReportContext(
+            raw_psd=parameters["raw_psd"],
+            members=[Path(member).stem for member in self._member_names()]
+            if self.target == "group"
+            else [],
+            subjects_dir=self.ct.subjects_dir,
+            load_info=lambda: first(self.load_info),
+            load_subject=lambda: first(self.load_subject),
+            parameters=nodes,
+        )
+        label = bids_label(name, "node")
+        fields = {"suffix": REPORT_SUFFIX, "extension": ".html", "description": label}
+        path = Path(self._path(fields)).absolute()
+        sections = []
+        for title, data in contents.items():
+            origin = self.registry.get(data)
+            if origin is not None and origin.dataset:
+                title = f"Dataset: {origin.port}"
+            sections.append(ReportSection(title, data))
+        name_shown = Path(self.name).stem
+        if self.target == "group":
+            name_shown = f"{self.selection_type.capitalize()} {self.name}"
+
+        def run():
+            title = parameters["title"] or name_shown
+            write_report(path, title, sections, context)
+
+        measure = self.pipeline._performance
+        with process_log.function(name):
+            if measure is None:
+                run()
+            else:
+                measure.show_node(name)
+                measure.run_node(name, run, inputs, once=False)
+        process_log.save("report", path)
+        self.pipeline.add_report(path, open_report=bool(parameters["open_report"]))
 
     def _call_routes(self, name, meta, inputs, force):
         """Run a node function once, or per route if its data is per route."""

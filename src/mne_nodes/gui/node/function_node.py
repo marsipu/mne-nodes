@@ -15,7 +15,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter, split_entry
 from mne_nodes.backend.exception_handling import get_exception_tuple
-from mne_nodes.backend.function_meta import is_subjects_dir
+from mne_nodes.backend.function_meta import FIGURES, is_subjects_dir, offers_figures
 from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plugin_package import get_plugin_source
 from mne_nodes.gui.colors import datatype_color
@@ -211,6 +211,8 @@ class FunctionNode(BaseNode):
             accepted_ports = [input_name, *input_kwargs.get("accepted_ports", [])]
             if input_name == "raw":
                 accepted_ports += [*ct.raw_datatypes]
+            if input_kwargs.get("accepts_any"):
+                accepted_ports = []
             optional = input_kwargs.get("optional", False)
             port = self.add_input(
                 input_name,
@@ -239,6 +241,14 @@ class FunctionNode(BaseNode):
                 output_kwargs.get("write"),
             ):
                 self._add_output_bar(output_name)
+        if offers_figures(func_meta):
+            port = self.add_output(
+                FIGURES,
+                multi_connection=True,
+                accepted_ports=[FIGURES],
+                old_id=old_ids.get(("out", FIGURES)),
+            )
+            port.setToolTip("The figures of this node, to connect to a report")
         if overwrite_outputs is None:
             overwrite_outputs = list(self.overwrite_buttons) * bool(force_overwrite)
         for name, button in self.overwrite_buttons.items():
@@ -482,6 +492,12 @@ class FunctionNode(BaseNode):
         description["overwrite_outputs"] = self.overwritten_outputs()
         description["overwrite_files"] = self.overwrite_files
         description["condition_inputs"] = self.condition_inputs()
+        if offers_figures(self.ct.get_function_meta(self.name)) and not any(
+            description["outputs"].values()
+        ):
+            # Images of the figures are only taken for reports.
+            description["outputs"] = {}
+            description["output_ports"] = {}
         return description, target
 
     def set_routes(
