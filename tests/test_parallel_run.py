@@ -13,7 +13,12 @@ from mne_bids import get_bids_path_from_fname
 
 from mne_nodes.backend import run_status
 from mne_nodes.backend.parallel_run import SharedResults
-from mne_nodes.backend.performance import Measurements, RunPerformance, best_workers
+from mne_nodes.backend.performance import (
+    OTHER,
+    Measurements,
+    RunPerformance,
+    best_workers,
+)
 
 # Nodes after others in SCRIPT, see test_continue_after_errors
 BRANCHES = {
@@ -391,6 +396,28 @@ def test_performance_model(tmp_path):
     )
     missing = RunPerformance._unmeasured(run, None)
     assert missing == ["filter", "loading and saving"]
+
+    # The memory of a whole recording with the same nodes counts more than that of
+    # single nodes, which includes data of other pipelines, and skipped nodes don't.
+    def used(function, gigabytes, workers=1, parameters="a"):
+        size = record(64, 1000, parameters=parameters)
+        memory = gigabytes * 1024**3
+        return {**size, "function": function, "workers": workers, "memory": memory}
+
+    targets = [used(name, 0, 4) for name in ("watershed", "filter", OTHER)]
+    run._targets = lambda *_: targets
+    run._item_size = lambda _: SimpleNamespace(assumed_memory=0)
+    run._baseline = 0
+    run.needed_memory = lambda source: RunPerformance.needed_memory(run, source)
+    measurements.add([used("watershed", 12), used("filter", 8)])
+    measurements.load()
+    assert run.needed_memory(None) / 1024**3 == pytest.approx(8)
+    measurements.add([used(OTHER, 6), used(OTHER, 6, 2)])
+    measurements.load()
+    assert run.needed_memory(None) / 1024**3 == pytest.approx(6)
+    # Data a process still has is not needed again.
+    additional = RunPerformance.additional_memory(run, None)
+    assert additional < run.needed_memory(None)
 
 
 @pytest.mark.parametrize(

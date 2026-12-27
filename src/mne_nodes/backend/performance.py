@@ -48,10 +48,17 @@ _FIRST_WORKERS = 4
 _MIN_GAIN = 0.1
 # How time and memory are assumed to grow without measurements: in proportion to
 # channels, samples and sources, and independent of cores. Parallel recordings slow
-# each other down, because they share the memory and disk.
+# each other down, because they share the memory and disk. The memory of a process
+# does not depend on the others, so a difference would come from other pipelines.
 _PRIOR_SLOPES = {
-    "seconds": np.array([1.0, 1.0, 1.0, 0.0, 0.5]),
-    "memory": np.array([1.0, 1.0, 1.0, 0.0, 0.0]),
+    "seconds": {
+        "channels": 1.0,
+        "samples": 1.0,
+        "sources": 1.0,
+        "cores": 0.0,
+        "workers": 0.5,
+    },
+    "memory": {"channels": 1.0, "samples": 1.0, "sources": 1.0},
 }
 _PRIOR_STRENGTH = 1.0
 # Measurements with other parameters tell less about the time.
@@ -177,8 +184,8 @@ def _regress(
     return float(mean - center @ slopes), slopes
 
 
-def _features(record: dict) -> list[float]:
-    keys = ("channels", "samples", "sources", "cores", "workers")
+def _features(quantity: str, record: dict) -> list[float]:
+    keys = _PRIOR_SLOPES[quantity]
     return [math.log(max(1, record.get(key) or 1)) for key in keys]
 
 
@@ -251,7 +258,8 @@ class Measurements:
             return None
         sources, intercept, slopes = model
         # The number of sources is only known when the function runs.
-        value = intercept + np.array(_features({"sources": sources, **target})) @ slopes
+        features = _features(quantity, {"sources": sources, **target})
+        value = intercept + np.array(features) @ slopes
         # Far from all measurements, the regression can't be trusted.
         return math.exp(min(value, 40))
 
@@ -273,10 +281,10 @@ class Measurements:
             for record in records
         ]
         intercept, slopes = _regress(
-            np.array([_features(record) for record in records]),
+            np.array([_features(quantity, record) for record in records]),
             np.log([max(smallest, record[quantity]) for record in records]),
             np.array(weights),
-            _PRIOR_SLOPES[quantity],
+            np.array(list(_PRIOR_SLOPES[quantity].values())),
         )
         return (same or records)[-1].get("sources"), intercept, slopes
 
@@ -742,9 +750,10 @@ class RunPerformance:
         most = min(
             len(sources), cores, max(_FIRST_WORKERS, 2 * max(measured, default=1))
         )
-        fitting = self._fitting(sources)
-        largest = max(self.needed_memory(source) for source in sources) + self._baseline
         available = available_memory() - reserved_memory()
+        needed = [self.needed_memory(source) + self._baseline for source in sources]
+        totals = np.cumsum(sorted(needed, reverse=True))
+        fitting = max(1, int(np.sum(totals <= available)))
         starts = [record["seconds"] for record in records.get(START, [])[-20:]]
         start = float(np.median(starts)) if starts else _ASSUMED_START
 
@@ -773,10 +782,10 @@ class RunPerformance:
         elif workers == len(sources):
             reason = f"Processing all {workers} recordings at the same time"
         else:
-            if workers == fitting:
-                reason = "more are not expected to fit into the memory together"
-            elif workers == cores:
+            if workers == cores:
                 reason = "there is one CPU core for each"
+            elif workers == fitting:
+                reason = "more are not expected to fit into the memory together"
             elif workers == most:
                 reason = "more were not measured yet. Later runs can try more"
             else:
@@ -785,8 +794,8 @@ class RunPerformance:
         details = [self._measured_first] if self._measured_first else []
         details += [
             f"{len(sources)} recordings with the same nodes shared {cores} CPU cores",
-            f"The largest one is expected to need {_gigabytes(largest)}, and "
-            f"{_gigabytes(max(0, available))} of memory were available, enough for "
+            f"The process of the largest one is expected to need {_gigabytes(max(needed))}, "
+            f"and {_gigabytes(max(0, available))} of memory were available, enough for "
             + (
                 "all of them"
                 if fitting == len(sources)
@@ -812,22 +821,37 @@ class RunPerformance:
         self.decide(reason, details, options if known else [])
         return workers
 
-    def _fitting(self, sources: list) -> int:
-        """Return how many of the largest recordings fit into memory together."""
-        self.set_workers(1)
-        available = available_memory() - reserved_memory()
-        needed = [self.needed_memory(source) + self._baseline for source in sources]
-        totals = np.cumsum(sorted(needed, reverse=True))
-        return max(1, int(np.sum(totals <= available)))
-
     def needed_memory(self, source) -> int:
-        """Return the memory a recording is expected to need, in bytes."""
+        """Return the memory a process is expected to need for a recording, in bytes.
+
+        Like the measurements, this includes data it still has of the one before.
+        """
+        *nodes, other = self._targets("file", source)
+        names = self._loop_nodes()
+        targets = [
+            target
+            for name, target in zip(names, nodes, strict=True)
+            if not self._is_skipped(name, source)
+        ]
+        if any(
+            record["parameters"] == other["parameters"]
+            and record.get("memory") is not None
+            for record in self.measurements.records.get(OTHER, [])
+        ):
+            # Whole recordings with these nodes were measured. The memory of the
+            # nodes includes data of the pipelines they were measured in.
+            targets = []
         known = [
             memory
-            for target in self._targets("file", source)
+            for target in [*targets, other]
             if (memory := self.measurements.predict("memory", target)) is not None
         ]
         return int(max(known, default=self._item_size(source).assumed_memory))
+
+    def additional_memory(self, source) -> int:
+        """Return what this process needs for a recording besides what it uses."""
+        kept = max(0, used_memory() - self._baseline)
+        return max(0, self.needed_memory(source) - kept)
 
     def remaining_time(
         self,

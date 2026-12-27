@@ -253,6 +253,12 @@ parameters count most. Those taken while other applications kept the processor b
 count less, so for a good start run your pipeline for one or two recordings while
 nothing else is running.
 
+The memory a recording is expected to need comes from earlier recordings with the same
+nodes. If there are none, it comes from the single nodes, which can be too high if they
+were part of larger pipelines before. It is that of the whole process, including data
+kept from the recording before. The overview shows the memory a recording really used,
+which is less if nodes failed or were skipped.
+
 Runs also watch the memory, unless you disable **Watch memory** in the settings:
 
 * A recording only starts next to others if the memory it is expected to need is

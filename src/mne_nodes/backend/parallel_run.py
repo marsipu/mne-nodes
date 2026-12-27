@@ -586,7 +586,8 @@ class RunWorker:
         """Claim recordings of the next loop, with their index and total number.
 
         ``started`` is called with the number of workers and the cores of each.
-        With ``needed_memory``, a recording only starts if its memory is available.
+        With ``needed_memory``, a recording only starts if the memory this process
+        needs for it, besides what it already uses, is available.
         """
         path = self.folder / f"loop-{self._loop}.json"
         self._loop += 1

@@ -316,7 +316,7 @@ class Pipeline:
                 measure.add_start()
             claimed = self._parallel.items(
                 measure.set_workers,
-                (lambda item: measure.needed_memory(source(item)))
+                (lambda item: measure.additional_memory(source(item)))
                 if measure.guard
                 else None,
             )
