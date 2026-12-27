@@ -349,9 +349,10 @@ def test_pipeline_plots_stay_open(
             "make_evokeds",
             "plot_evoked_figure",
             "html_report",
-            "group_html_report",
         )
     }
+    group_report = viewer.add_function_node("html_report")
+    group_report.parameter_guis["report_per"].value = "group"
     eeg_out = in_node.output(port_name="eeg")
     eeg_out.connect_to(nodes["plot_raw_browser"].input(port_name="raw"))
     eeg_out.connect_to(nodes["make_epochs"].input(port_name="raw"))
@@ -379,7 +380,7 @@ def test_pipeline_plots_stay_open(
         ("plot_evoked_figure", "figures"),
     ):
         nodes[source].output(port_name=port).connect_to(
-            nodes["group_html_report"].input(port_name="contents")
+            group_report.input(port_name="contents")
         )
     ct.ensure_deriv_root()
     ct.set("selected_inputs", {"eeg": [recording.name], "subject": ["01"]})
@@ -428,7 +429,7 @@ def test_pipeline_plots_stay_open(
         assert "This could not be shown" not in text
         assert "Not available" not in text
         # Only the figures of plot nodes are saved, not the evoked data.
-        group = next(folder.rglob("*_desc-groupHtmlReport_report.html"))
+        group = next(folder.rglob("*_desc-groupHtmlReport1_report.html"))
         text = group.read_text(encoding="utf-8")
         assert "no results of make_evokeds are saved" in text
         assert "plot_evoked_figure" in text and "x89PNG" not in text

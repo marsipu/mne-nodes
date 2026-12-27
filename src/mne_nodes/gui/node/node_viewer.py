@@ -1276,8 +1276,8 @@ class NodeViewer(QGraphicsView):
         memo = {}
         conditions = {}
         for node in self.function_nodes.values() if nodes is None else nodes:
-            meta = self.ct.get_function_meta(node.name)
-            if not isinstance(node, FunctionNode) or meta.get("target") != "group":
+            target = self.ct.function_target(node.name)
+            if not isinstance(node, FunctionNode) or target != "group":
                 continue
             names = node.output_conditions(memo)
             if names is not None:

@@ -566,7 +566,7 @@ class BaseNode(QGraphicsItem):
             target = None
         else:
             description["function_meta"] = func_meta
-            target = func_meta.get("target", None)
+            target = self.ct.function_target(self.name)
 
         return description, target
 

@@ -1148,7 +1148,8 @@ class PipelineItem:
             load_subject=lambda: first(self.load_subject),
             parameters=nodes,
         )
-        label = bids_label(name, "node")
+        # A group can be saved under the same entities as one of its recordings.
+        label = bids_label(f"group_{name}" if self.target == "group" else name, "node")
         fields = {"suffix": REPORT_SUFFIX, "extension": ".html", "description": label}
         path = Path(self._path(fields)).absolute()
         sections = []

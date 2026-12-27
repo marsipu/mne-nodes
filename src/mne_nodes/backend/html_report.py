@@ -1,6 +1,6 @@
 """HTML reports of the results and plots connected to a report node.
 
-The built-in report nodes take data of any type. Each connected output becomes a
+The built-in report node takes data of any type. Each connected output becomes a
 section of an ``mne.Report``, which shows the data by its type, and each plot node one
 with images of its figures. A report is one HTML file per recording or group, next to
 their other results. An overview page links all reports of the dataset.
@@ -33,55 +33,51 @@ _MAX_TEXT = 5000
 
 
 def report_nodes() -> dict[str, dict]:
-    """Return the metadata of the built-in report nodes."""
-    description = (
-        "Create an HTML report per {item} from everything connected to it. Connect "
-        "results of any type, like raw data, epochs, evoked or an ICA, and the "
-        "figures of plot nodes. Each one becomes a section. The report also lists "
-        "the parameters of all nodes it depends on."
-    )
-
-    def node(target: str, item: str) -> dict:
-        return {
-            "inputs": {
-                "contents": {
-                    "accepts_any": True,
-                    "all_routes": True,
-                    "all_conditions": True,
-                }
+    """Return the metadata of the built-in report node."""
+    node = {
+        "inputs": {
+            "contents": {
+                "accepts_any": True,
+                "all_routes": True,
+                "all_conditions": True,
+            }
+        },
+        "parameters": {
+            "report_per": {
+                "gui": "ComboGui",
+                "options": ["recording", "group"],
+                "default": "recording",
+                "description": "Create one report per recording, or one per selected "
+                "group with the saved results of all its recordings.",
             },
-            "parameters": {
-                "title": {
-                    "gui": "StringGui",
-                    "default": "",
-                    "description": f"Title of the report. If empty, the {item}.",
-                },
-                "raw_psd": {
-                    "gui": "BoolGui",
-                    "default": True,
-                    "description": "Show the power spectrum of raw data.",
-                },
-                "open_report": {
-                    "gui": "BoolGui",
-                    "default": True,
-                    "description": "Open the report in the web browser when the run "
-                    "is finished, or an overview if there are several.",
-                },
+            "title": {
+                "gui": "StringGui",
+                "default": "",
+                "description": "Title of the report. If empty, the recording or group.",
             },
-            "target": target,
-            "category": "Report",
-            "description": description.format(item=item),
-            "report": True,
-            "plugin": "mne-nodes",
-            "builtin": True,
-        }
-
-    return expand_plugin_config(
-        {
-            "html_report": node("file", "recording"),
-            "group_html_report": node("group", "group"),
-        }
-    )
+            "raw_psd": {
+                "gui": "BoolGui",
+                "default": True,
+                "description": "Show the power spectrum of raw data.",
+            },
+            "open_report": {
+                "gui": "BoolGui",
+                "default": True,
+                "description": "Open the report in the web browser when the run "
+                "is finished, or an overview if there are several.",
+            },
+        },
+        "target": "file",
+        "category": "Report",
+        "description": "Create an HTML report per recording or group from everything "
+        "connected to it. Connect results of any type, like raw data, epochs, evoked "
+        "or an ICA, and the figures of plot nodes. Each one becomes a section. The "
+        "report also lists the parameters of all nodes it depends on.",
+        "report": True,
+        "plugin": "mne-nodes",
+        "builtin": True,
+    }
+    return expand_plugin_config({"html_report": node})
 
 
 @dataclass

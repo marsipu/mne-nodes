@@ -16,8 +16,8 @@ authors. Versions up to 0.1.1 are described on the
   current `mne-functions` plugin provides `make_watershed_bem`. Pipelines keep their
   nodes and results. The plugin still works, remove it in **Plugins > Manage Plugins**.
   Older versions of mne-nodes need the plugin for the `recon-all` node.
-* Older versions of mne-nodes do not know the report nodes and the **figures** output of
-  plot nodes. Remove these nodes before you open a pipeline there.
+* Older versions of mne-nodes do not know the report node and the **figures** output of
+  plot nodes. Remove report nodes before you open a pipeline there.
 
 ### Added
 
@@ -33,9 +33,8 @@ authors. Versions up to 0.1.1 are described on the
   **Compare plots in one window** in the settings to open each plot
   in a window of its own as before. See
   [Compare plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#compare-plots).
-* Create an HTML report per recording or group with the new nodes `html_report` and
-  `group_html_report`. Connect results of any type and the new **figures** output of
-  plot nodes. The report also lists the parameters used and opens in your browser. See
+* Create an HTML report per recording or group with the new node `html_report`.
+  Connect results of any type and the new **figures** output of plot nodes. The report also lists the parameters used and opens in your browser. See
   [Create reports](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#create-reports).
 * Close the plot windows of a run with **Close plots** below its output, or those of
   all runs with **Close all plots** next to the tabs or in the **View** menu. The run

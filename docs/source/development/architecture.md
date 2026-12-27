@@ -140,9 +140,10 @@ run through a temporary folder.
 
 ### Reports
 
-`backend.html_report` defines the built-in report nodes, which the controller adds to the
-functions of plugins, and writes `mne.Report` files. Their input has `"accepts_any": true`
-in its metadata: it accepts outputs of all types and reads each source by the type of its
+`backend.html_report` defines the built-in report node, which the controller adds to the
+functions of plugins, and writes `mne.Report` files. Its parameter `report_per` decides
+whether it runs per recording or group, see `Controller.function_target`. Its input has
+`"accepts_any": true` in its metadata: it accepts outputs of all types and reads each source by the type of its
 output. Plot nodes offer an output `figures`, which is only part of the pipeline while it
 is connected. The generated script then calls them with `capture_figures=True` and
 `backend.report_figures` takes images of their figures, saved in a zip file for later runs

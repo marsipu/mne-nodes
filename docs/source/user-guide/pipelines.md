@@ -249,10 +249,11 @@ Each one becomes a section, in the order of the nodes on the canvas. The last se
 lists the parameters of all nodes the results depend on. If a node failed, the report
 shows the reason in its place.
 
-`group_html_report` creates one report per selected group with the results of all its
-recordings, e.g. to compare the plots of all subjects. It loads what the recordings
-saved, so turn on [Save](derivatives.md) for the outputs connected to it. Figures are
-saved automatically if a plot node is connected to a report.
+Set `report_per` to `group` to create one report per selected group instead, with the
+results of all its recordings, e.g. to compare the plots of all subjects. Add a second
+report node to get both. A report per group loads what the recordings saved, so turn on
+[Save](derivatives.md) for the outputs connected to it. Figures are saved automatically
+if a plot node is connected to a report.
 
 When the run is finished, its report opens in the default browser of your system. If it
 created several, an overview with links to all of them opens instead. **Open report**

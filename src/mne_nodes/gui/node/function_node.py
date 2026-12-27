@@ -653,6 +653,8 @@ class FunctionNode(BaseNode):
             self.viewer.mark_dirty(self)
             if isinstance(self.parameter_guis.get(parameter_name), ConditionGui):
                 self.viewer.narrow_conditions(self)
+            elif parameter_name == "report_per":
+                self.viewer._queue_run_controls_refresh()
         else:
             self.dirty = True
 

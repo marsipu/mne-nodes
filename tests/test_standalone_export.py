@@ -145,9 +145,7 @@ def test_standalone_export(ct, tmp_path, monkeypatch):
                 checked=True,
             ),
             # Reports need mne-nodes and are left out.
-            node(
-                "group_html_report", {"contents": (["compute_evoked"], ["evoked"])}, {}
-            ),
+            node("html_report", {"contents": (["compute_evoked"], ["evoked"])}, {}),
         ],
     }
     sequence["group"][0]["condition_inputs"] = ["evoked"]

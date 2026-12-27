@@ -2408,6 +2408,14 @@ class Controller:
         }
         return params
 
+    def function_target(self, function_name: str) -> str | None:
+        """Return whether a node runs per recording ("file") or per "group"."""
+        meta = self.get_function_meta(function_name)
+        if meta.get("report"):
+            per_group = self.parameter("report_per", function_name) == "group"
+            return "group" if per_group else "file"
+        return meta.get("target")
+
     def writes_subject_files(self, function_name: str) -> bool:
         """Whether a node only writes files of the FreeSurfer subject.
 
