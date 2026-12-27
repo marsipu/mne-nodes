@@ -99,8 +99,22 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     assert len(open_plot_windows()) == 2
     plt.close("all")
 
+    # Other windows, e.g. 3D plots, are compared too, but not sent by workers.
+    def plot_window(condition):
+        with plot_labels(Node="window", Condition=condition):
+            window = QMainWindow()
+            window.show()
+        return window
+
+    worker_window = plot_window("worker")
+    assert worker_window.isWindow()
+    worker_window.close()
+
     collection = plot_collection._collection
     monkeypatch.setattr(collection, "_receive", plot_collection._show_in_manager)
+    show_window = plot_collection._show_window_in_manager
+    monkeypatch.setattr(collection, "_receive_window", show_window)
+    # The first figure opens the manager, which is no plot itself.
     plot_recording("audvis")
     receive_figures(tmp_path)
     # It deletes itself when it is closed.
@@ -124,21 +138,14 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     assert shown() == [("audvis", "left"), ("rest", "left")]
     assert manager.plots[1].figure.axes[0].get_ylim() == limits[1]
 
-    # Other windows, e.g. 3D plots, are compared too, but not sent by workers.
-    def plot_window(condition):
-        with plot_labels(Node="window", Condition=condition):
-            window = QMainWindow()
-            window.show()
-        return window
-
-    worker_window = plot_window("worker")
-    assert worker_window.isWindow()
-    show_window = plot_collection._show_window_in_manager
-    monkeypatch.setattr(collection, "_receive_window", show_window)
     windows = [plot_window(condition) for condition in ("left", "right")]
     assert [plot.window for plot in manager.plots[-2:]] == windows
-    assert set(open_plot_windows()) == {manager, worker_window}
-    worker_window.close()
+    # Figures opened while a function waited for the user are only added once.
+    with plot_labels(Node="waited"):
+        plt.figure().show()
+        plot_collection.show_held_back()
+    assert [plot.labels["Node"] for plot in manager.plots].count("waited") == 1
+    assert open_plot_windows() == [manager]
     n_plots = len(manager.plots)
     windows[0].close()
     qtbot.waitUntil(lambda: len(manager.plots) == n_plots - 1)

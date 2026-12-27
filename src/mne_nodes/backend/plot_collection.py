@@ -81,11 +81,14 @@ class PlotCollection:
         pending, self._pending = self._pending, []
         # The user may have closed some while the function waited.
         opened = [manager for manager in pending if plt.fignum_exists(manager.num)]
+        # Receiving a figure can open the window for comparing them.
+        shown = [manager.window for manager in opened]
+        windows = [w for w in self._new_windows() if w not in shown]
         for number, manager in enumerate(opened, 1):
             self.receive(manager.canvas.figure, {**labels, "Figure": str(number)})
         if self._receive_window is None:
             return
-        for number, window in enumerate(self._new_windows(), len(opened) + 1):
+        for number, window in enumerate(windows, len(opened) + 1):
             self._receive_window(window, {**labels, "Figure": str(number)})
         self._known_windows = open_plot_windows()
 
