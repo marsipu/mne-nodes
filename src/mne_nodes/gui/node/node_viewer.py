@@ -52,9 +52,11 @@ from mne_nodes.backend.provenance import (
 )
 from mne_nodes.backend.routes import member_names, route_names
 from mne_nodes.backend.selection_analysis import (
+    ASSOCIATED_DATA,
     HistoryNode,
     RunPlan,
     inspect_selection_history,
+    missing_associated_data,
     plan_run,
     stale_recordings,
 )
@@ -1987,12 +1989,50 @@ class NodeViewer(QGraphicsView):
                     return None
         return self._start_sequence(node_sequence)
 
+    def _unavailable_inputs(self, nodes) -> list[str]:
+        """Describe inputs of nodes whose data no selected recording has."""
+        connected = {
+            source.name
+            for node in nodes
+            for port in node.inputs
+            for source in port.connected_ports
+            if source.node is self._input_node
+            and source.name in ASSOCIATED_DATA
+            and not source.isEnabled()
+        }
+        if not connected:
+            return []
+        missing = BackgroundTask.run(
+            self,
+            missing_associated_data,
+            title="Checking connected inputs",
+            controller=self.ct.analysis_copy(),
+            datatypes=list(connected),
+        )
+        return [
+            f"{node.name}: {port.name} ({missing[source.name]})"
+            for node in nodes
+            for port in node.inputs
+            for source in port.connected_ports
+            if source.node is self._input_node and source.name in missing
+        ]
+
     def _start_sequence(self, node_sequence):
         executed_nodes = {
             self.function_nodes[description["name"]]
             for descriptions in node_sequence.values()
             for description in descriptions
         }
+        unavailable = self._unavailable_inputs(executed_nodes)
+        if unavailable:
+            raise_user_attention(
+                "These inputs are connected to data that none of the selected "
+                "recordings has. Add the data or connect another input:\n"
+                + "\n".join(sorted(unavailable)),
+                message_type="warning",
+                parent=self,
+            )
+            return None
         node_revisions = {
             node: self._dirty_revisions.get(node, 0) for node in executed_nodes
         }

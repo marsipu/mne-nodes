@@ -513,7 +513,7 @@ class InputNode(BaseNode):
             self.viewer.run_pipeline()
 
     def update_output_availability(self, *, selection_only: bool = False) -> None:
-        """Disable unavailable outputs while retaining their existing connections."""
+        """Dim and disable unavailable outputs, which keep their connections."""
         unavailable, subjects, empty_rooms = BackgroundTask.run(
             self.viewer,
             inspect_input_availability,
@@ -524,20 +524,10 @@ class InputNode(BaseNode):
         )
         self._empty_rooms = empty_rooms
         associated = {"subject": bool(subjects), "raw_er": bool(empty_rooms)}
-        folded = []
         for port in self.outputs:
             reason = unavailable.get(port.name, "")
-            present = associated.get(port.name, True)
-            if not present:
+            if not associated.get(port.name, True):
                 reason = f"No {port.name} data in this dataset."
             port.setEnabled(not reason)
             port.setOpacity(0.35 if reason else 1.0)
             port.setToolTip(reason)
-            # Unavailable outputs go behind the "+N" marker unless connected.
-            if not present:
-                port.setVisible(False)
-            elif reason and not port.connected_ports:
-                folded.append(port)
-            else:
-                port.setVisible(True)
-        self.fold_ports(folded)

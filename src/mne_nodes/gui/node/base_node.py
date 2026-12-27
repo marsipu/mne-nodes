@@ -17,7 +17,7 @@ from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.gui_theme import theme_color, theme_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.node_defaults import defaults
-from mne_nodes.gui.node.ports import Port, PortText
+from mne_nodes.gui.node.ports import Port
 from mne_nodes.logger import logger
 
 
@@ -86,27 +86,6 @@ class NodeProxyWidget(QGraphicsProxyWidget):
 # ToDo:
 # - color-coding of running and completed/error
 # - optionally show parameters (maybe even slide-out down to avoid recalculation of node-layout)
-class FoldMarker(PortText):
-    """A "+N" below the outputs of a node, which shows its folded outputs."""
-
-    def __init__(self, node):
-        super().__init__("", node)
-        self.node = node
-        self.setAcceptHoverEvents(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setZValue(2)
-        self.setVisible(False)
-
-    def mousePressEvent(self, event):
-        """Show or fold the outputs."""
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.node.ports_unfolded = not self.node.ports_unfolded
-            self.node.fold_ports(self.node.folded_ports)
-            event.accept()
-        else:
-            super().mousePressEvent(event)
-
-
 class BaseNode(QGraphicsItem):
     """Base class for all nodes in the NodeGraph.
 
@@ -162,10 +141,6 @@ class BaseNode(QGraphicsItem):
         self._widgets = []
         # Proxies of buttons next to outputs by output name, see align_ports
         self.output_bars = {}
-        # Outputs hidden behind the "+N" marker, see fold_ports
-        self.folded_ports = []
-        self.ports_unfolded = False
-        self.fold_marker = FoldMarker(self)
 
         # Initialize iports
         ports = ports or []
@@ -798,35 +773,10 @@ class BaseNode(QGraphicsItem):
 
         return super().itemChange(change, value)
 
-    def fold_ports(self, ports) -> None:
-        """Hide the outputs *ports* behind a "+N" marker, which shows them on click.
-
-        Fold only outputs that are not connected, so that no pipe loses its end.
-        """
-        self.folded_ports = list(ports)
-        count = len(self.folded_ports)
-        for port in self.folded_ports:
-            port.setVisible(self.ports_unfolded)
-        names = ", ".join(port.name for port in self.folded_ports)
-        if self.ports_unfolded:
-            self.fold_marker.setPlainText(f"−{count}")
-            self.fold_marker.setToolTip(f"Hide the unavailable outputs: {names}")
-        else:
-            self.fold_marker.setPlainText(f"+{count}")
-            self.fold_marker.setToolTip(f"Show the unavailable outputs: {names}")
-        self.fold_marker.setVisible(bool(count))
-        if self.scene() is not None:
-            self.draw_node()
-
-    def _port_rows(self, inputs, outputs) -> int:
-        """Number of rows of ports, with the "+N" marker below the outputs."""
-        return max(len(inputs), len(outputs) + bool(self.folded_ports))
-
     def _set_text_color(self):
         """Apply the text colors of the theme to the title and port labels."""
         for port in self.inputs + self.outputs:
             port.text.setDefaultTextColor(theme_color("text_muted"))
-        self.fold_marker.setDefaultTextColor(theme_color("accent"))
         self._title_item.setDefaultTextColor(theme_color("node_text"))
 
     def activate_pipes(self):
@@ -924,7 +874,7 @@ class BaseNode(QGraphicsItem):
         inputs, outputs, widgets, stacked = self._visible_items()
         widget_width = max((w.boundingRect().width() for w in widgets), default=0.0)
         widget_height = sum(w.boundingRect().height() for w in widgets)
-        ports_height = self._port_spacing() * self._port_rows(inputs, outputs)
+        ports_height = self._port_spacing() * max(len(inputs), len(outputs))
         ports_width = self._ports_width(inputs, outputs)
         if stacked:
             # Body: rows of ports, the widgets below them
@@ -974,7 +924,7 @@ class BaseNode(QGraphicsItem):
         """Vertical center of the ports."""
         if not stacked:
             return self._body_center()
-        rows = self._port_rows(inputs, outputs)
+        rows = max(len(inputs), len(outputs))
         padding = defaults["nodes"]["padding"]
         return self._header_height + padding / 2 + self._port_spacing() * rows / 2
 
@@ -984,7 +934,7 @@ class BaseNode(QGraphicsItem):
             return
         padding = defaults["nodes"]["padding"]
         if stacked:
-            rows = self._port_rows(inputs, outputs)
+            rows = max(len(inputs), len(outputs))
             y = self._header_height + padding * 1.5 + self._port_spacing() * rows
             for widget in widgets:
                 rect = widget.boundingRect()
@@ -1011,10 +961,8 @@ class BaseNode(QGraphicsItem):
         center = self._ports_center(inputs, outputs, stacked)
         inset = defaults["nodes"]["label_inset"]
         bar_right = self._width - self._label_width(outputs) - inset - 4
-        marker = bool(self.folded_ports)
         for ports, x in ((inputs, 0.0), (outputs, self._width)):
-            rows = len(ports) + (marker and bool(x))
-            y = center - spacing * (rows - 1) / 2
+            y = center - spacing * (len(ports) - 1) / 2
             for port in ports:
                 rect = port.boundingRect()
                 port.setPos(x - rect.width() / 2, y - rect.height() / 2)
@@ -1023,11 +971,6 @@ class BaseNode(QGraphicsItem):
                     bar_rect = bar.boundingRect()
                     bar.setPos(bar_right - bar_rect.width(), y - bar_rect.height() / 2)
                 y += spacing
-        if marker:
-            # Right-aligned with the output labels, in the row below them
-            rect = self.fold_marker.boundingRect()
-            right = self._width - inset + 4
-            self.fold_marker.setPos(right - rect.width(), y - rect.height() / 2)
         visible = {port.name for port in outputs}
         for name, bar in self.output_bars.items():
             bar.setVisible(name in visible)
@@ -1035,8 +978,8 @@ class BaseNode(QGraphicsItem):
     def apply_font(self):
         """Take over a changed application font."""
         self._title_item.setFont(title_font())
-        for text in (self.fold_marker, *(port.text for port in self.ports)):
-            text.apply_font()
+        for port in self.ports:
+            port.text.apply_font()
         if self.startable:
             self.start_button.setIconSize(icon_size(font=title_font()))
         self._drawing = True

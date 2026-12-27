@@ -152,11 +152,14 @@ do not select it separately.
 | `raw_er` | Empty-room recording | An associated MEG empty-room recording |
 
 A dimmed port is missing or ambiguous for at least one selected recording.
-Hover over it for the reason. Unless they are connected, such ports are hidden
-behind a **+N** below the outputs, where N is their number; click it to show
-or hide them. Nodes that run once per group get this data as a
-list with one entry per recording, e.g. each recording's own FreeSurfer
-subject.
+Hover over it for the reason. Its connections are kept, e.g. when you switch to
+another dataset. If none of the selected recordings has the data a node needs,
+**Run** names the node and input in a warning instead of starting. If only some
+recordings lack it, the run continues with the others, see
+[When a node fails](errors.md#when-a-node-fails).
+
+Nodes that run once per group get this data as a list with one entry per
+recording, e.g. each recording's own FreeSurfer subject.
 
 Recordings of one dataset can have different events and event IDs. If the
 events are not documented in the dataset, find them with a node instead, e.g.

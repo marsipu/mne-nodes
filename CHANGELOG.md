@@ -76,6 +76,9 @@ authors. Versions up to 0.1.1 are described on the
 * The FreeSurfer setup dialog shows short installation steps and the found
   FreeSurfer and Python in separate fields. Details are in the
   [documentation](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
+* Unavailable outputs of the input node are always shown dimmed, with the reason in
+  their tooltip, instead of being hidden or folded behind **+N**. See
+  [Associated data](https://marsipu.github.io/mne-nodes/user-guide/data.html#associated-data).
 
 ### Fixed
 
@@ -99,6 +102,10 @@ authors. Versions up to 0.1.1 are described on the
   as an empty list of labels.
 * Starting a pipeline with unconnected required inputs shows a warning that names
   them, instead of an error dialog.
+* Connections to data that the current dataset lacks, e.g. `raw_er` after switching to
+  a dataset without empty-room recordings, are no longer hidden while still being
+  used. If none of the selected recordings has the data, **Run** shows a warning that
+  names the inputs instead of starting.
 
 ## 0.2.2 (2026-12-23)
 

@@ -7,11 +7,16 @@ from typing import Literal
 from mne_bids import BIDSPath
 
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.coregistration import find_trans
 from mne_nodes.backend.provenance import (
     SavedParameterHistory,
     inspect_parameter_history,
     legacy_moves,
 )
+
+# Data of the input node that nodes can't run without, unlike events, which are
+# also read from the annotations of a recording
+ASSOCIATED_DATA = ("raw_er", "subject", "anat", "trans")
 
 
 @dataclass
@@ -385,6 +390,48 @@ def stale_recordings(controller, nodes, dirty, worker_signals=None) -> list[BIDS
         return recordings
     stale = {report.item for report in reports if report.state != "current"}
     return [recording for recording in recordings if recording.basename in stale]
+
+
+def missing_associated_data(
+    controller, datatypes: list[str], worker_signals=None
+) -> dict[str, str]:
+    """Map associated data that no selected recording has to the reason.
+
+    Data missing for some recordings only is left out, as a run continues with
+    the others.
+    """
+    recordings = controller.selected_recordings()
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(0)
+        worker_signals.pgbar_text.emit("Checking the data of connected inputs...")
+    deriv_root = controller.deriv_root
+    other_roots = controller.other_derivative_roots()
+
+    def find_transformation(recording):
+        if find_trans(recording, deriv_root, other_roots) is None:
+            raise FileNotFoundError(f"No transformation for {recording.basename}.")
+
+    finders = {
+        "raw_er": controller.resolve_empty_room,
+        "subject": controller.resolve_recording_subject,
+        "anat": controller.find_recording_anat,
+        "trans": find_transformation,
+    }
+    missing = {}
+    for datatype in datatypes:
+        reason = None
+        for recording in recordings:
+            try:
+                finders[datatype](recording)
+            except (OSError, ValueError, RuntimeError) as error:
+                # MNE-BIDS appends its search patterns in further lines
+                reason = reason or str(error).partition("\n")[0]
+            else:
+                break
+        else:
+            if reason is not None:
+                missing[datatype] = reason
+    return missing
 
 
 def inspect_input_availability(
