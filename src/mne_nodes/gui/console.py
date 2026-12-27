@@ -6,6 +6,8 @@ import queue
 import re
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import wraps
 from html import escape
 from threading import Event, Lock
@@ -14,6 +16,7 @@ from ansi2html import Ansi2HTMLConverter
 from qtpy.QtCore import QObject, QProcess, QRunnable, QSize, Qt, QThreadPool, Signal
 from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import (
+    QApplication,
     QDockWidget,
     QHBoxLayout,
     QLabel,
@@ -21,6 +24,8 @@ from qtpy.QtWidgets import (
     QPlainTextEdit,
     QTabBar,
     QTabWidget,
+    QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -32,6 +37,7 @@ from mne_nodes.backend.streams import init_streams
 from mne_nodes.gui.dialogs.user_interaction import ask_user
 from mne_nodes.gui.gui_theme import code_font
 from mne_nodes.gui.gui_utils import fit_to_window
+from mne_nodes.gui.icons import icon
 from mne_nodes.logger import logger
 
 # Maximum initial share of the main window, keeping the node canvas usable.
@@ -268,7 +274,10 @@ def busy_state(func):
 
 class ConsoleWidget(QPlainTextEdit):
     """Plain text console keeping an in-progress status line pinned at
-    bottom."""
+    bottom.
+
+    It follows new output unless the user scrolled up or selected text.
+    """
 
     def __init__(self):
         super().__init__()
@@ -277,6 +286,17 @@ class ConsoleWidget(QPlainTextEdit):
         self.setFont(code_font(12))
         self._progress_line: str | None = None
         self.autoscroll = True
+        self.verticalScrollBar().actionTriggered.connect(self._user_scrolled)
+        # The range can change after the output was added.
+        self.verticalScrollBar().rangeChanged.connect(self._follow_output)
+        self.copy_button = QToolButton(self)
+        self.copy_button.setIcon(icon("copy"))
+        self.copy_button.setToolTip(
+            "Copy the output, up to the number of last lines chosen in the settings"
+        )
+        self.copy_button.setCursor(Qt.CursorShape.ArrowCursor)
+        self.copy_button.clicked.connect(self.copy_output)
+        self.copy_button.hide()
         self.stream_worker = StreamWorker()
         self.stream_worker.signals.text_ready.connect(self._on_text)
         self.stream_worker.signals.progress_ready.connect(self._on_progress)
@@ -313,15 +333,57 @@ class ConsoleWidget(QPlainTextEdit):
         self.stream_worker.stop()
         self._progress_line = None
 
+    def copy_output(self) -> None:
+        """Copy the last lines of the output, up to the limit in the settings."""
+        lines = self.toPlainText().rstrip("\n").split("\n")
+        copied = lines[-Settings().get("console_copy_lines") :]
+        QApplication.clipboard().setText("\n".join(copied))
+        text = f"Copied {len(copied)} lines"
+        if len(copied) < len(lines):
+            text = f"Copied the last {len(copied)} of {len(lines)} lines"
+        position = self.copy_button.rect().bottomLeft()
+        QToolTip.showText(self.copy_button.mapToGlobal(position), text)
+
     # Internal line operations ------------------------------------------
+    def _end_cursor(self) -> QTextCursor:
+        """Return a cursor at the end, independent of the user's selection."""
+        cursor = QTextCursor(self.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        return cursor
+
+    def _user_scrolled(self) -> None:
+        """Follow new output only while the user is at the end."""
+        scroll_bar = self.verticalScrollBar()
+        self.autoscroll = scroll_bar.sliderPosition() >= scroll_bar.maximum()
+
+    def _follow_output(self) -> None:
+        if self.autoscroll and not self.textCursor().hasSelection():
+            scroll_bar = self.verticalScrollBar()
+            scroll_bar.setValue(scroll_bar.maximum())
+
+    @contextmanager
+    def _keep_selection(self) -> Iterator[None]:
+        """Prevent that text inserted at the end extends a selection up to there."""
+        cursor = self.textCursor()
+        end = self._end_cursor()
+        end.setKeepPositionOnInsert(True)
+        anchor_at_end = cursor.anchor() == end.position()
+        position_at_end = cursor.position() == end.position()
+        restore = cursor.hasSelection() and (anchor_at_end or position_at_end)
+        yield
+        if restore:
+            position = end.position() if position_at_end else cursor.position()
+            cursor.setPosition(end.position() if anchor_at_end else cursor.anchor())
+            cursor.setPosition(position, QTextCursor.MoveMode.KeepAnchor)
+            self.setTextCursor(cursor)
+
     def add_text(self, text):
-        self.textCursor().insertHtml(text)
-        if self.autoscroll:
-            self.ensureCursorVisible()
+        with self._keep_selection():
+            self._end_cursor().insertHtml(text)
+        self._follow_output()
 
     def _remove_last_line(self):
-        cursor = self.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor = self._end_cursor()
         cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
         cursor.movePosition(
             QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor
@@ -345,7 +407,9 @@ class ConsoleWidget(QPlainTextEdit):
         self._remove_last_line()
         self.add_text(line)
         if finished:
-            self.textCursor().insertBlock()
+            with self._keep_selection():
+                self._end_cursor().insertBlock()
+            self._follow_output()
             self._progress_active = False
             self._progress_line = None
         else:
@@ -353,12 +417,22 @@ class ConsoleWidget(QPlainTextEdit):
             self._progress_line = line
 
     # Event overrides ----------------------------------------------------
-    # The cursor should not be moved my mouse clicks
-    def mousePressEvent(self, event):
-        event.accept()
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        area = self.viewport().geometry()
+        size = self.copy_button.sizeHint()
+        self.copy_button.setGeometry(
+            area.right() - size.width() - 4, area.top() + 4, size.width(), size.height()
+        )
+        self._follow_output()
 
-    def mouseDoubleClickEvent(self, event):
-        event.accept()
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.copy_button.show()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.copy_button.hide()
 
 
 class MainConsoleWidget(ConsoleWidget):

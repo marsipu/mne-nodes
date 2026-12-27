@@ -13,8 +13,14 @@ authors. Versions up to 0.1.1 are described on the
   comes with mne-nodes and needs no download. The dialog shows which datasets
   are already on your computer. See
   [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
+* Select text in the console with the mouse and copy it with `Ctrl+C`. A button in
+  its upper-right corner copies the last lines of the output, 1000 unless you
+  change **Lines to copy** in the settings.
 
 ### Changed
+
+* The console stays where it is when you scroll up during a run, instead of
+  jumping to each new line. Scroll to the end to follow the output again.
 
 * **BIDS > Add Example Dataset...** replaces **Add Sample BIDS Data** and offers
   the same datasets. It only writes to an empty folder or an earlier copy of the

@@ -11,7 +11,7 @@ only the window size needs a restart.
 | --- | --- |
 | **Appearance** | Theme, font size, colors of the kinds of data, and window size at startup |
 | **Node Editor** | Style of the connections between nodes, compact nodes and snapping of dropped nodes |
-| **Console** | Word wrap |
+| **Console** | Word wrap, number of lines to copy |
 | **Plots** | Keep plot windows open or close them immediately |
 | **Pipeline** | Free memory early: delete results after their last use in long pipelines |
 

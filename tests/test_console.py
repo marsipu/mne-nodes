@@ -6,7 +6,8 @@ from io import StringIO
 from pathlib import Path
 
 import tqdm
-from qtpy.QtCore import QProcess, QTimer
+from qtpy.QtCore import QProcess, Qt, QTimer
+from qtpy.QtWidgets import QApplication
 from rich.console import Console
 from rich.progress import Progress
 
@@ -111,6 +112,47 @@ def test_console_stream(qtbot):
         console.push_stdout("After close\n")
         qtbot.wait(100)
         assert "After close" not in console.toPlainText()
+
+
+def test_console_copy(qtbot, settings):
+    """Text can be selected and copied, but not edited, while output arrives."""
+    clipboard = QApplication.clipboard()
+    with create_console(qtbot, main_std=False) as console:
+        console.resize(400, 200)
+        console.show()
+        console.push_stdout("".join(f"line {i}\n" for i in range(50)) + "last")
+        qtbot.waitUntil(lambda: "last" in console.toPlainText())
+        scroll_bar = console.verticalScrollBar()
+        assert scroll_bar.value() == scroll_bar.maximum() > 0
+
+        # New output neither extends, clears nor scrolls away the selection.
+        point = console.cursorRect(console._end_cursor()).center()
+        qtbot.mouseDClick(console.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        assert console.textCursor().selectedText() == "last"
+        position = scroll_bar.value()
+        console.push_stdout(" one\nmore\n10%\r20%")
+        qtbot.waitUntil(lambda: "20%" in console.toPlainText())
+        assert scroll_bar.value() == position
+        qtbot.keyClick(console, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        assert clipboard.text() == "last"
+        text = console.toPlainText()
+        qtbot.keyClicks(console, "typed")
+        qtbot.keyClick(console, Qt.Key.Key_Delete)
+        assert console.toPlainText() == text
+
+        # Without a selection, the output is followed unless scrolled up.
+        qtbot.mouseClick(console.viewport(), Qt.MouseButton.LeftButton)
+        console.push_stdout("\nfollowed\n")
+        qtbot.waitUntil(lambda: "followed" in console.toPlainText())
+        assert scroll_bar.value() == scroll_bar.maximum()
+        scroll_bar.triggerAction(scroll_bar.SliderAction.SliderToMinimum)
+        console.push_stdout("end\n")
+        qtbot.waitUntil(lambda: "end" in console.toPlainText())
+        assert scroll_bar.value() == 0
+
+        settings.set("console_copy_lines", 2)
+        console.copy_button.click()
+        assert clipboard.text() == "followed\nend"
 
 
 def test_formatting(qtbot, monkeypatch, settings):
