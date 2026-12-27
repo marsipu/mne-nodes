@@ -79,11 +79,7 @@ def inspect_selection_history(
             ]
         )
         # Connected data types decide the output file, as in code generation.
-        inputs = {
-            param: "raw" if ports[0] in controller.raw_types else ports[0]
-            for param, ports in node.description["input_ports"].items()
-            if ports
-        }
+        inputs = CodeGenerator.connected_types(controller, node.description)
         writes = [
             CodeGenerator.resolve_write(
                 controller, node.name, output, node.description, inputs

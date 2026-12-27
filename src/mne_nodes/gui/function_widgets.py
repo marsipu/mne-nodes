@@ -222,6 +222,19 @@ class DataConfiguration(BaseDialog):
             )
         )
         layout.addWidget(
+            ListGui(
+                data=configuration,
+                name="types",
+                alias="Data types",
+                default=[],
+                none_select=False,
+                groupbox_layout=False,
+                show_edit_bt=False,
+                description="The types of data, e.g. raw or epochs. If given, they "
+                "decide what can be connected instead of the names.",
+            )
+        )
+        layout.addWidget(
             StringGui(
                 data=configuration,
                 name="suffix",
@@ -254,6 +267,18 @@ class DataConfiguration(BaseDialog):
                     description="Get the data of all routes converging on this "
                     "input together, e.g. to compare them, instead of running once "
                     "per route.",
+                )
+            )
+            layout.addWidget(
+                BoolGui(
+                    data=configuration,
+                    name="list",
+                    alias="Get the data as a list",
+                    default=False,
+                    none_select=False,
+                    groupbox_layout=False,
+                    description="Get a list of the connected data, also of a single "
+                    "one, e.g. for functions combining several evoked.",
                 )
             )
         layout.addWidget(
@@ -862,9 +887,10 @@ class FunctionImporter(BaseDialog):
         optional = set(generated["api_optional_arguments"])
         for section in ("inputs", "parameters"):
             for name, metadata in generated[section].items():
+                # An argument in both sections takes connected data or a value.
+                sections = (section, "inputs", "parameters")
                 old_section = next(
-                    (key for key in ("inputs", "parameters") if name in previous[key]),
-                    section,
+                    (key for key in sections if name in previous[key]), section
                 )
                 chosen = deepcopy(previous[old_section].get(name, metadata))
                 if old_section == section == "parameters":
@@ -1100,7 +1126,8 @@ class FunctionImporter(BaseDialog):
             parameters = [
                 a.arg
                 for a in args
-                if a.arg not in inputs and a.arg not in fixed["parameters"]
+                if (a.arg not in inputs or a.arg in param_config)
+                and a.arg not in fixed["parameters"]
             ]
             # Add fixed parameters moved from inputs
             parameters += fixed["parameters"]
@@ -1555,7 +1582,7 @@ class FunctionImporter(BaseDialog):
             # Remove from input configuration
             self.func_config[self.current_func]["inputs"].pop(item)
             # Add to parameter configuration
-            self.func_config[self.current_func]["parameters"][item] = {}
+            self.func_config[self.current_func]["parameters"].setdefault(item, {})
             # Set to fixed container to avoid reset on reanalyze
             if item in self.fixed_categories[self.current_func]["inputs"]:
                 # If changed before from (origin) parameters

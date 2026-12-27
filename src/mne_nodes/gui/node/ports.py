@@ -4,6 +4,7 @@ from qtpy.QtCore import QRectF
 from qtpy.QtGui import QColor, QPainter, QPen
 from qtpy.QtWidgets import QApplication, QGraphicsItem, QGraphicsTextItem
 
+from mne_nodes.backend.data_types import NAMED_TYPES, ports_match
 from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.gui_theme import theme_color
 from mne_nodes.gui.node.node_defaults import defaults
@@ -57,11 +58,15 @@ class Port(QGraphicsItem):
         Whether the port supports multiple connections or not, defaults to False.
     accepted_ports : list
         List of port names that this port can connect to.
-        If empty list, it can connect to any port.
+        If empty list, it can connect to any port. Used for ports without types.
     optional : bool, optional
         Whether the port is optional. Default is False.
     old_id : int, None, optional
         old id for reestablishing connections.
+    types : list, optional
+        The data types the port provides or accepts, see ``data_types``.
+    same_as : str, optional
+        The input whose data an output has the type of.
     """
 
     def __init__(
@@ -73,6 +78,8 @@ class Port(QGraphicsItem):
         accepted_ports=None,
         optional=False,
         old_id=None,
+        types=None,
+        same_as=None,
     ):
         super().__init__(node)
 
@@ -97,6 +104,8 @@ class Port(QGraphicsItem):
         self.connected_pipes = OrderedDict()
         self.accepted_ports = accepted_ports or []
         self.optional = optional
+        self.types = types or []
+        self.same_as = same_as
 
         self._width = defaults["ports"]["size"]
         self._height = defaults["ports"]["size"]
@@ -105,8 +114,12 @@ class Port(QGraphicsItem):
 
     def type_color(self) -> QColor:
         """Color of the port's datatype, or the neutral port color of the theme."""
-        color = datatype_color(self.name, self.accepted_ports)
+        color = self.datatype_color()
         return QColor(color) if color is not None else theme_color("port")
+
+    def datatype_color(self) -> str | None:
+        """Color of the port's datatype, None if it is unknown."""
+        return datatype_color(self.name, self.data_types() or self.accepted_ports)
 
     def update_datatype_color(self) -> None:
         """Repaint the port, e.g. after its name or accepted ports changed."""
@@ -168,8 +181,13 @@ class Port(QGraphicsItem):
 
     @property
     def missing_connection(self) -> bool:
-        """Whether a required input has no connection."""
-        return self.port_type == "in" and not self.optional and not self.connected_ports
+        """Whether a required input has no connection and no value entered instead."""
+        return (
+            self.port_type == "in"
+            and not self.optional
+            and not self.connected_ports
+            and not self.node.has_value(self.name)
+        )
 
     # --------------------------------------------------------------------------------------
     # Qt methods
@@ -309,26 +327,67 @@ class Port(QGraphicsItem):
             )
         return False
 
-    def _accepts(self, port):
-        """Check whether this port accepts a connection to the given port.
+    def _source(self):
+        """Return the input an output has the data type of, if any."""
+        if self.same_as is None:
+            return None
+        return next((p for p in self.node.inputs if p.name == self.same_as), None)
 
-        A port with no ``accepted_ports`` restriction accepts any port.
-        Otherwise, the other port's name must be listed in
-        ``accepted_ports``.
+    def data_types(self) -> list[str]:
+        """Return the data types, for ``same_as`` those of the connected data."""
+        source = self._source()
+        if source is not None:
+            connected = [t for p in source.connected_ports for t in p.data_types()]
+            if connected:
+                return list(dict.fromkeys(connected))
+        if self.types:
+            return self.types
+        # E.g. "eeg" of the input node, if the name stands for a single type
+        named = NAMED_TYPES.get(self.name.lower(), ())
+        return list(named) if len(named) == 1 else []
 
-        Parameters
-        ----------
-        port : Port
-            Port to test.
+    def connected_types(self) -> list[str]:
+        """Return the data types of the first output connected to an input."""
+        for port in self.execution_connected_ports:
+            return port.data_types()
+        return []
 
-        Returns
-        -------
-        bool
-            ``True`` if this port accepts ``port``, otherwise ``False``.
-        """
-        if len(self.accepted_ports) == 0:
-            return True
-        return port.name in self.accepted_ports
+    def _dependent_outputs(self) -> list:
+        """Return the outputs with the data type of this input."""
+        return [p for p in self.node.outputs if p.same_as == self.name]
+
+    def port_meta(self, types=None) -> dict:
+        """Return the metadata deciding what the port can be connected to."""
+        if types is None:
+            types = self.data_types() if self.types else []
+        return {"types": types, "accepted_ports": self.accepted_ports}
+
+    def _fits_downstream(self, types: list[str]) -> bool:
+        """Whether nodes after this input also accept its new data types."""
+        return all(
+            ports_match(
+                output.name, output.port_meta(types), port.name, port.port_meta()
+            )
+            and port._fits_downstream(types)
+            for output in self._dependent_outputs()
+            for port in output.connected_ports
+        )
+
+    def refresh_types(self) -> None:
+        """Repaint the outputs whose data type depends on this input."""
+        for output in self._dependent_outputs():
+            output.update()
+            for port in output.connected_ports:
+                port.refresh_types()
+
+    def _fits(self, port) -> bool:
+        """Whether the data types of an output and an input fit."""
+        output, input_ = (self, port) if self.port_type == "out" else (port, self)
+        meta = output.port_meta()
+        if not ports_match(output.name, meta, input_.name, input_.port_meta()):
+            return False
+        types = output.data_types()
+        return not types or input_._fits_downstream(types)
 
     def compatible(self, port, verbose=True):
         """Check whether the specified port is compatible with this port.
@@ -361,8 +420,8 @@ class Port(QGraphicsItem):
         elif self.connected(port):
             if verbose:
                 logger.debug("Ports are already connected.")
-        # check if the ports are compatible (either side accepting the other's name).
-        elif not self._accepts(port) and not port._accepts(self):
+        # check if the data types of the ports fit.
+        elif not self._fits(port):
             if verbose:
                 logger.debug("Ports are not compatible.")
         else:
@@ -432,6 +491,8 @@ class Port(QGraphicsItem):
         # Emit Signal
         self.node.viewer.PortConnected.emit(input_port, output_port)
 
+        input_port.refresh_types()
+        input_port.node.connection_changed(input_port)
         input_port.node.update()
         self.update()
         target_port.update()
@@ -481,7 +542,10 @@ class Port(QGraphicsItem):
         else:
             self.node.viewer.PortDisconnected.emit(target_port, self)
 
-        (self if self.port_type == "in" else target_port).node.update()
+        input_port = self if self.port_type == "in" else target_port
+        input_port.refresh_types()
+        input_port.node.connection_changed(input_port)
+        input_port.node.update()
         self.update()
         target_port.update()
         logger.debug(

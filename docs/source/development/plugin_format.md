@@ -34,8 +34,8 @@ functions and parameters are read from the docstring, unless a `description`
 is given.
 
 Names must resolve to callables exposed by the plugin. Widget names refer to
-classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express
-connection compatibility. An input is required unless `"optional": true` is
+classes exported by `mne_nodes.gui.parameter`. What can be connected is set per
+port, see [Data types of ports](#data-types-of-ports). An input is required unless `"optional": true` is
 specified; use it for an input argument with a default value. Do not confuse
 these definitions with a pipeline's saved parameter values.
 
@@ -44,6 +44,36 @@ resolves them and saves the resulting metadata in the JSON configuration;
 the comments themselves do not execute Python code. See
 [package API placeholders](../user-guide/function_importer.md#use-an-existing-package-api)
 for syntax, metadata inference and limitations.
+
+### Data types of ports
+
+By default, an output connects to an input if one of them lists the name of the
+other in its `accepted_ports`. This isn't enough for arguments accepting several
+kinds of data, like `inst` of many MNE functions. Ports can therefore name their
+data types in `types`:
+
+```json
+"apply_cleaning": {
+    "inputs": {"inst": {"types": ["raw", "epochs", "evoked"]}},
+    "outputs": {"cleaned": {"types": ["raw", "epochs", "evoked"], "same_as": "inst"}}
+}
+```
+
+* Two ports with `types` connect if they have one in common, whatever their
+  names are. The types are class names in lower case, e.g. `raw`, `epochs`,
+  `evoked`, `covariance` or `forward`, and `array` for NumPy arrays. A port
+  without `types` is matched by its name and `accepted_ports`.
+* `same_as` names the input an output takes its type from. With epochs connected
+  to `inst`, `cleaned` is colored, connected, saved and loaded as epochs.
+* Set `"list": true` on an input to always get a list of the data, also of a
+  single one. Add `all_conditions` and `all_routes` to get the data of all
+  [conditions and routes](#conditions) in it, e.g. for `mne.combine_evoked`.
+* An input with an empty list as `accepted_ports` and no `types` accepts anything.
+
+An argument in both `inputs` and `parameters` takes connected data or a value
+entered in the node, e.g. `trans` a transformation or `"fsaverage"`. The
+connected data takes precedence and disables the widget. If the input is
+required, either of them is enough to run the node.
 
 ### Loading and saving data
 

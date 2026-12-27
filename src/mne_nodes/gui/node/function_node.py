@@ -17,7 +17,6 @@ from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter, split_
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plugin_package import get_plugin_source
-from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
@@ -121,6 +120,20 @@ def create_parameter_panel(
     return panel, guis, frames
 
 
+def _accepted_ports(name: str, port_meta: dict) -> list[str]:
+    """Return the names a port can be connected to, an empty list for any."""
+    accepted = port_meta.get("accepted_ports", [name])
+    return [name, *accepted] if accepted else []
+
+
+def port_tooltip(port_meta: dict) -> str:
+    """Return the data types of a port and whether it can be left unconnected."""
+    if port_meta.get("same_as"):
+        return f"Same type as {port_meta['same_as']}"
+    types = " or ".join(port_meta.get("types") or [])
+    return f"{types} (optional)" if types and port_meta.get("optional") else types
+
+
 class ParameterDialog(QDialog):
     """Edit the parameters of a node in a window, e.g. for compact nodes."""
 
@@ -138,6 +151,7 @@ class ParameterDialog(QDialog):
         )
         for name, frame in self.frames.items():
             _set_changed(frame, bool(node.parameter_frames[name].property("changed")))
+            frame.setEnabled(node.parameter_frames[name].isEnabled())
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
         scroll_area.setWidget(content)
@@ -197,7 +211,7 @@ class FunctionNode(BaseNode):
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
         for input_name, input_kwargs in func_meta["inputs"].items():
-            accepted_ports = [input_name, *input_kwargs.get("accepted_ports", [])]
+            accepted_ports = _accepted_ports(input_name, input_kwargs)
             if input_name == "raw":
                 accepted_ports += [*ct.raw_datatypes]
             optional = input_kwargs.get("optional", False)
@@ -207,10 +221,12 @@ class FunctionNode(BaseNode):
                 accepted_ports=accepted_ports,
                 optional=optional,
                 old_id=old_ids.get(("in", input_name)),
+                types=input_kwargs.get("types"),
             )
             port.optional = optional
+            port.setToolTip(port_tooltip(input_kwargs))
         for output_name, output_kwargs in func_meta["outputs"].items():
-            accepted_ports = [output_name, *output_kwargs.get("accepted_ports", [])]
+            accepted_ports = _accepted_ports(output_name, output_kwargs)
             if output_name == "raw":
                 accepted_ports += [*ct.raw_datatypes]
             optional = output_kwargs.get("optional", False)
@@ -220,11 +236,18 @@ class FunctionNode(BaseNode):
                 accepted_ports=accepted_ports,
                 optional=optional,
                 old_id=old_ids.get(("out", output_name)),
+                types=output_kwargs.get("types"),
+                same_as=output_kwargs.get("same_as"),
             )
             port.optional = optional
+            port.setToolTip(port_tooltip(output_kwargs))
             if ct.find_io(
                 "write",
-                [output_name, *output_kwargs["accepted_ports"]],
+                [
+                    output_name,
+                    *output_kwargs["accepted_ports"],
+                    *(output_kwargs.get("types") or []),
+                ],
                 output_kwargs.get("write"),
             ):
                 self._add_output_bar(output_name)
@@ -340,7 +363,7 @@ class FunctionNode(BaseNode):
             return port.pos().y() + port.boundingRect().height() / 2
 
         def type_color(port, alpha=1.0):
-            color = datatype_color(port.name, port.accepted_ports)
+            color = port.datatype_color()
             color = QColor(color) if color else theme_color("text_muted")
             color.setAlphaF(alpha)
             return color
@@ -351,7 +374,7 @@ class FunctionNode(BaseNode):
         size = 5.0
         for output in outputs:
             y = center(output)
-            source = by_name.get(output.name)
+            source = by_name.get(output.same_as or output.name)
             end = QPointF(right - size, y)
             if source is not None:
                 path = QPainterPath(QPointF(left, center(source)))
@@ -595,8 +618,27 @@ class FunctionNode(BaseNode):
         node.xy_pos = node_dict["pos"]
         return node
 
+    def has_value(self, name: str) -> bool:
+        """Whether a value is entered for an input that is also a parameter."""
+        parameters = self.ct.get_function_meta(self.name)["parameters"]
+        return name in parameters and self.ct.parameter(name, self.name) is not None
+
+    def connection_changed(self, port) -> None:
+        """Disable the parameter of an input while connected data replaces it."""
+        frames = [self.parameter_frames.get(port.name)]
+        if self._parameter_dialog is not None:
+            frames.append(self._parameter_dialog.frames.get(port.name))
+        for frame in frames:
+            if frame is not None:
+                frame.setEnabled(not port.connected_ports)
+
     def _parameter_changed(self, parameter_name):
         """Mark this parameter and its dependent nodes for rerun."""
+        for port in self.inputs:
+            if port.name == parameter_name:
+                # Its connection is not missing if a value is entered.
+                port.update()
+                self.update()
         self.set_parameter_dirty(parameter_name, True)
         if self.viewer is not None:
             self.viewer.mark_dirty(self)

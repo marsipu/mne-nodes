@@ -132,6 +132,8 @@ def test_param_load_incompatible_types(qtbot, caplog, data_type, loaded, default
             Path("data"),
             {"types": ["str", "path"]},
         ),
+        # Strings that aren't code are not taken for a function
+        (parameter.MultiTypeGui, "mean", "mean", {"types": ["callable", "combo"]}),
     ],
 )
 def test_widget_load_neighboring_types(qtbot, gui_class, loaded, expected, kwargs):

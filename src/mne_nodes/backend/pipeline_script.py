@@ -30,10 +30,12 @@ from mne_nodes.backend.conditions import (
     ConditionResults,
     _per_condition,
     all_conditions,
+    as_list,
     call_per_condition,
     condition_parameter,
     input_conditions,
 )
+from mne_nodes.backend.data_types import output_types
 from mne_nodes.backend.provenance import adopt_legacy_result, route_paths
 from mne_nodes.backend.routes import (
     RouteResults,
@@ -82,7 +84,9 @@ class _Origin:
     # Subject-level data, e.g. a BEM, is reused for recordings of the subject.
     subject: bool = False
     # Data types of the inputs of the producing call, which select its writer.
-    input_types: dict[str, str] = field(default_factory=dict)
+    input_types: dict[str, list[str]] = field(default_factory=dict)
+    # Data types of the value, see data_types
+    types: list[str] = field(default_factory=list)
     # The route of data computed once per route
     route: str | None = None
 
@@ -502,11 +506,20 @@ class PipelineItem:
                 if self.target == "group"
                 else read(paths[0])
             )
-        origin = _Origin(producer, port)
+        types = self._loaded_types(producer, port, name)
+        origin = _Origin(producer, port, types=types)
         paths = paths if self.target == "group" else paths[0]
         self.provenance.load(origin.name, paths, match.function, kwargs)
         self.registry.add(value, origin)
         return value
+
+    def _loaded_types(self, producer: str, port: str, name: str) -> list[str]:
+        """Return the data types of a result loaded as ``name``."""
+        from mne_nodes.backend.code_generation import CodeGenerator
+
+        if producer == DATASET:
+            return []
+        return CodeGenerator.result_types(self.ct, producer, port, {}) or [name]
 
     def _load_routes(self, producer, port, manifests, reader, function, kwargs, name):
         """Load a result saved per route, see ``Provenance.write_route_manifest``."""
@@ -532,8 +545,9 @@ class PipelineItem:
                     RouteResults({route: read(e) for route, e in manifest.items()})
                 )
         value = regroup_members(members) if self.target == "group" else members[0]
+        types = self._loaded_types(producer, port, name)
         for route, data in value.items():
-            origin = _Origin(producer, port, route=route)
+            origin = _Origin(producer, port, route=route, types=types)
             self.provenance.load(origin.name, files[route], function, kwargs)
             self.registry.add(data, origin)
         return value
@@ -589,7 +603,7 @@ class PipelineItem:
                 kwargs,
                 write,
                 node,
-                lambda: self.ct.func_parameters(node),
+                lambda: self.ct.func_parameters(node, origin.input_types),
                 force=force,
                 condition=condition,
                 route=route,
@@ -665,8 +679,10 @@ class PipelineItem:
             return None
         for output, value in zip(outputs, results, strict=True):
             first = self.registry.get(value[names[0]])
-            types = first.input_types if first is not None else {}
-            self.registry.add(value, _Origin(name, output, input_types=types))
+            origin = _Origin(name, output)
+            if first is not None:
+                origin.input_types, origin.types = first.input_types, first.types
+            self.registry.add(value, origin)
         return tuple(results) if len(outputs) > 1 else results[0]
 
     def _origins(self, value) -> list[_Origin]:
@@ -688,7 +704,8 @@ class PipelineItem:
         # Copying it together keeps shared parts shared, e.g. raw and raw.info.
         copied = any(origin.dataset for param in origins.values() for origin in param)
         args = deepcopy(inputs) if copied else dict(inputs)
-        parameters = ct.func_parameters(name)
+        parameters = ct.func_parameters(name, args)
+        listed = [param for param in args if meta["inputs"].get(param, {}).get("list")]
         fingerprint_parameters = parameters
         per_condition = False
         label = name if route is None else f"{name} ({route})"
@@ -743,12 +760,14 @@ class PipelineItem:
                         condition_parameter=selecting,
                         combined=combined,
                         receiver=receiver,
+                        listed=listed,
                         n_outputs=max(len(outputs), 1),
                     )
 
             else:
                 for param in combined:
                     args[param] = all_conditions(args[param])
+                args.update({param: as_list(args[param]) for param in listed})
 
                 def run():
                     if receiver is not None:
@@ -845,7 +864,10 @@ class PipelineItem:
             context=self.ct.processing_context(name, node_info, self.source),
         )
         input_types = {
-            param: "raw" if known[0].port in self.ct.raw_types else known[0].port
+            param: [
+                *known[0].types,
+                "raw" if known[0].port in self.ct.raw_types else known[0].port,
+            ]
             for param, known in origins.items()
             if known
         }
@@ -858,6 +880,7 @@ class PipelineItem:
                     output,
                     subject=subject_level,
                     input_types=input_types,
+                    types=output_types(meta["outputs"].get(output, {}), input_types),
                     route=route,
                 ),
             )

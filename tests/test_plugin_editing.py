@@ -642,8 +642,8 @@ def test_editor_keeps_imported_function_configuration(
     assert editor.save()
     assert json.loads(source.config_path.read_text())["sqrt"]["target"] == "group"
     ct.load_plugin_path(source.config_path)
-    assert set(ct.get_func_by_input("value")) >= expected
-    assert "transform" not in ct.get_func_by_input("value")
+    functions = ct.get_matching_functions("value", {"accepted_ports": ["value"]}, "out")
+    assert set(functions) >= expected and "transform" not in functions
     editor.close()
 
 

@@ -33,6 +33,7 @@ from mne_nodes.backend.api_metadata import (
     generate_api_configs,
     parse_api_placeholders,
 )
+from mne_nodes.backend.data_types import CLASS_TYPES, NAMED_TYPES
 from mne_nodes.backend.function_meta import compact_plugin_config
 from mne_nodes.backend.function_parser import DEFAULT_TYPE_GUIS as default_type_guis
 from mne_nodes.backend.function_parser import TYPE_DEFAULTS as type_defaults
@@ -54,6 +55,113 @@ always_input_names = {"event_id", "subject"}
 # Alternative port names not captured by the class aliases. List both directions.
 hard_aliases = {"surfs": ["surfaces"], "surfaces": ["surfs"]}
 
+# "SourceEstimate" is documented for all kinds of source estimates.
+loose_types = {"sourceestimate": "stc"}
+
+# Types missing or incomplete in the documentation, by argument or
+# "function:argument" (or return value). "MNE-object" is the instance of a method.
+_several_inst = "list of Raw | list of Epochs | list of Evoked"
+documented_types = {
+    # Figures are created by the nodes, which can't draw into those of others.
+    "ax": "class",
+    "axes": "class",
+    "plot_compare_evokeds:axes": "'topo' | None",
+    "add_list": _several_inst,
+    "apply_dics_epochs:stc": "list of SourceEstimate",
+    "apply_lcmv_epochs:stc": "list of SourceEstimate",
+    "compute_source_psd_epochs:out": "list of SourceEstimate",
+    "equalize_bads:insts_bads": _several_inst,
+    "equalize_channels:equalized_instances": _several_inst,
+    "GetEpochsMixin.drop:epochs": "MNE-object",
+    "BaseEpochs.drop:epochs": "MNE-object",
+    "ICA.plot_properties:fig": "list of Figure",
+    "plot_ica_properties:fig": "list of Figure",
+    "Label.get_vertices_used:label_verts": "array of int",
+    "all_inst": "list of Evoked | list of AverageTFR | list of Spectrum",
+    "concatenate_events:events": "list of events",
+    "concatenate_raws:raws": "list of Raw",
+    "epochs_list": "list of Epochs",
+    "instances": _several_inst,
+    "insts": _several_inst,
+    "pick_channels_cov:res": "Covariance",
+    "pick_channels_forward:orig": "Forward",
+    "pick_channels_forward:res": "Forward",
+    "pick_info:res": "Info",
+    "pick_types_forward:orig": "Forward",
+    "pick_types_forward:res": "Forward",
+    "plot_channel_labels_circle:labels": "dict of list of str",
+    "plot_ch_adjacency:adjacency": "array | scipy.sparse.coo_array",
+    "prepare_inverse_operator:orig": "InverseOperator",
+    "restrict_forward_to_label:fwd_out": "Forward",
+    "simulate_raw:trans": "path-like | Transform | None",
+    "SourceSpaces.export_volume:trans": "path-like | Transform | None",
+    "unify_bad_channels:insts": _several_inst,
+}
+
+# Settings to enter rather than to connect, though outputs have the same name
+widget_names = {
+    "ch_name",
+    "ch_names",
+    "colors",
+    "conditions",
+    "contours",
+    "ids",
+    "order",
+    "reject",
+    "sel",
+    "titles",
+    "units",
+}
+
+# Computed data to connect, though it is documented as array, dict or list
+data_names = {
+    "X",
+    "a",
+    "b",
+    "brains",
+    "bridged_idx",
+    "chpi_amplitudes",
+    "chpi_locs",
+    "data",
+    "ecg_source",
+    "imdata",
+    "points",
+    "pval",
+    "pvals",
+    "qrs_times",
+    "scalars",
+    "scores",
+    "ssd_sources",
+    "surf",
+    "surf_maps",
+    "t_other",
+    "t_raw",
+    "triangles",
+    "tris",
+    "x",
+    "x0",
+    "y",
+}
+
+# Objects that can also be entered, e.g. as name of a montage or as position
+value_names = {
+    "annot",
+    "base_image",
+    "bg_img",
+    "destination",
+    "flash30",
+    "flash5",
+    "flash5_img",
+    "montage",
+    "restrict_vertices",
+    "sensors",
+    "sphere",
+    "vertices",
+}
+
+# Legacy arguments, which raise an error together with their replacement
+replaced_names = {"random_state": "rng", "seed": "rng"}
+
 # State shared by the helpers below, filled by generate().
 class_alias = {}
 io_read_entries = []
@@ -68,6 +176,12 @@ _metadata = ApiMetadataBuilder(
     always_input_names=always_input_names,
     group_functions=group_functions,
     missing_types=missing_types,
+    loose_types=loose_types,
+    documented_types=documented_types,
+    widget_names=widget_names,
+    replaced_names=replaced_names,
+    data_names=data_names,
+    value_names=value_names,
 )
 _accepted_aliases = _metadata._accepted_aliases
 _accepted_names_from_type_name = _metadata._accepted_names_from_type_name
@@ -272,6 +386,13 @@ def _io_function(port, entries, config, save_methods=None):
     return chosen["function"], chosen["primary_names"]
 
 
+def _handles_class(entry, class_name):
+    """Whether a function handles a class, e.g. not write_evokeds Epochs."""
+    data_type = CLASS_TYPES.get(class_name, class_name.removesuffix("array"))
+    types = {t for name in entry["primary_names"] for t in NAMED_TYPES.get(name, ())}
+    return not types or data_type in types
+
+
 def _build_io_ports(config, save_methods):
     """Map port names to the functions reading and writing their data.
 
@@ -288,12 +409,15 @@ def _build_io_ports(config, save_methods):
             for name in names
             if not any(
                 config[name]["class_name"].lower() in e["aliases"]
+                and _handles_class(e, config[name]["class_name"].lower())
                 and set(e["primary_names"])
                 & set(_accepted_aliases(config[name]["class_name"].lower()))
                 for e in io_write_entries
             )
         }
         for alias, names in save_methods.items()
+        # A method saves a single object
+        if not alias.endswith(("_list", "_lists"))
     }
     read_ports = {e for entry in io_read_entries for e in entry["aliases"]}
     write_ports = {e for entry in io_write_entries for e in entry["aliases"]}

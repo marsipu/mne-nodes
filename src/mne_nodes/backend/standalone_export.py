@@ -142,6 +142,13 @@ def all_routes(data):
         for name, value in conditions.items()
     }
 ''',
+    "as_list": '''
+def as_list(data):
+    """Return data as a list, also that of several routes or conditions."""
+    if type(data) is dict:
+        return [item for value in data.values() for item in as_list(value)]
+    return list(data) if type(data) in (list, tuple) else [data]
+''',
     "unzip": '''
 def unzip(results, count):
     """Return the outputs of a node run per route or condition, a dict each."""
@@ -729,7 +736,7 @@ class StandaloneCodeGenerator(CodeGenerator):
         )
         if subject_level:
             self._subject_level.update((name, output) for output in n["outputs"])
-        parameters = self._parameters(name, meta, selecting)
+        parameters = self._parameters(name, meta, selecting, arguments)
         # The key of a condition in the inputs and the code of the conditions
         key, source = None, None
         if selecting is not None:
@@ -874,6 +881,9 @@ class StandaloneCodeGenerator(CodeGenerator):
             if later or (not runs_routes and not last_route):
                 self._uses_deepcopy = True
                 code = f"deepcopy({code})"
+            if meta.get("list"):
+                self._use("as_list")
+                code = f"as_list({code})"
             return code
 
         def source(route):
@@ -890,7 +900,9 @@ class StandaloneCodeGenerator(CodeGenerator):
             "source": source,
         }
 
-    def _parameters(self, name: str, meta: dict, selecting) -> dict[str, str]:
+    def _parameters(
+        self, name: str, meta: dict, selecting, connected
+    ) -> dict[str, str]:
         """Return the code of the parameters that differ from their default."""
         attribute = meta.get("callable_name", self.base_func_name(name))
         plugin = self.ct.plugins.get(meta.get("plugin"))
@@ -900,7 +912,7 @@ class StandaloneCodeGenerator(CodeGenerator):
         except (TypeError, ValueError):
             signature = {}
         code = {}
-        for key, value in self.ct.func_parameters(name).items():
+        for key, value in self.ct.func_parameters(name, connected).items():
             if key == selecting:
                 continue
             default = getattr(signature.get(key), "default", inspect.Parameter.empty)

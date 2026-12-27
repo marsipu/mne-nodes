@@ -516,12 +516,7 @@ class NodeViewer(QGraphicsView):
         connections: list[tuple[Port, Port]] = []
         for port_config in (connected or {}).values():
             target_port = port_config["port_to"]
-            port_from = node.port(
-                port_type=port_config["type"],
-                port_name=target_port.name,
-                include_accepted=True,
-                accepted_ports=target_port.accepted_ports,
-            )
+            port_from = node.compatible_port(target_port)
             if port_from is not None:
                 connections.append((port_from, target_port))
         if pos is None:
@@ -1101,6 +1096,7 @@ class NodeViewer(QGraphicsView):
                 "They were removed from the pipeline.",
                 parent=self,
             )
+        unfitting = {}
         for node_id, port_id, con_node_id, con_port_id in self._saved_connections(
             viewer_dict["connections"]
         ):
@@ -1110,8 +1106,20 @@ class NodeViewer(QGraphicsView):
                 continue
             port = node.port(old_id=port_id)
             connected_port = connected_node.port(old_id=con_port_id)
-            if port is not None and isinstance(connected_port, Port):
-                port.connect_to(connected_port)
+            if port is None or not isinstance(connected_port, Port):
+                continue
+            port.connect_to(connected_port)
+            if not port.connected(connected_port):
+                # E.g. evoked data for an input that only takes epochs
+                pair = sorted((port, connected_port), key=lambda p: p.port_type)
+                ends = [f"{end.node.name}/{end.name}" for end in reversed(pair)]
+                unfitting[" to ".join(ends)] = None
+        if unfitting:
+            raise_user_attention(
+                "These connections were removed, because the data types don't fit: "
+                f"{', '.join(unfitting)}.",
+                parent=self,
+            )
         if viewer_dict.get("converging") != "routes":
             self._migrate_implicit_chains()
         self.update_route_badges()
@@ -1464,7 +1472,7 @@ class NodeViewer(QGraphicsView):
                     ):
                         datatype = "raw"
                     if datatype == output.name and (
-                        port.name == output.name or port._accepts(output)
+                        port.name == output.name or output.name in port.accepted_ports
                     ):
                         candidates.append(port)
                 if len(candidates) == 1:
@@ -2293,20 +2301,14 @@ class NodeViewer(QGraphicsView):
             menu.addSeparator()
 
         # Get corresponding functions for inputs/outputs
-        funcs = set()
-        possible_names = [port.name, *port.accepted_ports]
-        for p_name in possible_names:
-            if port.port_type == "in":
-                funcs.update(self.ct.get_func_by_output(p_name))
-            else:
-                funcs.update(self.ct.get_func_by_input(p_name))
+        funcs = self.ct.get_matching_functions(
+            port.name, port.port_meta(), port.port_type
+        )
         connected = (
             {port.name: {"type": "in", "port_to": port}}
             if port.port_type == "out"
             else {port.name: {"type": "out", "port_to": port}}
         )
-        # Sort funcs alphabetically
-        funcs = sorted(funcs)
         for func_name in funcs:
             func_meta = self.ct.get_function_meta(func_name)
             cls_name = func_meta.get("class_name")

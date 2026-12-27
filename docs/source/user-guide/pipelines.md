@@ -34,6 +34,12 @@ Unconnected required inputs and their nodes are highlighted in red and must
 be connected before their nodes can run or be exported. Optional inputs may
 be left unconnected, in which case the function's default is used.
 
+Some inputs accept several kinds of data, e.g. raw data, epochs or evoked
+responses. Hover over a port to see its data types. If such a node returns the
+same kind of data as it gets, its output only connects to inputs accepting the
+data you connected. For inputs that also have a field in the node, either
+connect data or enter a value; the field is disabled while data is connected.
+
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports.png#only-light)
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports-dark.png#only-dark)
 

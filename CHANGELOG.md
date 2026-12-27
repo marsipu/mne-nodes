@@ -6,8 +6,28 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### Compatibility
+
+* Ports in plugin configurations can have the new keys `types`, `same_as` and
+  `list`, and an argument can be both an input and a parameter, see
+  [Data types of ports](https://marsipu.github.io/mne-nodes/development/plugin_format.html#data-types-of-ports).
+  Existing configurations work as before. Older versions of mne-nodes ignore the
+  new keys and connect ports by their names only, so plugins using them should
+  require this version.
+* Connections in existing pipelines are kept if their data types fit. If a newer
+  version of a plugin sets data types which exclude a connection, it is removed
+  on loading and a message names it.
+
 ### Added
 
+* Inputs that accept several kinds of data, e.g. raw data, epochs or evoked
+  responses, know which one is connected. Outputs returning the same kind of data
+  take over its color, only connect to nodes accepting it, and are saved and
+  loaded as this data.
+* Arguments accepting data or a setting, e.g. a transformation or `"auto"`, have
+  both a port and a field in the node. The field is disabled while the port is
+  connected.
+* Choose colormaps from a list of names, or type another one.
 * Choose the dataset for the welcome tour: the MNE sample data, a small EEG
   dataset of three participants (about 25 MB) or the tiny BIDS dataset, which
   comes with mne-nodes and needs no download. The dialog shows which datasets
@@ -29,6 +49,11 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* Many arguments of package functions had no widget in their nodes or a port that
+  nothing could be connected to, e.g. colormaps, channel names and arrays. More
+  argument types are now recognized in docstrings when you import functions.
+* A function entered as code for a parameter that also accepts text, e.g. `method`
+  of `Epochs.average`, is still used as a function after reopening the pipeline.
 * Long texts are wrapped instead of making dialogs wider than the screen, e.g.
   after **Add Package API...** in the function importer, when editing the code of
   a plugin or when loading a plugin from a long path.

@@ -13,7 +13,6 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.gui_theme import theme_color, theme_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.node_defaults import defaults
@@ -297,6 +296,8 @@ class BaseNode(QGraphicsItem):
         optional=False,
         old_id=None,
         warn_existing=True,
+        types=None,
+        same_as=None,
     ):
         """Adds a Port QGraphicsItem into the node.
 
@@ -316,6 +317,10 @@ class BaseNode(QGraphicsItem):
             old port id for reestablishing connections.
         warn_existing : bool
             whether to warn if the port already exists. Default is True.
+        types : list, optional
+            the data types of the port, see :class:`Port`.
+        same_as : str, optional
+            the input whose data an output has the type of.
 
 
         Returns
@@ -343,6 +348,8 @@ class BaseNode(QGraphicsItem):
             accepted_ports,
             optional,
             old_id=old_id,
+            types=types,
+            same_as=same_as,
         )
         # Add port to port-container
         ports = self._inputs if port_type == "in" else self._outputs
@@ -422,8 +429,6 @@ class BaseNode(QGraphicsItem):
         port_id=None,
         old_id=None,
         ignore_warnings=False,
-        include_accepted=False,
-        accepted_ports=None,
     ):
         """Get port by the name or index.
 
@@ -486,15 +491,6 @@ class BaseNode(QGraphicsItem):
                     "More than two ports with the same name. This should not be allowed."
                 )
             elif len(port_names) == 0:
-                if include_accepted:
-                    accepted_matches = [
-                        p
-                        for p in port_list
-                        if (p.accepted_ports and port_name in p.accepted_ports)
-                        or (accepted_ports and p.name in accepted_ports)
-                    ]
-                    if accepted_matches:
-                        return accepted_matches[0]
                 if not ignore_warnings:
                     logger.warning(f"{port_type} port {port_name} not found.")
             else:
@@ -523,6 +519,22 @@ class BaseNode(QGraphicsItem):
         else:
             logger.warning("No port identifier provided.")
         return None
+
+    def compatible_port(self, target_port):
+        """Return a port fitting to that of another node, by name if possible."""
+        ports = self.inputs if target_port.port_type == "out" else self.outputs
+        fitting = [port for port in ports if port.compatible(target_port, False)]
+        named = [port for port in fitting if port.name == target_port.name]
+        # A setting that can also be entered fits less than data.
+        fitting.sort(key=lambda port: port.optional)
+        return next(iter([*named, *fitting]), None)
+
+    def has_value(self, name: str) -> bool:
+        """Whether a value is entered for an input instead of connecting it."""
+        return False
+
+    def connection_changed(self, port) -> None:
+        """Update the node after an input was connected or disconnected."""
 
     def input(self, **port_kwargs):
         """Get input port by the name, index, id, or old id as in port()."""
@@ -570,6 +582,7 @@ class BaseNode(QGraphicsItem):
             "class": self.__class__.__name__,
             "inputs": self.connected_inputs(),
             "input_ports": self.connected_input_ports(),
+            "input_types": {port.name: port.connected_types() for port in self.inputs},
             "dataset_inputs": [
                 port.name
                 for port in self.inputs
@@ -694,7 +707,7 @@ class BaseNode(QGraphicsItem):
     def accent_color(self) -> QColor | None:
         """Color of the line on top: the datatype of the first typed port."""
         for port in self.outputs + self.inputs:
-            color = datatype_color(port.name, port.accepted_ports)
+            color = port.datatype_color()
             if color is not None:
                 return QColor(color)
         return None

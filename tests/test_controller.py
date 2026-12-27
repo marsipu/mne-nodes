@@ -1521,7 +1521,7 @@ def test_codegen_reuses_subject_derivatives_within_run(
     monkeypatch.setattr(
         ct,
         "func_parameters",
-        lambda name: (
+        lambda name, connected=(): (
             {"ico": 5 if name.endswith("-1") else 4}
             if name.startswith("make_model")
             else {}
@@ -1747,7 +1747,7 @@ def test_codegen_raw_method_uses_connected_receiver(
             "checked": False,
         }
     )
-    monkeypatch.setattr(ct, "func_parameters", lambda _name: {})
+    monkeypatch.setattr(ct, "func_parameters", lambda *_: {})
     calls = []
 
     class Recording:

@@ -55,6 +55,7 @@ from mne_nodes.backend.conditions import (
 )
 from mne_nodes.backend.controller_signals import ControllerSignals
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.data_types import ports_match
 from mne_nodes.backend.dataset_profile import (
     PROFILE_NAME,
     merge_legacy_config,
@@ -1025,13 +1026,15 @@ class Controller:
         """Describe the parameters and graph that actually produce a node result."""
         recordings = recordings if isinstance(recordings, list) else [recordings]
         meta = self.get_function_meta(name)
-        parameters = self.func_parameters(name)
+        inputs = node_info.get("inputs", {})
+        dataset_inputs = node_info.get("dataset_inputs", [])
+        connected = [*(name for name in inputs if inputs[name]), *dataset_inputs]
+        parameters = self.func_parameters(name, connected)
         condition = condition_parameter(meta)
         if condition is not None:
             parameters[condition] = self.selected_conditions(
                 name, condition, recordings
             )
-        dataset_inputs = node_info.get("dataset_inputs", [])
         io_keys = (
             "accepted_ports",
             "read",
@@ -1042,6 +1045,7 @@ class Controller:
             "write_kwargs",
             "all_conditions",
             "all_routes",
+            "list",
         )
         sets = self.condition_sets()
         context = {
@@ -2395,11 +2399,16 @@ class Controller:
             return self.io_meta[match.function]
         return self.get_function_meta(match.function)
 
-    def func_parameters(self, function_name):
-        """Get the parameters for a specific function from the project."""
+    def func_parameters(self, function_name, connected=()):
+        """Get the parameters for a specific function from the project.
+
+        Those also available as input are left out if they are ``connected``.
+        """
         func_meta = self.get_function_meta(function_name)
         params = {
-            pn: self.parameter(pn, function_name) for pn in func_meta["parameters"]
+            pn: self.parameter(pn, function_name)
+            for pn in func_meta["parameters"]
+            if pn not in connected
         }
         return params
 
@@ -2484,35 +2493,29 @@ class Controller:
         ]
         return associated_functions
 
-    def get_func_by_input(self, input_name: str) -> list:
-        """Get the function name(s) associated with a specific input
-        name."""
-        input_name = "raw" if input_name in self.raw_datatypes else input_name
-        associated_functions = [
-            func_name
-            for func_name, func_meta in self.function_meta.items()
-            if input_name in func_meta.get("inputs", {})
-            or any(
-                input_name in ip["accepted_ports"]
-                for ip in func_meta.get("inputs", {}).values()
-            )
-        ]
-        return associated_functions
+    def get_matching_functions(self, name: str, meta: dict, port_type: str) -> list:
+        """Return the sorted names of functions that a port can be connected to.
 
-    def get_func_by_output(self, output_name: str) -> list:
-        """Get the function name(s) associated with a specific output
-        name."""
-        output_name = "raw" if output_name in self.raw_datatypes else output_name
-        associated_functions = [
-            func_name
-            for func_name, func_meta in self.function_meta.items()
-            if output_name in func_meta.get("outputs", {})
-            or any(
-                output_name in op["accepted_ports"]
-                for op in func_meta.get("outputs", {}).values()
+        ``meta`` holds the ``types`` and ``accepted_ports`` of the port, which is
+        an input ("in") or output ("out").
+        """
+        if port_type == "out":
+            return sorted(
+                func
+                for func, func_meta in self.function_meta.items()
+                if any(
+                    ports_match(name, meta, port, port_meta)
+                    for port, port_meta in func_meta.get("inputs", {}).items()
+                )
             )
-        ]
-        return associated_functions
+        return sorted(
+            func
+            for func, func_meta in self.function_meta.items()
+            if any(
+                ports_match(port, port_meta, name, meta)
+                for port, port_meta in func_meta.get("outputs", {}).items()
+            )
+        )
 
     ####################################################################################
     # Plugins
