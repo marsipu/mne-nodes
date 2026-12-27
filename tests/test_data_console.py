@@ -85,7 +85,10 @@ def test_console_data(viewer, ct, console, qtbot, capsys):
     capsys.readouterr()
     viewer.open_data_console(epochs)
     assert not console.plan["computed"]
-    assert not capsys.readouterr().out
+    # Tells what is loaded, so that nobody takes it for a failure.
+    printed = capsys.readouterr().out
+    assert "Loading epochs" in printed and names[0] in printed
+    assert "Computing" not in printed
     # Code from the history still loads its own data.
     assert load_data("test_filter_raw").info["nchan"] == data["raw"].info["nchan"]
 

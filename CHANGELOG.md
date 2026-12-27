@@ -82,6 +82,8 @@ authors. Versions up to 0.1.1 are described on the
 * Unavailable outputs of the input node are always shown dimmed, with the reason in
   their tooltip, instead of being hidden or folded behind **+N**. See
   [Associated data](https://marsipu.github.io/mne-nodes/user-guide/data.html#associated-data).
+* The Python console opens right away and tells what it is waiting for and which data
+  it loads.
 
 ### Fixed
 

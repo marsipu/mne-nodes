@@ -9,6 +9,7 @@ from qtpy.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from qtpy.QtWidgets import (
     QComboBox,
     QHBoxLayout,
+    QLabel,
     QPushButton,
     QSplitter,
     QStackedWidget,
@@ -250,6 +251,9 @@ class DataConsole(QWidget):
         self.interrupt_button.setToolTip("Stop the running code or loading data")
         self.interrupt_button.clicked.connect(self.interrupt)
         buttons.addWidget(self.interrupt_button)
+        # What the console waits for while it can't print anything itself
+        self.status = QLabel("Starting Python...")
+        buttons.addWidget(self.status)
         buttons.addStretch()
 
         splitter = QSplitter()
@@ -293,11 +297,12 @@ class DataConsole(QWidget):
         self._ready_timer.timeout.connect(self.kernel_client.kernel_info)
         self._ready_timer.start()
         self.kernel_manager.kernel_restarted.connect(self._start_code)
-        # What to load as soon as the console shows its prompt
+        # What to load as soon as the console shows its prompt, if anything
         self._plan: dict = {}
         self._load_timer = QTimer(self)
         self._load_timer.setInterval(100)
         self._load_timer.timeout.connect(self._load_at_prompt)
+        self._load_timer.start()
         self._start_code()
 
     def event(self, event):
@@ -344,7 +349,9 @@ class DataConsole(QWidget):
         If other code is running, this waits for it.
         """
         self._plan = plan
-        self._load_timer.start()
+        if not self._load_timer.isActive():
+            self.status.setText("Waiting for the running code...")
+            self._load_timer.start()
 
     def _load_at_prompt(self) -> None:
         # The console can only be edited while it shows the prompt for new code.
@@ -356,15 +363,19 @@ class DataConsole(QWidget):
         ):
             return
         self._load_timer.stop()
+        self.status.clear()
+        plan, self._plan = self._plan, {}
+        if not plan:
+            return
         self.run(
             "from mne_nodes.backend.console_data import load_data, set_plan\n"
-            f"set_plan({self._plan!r})\n"
+            f"set_plan({plan!r})\n"
             "del set_plan",
             silent=True,
         )
         # Run like typed code, as the console garbles the output of other code.
         typed = console.input_buffer
-        console.execute(loading_code(self._plan))
+        console.execute(loading_code(plan))
         console.input_buffer = typed
 
     def _close_when_executed(self, _console) -> None:
