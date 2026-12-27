@@ -3,7 +3,6 @@ import inspect
 import io
 import json
 import tokenize
-import tomllib
 from collections.abc import Callable
 from copy import deepcopy
 from functools import partial
@@ -16,7 +15,6 @@ from typing import get_type_hints
 
 import docstring_parser
 from qtpy.QtCore import Qt, QTimer
-from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -104,6 +102,7 @@ from mne_nodes.gui.parameter import (
     StringGui,
     TupleGui,
 )
+from mne_nodes.gui.widgets.search_combobox import SearchComboBox
 from mne_nodes.logger import logger
 
 parameter_guis = [
@@ -488,9 +487,9 @@ class FunctionImporter(BaseDialog):
     since the last save, by old name, so that the project can follow them.
     Standalone importers only write files by default.
     ``plugin_name`` and ``destination_dir`` can preselect the save destination.
-    ``source`` opens an existing local plugin in place, exposing its full module,
-    structured function configuration and existing package metadata files.
-    Installed plugins are opened read-only. ``function`` limits the importer to
+    ``source`` opens an existing local plugin in place. Only the code of the
+    selected function is shown, with its configuration; the rest of the module is
+    kept. Installed plugins are opened read-only. ``function`` limits the importer to
     one function of the plugin: only its code and configuration are shown, also
     if it is defined in another file.
     """
@@ -529,7 +528,15 @@ class FunctionImporter(BaseDialog):
         self._sections: dict[Path, tuple[int, int]] = {}
         # Encoding and text with original line endings of these files.
         self._raw: dict[Path, tuple[str, str]] = {}
+        # The whole module of a plugin. It is not shown, only the lines of the
+        # selected function are, in function_editor.
         self.source_editor: QPlainTextEdit | None = None
+        self.function_editor: Editor | None = None
+        # First and last line (exclusive) of functions in source_editor
+        self._function_sections: dict[str, tuple[int, int]] = {}
+        # The function shown in function_editor, None if it has no code there
+        self._shown_function: str | None = None
+        self._syncing_code = False
         self._reload_pending = register_on_save
         # Check code parameter
         # Attributes
@@ -574,7 +581,7 @@ class FunctionImporter(BaseDialog):
             tab_layout.addWidget(hint)
         elif source is not None:
             hint = QLabel(
-                "Edits overwrite the local files shown below. Saving reloads "
+                "Edits overwrite the local files of the plugin. Saving reloads "
                 "enabled plugins and executes their module code; disabled "
                 "plugins stay disabled."
             )
@@ -588,11 +595,43 @@ class FunctionImporter(BaseDialog):
         load_bt = QPushButton(icon("load"), "Load File")
         load_bt.clicked.connect(self._load_file_clicked)
         load_bt.setEnabled(source is None)
-        tab_layout.addWidget(load_bt)
         api_bt = QPushButton(icon("package"), "Add Package API...")
         api_bt.setEnabled(function is None)
         api_bt.clicked.connect(self._add_api_clicked)
-        tab_layout.addWidget(api_bt)
+        source_layout = QHBoxLayout()
+        source_layout.addWidget(load_bt)
+        source_layout.addWidget(api_bt)
+        source_layout.addStretch()
+        tab_layout.addLayout(source_layout)
+        # Selects the function of a plugin source or of a wildcard placeholder
+        # Shown before it is in the layout, it would open as a window otherwise.
+        self.function_row = QWidget(self)
+        self.function_cmbx = SearchComboBox()
+        self.function_cmbx.setToolTip("Choose a function or type to search for it")
+        self.function_cmbx.currentIndexChanged.connect(self.update_config)
+        self.function_cmbx.setEnabled(function is None)
+        self.rename_button = QPushButton(self.function_row)
+        self.rename_button.setIcon(icon("rename"))
+        self.rename_button.setSizePolicy(
+            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum
+        )
+        self.rename_button.setToolTip(
+            "Rename the function in the code and keep its configuration"
+        )
+        self.rename_button.clicked.connect(lambda: self.rename_function())
+        # A function shown alone may be called from code that is not shown.
+        self.rename_button.setVisible(not self.read_only and function is None)
+        function_layout = QHBoxLayout(self.function_row)
+        function_layout.setContentsMargins(0, 0, 0, 0)
+        function_label = TitleLabel("Function")
+        function_label.setSizePolicy(
+            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum
+        )
+        function_layout.addWidget(function_label)
+        function_layout.addWidget(self.function_cmbx, stretch=1)
+        function_layout.addWidget(self.rename_button)
+        self.function_row.setVisible(source is not None)
+        tab_layout.addWidget(self.function_row)
         # Tab widget
         self.tab_widget = QTabWidget()
         self.tab_widget.tabBarClicked.connect(self._tab_selected)
@@ -603,6 +642,7 @@ class FunctionImporter(BaseDialog):
         layout.addLayout(tab_layout)
         # Reanalyze button
         bt_layout = QHBoxLayout()
+        bt_layout.addStretch()
         analyze_bt = QPushButton(icon("reanalyze"), "Re-analyze Code")
         analyze_bt.clicked.connect(self.reanalyze)
         bt_layout.addWidget(analyze_bt)
@@ -623,28 +663,6 @@ class FunctionImporter(BaseDialog):
         )
         layout.addLayout(config_layout)
         self.config_layout = config_layout
-        # Selects the function of a plugin source or of a wildcard placeholder
-        self.function_cmbx = QComboBox()
-        self.function_cmbx.currentIndexChanged.connect(self.update_config)
-        self.function_cmbx.setEnabled(function is None)
-        self.rename_button = QPushButton()
-        self.rename_button.setIcon(icon("rename"))
-        self.rename_button.setSizePolicy(
-            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum
-        )
-        self.rename_button.setToolTip(
-            "Rename the function in the code and keep its configuration"
-        )
-        self.rename_button.clicked.connect(lambda: self.rename_function())
-        # A function shown alone may be called from code that is not shown.
-        self.rename_button.setVisible(not self.read_only and function is None)
-        self.function_row = QWidget()
-        function_layout = QHBoxLayout(self.function_row)
-        function_layout.setContentsMargins(0, 0, 0, 0)
-        function_layout.addWidget(self.function_cmbx)
-        function_layout.addWidget(self.rename_button)
-        config_layout.addRow("Function", self.function_row)
-        config_layout.setRowVisible(self.function_row, source is not None)
         # Add target combobox
         self.target_cmbx = QComboBox()
         self.target_cmbx.addItems(["file", "group"])
@@ -879,6 +897,8 @@ class FunctionImporter(BaseDialog):
         # Where the API places the node follows the placeholder
         for key in ("category", "sub_category", "api_optional_arguments"):
             merged[key] = generated[key]
+        if "uses_freesurfer" in generated:
+            merged.setdefault("uses_freesurfer", generated["uses_freesurfer"])
         # A function may move between a wildcard and an explicit placeholder
         merged.pop("api_placeholder", None)
         if "api_placeholder" in generated:
@@ -1309,14 +1329,7 @@ class FunctionImporter(BaseDialog):
             del self._renames[original]
         self.current_func = new_name
         if self.source is not None:
-            # Replace the text as one edit, which can be undone.
-            editor = self.source_editor
-            position = editor.textCursor().position()
-            cursor = editor.textCursor()
-            cursor.select(QTextCursor.SelectionType.Document)
-            cursor.insertText(code)
-            cursor.setPosition(min(position, len(code)))
-            editor.setTextCursor(cursor)
+            self.source_editor.setPlainText(code)
             self._refresh_functions()
             return
         names, placeholders, generated, skipped = self._prepared_api
@@ -1359,6 +1372,8 @@ class FunctionImporter(BaseDialog):
                     if 0 <= problem.lineno - first < editor.blockCount()
                 )
             return found
+        if self.function_editor is not None:
+            return [] if self.read_only else self._function_problems()
         for path, editor in self.package_editors.items():
             if not isinstance(editor, CodeEditor) or path in self._read_only_paths:
                 continue
@@ -1374,7 +1389,8 @@ class FunctionImporter(BaseDialog):
         """Mark the problems of the code in its editors and return them."""
         self._check_timer.stop()
         found = self._code_problems()
-        editors = list(self.editors.values()) + list(self.package_editors.values())
+        editors = [*self.editors.values(), *self.package_editors.values()]
+        editors.append(self.function_editor)
         for editor in editors:
             if isinstance(editor, CodeEditor):
                 editor.set_problems(
@@ -1396,15 +1412,18 @@ class FunctionImporter(BaseDialog):
         if not errors:
             return True
         lines = [
-            f"{self.tab_widget.tabText(self.tab_widget.indexOf(editor))}, "
+            f"{self.tab_widget.tabText(max(self.tab_widget.indexOf(editor), 0))}, "
             f"line {problem.lineno if self.source is not None else line}: "
             f"{problem.message}"
             for editor, line, problem in errors
         ]
         if len(lines) > 10:
             lines = [*lines[:10], f"... and {len(lines) - 10} more."]
-        self.tab_widget.setCurrentWidget(errors[0][0])
-        errors[0][0].go_to_line(errors[0][1])
+        if self.function_editor is not None:
+            self._go_to_source_line(errors[0][2].lineno)
+        else:
+            self.tab_widget.setCurrentWidget(errors[0][0])
+            errors[0][0].go_to_line(errors[0][1])
         message = "The code has errors, marked in red:\n\n" + "\n".join(lines)
         if any(problem.syntax for _, _, problem in errors):
             raise_user_attention(
@@ -1485,15 +1504,17 @@ class FunctionImporter(BaseDialog):
                 self.function_cmbx.clear()
                 self.function_cmbx.addItems(names)
                 self.function_cmbx.blockSignals(False)
-            self.config_layout.setRowVisible(self.function_row, bool(names))
+            self.function_row.setVisible(bool(names))
         self.update_config()
 
     def update_config(self, *_):
         """Show the configuration of the function selected in the combobox."""
-        function_name = self.function_cmbx.currentText()
+        function_name = self.function_cmbx.itemText(self.function_cmbx.currentIndex())
         if function_name not in self.func_config:
             return
         self.current_func = function_name
+        if self.function_editor is not None:
+            self._show_function_code(function_name)
         self.rename_button.setEnabled(self._renamable(function_name))
         # Update target
         target = self.func_config[self.current_func].get("target", "file")
@@ -1635,12 +1656,6 @@ class FunctionImporter(BaseDialog):
             self._sections[function.path] = (function.start, function.end)
         self.file_path = source.script_path
         paths = [source.script_path, source.config_path]
-        if source.project_root is not None and function is None:
-            paths.extend(
-                source.project_root / name
-                for name in ("pyproject.toml", "README.md", "LICENSE")
-                if (source.project_root / name).is_file()
-            )
         # A function may be defined in another module, e.g. of a library.
         if function is not None and function.path != source.script_path:
             paths.insert(1, function.path)
@@ -1684,9 +1699,10 @@ class FunctionImporter(BaseDialog):
             # Only the function's file is shown when limited to a function.
             if function is not None and path != function.path:
                 continue
-            editor = (
-                self._checked_editor() if path.suffix == ".py" else QPlainTextEdit()
-            )
+            if function is None:
+                self._add_function_editor(path, text)
+                continue
+            editor = self._checked_editor()
             title = path.name
             if path in self._sections:
                 start, end = self._sections[path]
@@ -1719,6 +1735,128 @@ class FunctionImporter(BaseDialog):
             self.current_func = function.name
         self._refresh_functions()
         self.check_code()
+
+    def _add_function_editor(self, path: Path, text: str) -> None:
+        """Keep the module at *path* and add an editor for one of its functions."""
+        self.source_editor = QPlainTextEdit(self)
+        self.source_editor.hide()
+        self.source_editor.setPlainText(text)
+        self.source_editor.setReadOnly(self.read_only)
+        self.source_editor.textChanged.connect(self._source_code_changed)
+        self.package_editors[path] = self.source_editor
+        self.function_editor = self._checked_editor()
+        self.function_editor.setToolTip(str(path))
+        self.function_editor.textChanged.connect(self._function_code_edited)
+        self.tab_widget.addTab(self.function_editor, path.name)
+        self.tab_widget.tabBar().hide()
+        self._function_sections = self._find_functions()
+
+    def _find_functions(self) -> dict[str, tuple[int, int]]:
+        """Return the lines of the configured functions in the plugin's module.
+
+        These are those of the function, of the class of a method, or of the
+        placeholder of a package API. Code with syntax errors has none.
+        """
+        code = self.source_editor.toPlainText()
+        try:
+            tree = ast.parse(code)
+            placeholders = parse_api_placeholders(code)
+        except (SyntaxError, ValueError):
+            return {}
+        definitions = {
+            node.name: (
+                min(n.lineno for n in (node, *node.decorator_list)) - 1,
+                node.end_lineno,
+            )
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+        }
+        apis = {entry.reference: (entry.line - 1, entry.line) for entry in placeholders}
+        found = {}
+        for name, config in self.func_config.items():
+            reference = config.get("api_placeholder") or config.get("api_reference")
+            section = (
+                apis.get(reference)
+                or definitions.get(name)
+                or definitions.get(config.get("class_name"))
+            )
+            if section is not None:
+                found[name] = section
+        return found
+
+    def _show_function_code(self, name: str) -> None:
+        """Show the code of a function, or why there is none."""
+        # The lines are still known if the code has a syntax error by now.
+        self._function_sections.update(self._find_functions())
+        section = self._function_sections.get(name)
+        self._shown_function = None if section is None else name
+        if section is None:
+            config = self.func_config[name]
+            origin = f"runs the command {' '.join(map(str, config.get('command', [])))}"
+            if "command" not in config:
+                origin = f"is imported from {config.get('module_name') or 'a package'}"
+            text = f"# {name} {origin}, so it has no code here."
+        else:
+            start, end = section
+            lines = _lines(self.source_editor.toPlainText())
+            text = "".join(lines[start:end]).removesuffix("\n")
+            self.function_editor.set_first_line_number(start + 1)
+        self.function_editor.setReadOnly(self.read_only or section is None)
+        if text != self.function_editor.toPlainText():
+            self._syncing_code = True
+            self.function_editor.setPlainText(text)
+            self._syncing_code = False
+        self.check_code()
+
+    def _source_code_changed(self) -> None:
+        """Show the changed code of the module, unless it comes from the editor."""
+        if self._syncing_code:
+            return
+        self._function_sections = self._find_functions() or self._function_sections
+        if self.current_func in self.func_config:
+            self._show_function_code(self.current_func)
+
+    def _function_code_edited(self) -> None:
+        """Put the edited function into the module and move those following it."""
+        if self._syncing_code or self._shown_function is None:
+            return
+        start, end = self._function_sections[self._shown_function]
+        lines = _lines(self.source_editor.toPlainText())
+        text = self.function_editor.toPlainText()
+        if end < len(lines) or lines[end - 1].endswith("\n"):
+            text += "\n"
+        shift = self.function_editor.blockCount() - (end - start)
+        self._syncing_code = True
+        self.source_editor.setPlainText("".join([*lines[:start], text, *lines[end:]]))
+        self._syncing_code = False
+        # Methods of one class or functions of one placeholder share their lines.
+        self._function_sections = {
+            name: (first, last + shift)
+            if first == start
+            else (first + shift, last + shift)
+            if first > start
+            else (first, last)
+            for name, (first, last) in self._function_sections.items()
+        }
+
+    def _go_to_source_line(self, lineno: int) -> None:
+        """Show the function containing a line of the module, if there is one."""
+        for name, (start, end) in self._function_sections.items():
+            if start < lineno <= end:
+                self.function_cmbx.setCurrentText(name)
+                self.function_editor.go_to_line(lineno - start)
+                return
+
+    def _function_problems(self) -> list[tuple[QPlainTextEdit, int, CodeProblem]]:
+        """Return the problems of the module, those shown with the function editor."""
+        start, end = self._function_sections.get(self._shown_function, (0, 0))
+        path = self.source.script_path
+        return [
+            (self.function_editor, problem.lineno - start, problem)
+            if start < problem.lineno <= end
+            else (self.source_editor, problem.lineno, problem)
+            for problem in check_python_code(self._file_text(path), str(path))
+        ]
 
     def _file_text(self, path: Path) -> str:
         """Return the text of *path* with the changes made in its editor."""
@@ -1768,7 +1906,9 @@ class FunctionImporter(BaseDialog):
         try:
             ast.parse(text, filename=str(path))
         except SyntaxError as error:
-            if isinstance(editor, CodeEditor):
+            if editor is self.source_editor and self.function_editor is not None:
+                self._go_to_source_line(error.lineno or 1)
+            elif isinstance(editor, CodeEditor):
                 # Count from the first line shown in the editor.
                 lineno = (error.lineno or 1) - self._sections.get(path, (0, 0))[0]
                 lineno = min(max(lineno, 1), editor.blockCount())
@@ -1867,9 +2007,6 @@ class FunctionImporter(BaseDialog):
             isinstance(value, dict) for value in self.func_config.values()
         ):
             raise ValueError("Plugin configuration must map function names to objects.")
-        for path, text in contents.items():
-            if path.name == "pyproject.toml":
-                tomllib.loads(text)
         changed = {
             path: text
             for path, text in contents.items()

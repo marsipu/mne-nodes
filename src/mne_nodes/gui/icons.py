@@ -40,6 +40,7 @@ ICONS = {
     "events": "mdi6.timeline-text-outline",
     # Pipeline and nodes
     "run": "mdi6.play",
+    "stop": "mdi6.stop",
     "start": "mdi6.play-outline",
     "parameters": "mdi6.cog-outline",
     "save_results": "mdi6.content-save-outline",
@@ -96,6 +97,7 @@ ICONS = {
     "tour": "mdi6.map-marker-path",
     "documentation": "mdi6.book-open-variant",
     "github": "mdi6.github",
+    "error": "mdi6.alert-circle-outline",
     "info": "mdi6.information-outline",
     "license": "mdi6.license",
 }

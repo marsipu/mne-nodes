@@ -1,9 +1,12 @@
 import sys
+from contextlib import suppress
 from inspect import signature
 from os.path import isdir
 from pathlib import Path
 
+import psutil
 from qtpy.QtCore import (
+    QCoreApplication,
     QObject,
     QProcess,
     QProcessEnvironment,
@@ -100,7 +103,9 @@ class Worker(QRunnable):
         self.function = function
         self.args = args
         self.kwargs = kwargs
-        self.signals = WorkerSignals()
+        # Owned by the application, so that the worker thread never deletes them
+        # while the GUI thread deletes objects connected to them.
+        self.signals = WorkerSignals(QCoreApplication.instance())
 
     @Slot()
     def run(self):
@@ -117,6 +122,9 @@ class Worker(QRunnable):
             self.signals.error.emit(exc_tuple)
         else:
             self.signals.finished.emit(return_value)  # Done
+        finally:
+            # Deletes them in their own thread, after it received the result.
+            self.signals.deleteLater()
 
     def start(self):
         QThreadPool.globalInstance().start(self)
@@ -216,6 +224,18 @@ class Process(QProcess):
             self.console.push_stderr(text)
         elif isinstance(text, str):
             sys.stderr.write(text)
+
+    def kill_tree(self) -> None:
+        """Kill the process and all processes it started."""
+        try:
+            children = psutil.Process(self.processId()).children(recursive=True)
+        except psutil.Error:
+            children = []
+        # First, so that it does not react to the end of the others.
+        self.kill()
+        for child in children:
+            with suppress(psutil.Error):
+                child.kill()
 
     def handle_error(self, error):
         logger.warning(f"Process {self.proc_id} encountered an error {error.value}.")

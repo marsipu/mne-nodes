@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import ClassVar
 
+from mne_nodes.backend.traceback_parts import traceback_parts
+
 RESET = "\x1b[0m"
 BOLD = "\x1b[1m"
 GRAY = "\x1b[90m"
@@ -24,6 +26,14 @@ YELLOW = "\x1b[33m"
 BLUE = "\x1b[94m"
 MAGENTA = "\x1b[35m"
 CYAN = "\x1b[36m"
+_TRACEBACK_STYLES = {
+    "file": (CYAN,),
+    "line": (MAGENTA,),
+    "function": (GREEN,),
+    "marks": (RED,),
+    "header": (GRAY,),
+    "error": (BOLD, RED),
+}
 
 RULE_WIDTH = 70
 _UNICODE = {
@@ -66,6 +76,10 @@ class _State:
     item: tuple[str, float] | None = None
     last: str | None = None
     quiet: bool = False
+    # Whether the app or terminal shows the status of the run, see run_status
+    status_shown: bool = False
+    # Whether the run continues after errors, see run_errors
+    continues: bool = False
 
 
 def use_color() -> bool:
@@ -175,7 +189,8 @@ def _describe(path) -> str:
     return basename or Path(str(path)).name
 
 
-def _duration(seconds: float) -> str:
+def duration(seconds: float) -> str:
+    """Return a measured duration as text."""
     if seconds < 60:
         return f"{seconds:.1f} s"
     minutes, seconds = divmod(int(seconds), 60)
@@ -183,7 +198,7 @@ def _duration(seconds: float) -> str:
 
 
 def _since(start: float) -> str:
-    return _duration(time.monotonic() - start)
+    return duration(time.monotonic() - start)
 
 
 def pipeline_start(name: str | None = None) -> float:
@@ -194,12 +209,19 @@ def pipeline_start(name: str | None = None) -> float:
     return time.monotonic()
 
 
-def pipeline_finished(start: float) -> None:
-    """Close open frames, announce the finished pipeline and stop framing."""
-    _close_item()
+def pipeline_finished(start: float, errors: str = "") -> None:
+    """Close open frames, announce the finished pipeline and stop framing.
+
+    ``errors`` is the overview of the errors of the run, if there are any.
+    """
+    close_item()
     _emit()
-    finished = f"{_glyphs()['done']} Pipeline finished in {_since(start)}"
-    _emit(style(finished, BOLD, GREEN))
+    if errors:
+        finished = f"{_glyphs()['fail']} Pipeline finished in {_since(start)} with "
+        _emit(style(finished + errors, BOLD, RED))
+    else:
+        finished = f"{_glyphs()['done']} Pipeline finished in {_since(start)}"
+        _emit(style(finished, BOLD, GREEN))
     _uninstall()
 
 
@@ -219,23 +241,39 @@ def quiet():
         _uninstall()
 
 
-def _close_item() -> None:
+def set_continues(continues: bool) -> None:
+    """Keep the frames after errors, because the run continues."""
+    _State.continues = continues
+
+
+def _end_after(error: BaseException) -> None:
+    """Stop framing after an error, unless the run continues."""
+    if _State.continues and isinstance(error, Exception):
+        _State.last = "function"
+    else:
+        _uninstall()
+
+
+def close_item(detail: str = "", *, failed: bool = False) -> None:
+    """Close the frame of the current recording or group, if there is one."""
     if _State.item is None:
         return
     name, start = _State.item
     g = _glyphs()
+    symbol, color = (g["fail"], RED) if failed else (g["done"], MAGENTA)
     _emit()
     _State.frames.pop()
     _State.item = None
     _emit(
-        style(f"{g['bottom']}{g['h']} {g['done']} {name} ", MAGENTA)
-        + style(f"({_since(start)})", GRAY)
+        style(f"{g['bottom']}{g['h']} ", MAGENTA)
+        + style(f"{symbol} {name} ", color)
+        + style(f"({_since(start)}{detail and ', '}{detail})", GRAY)
     )
 
 
 def item_start(selection_type: str, item, index: int, total: int) -> None:
     """Close the previous recording/group frame and open a new one."""
-    _close_item()
+    close_item()
     g = _glyphs()
     name = _describe(item)
     counter = f"[{index}/{total}] {selection_type}"
@@ -253,6 +291,76 @@ def item_start(selection_type: str, item, index: int, total: int) -> None:
     _State.last = "item"
 
 
+def set_status_shown(shown: bool) -> None:
+    """Leave out messages that are part of the status shown elsewhere."""
+    _State.status_shown = shown
+
+
+def is_status_shown() -> bool:
+    """Whether the status of the run is shown, see ``run_status``."""
+    return _State.status_shown
+
+
+def note(text: str, *, in_status: bool = False) -> None:
+    """Show a message about the run, outside the frames of recordings.
+
+    With ``in_status``, it is left out if the status of the run is shown.
+    """
+    if not (in_status and _State.status_shown):
+        _emit(style(text, GRAY))
+
+
+def rough_duration(seconds: float) -> str:
+    """Return an estimated duration as text."""
+    if seconds < 90:
+        return f"{max(1, round(seconds))} s"
+    if seconds < 90 * 60:
+        return f"{round(seconds / 60)} min"
+    return f"{seconds / 3600:.1f} h"
+
+
+def estimate(seconds: float, *, start: bool) -> None:
+    """Show the estimated time of a run, or what is left of it."""
+    text = rough_duration(seconds)
+    text = f"Estimated time: about {text}" if start else f"About {text} left"
+    note(text, in_status=not start)
+
+
+def parallel_start(
+    n_items: int, workers: int, cores: int, reason: str, *, live: bool = False
+) -> None:
+    """Announce recordings processed by several processes.
+
+    With ``live``, the app shows the output of each process while it runs.
+    """
+    close_item()
+    _emit()
+    each = "1 core" if cores == 1 else f"{cores} cores"
+    text = f"Processing {n_items} recordings in {workers} processes with {each} each"
+    _emit(style(f"{_glyphs()['start']} {text}", CYAN))
+    _emit(style(f"{reason}.", GRAY))
+    text = "Their output is shown here when they are finished"
+    if live:
+        text += ". Use the button next to a recording below to follow it"
+    _emit(style(f"{text}.", GRAY))
+
+
+def parallel_item(item, index: int, total: int) -> None:
+    """Announce a recording started by another process."""
+    text = f"{_glyphs()['start']} Started {_describe(item)} [{index}/{total}]"
+    note(text, in_status=True)
+
+
+def worker_marker(text: str) -> None:
+    """Send a line to the run or the app, which does not show it as output."""
+    if getattr(sys.stdout, "at_line_start", True) is False:
+        sys.stdout.write("\n")
+    sys.stderr.flush()
+    stream = getattr(sys.stdout, "_stream", sys.stdout)
+    stream.write(f"\x1e{text}\x1e\n")
+    stream.flush()
+
+
 @contextmanager
 def loading(name: str, source=None):
     """Announce loading of input data and indent the loader's output."""
@@ -265,8 +373,9 @@ def loading(name: str, source=None):
     _State.frames.append("  ")
     try:
         yield
-    except BaseException:
-        _uninstall()
+    except BaseException as error:
+        _State.frames.pop()
+        _end_after(error)
         raise
     _State.frames.pop()
     _State.last = "load"
@@ -284,14 +393,14 @@ def function(name: str):
     start = time.monotonic()
     try:
         yield
-    except BaseException:
+    except BaseException as error:
         _State.frames.pop()
         _emit(
             style(f"{g['fbottom']}{g['h']} ", YELLOW)
             + style(f"{g['fail']} {name} failed ", BOLD, RED)
             + style(f"({_since(start)})", GRAY)
         )
-        _uninstall()
+        _end_after(error)
         raise
     _State.frames.pop()
     _emit(
@@ -310,12 +419,49 @@ def function_cached(name: str) -> None:
     _State.last = "function"
 
 
+def function_skipped(name: str, cause: str) -> None:
+    """Announce skipping a node that needs a result missing after an error."""
+    _separate()
+    _emit(style(f"{_glyphs()['fail']} {name} skipped, because {cause}", YELLOW))
+    _State.last = "function"
+
+
+def style_traceback(text: str) -> str:
+    """Color the files, lines and messages of a traceback if styling is enabled."""
+    if not use_color():
+        return text
+    lines = []
+    for line in text.split("\n"):
+        for start, end, kind in reversed(traceback_parts(line)):
+            colored = style(line[start:end], *_TRACEBACK_STYLES[kind])
+            line = line[:start] + colored + line[end:]
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def error(text: str) -> None:
+    """Show the traceback of an error after which the run continues."""
+    # In stdout, so that it stays in order with the other output in the app
+    _emit(style_traceback(text))
+
+
 def save_skipped(name: str, target) -> None:
     """Announce keeping a derivative file whose parameters did not change."""
     g = _glyphs()
     text = style(f"{g['cached']} Keeping ", GRAY) + style(name, BOLD, GRAY)
     _emit(text + style(f" (unchanged) {g['to']} {_describe(target)}", GRAY))
     _State.last = "save"
+
+
+def files_kept(name: str, subject: str, *, recorded: bool = True) -> None:
+    """Announce skipping a node whose files of a subject exist.
+
+    Without a record of a run, their parameters are unknown.
+    """
+    _separate()
+    state = "are up to date" if recorded else "exist, made with unknown parameters"
+    _emit(style(f"{_glyphs()['cached']} {name} (files of {subject} {state})", GRAY))
+    _State.last = "function"
 
 
 def save(name: str, target) -> None:

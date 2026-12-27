@@ -44,6 +44,9 @@ event IDs and conditions for a selection of recordings:
   e.g. `response == 'left'`, further narrows down trials of epochs with
   metadata.
 
+  If a condition is just one event, click **Add from events...** instead and check
+  the events or tags. Each becomes a condition of the same name.
+
 Each condition set needs its own name. If a recording belongs to several
 condition sets, the first one defining a condition counts. So one condition name can stand for different events in
 different recordings.

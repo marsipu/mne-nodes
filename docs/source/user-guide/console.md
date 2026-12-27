@@ -13,6 +13,9 @@ the variable.
 ![The menu of an output port with Open in console](../_static/screenshots/linux/console-menu.png#only-light)
 ![The menu of an output port with Open in console](../_static/screenshots/linux/console-menu-dark.png#only-dark)
 
+Loading can take a while. The console prints what it loads, and the text next to
+**Interrupt** tells if it is still starting or waiting for other code.
+
 Then type Python code as in any IPython terminal, with completion (`Tab`), help
 (`evoked?`) and history (`Up`).
 

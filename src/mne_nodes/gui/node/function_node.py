@@ -15,6 +15,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter, split_entry
 from mne_nodes.backend.exception_handling import get_exception_tuple
+from mne_nodes.backend.function_meta import is_subjects_dir
 from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plugin_package import get_plugin_source
 from mne_nodes.gui.colors import datatype_color
@@ -88,6 +89,12 @@ def create_parameter_panel(
     layout.setSpacing(2)
     guis, frames = {}, {}
     for param_name, param_kwargs in func_meta["parameters"].items():
+        if is_subjects_dir(param_name):
+            # Set for the dataset in the BIDS menu
+            continue
+        if param_name == "overwrite" and ct.writes_subject_files(node_name):
+            # Replaced by the overwrite button of the node
+            continue
         param_kwargs = deepcopy(param_kwargs)
         param_kwargs["groupbox_layout"] = False
         param_kwargs["description"] = ct.get_description(node_name, param_name)
@@ -187,6 +194,10 @@ class FunctionNode(BaseNode):
         # Buttons to save and overwrite outputs which can be saved, by name
         self.save_buttons = {}
         self.overwrite_buttons = {}
+        # Button of nodes which only write files of the FreeSurfer subject
+        self.files_button = None
+        if ct.writes_subject_files(self.name):
+            self._add_files_button(force_overwrite)
         # The number of routes the node runs for or gets at once, see set_routes
         self.route_badge = QLabel()
         self.route_badge.setVisible(False)
@@ -256,6 +267,27 @@ class FunctionNode(BaseNode):
         self.header_bar.layout().addWidget(self.parameter_button)
         settings = getattr(ct, "settings", None)
         self.set_compact(bool(settings and settings.get("compact_nodes")))
+
+    def _add_files_button(self, checked: bool) -> None:
+        """Add a button to run a node again whose files are up to date."""
+        self.files_button = icon_toggle(
+            "overwrite",
+            "Overwrite files: Write the files of the FreeSurfer subject on every run. "
+            "Otherwise, the node only runs if they are missing or parameters of this "
+            "or a previous node changed.",
+        )
+        parameters = self.ct.get_function_meta(self.name)["parameters"]
+        if "overwrite" in parameters and self.ct.parameter("overwrite", self.name):
+            # Pipelines before this button have it as a parameter.
+            checked = True
+            self.ct.set_parameter("overwrite", False, self.name)
+        self.files_button.setChecked(bool(checked))
+        self.header_bar.layout().addWidget(self.files_button)
+
+    @property
+    def overwrite_files(self) -> bool:
+        """Whether the node writes files of the subject on every run."""
+        return self.files_button is not None and self.files_button.isChecked()
 
     def _add_output_bar(self, name: str) -> None:
         """Add buttons to save and overwrite an output next to its label."""
@@ -439,13 +471,16 @@ class FunctionNode(BaseNode):
     @property
     def force_overwrite(self):
         """Whether any output is overwritten even if nothing changed."""
-        return any(button.isChecked() for button in self.overwrite_buttons.values())
+        return self.overwrite_files or any(
+            button.isChecked() for button in self.overwrite_buttons.values()
+        )
 
     def get_description(self):
         description, target = super().get_description()
         description["force_overwrite"] = self.force_overwrite
         description["save_outputs"] = self.saved_outputs()
         description["overwrite_outputs"] = self.overwritten_outputs()
+        description["overwrite_files"] = self.overwrite_files
         description["condition_inputs"] = self.condition_inputs()
         return description, target
 

@@ -109,9 +109,27 @@ def test_background_task_dialog(qtbot):
         qtbot.mouseClick(dialog.cancel_bt, Qt.MouseButton.LeftButton)
     assert finished.args == [5]
     assert dialog.isVisible()
-    dialog.close()
+    # The button now closes the dialog.
+    qtbot.mouseClick(dialog.cancel_bt, Qt.MouseButton.LeftButton)
     assert not dialog.isVisible()
     assert owner.close()
+
+
+def test_worker_signals_deleted_in_main_thread(qtbot):
+    """The worker must not delete them while the GUI deletes their receivers."""
+    from threading import get_ident
+
+    from mne_nodes.backend.execution import Worker
+
+    threads = []
+    worker = Worker(lambda: None)
+    worker.signals.destroyed.connect(
+        lambda: threads.append(get_ident()), Qt.ConnectionType.DirectConnection
+    )
+    worker.start()
+    del worker
+    qtbot.waitUntil(lambda: bool(threads))
+    assert threads == [get_ident()]
 
 
 def test_ui_response_workers(qtbot, monkeypatch):

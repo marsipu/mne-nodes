@@ -52,9 +52,11 @@ from mne_nodes.backend.provenance import (
 )
 from mne_nodes.backend.routes import member_names, route_names
 from mne_nodes.backend.selection_analysis import (
+    ASSOCIATED_DATA,
     HistoryNode,
     RunPlan,
     inspect_selection_history,
+    missing_associated_data,
     plan_run,
     stale_recordings,
 )
@@ -638,6 +640,8 @@ class NodeViewer(QGraphicsView):
         self.add_node(node, pos=pos, connected=connected)
         for button in (*node.save_buttons.values(), *node.overwrite_buttons.values()):
             button.toggled.connect(self._update_run_controls)
+        if node.files_button is not None:
+            node.files_button.toggled.connect(self._update_run_controls)
 
         return node
 
@@ -660,6 +664,10 @@ class NodeViewer(QGraphicsView):
                     self.find_saved_outputs
                 )
                 self._update_data_console()
+            # Before the data is planned, which can take a while
+            self.data_console.show()
+            self.data_console.raise_()
+            self.data_console.activateWindow()
             if output is not None:
                 self._preselect_console_data(output)
                 sidebar = self.data_console.sidebar
@@ -667,9 +675,6 @@ class NodeViewer(QGraphicsView):
                 self.load_console_data(
                     [sidebar.add_output(output.node.name, output.name, dataset)]
                 )
-            self.data_console.show()
-            self.data_console.raise_()
-            self.data_console.activateWindow()
 
     def _data_console_closed(self) -> None:
         self.data_console = None
@@ -963,6 +968,7 @@ class NodeViewer(QGraphicsView):
                 name=new_name,
                 save_outputs=node.saved_outputs(),
                 overwrite_outputs=node.overwritten_outputs(),
+                force_overwrite=node.force_overwrite,
             )
             connections = [
                 (port.port_type, port.name, connected_port)
@@ -1984,12 +1990,50 @@ class NodeViewer(QGraphicsView):
                     return None
         return self._start_sequence(node_sequence)
 
+    def _unavailable_inputs(self, nodes) -> list[str]:
+        """Describe inputs of nodes whose data no selected recording has."""
+        connected = {
+            source.name
+            for node in nodes
+            for port in node.inputs
+            for source in port.connected_ports
+            if source.node is self._input_node
+            and source.name in ASSOCIATED_DATA
+            and not source.isEnabled()
+        }
+        if not connected:
+            return []
+        missing = BackgroundTask.run(
+            self,
+            missing_associated_data,
+            title="Checking connected inputs",
+            controller=self.ct.analysis_copy(),
+            datatypes=list(connected),
+        )
+        return [
+            f"{node.name}: {port.name} ({missing[source.name]})"
+            for node in nodes
+            for port in node.inputs
+            for source in port.connected_ports
+            if source.node is self._input_node and source.name in missing
+        ]
+
     def _start_sequence(self, node_sequence):
         executed_nodes = {
             self.function_nodes[description["name"]]
             for descriptions in node_sequence.values()
             for description in descriptions
         }
+        unavailable = self._unavailable_inputs(executed_nodes)
+        if unavailable:
+            raise_user_attention(
+                "These inputs are connected to data that none of the selected "
+                "recordings has. Add the data or connect another input:\n"
+                + "\n".join(sorted(unavailable)),
+                message_type="warning",
+                parent=self,
+            )
+            return None
         node_revisions = {
             node: self._dirty_revisions.get(node, 0) for node in executed_nodes
         }

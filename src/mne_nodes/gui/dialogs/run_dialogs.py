@@ -3,7 +3,6 @@
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QDialog,
-    QHBoxLayout,
     QLabel,
     QProgressBar,
     QPushButton,
@@ -15,11 +14,7 @@ from mne_nodes.backend.execution import Process
 from mne_nodes.gui.console import ConsoleWidget, MainConsoleWidget
 from mne_nodes.gui.dialogs.user_interaction import warning_message
 from mne_nodes.gui.gui_theme import app_font, theme_window
-from mne_nodes.gui.gui_utils import (
-    DIALOG_MAX_SCREEN_SHARE,
-    add_close_button,
-    fit_to_window,
-)
+from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 
 
 class _RunDialog(QDialog):
@@ -41,15 +36,12 @@ class _RunDialog(QDialog):
 
         self.init_content(layout)
 
-        bt_layout = QHBoxLayout()
+        # Cancels the work and closes the dialog once it has finished
+        self.show_close = show_close
         self.cancel_bt = QPushButton("Cancel")
-        self.cancel_bt.clicked.connect(self.cancel)
+        self.cancel_bt.clicked.connect(self._button_clicked)
         self.cancel_bt.setVisible(show_cancel)
-        bt_layout.addWidget(self.cancel_bt)
-        self.close_bt = add_close_button(self, bt_layout) if show_close else None
-        if self.close_bt is not None:
-            self.close_bt.setEnabled(False)
-        layout.addLayout(bt_layout)
+        layout.addWidget(self.cancel_bt, alignment=Qt.AlignmentFlag.AlignRight)
 
     def init_content(self, layout):
         raise NotImplementedError
@@ -59,15 +51,22 @@ class _RunDialog(QDialog):
         self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
         super().showEvent(event)
 
+    def _button_clicked(self):
+        if self.is_finished:
+            self.close()
+        else:
+            self.cancel()
+
     def cancel(self):
         raise NotImplementedError
 
     def mark_finished(self):
         """Enable closing once the work has finished."""
         self.is_finished = True
-        self.cancel_bt.setEnabled(False)
-        if self.close_bt is not None:
-            self.close_bt.setEnabled(True)
+        self.cancel_bt.setText("Close")
+        self.cancel_bt.setEnabled(True)
+        if self.show_close:
+            self.cancel_bt.show()
         if self.close_directly:
             self.close()
 

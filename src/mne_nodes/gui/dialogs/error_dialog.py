@@ -18,6 +18,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.issue_reporting import anonymize_report, collect_diagnostics
+from mne_nodes.gui.code_editor import TracebackHighlighter
 from mne_nodes.gui.dialogs.issue_report_dialog import IssueReportDialog
 from mne_nodes.gui.gui_theme import code_font, theme_window
 from mne_nodes.gui.gui_utils import add_close_button
@@ -85,6 +86,7 @@ class ErrorDialog(QDialog):
         self.display.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
         self.display.setFont(code_font(10))
         self.display.setReadOnly(True)
+        self.display.highlighter = TracebackHighlighter(self.display.document())
         self.display.setPlainText(self.traceback_text)
         layout.addWidget(self.display, stretch=1)
 

@@ -7,6 +7,7 @@ function's docstring when they are needed.
 
 import inspect
 import io
+import re
 from copy import deepcopy
 from functools import cache
 from html.parser import HTMLParser
@@ -24,8 +25,17 @@ FUNCTION_DEFAULTS = {
 }
 PORT_DEFAULTS = {"optional": False}
 PARAMETER_DEFAULTS = {"none_select": False}
+# Names of parameters for the FreeSurfer directory, which the controller fills in
+_SUBJECTS_DIR = re.compile(
+    r"(fs_?|freesurfer_?)?subjects_?(dir|directory|folder|path|root)", re.IGNORECASE
+)
 # Raise it, with a migration on loading, when older plugin configs need one.
 PLUGIN_FORMAT_VERSION = 1
+
+
+def is_subjects_dir(parameter_name: str) -> bool:
+    """Whether a parameter is the FreeSurfer directory set in mne-nodes."""
+    return _SUBJECTS_DIR.fullmatch(parameter_name) is not None
 
 
 def pop_plugin_format(config: dict[str, Any]) -> bool:

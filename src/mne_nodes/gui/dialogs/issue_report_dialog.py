@@ -7,6 +7,7 @@ from qtpy.QtGui import QDesktopServices
 from qtpy.QtWidgets import (
     QApplication,
     QDialog,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -47,10 +48,13 @@ class IssueReportDialog(QDialog):
         layout.addWidget(self.report_edit)
         self.open_bt = QPushButton(icon("github"), "Copy report and open GitHub")
         self.open_bt.clicked.connect(self.open_issue)
-        layout.addWidget(self.open_bt)
         cancel_bt = QPushButton("Cancel")
         cancel_bt.clicked.connect(self.reject)
-        layout.addWidget(cancel_bt)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        buttons.addWidget(self.open_bt)
+        buttons.addWidget(cancel_bt)
+        layout.addLayout(buttons)
         set_ratio_geometry(0.6, self)
 
     def open_issue(self) -> None:
