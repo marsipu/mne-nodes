@@ -72,6 +72,10 @@ class RunErrors:
         )
         return f"{step} failed"
 
+    def out_of_memory(self, item: str) -> None:
+        """Add a recording or group that stops the run for its memory."""
+        self.fail(item, None, "The run", "needs more memory than available", "")
+
     def skip(self, item: str, node: str, step: str, cause: str) -> None:
         """Add a node skipped because of an earlier error."""
         self.add(

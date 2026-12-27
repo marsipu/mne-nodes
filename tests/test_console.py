@@ -11,7 +11,6 @@ from rich.console import Console
 from rich.progress import Progress
 
 from mne_nodes.backend.execution import Process
-from mne_nodes.gui.run_status_bar import RunStatusBar
 from mne_nodes.logger import logger
 from tests._test_utils import create_console
 
@@ -41,39 +40,58 @@ def test_console_dock_processes(main_window, qtbot, monkeypatch):
         "import os; os.environ['MNE_NODES_GUI_CONSOLE'] = '1'\n"
         "from mne_nodes.backend.run_status import RunStatus\n"
         "status = RunStatus(); status.begin('recordings', 3, 1, 2)\n"
+        "from mne_nodes.backend.run_status import send_output\n"
+        "send_output(1, 'sub-02', 'live output\\n')\n"
+        "status.start('sub-00'); status.finish('sub-00', memory=2**30)\n"
         "from mne_nodes.backend.run_errors import RunErrors\n"
         "errors = RunErrors(True)\n"
         "errors.skip('sub-01', 'save', 'save', errors.fail('sub-01', 'filter', "
         "'filter', 'broken', 'Traceback\\nbroken'))\n"
-        "status.start('sub-01_eeg.fif'); print('second', flush=True); input()"
+        "status.start('sub-01_eeg.fif', process=1); print('second', flush=True); input()"
     )
     second = dock.start_process(sys.executable, ["-c", code])
     assert dock.processes == [second]
     assert dock.tab_widget.count() == 1
     qtbot.waitUntil(lambda: "second" in second.console.toPlainText(), timeout=20000)
     # The status of a run is shown below its output instead of in it.
-    status_bar = dock.tab_widget.widget(0).layout().itemAt(1).widget()
-    assert isinstance(status_bar, RunStatusBar)
-    assert status_bar.label.text().startswith("1 of 3 recordings")
+    view = dock.tab_widget.widget(0)
+    status_bar = view.status_bar
+    assert status_bar.label.text().startswith("2 of 3 recordings")
     assert "\x1e" not in second.console.toPlainText()
     # Its errors are listed in an overview, with their traceback.
     assert [entry["step"] for entry in status_bar.errors] == ["filter", "save"]
     status_bar.show_errors()
     dialog = status_bar._errors_dialog
-    assert list(dialog.table.dataframe["Reason"]) == ["broken", "filter failed"]
-    assert dialog.details.toPlainText() == "Traceback\nbroken"
+    reasons = list(dialog.errors.table.dataframe["Reason"])
+    assert reasons == ["broken", "filter failed"]
+    assert dialog.errors.details.toPlainText() == "Traceback\nbroken"
     dialog.close()
     assert "recordings" not in second.console.toPlainText()
+    # The output of a parallel process is shown in a window of its own.
+    status_bar.output_requested.emit(1)
+    output = view._outputs[1]
+    qtbot.waitUntil(lambda: "live" in output.console.toPlainText())
+    output.close()
+    assert "live output" not in second.console.toPlainText()
     third = dock.start_process(sys.executable, ["-c", "pass"])
     assert dock.processes == [second, third]
     assert dock.tab_widget.count() == 2
     qtbot.waitUntil(
         lambda: third.state() == QProcess.ProcessState.NotRunning, timeout=5000
     )
-    second.write(b"\n")
-    qtbot.waitUntil(
-        lambda: second.state() == QProcess.ProcessState.NotRunning, timeout=5000
-    )
+    # Stopping a run, with the processes it started, shows its overview.
+    monkeypatch.setattr("mne_nodes.gui.console.ask_user", lambda *_, **__: True)
+    assert view.pages.currentWidget() is not view.overview
+    status_bar.stop_button.click()
+    qtbot.waitUntil(lambda: view.pages.currentWidget() is view.overview, timeout=5000)
+    assert view.overview.title.text() == "Stopped after 2 of 3 recordings"
+    results = view.overview.table.dataframe
+    assert list(results["Recording or group"]) == ["sub-00", "sub-01_eeg.fif"]
+    assert list(results["Result"]) == ["Done", "Stopped"]
+    assert not view.is_running
+    # A run that sent no status keeps its console, which tells what happened.
+    other = dock.tab_widget.widget(1)
+    assert other.pages.currentWidget() is not other.overview
     dock._close_process(1)
     dock._close_process(0)
     assert dock.tab_widget.count() == 0

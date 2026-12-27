@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 import psutil
 from filelock import FileLock
+from mne_bids import get_bids_path_from_fname
 
 from mne_nodes.backend import parallel_run, process_log
 from mne_nodes.backend.pipeline_utils import UserTime, label_plot_windows
@@ -296,8 +297,20 @@ def best_workers(seconds: Callable[[int], float], most: int) -> int:
 
 
 # Runs #################################################################################
-def script_loops(script: str | Path) -> list[tuple[str, list[str]]]:
-    """Return the kind and the node functions of each loop of a pipeline script."""
+@dataclass
+class ScriptLoop:
+    """A loop of a pipeline script over recordings or groups."""
+
+    kind: str
+    nodes: list[str]
+    selection_type: str = ""
+    # None for those selected in the pipeline
+    items: list[str] | None = None
+    sources: list | None = None
+
+
+def script_loops(script: str | Path) -> list[ScriptLoop]:
+    """Return the loops of a pipeline script with their node functions."""
     loops = []
     for statement in ast.parse(Path(script).read_text(encoding="utf-8")).body:
         if not isinstance(statement, ast.For):
@@ -315,7 +328,14 @@ def script_loops(script: str | Path) -> list[tuple[str, list[str]]]:
             and isinstance(node.value, ast.Name)
             and node.value.id == "nodes"
         ]
-        loops.append((call.func.attr, [name for *_, name in sorted(nodes)]))
+        loop = ScriptLoop(call.func.attr, [name for *_, name in sorted(nodes)])
+        try:
+            loop.selection_type, *items = map(ast.literal_eval, call.args)
+            loop.items = list(items[0]) if items and items[0] is not None else None
+        except (ValueError, TypeError):
+            # In an edited script, they may only be known when the loop starts.
+            loop.items = []
+        loops.append(loop)
     return loops
 
 
@@ -330,6 +350,16 @@ def forced_nodes(script: str | Path) -> set[str]:
         and node.func.value.id == "nodes"
         and any(keyword.arg == "force" for keyword in node.keywords)
     }
+
+
+def _listed(names: list[str]) -> str:
+    """Return the first names of a list as text."""
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    return ", ".join(names[:5]) + more
+
+
+def _gigabytes(size: float) -> str:
+    return f"{size / 1024**3:.1f} GB"
 
 
 def _parameter_hash(value: Any) -> str:
@@ -352,13 +382,18 @@ class RunPerformance:
         self.status = RunStatus()
         self.cores = 1
         self.workers = 1
-        # Why this number of recordings is processed in parallel
-        self.reason = ""
+        # Why this number of recordings is processed in parallel, see decide
+        self.decision: dict = {}
+        self._measured_first = ""
         self._node_times: dict[str, float] = {}
         self._loops = script_loops(script)
         self._forced = forced_nodes(script)
         self._skipped: dict[tuple[str, str], bool] = {}
         self._loop = -1
+        self._kind = "recordings"
+        self._n_items = 0
+        # Recordings and groups of the loops before the current one
+        self.n_before = 0
         self._sizes: dict[tuple, DataSize] = {}
         self._baseline = used_memory()
         self._peak = 0
@@ -478,7 +513,7 @@ class RunPerformance:
         for record in self._records:
             record["load"] = round(self.load, 2)
         self.measurements.add(self._records)
-        self.status.finish(item.name, failed=failed)
+        self.status.finish(item.name, failed=failed, memory=self._peak)
         return f"up to {self._peak / 1024**3:.1f} GB"
 
     def waited(self, seconds: float) -> None:
@@ -518,12 +553,56 @@ class RunPerformance:
         self.workers = workers
         self.cores = cores or parallel_run.core_limit() or 1
 
-    def next_loop(self, kind: str) -> None:
+    def next_loop(self, kind: str, n_items: int) -> None:
         """Tell that the next loop of the script over recordings or groups starts."""
         self._loop += 1
-        if self._loop < len(self._loops) and self._loops[self._loop][0] != kind:
+        self._kind = kind
+        self.n_before += self._n_items
+        self._n_items = n_items
+        # The loop before may have created files of subjects.
+        self._skipped.clear()
+        if self._loop < len(self._loops) and self._loops[self._loop].kind != kind:
             # The script does not run its loops in order.
             self._loops = []
+
+    def _later_items(self, loop: ScriptLoop) -> list[str]:
+        """Return the recordings or groups of a loop that did not start yet."""
+        if loop.items is None:
+            loop.items = self.ct.execution_inputs().get(loop.selection_type, [])
+        return loop.items
+
+    def _later_sources(self, loop: ScriptLoop) -> list:
+        """Return the BIDS paths of ``_later_items``, none if they are unknown."""
+        if loop.sources is None:
+            items = self._later_items(loop)
+            loop.sources = []
+            if loop.kind == "groups":
+                groups = self.ct.get_group_by(loop.selection_type)
+                loop.sources = [list(groups.get(item, [])) for item in items]
+            elif loop.selection_type in self.ct.get_datatypes():
+                loop.sources = [get_bids_path_from_fname(item) for item in items]
+        return loop.sources
+
+    @property
+    def n_total(self) -> int:
+        """The number of recordings and groups in all loops of the run."""
+        later = self._loops[self._loop + 1 :]
+        n_later = sum(len(self._later_items(loop)) for loop in later)
+        return self.n_before + self._n_items + n_later
+
+    def begin(self, n_done: int = 0, **values) -> None:
+        """Show in the status that the current loop starts, or how it goes on.
+
+        ``n_done`` of its recordings are finished. The status counts the whole run.
+        """
+        kinds = {self._kind, *(loop.kind for loop in self._loops)}
+        self.status.begin(
+            self._kind,
+            self.n_total,
+            self.n_before + n_done,
+            run_unit=" and ".join(sorted(kinds, reverse=True)),
+            **values,
+        )
 
     @property
     def is_first_loop(self) -> bool:
@@ -533,7 +612,7 @@ class RunPerformance:
         if not 0 <= self._loop < len(self._loops):
             return []
         nodes = self.pipeline.nodes
-        return [getattr(nodes, name).name for name in self._loops[self._loop][1]]
+        return [getattr(nodes, name).name for name in self._loops[self._loop].nodes]
 
     def _item_size(self, source) -> DataSize:
         sources = source if isinstance(source, list) else [source] if source else []
@@ -603,13 +682,49 @@ class RunPerformance:
         }
         return [{**base, **data} for base in self._bases[key]]
 
-    def is_measured(self, sources: list) -> bool:
-        """Return whether all nodes of the current loop were measured before."""
+    def decide(self, reason: str, details=(), options=()) -> None:
+        """Set why recordings are processed one after another or in parallel.
+
+        ``details`` are further sentences. ``options`` are the compared numbers of
+        ``workers``, with the ``cores`` of each and the ``seconds`` expected.
+        """
+        self.decision = {
+            "reason": reason,
+            "details": list(details),
+            "options": list(options),
+        }
+
+    def _unmeasured(self, source) -> list[str]:
+        """Return the nodes a recording runs that were never measured."""
+        names = [*self._loop_nodes(), OTHER]
+        return [
+            "loading and saving" if name == OTHER else name
+            for name, target in zip(names, self._targets("file", source), strict=True)
+            if (name == OTHER or not self._is_skipped(name, source))
+            and self.measurements.predict("seconds", target) is None
+        ]
+
+    def measure_first(self, sources: list) -> bool:
+        """Return whether to process one recording alone, to measure its nodes."""
         self.measurements.load()
-        return bool(self._loop_nodes()) and all(
-            self.measurements.predict("seconds", target) is not None
-            for target in self._targets("file", sources[0])
+        missing = self._unmeasured(sources[0]) if len(sources) > 2 else []
+        if not missing:
+            return False
+        names = _listed(missing)
+        self._measured_first = (
+            "One recording was processed alone first, because this device had no "
+            f"measurements yet of: {names}. Later runs with the same nodes start "
+            "without it"
         )
+        self.decide(
+            "Processing one recording first to measure its nodes",
+            [
+                f"There are no measurements yet on this device of: {names}",
+                "They tell whether parallel recordings save time and fit into memory",
+                "The others are divided when the first recording is finished",
+            ],
+        )
+        return True
 
     def choose_workers(self, sources: list, cores: int, running: int) -> int:
         """Return how many recordings to process in parallel, 1 for none.
@@ -628,33 +743,73 @@ class RunPerformance:
             len(sources), cores, max(_FIRST_WORKERS, 2 * max(measured, default=1))
         )
         fitting = self._fitting(sources)
+        largest = max(self.needed_memory(source) for source in sources) + self._baseline
+        available = available_memory() - reserved_memory()
         starts = [record["seconds"] for record in records.get(START, [])[-20:]]
         start = float(np.median(starts)) if starts else _ASSUMED_START
+
+        options = []
 
         def seconds(workers):
             self.set_workers(workers, cores // workers)
             time_ = self.remaining_time("file", sources, partial=True)
-            return time_ + (start if workers > max(1, running) else 0)
+            time_ += start if workers > max(1, running) else 0
+            options.append(
+                {"workers": workers, "cores": cores // workers, "seconds": time_}
+            )
+            return time_
 
         workers = best_workers(seconds, max(1, min(most, fitting)))
+        missing = self._unmeasured(sources[0])
         if workers == 1:
-            reason = (
-                "there is not enough memory for several at the same time"
-                if fitting == 1
-                else "this is expected to be about as fast as in parallel"
-            )
-            self.reason = f"Processing one recording after another, because {reason}"
-            process_log.note(f"{self.reason}.")
+            if fitting == 1:
+                reason = "there is not enough memory for several at the same time"
+            elif missing:
+                reason = "it is not known yet how long their nodes take"
+            else:
+                reason = "this is expected to be about as fast as in parallel"
+            reason = f"Processing one recording after another, because {reason}"
+            process_log.note(f"{reason}.")
         elif workers == len(sources):
-            self.reason = "All of them at the same time"
-        elif workers == fitting:
-            self.reason = "More are not expected to fit into the memory"
-        elif workers == cores:
-            self.reason = "One for each CPU core"
-        elif workers == most:
-            self.reason = "Later runs can try more, based on the time of this one"
+            reason = f"Processing all {workers} recordings at the same time"
         else:
-            self.reason = "More are expected to be about as fast"
+            if workers == fitting:
+                reason = "more are not expected to fit into the memory together"
+            elif workers == cores:
+                reason = "there is one CPU core for each"
+            elif workers == most:
+                reason = "more were not measured yet. Later runs can try more"
+            else:
+                reason = "more are not expected to save time"
+            reason = f"Processing {workers} recordings at a time, because {reason}"
+        details = [self._measured_first] if self._measured_first else []
+        details += [
+            f"{len(sources)} recordings with the same nodes shared {cores} CPU cores",
+            f"The largest one is expected to need {_gigabytes(largest)}, and "
+            f"{_gigabytes(max(0, available))} of memory were available, enough for "
+            + (
+                "all of them"
+                if fitting == len(sources)
+                else f"{fitting} at the same time"
+            ),
+        ]
+        if missing:
+            details.append(
+                f"Not measured yet, so missing in the expected times: {_listed(missing)}"
+            )
+        if most < min(len(sources), cores, fitting):
+            details.append(
+                f"At most {most} are tried for now, because no run with more than "
+                f"{max(measured, default=1)} was measured yet"
+            )
+        details.append(
+            f"Parallel recordings have to save at least {_MIN_GAIN:.0%} of the time. "
+            f"Starting their processes takes about {start:.0f} s. The smallest number "
+            "that is almost as fast as the fastest one is used"
+        )
+        # Without any measurement, the times mean nothing.
+        known = any(option["seconds"] > start for option in options) or not missing
+        self.decide(reason, details, options if known else [])
         return workers
 
     def _fitting(self, sources: list) -> int:
@@ -675,18 +830,24 @@ class RunPerformance:
         return int(max(known, default=self._item_size(source).assumed_memory))
 
     def remaining_time(
-        self, target: str, sources: list, *, partial: bool = False
+        self,
+        target: str,
+        sources: list,
+        *,
+        partial: bool = False,
+        shared: set | None = None,
     ) -> float | None:
-        """Estimate the time for recordings or groups that are not finished.
+        """Estimate the time for recordings or groups of the loop not finished yet.
 
         Returns None if one of their nodes was never measured, unless ``partial``.
+        ``shared`` collects the nodes that run once per subject.
         """
         if not partial and not self._loop_nodes():
             return None
         if not partial:
             self.measurements.load()
         times = []
-        shared = set()
+        shared = set() if shared is None else shared
         for source in sources:
             total = 0.0
             members = source if isinstance(source, list) else [source]
@@ -710,14 +871,43 @@ class RunPerformance:
             times.append(total)
         return max(sum(times) / self.workers, max(times, default=0.0))
 
+    def _later_time(self, shared: set) -> float | None:
+        """Estimate the time for the loops that did not start yet, None if unknown."""
+        current = self._loop, self.workers, self.cores
+        total = 0.0
+        try:
+            for index in range(self._loop + 1, len(self._loops)):
+                loop = self._loops[index]
+                self._loop = index
+                sources = self._later_sources(loop)
+                if len(sources) < len(self._later_items(loop)):
+                    return None
+                if loop.kind == "groups":
+                    self.set_workers(1)
+                target = "group" if loop.kind == "groups" else "file"
+                seconds = self.remaining_time(target, sources, shared=shared)
+                if seconds is None:
+                    return None
+                total += seconds
+        finally:
+            self._loop, self.workers, self.cores = current
+        return total
+
     def show_estimate(self, target: str, sources: list, *, start: bool) -> None:
-        """Show the estimated time for the remaining recordings or groups."""
+        """Show the estimated time until the run ends.
+
+        ``sources`` are the remaining recordings or groups of the current loop.
+        """
         if not sources:
             return
-        seconds = self.remaining_time(target, sources)
+        shared: set = set()
+        seconds = self.remaining_time(target, sources, shared=shared)
+        if seconds is not None:
+            later = self._later_time(shared)
+            seconds = None if later is None else seconds + later
         self.status.estimate(seconds)
         if seconds is not None:
-            process_log.estimate(seconds, start=start)
+            process_log.estimate(seconds, start=start and self.is_first_loop)
         elif start and self._loop_nodes():
             process_log.note(
                 "No time estimate yet: not all nodes have been measured on this device."

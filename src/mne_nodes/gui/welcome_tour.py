@@ -1303,7 +1303,8 @@ def build_welcome_steps(
         },
         {
             "widget": main_window.console_dock,
-            "text": "Here you can view the output of the processing steps.",
+            "text": "Here you can view the output of the processing steps, or stop "
+            "the run. When it ends, an overview of the results appears instead.",
         },
         {
             "widget": lambda: input_output("trans"),

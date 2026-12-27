@@ -27,7 +27,7 @@ from typing import Any
 from mne_bids import get_bids_path_from_fname
 
 import mne_nodes
-from mne_nodes.backend import process_log
+from mne_nodes.backend import process_log, run_status
 from mne_nodes.backend.conditions import (
     ConditionResults,
     _per_condition,
@@ -36,7 +36,6 @@ from mne_nodes.backend.conditions import (
     condition_parameter,
     input_conditions,
 )
-from mne_nodes.backend.freesurfer import ExternalError
 from mne_nodes.backend.parallel_run import (
     ParallelRun,
     RunWorker,
@@ -140,11 +139,22 @@ class _Registry:
 
 def _show_error(error_type, error, traceback) -> None:
     """Show an uncaught error, of other processes only with their own traceback."""
-    if not isinstance(error, ExternalError):
+    if isinstance(error, Exception):
+        message, text = describe(error)
+        # It stops the run, so nothing else is told apart from it.
+        run_status.send_error(
+            {
+                "item": "" if _active is None else _active.name,
+                "node": None,
+                "step": "The run",
+                "skipped": False,
+                "error": message,
+                "traceback": text,
+            }
+        )
+        print(process_log.style_traceback(text), file=sys.stderr, flush=True)
+    else:
         sys.__excepthook__(error_type, error, traceback)
-        return
-    message = process_log.style(error.error, process_log.BOLD, process_log.RED)
-    print(f"{error.traceback}{message}", file=sys.stderr, flush=True)
 
 
 class Pipeline:
@@ -218,8 +228,19 @@ class Pipeline:
         if self._parallel is not None:
             self._performance.on_window = lambda: None
         else:
-            self._performance.reason = (
-                "Enable parallel recordings in the settings to process several at once"
+            enabled = self.ct.settings.get("parallel_runs")
+            self._performance.decide(
+                "Processing one recording after another, because "
+                + (
+                    "the run can only use one CPU core"
+                    if enabled
+                    else "parallel recordings are disabled"
+                ),
+                []
+                if enabled
+                else [
+                    "To change this, enable Process recordings in parallel in the settings"
+                ],
             )
         if is_worker:
             self._performance.on_window = lambda: process_log.worker_marker("windows 1")
@@ -232,6 +253,7 @@ class Pipeline:
 
         def stop():
             self._performance.status.close()
+            self.errors.out_of_memory("" if _active is None else _active.name)
             stop_process(
                 "The pipeline stopped, because it needs more memory than available."
             )
@@ -280,9 +302,10 @@ class Pipeline:
         """
         if items is None:
             items = self.ct.execution_inputs()[selection_type]
+        items = list(items)
         measure = self._performance
         if measure is not None:
-            measure.next_loop("recordings")
+            measure.next_loop("recordings", len(items))
         is_datatype = selection_type in self.ct.get_datatypes()
 
         def source(item):
@@ -302,39 +325,41 @@ class Pipeline:
                 yield self._start_item(recording, selection_type, index + 1, total)
                 self._finish_item(recording)
             return
-        items = list(items)
         sources = [source(item) for item in items] if is_datatype else []
         # Data without a data type has no known size.
         n_done = 0
         if isinstance(self._parallel, ParallelRun):
-            if len(sources) > 2 and not measure.is_measured(sources):
+            if measure.measure_first(sources):
                 # Tells whether to process the others in parallel.
-                reason = "Processing one recording first to measure its nodes"
-                process_log.note(f"{reason}.")
-                measure.status.begin("recordings", len(items), reason=reason)
+                process_log.note(f"{measure.decision['reason']}.")
+                measure.begin(decision=measure.decision)
                 measure.set_workers(1)
-                yield from self._items(selection_type, items[:1], sources[:1], items)
+                yield from self._items(
+                    selection_type, items[:1], sources[:1], estimate=False
+                )
                 n_done = 1
             if self._process_parallel(items[n_done:], sources[n_done:], n_done):
                 return
         if measure is not None:
             measure.set_workers(1)
-            measure.status.begin(
-                "recordings", len(items), n_done, reason=measure.reason
-            )
-        yield from self._items(
-            selection_type, items[n_done:], sources[n_done:], items, n_done
-        )
+            measure.begin(n_done, decision=measure.decision)
+        yield from self._items(selection_type, items[n_done:], sources[n_done:], n_done)
 
-    def _items(self, selection_type, items, sources, all_items, n_done=0):
+    def _count(self, n_items: int) -> tuple[int, int]:
+        """Return the recordings and groups before a loop and those of the run."""
+        measure = self._performance
+        return (0, n_items) if measure is None else (measure.n_before, measure.n_total)
+
+    def _items(self, selection_type, items, sources, n_done=0, *, estimate=True):
         """Process recordings one after another in this process."""
         is_datatype = selection_type in self.ct.get_datatypes()
-        for index, item in enumerate(items):
-            if len(all_items) == len(items) + n_done:
+        n_before, total = self._count(n_done + len(items))
+        for number, item in enumerate(items, n_before + n_done + 1):
+            index = number - n_before - n_done - 1
+            if estimate:
                 self._show_estimate("file", sources[index:], start=index == 0)
             recording = Recording(self, selection_type, item, is_datatype)
-            number = n_done + index + 1
-            yield self._start_item(recording, selection_type, number, len(all_items))
+            yield self._start_item(recording, selection_type, number, total)
             self._finish_item(recording)
 
     def _process_parallel(self, items: list, sources: list, n_done: int) -> bool:
@@ -344,16 +369,18 @@ class Pipeline:
         _active = None
         measure = self._performance
         workers = 1
-        measure.reason = ""
+        measure.decide(
+            "There is only one recording left with the same nodes to process"
+            if len(items) == 1
+            else "Processing one after another, because the size of the data is unknown"
+        )
         if len(sources) > 1:
             running = self._parallel.running
             workers = measure.choose_workers(sources, self._parallel.cores, running)
 
         def started(workers, cores):
             measure.set_workers(workers, cores)
-            measure.status.begin(
-                "recordings", n_done + len(items), n_done, workers, measure.reason
-            )
+            measure.begin(n_done, workers=workers, decision=measure.decision)
             measure.show_estimate("file", sources, start=True)
 
         def remaining(indices):
@@ -361,29 +388,36 @@ class Pipeline:
             measure.show_estimate("file", left, start=False)
 
         return self._parallel.process(
-            items, workers, n_done, measure.reason, started, remaining
+            items,
+            workers,
+            measure.n_before + n_done,
+            measure.n_total,
+            measure.decision["reason"],
+            started,
+            remaining,
         )
 
     def groups(self, selection_type: str, items=None) -> Iterator["Group"]:
         """Iterate over the selected groups of a grouping, e.g. subjects."""
-        if self._performance is not None:
-            self._performance.next_loop("groups")
-            self._performance.set_workers(1)
+        if items is None:
+            items = self.ct.execution_inputs()[selection_type]
+        items = list(items)
+        measure = self._performance
+        if measure is not None:
+            measure.next_loop("groups", len(items))
+            measure.set_workers(1)
         if isinstance(self._parallel, RunWorker):
             # Groups need the results of all workers.
             return
         groups = self.ct.get_group_by(selection_type)
-        if items is None:
-            items = self.ct.execution_inputs()[selection_type]
-        items = list(items)
         sources = [list(groups[item]) for item in items]
-        if self._performance is not None:
-            self._performance.status.begin(
-                "groups", len(items), reason="Groups are processed one after another"
-            )
-        for index, item in enumerate(items, 1):
-            self._show_estimate("group", sources[index - 1 :], start=index == 1)
-            group = self.group(selection_type, item, index, len(items), groups=groups)
+        if measure is not None:
+            measure.begin(reason="Groups are processed one after another")
+        n_before, total = self._count(len(items))
+        for index, item in enumerate(items):
+            self._show_estimate("group", sources[index:], start=index == 0)
+            number = n_before + index + 1
+            group = self.group(selection_type, item, number, total, groups=groups)
             yield group
             self._finish_item(group)
 

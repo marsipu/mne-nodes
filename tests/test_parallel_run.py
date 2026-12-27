@@ -13,7 +13,7 @@ from mne_bids import get_bids_path_from_fname
 
 from mne_nodes.backend import run_status
 from mne_nodes.backend.parallel_run import SharedResults
-from mne_nodes.backend.performance import Measurements, best_workers
+from mne_nodes.backend.performance import Measurements, RunPerformance, best_workers
 
 # Nodes after others in SCRIPT, see test_continue_after_errors
 BRANCHES = {
@@ -245,9 +245,31 @@ def test_parallel_recordings(ct, pipeline_run):
             assert all(record["seconds"] < 4 for record in measured()[-4:])
         else:
             lines = map(run_status.parse, output.encode().splitlines())
-            statuses = [status for status in lines if status is not None]
+            messages = [message for message in lines if message is not None]
+            statuses = [message for message in messages if "rows" in message]
+            assert statuses[-1]["decision"]["reason"]
+            # The progress is that of the whole run, also of the group at its end.
+            counts = [status["done"] for status in statuses]
+            assert counts == sorted(counts)
+            assert (counts[0], counts[-1]) == (0, 5)
+            assert {status["total"] for status in statuses} == {5}
+            # The output of each process is sent before a recording is finished.
+            sent = [m["run_output"] for m in messages if "run_output" in m]
+            assert {output["process"] for output in sent} == {1, 2}
+            finished = [m["run_item"]["name"] for m in messages if "run_item" in m]
+            assert sorted(finished[:-1]) == sorted(names)
+            position = next(
+                i
+                for i, m in enumerate(messages)
+                if "surfaces" in str(m.get("run_output"))
+            )
+            assert not any("run_item" in m for m in messages[:position])
             assert max(len(status["rows"]) for status in statuses) == 2
-            nodes = {row.get("node") for s in statuses for row in s["rows"]}
+            rows = [row for status in statuses for row in status["rows"]]
+            # Updates of a recording keep the number of its process.
+            parallel = [row for s in statuses if s["workers"] == 2 for row in s["rows"]]
+            assert all(row.get("process") for row in parallel if "node" in row)
+            nodes = {row.get("node") for row in rows}
             assert nodes >= {"make_surfaces", "analyze", "summarize"}
             assert statuses[-1]["processed"] == {"recordings": 4, "groups": 1}
             assert statuses[-1]["finished"]
@@ -359,6 +381,16 @@ def test_performance_model(tmp_path):
         file.write('{"function": "plug')
     estimate = Measurements(path).predict("seconds", record(512, 2000))
     assert estimate == pytest.approx(256, rel=0.25)
+
+    # A skipped node is never measured, so runs must not wait for that.
+    run = SimpleNamespace(
+        measurements=measurements,
+        _loop_nodes=lambda: ["watershed", "filter"],
+        _targets=lambda *_: [{**record(1, 1), "function": "new"}] * 3,
+        _is_skipped=lambda name, _: name == "watershed",
+    )
+    missing = RunPerformance._unmeasured(run, None)
+    assert missing == ["filter", "loading and saving"]
 
 
 @pytest.mark.parametrize(

@@ -12,7 +12,9 @@ A run continues after an error with everything the error doesn't affect:
 
 The console shows each error where it occurs. As soon as there is one, a button in
 the status bar below the output, e.g. **1 error, 2 skipped**, opens the error
-overview. It lists all failed and skipped nodes with their recording and the reason.
+overview, which is also part of the
+[overview of the run](pipelines.md#see-the-results-of-a-run) when it ended. It lists
+all failed and skipped nodes with their recording and the reason.
 Select a row to see the full traceback. If you run the pipeline script in a terminal,
 the overview is printed at the end and the script ends with exit code 1.
 

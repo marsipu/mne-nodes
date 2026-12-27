@@ -40,6 +40,7 @@ ICONS = {
     "events": "mdi6.timeline-text-outline",
     # Pipeline and nodes
     "run": "mdi6.play",
+    "stop": "mdi6.stop",
     "start": "mdi6.play-outline",
     "parameters": "mdi6.cog-outline",
     "save_results": "mdi6.content-save-outline",

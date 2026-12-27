@@ -1,8 +1,10 @@
 import sys
+from contextlib import suppress
 from inspect import signature
 from os.path import isdir
 from pathlib import Path
 
+import psutil
 from qtpy.QtCore import (
     QObject,
     QProcess,
@@ -216,6 +218,18 @@ class Process(QProcess):
             self.console.push_stderr(text)
         elif isinstance(text, str):
             sys.stderr.write(text)
+
+    def kill_tree(self) -> None:
+        """Kill the process and all processes it started."""
+        try:
+            children = psutil.Process(self.processId()).children(recursive=True)
+        except psutil.Error:
+            children = []
+        # First, so that it does not react to the end of the others.
+        self.kill()
+        for child in children:
+            with suppress(psutil.Error):
+                child.kill()
 
     def handle_error(self, error):
         logger.warning(f"Process {self.proc_id} encountered an error {error.value}.")

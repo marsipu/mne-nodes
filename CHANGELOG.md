@@ -35,6 +35,16 @@ authors. Versions up to 0.1.1 are described on the
   from the time they are expected to take and the memory available. Plugin functions should have an
   `n_jobs` parameter instead of setting it in the code. See
   [Run recordings in parallel](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#run-recordings-in-parallel).
+* When a run ends, its tab shows an overview with the result, time and memory of each
+  recording and all errors. **Show console** opens the output again. See
+  [See the results of a run](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#see-the-results-of-a-run).
+* A **Stop** button below the output ends a run and shows its overview.
+* A dialog explains why a run processes recordings in parallel or one after another,
+  with the expected time of each option. Click on e.g. **4 in parallel** in the status
+  bar or on **Why?** in the overview.
+* Tracebacks are colored in the console, the overview of a run and error dialogs.
+* To follow a recording processed in parallel, open its output with the button next to
+  its progress bar.
 * A status bar in the console shows the progress of a run, the recordings being
   processed and the estimated time left, based on the time each node took on your
   device before. Scripts run in a terminal show the same with progress bars. See
@@ -51,8 +61,9 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Changed
 
-* A new run reuses the console of a finished run and replaces its output. Another
-  console opens only while a run is still in progress.
+* A new run reuses the tab of a finished run and replaces its output. Another
+  tab opens only while a run is still in progress. The tabs are named **Run 1**,
+  **Run 2** and so on instead of **Process 0**.
 * The console has a close button. Show it again with **View > Console** or `C`.
 * **BIDS > Add Example Dataset...** replaces **Add Sample BIDS Data** and offers
   the same datasets. It only writes to an empty folder or an earlier copy of the

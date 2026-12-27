@@ -21,6 +21,8 @@ from mne_nodes.backend import process_log
 # Set for processes whose output is read by the app, or by a parallel run
 CONSOLE_ENV = "MNE_NODES_GUI_CONSOLE"
 _LINE = re.compile(rb"\x1e(\{.*\})\x1e")
+# Characters of output sent in one message
+_OUTPUT_SIZE = 4000
 _WAITING = {"plot": "Waiting for your plot", "memory": "Waiting for memory"}
 
 
@@ -30,12 +32,15 @@ class RunStatus:
     def __init__(self) -> None:
         self._start = time.time()
         self._loop = {"unit": "recordings", "total": 0, "done": 0, "workers": 1}
+        self._kind = "recordings"
         self._rows: dict[str, dict] = {}
         self._failed: list[str] = []
         self._processed: dict[str, int] = {}
         self._finished: float | None = None
+        # How recordings are divided, see RunPerformance.decide
+        self._decision: dict | None = None
         self._display: Callable[[dict], None] | None = None
-        if os.environ.get(CONSOLE_ENV) == "1":
+        if in_app():
             self._display = _send
         elif sys.stdout.isatty() and os.environ.get("TERM") != "dumb":
             self._display = _TerminalBars()
@@ -49,19 +54,40 @@ class RunStatus:
                     **self._loop,
                     "rows": list(self._rows.values()),
                     "failed": self._failed,
+                    "decision": self._decision,
                     "processed": self._processed,
                     "start": self._start,
                     "finished": self._finished,
                 }
             )
 
-    def begin(self, unit: str, total: int, done=0, workers=1, reason="") -> None:
+    @property
+    def unit(self) -> str:
+        """What the run counts: recordings, groups or both."""
+        return self._loop["unit"]
+
+    def begin(
+        self,
+        unit: str,
+        total: int,
+        done=0,
+        workers=1,
+        reason="",
+        decision=None,
+        run_unit: str | None = None,
+    ) -> None:
         """Start a loop over recordings or groups.
 
-        ``reason`` explains the number of ``workers``, processed in parallel.
+        ``total`` and ``done`` count the whole run, which can have several loops.
+        ``run_unit`` is what they count, if this is not ``unit``. ``reason`` explains the number of ``workers``, processed in parallel, or
+        ``decision`` in detail, which is kept for later loops over groups.
         """
+        if decision is not None:
+            self._decision = decision
+            reason = decision["reason"]
+        self._kind = unit
         self._loop = {
-            "unit": unit,
+            "unit": run_unit or unit,
             "total": total,
             "done": done,
             "workers": workers,
@@ -71,14 +97,25 @@ class RunStatus:
         self._show()
 
     def estimate(self, seconds: float | None) -> None:
-        """Set the expected time until the loop ends."""
+        """Set the expected time until the run ends."""
         self._loop["end"] = None if seconds is None else time.time() + seconds
         self._show()
 
-    def start(self, name: str, waiting: str | None = None) -> None:
-        """Add a recording or group. It can wait for ``"memory"`` to start."""
-        start = None if waiting else time.time()
-        self._rows[name] = {"name": name, "start": start, "waiting": waiting}
+    def start(
+        self, name: str, waiting: str | None = None, process: int | None = None
+    ) -> None:
+        """Add a recording or group. It can wait for ``"memory"`` to start.
+
+        ``process`` is the number of the parallel process, see ``send_output``.
+        """
+        self._rows[name] = {
+            "name": name,
+            "start": None if waiting else time.time(),
+            "waiting": waiting,
+        }
+        if process is not None:
+            # Updates from the process itself must not remove it.
+            self._rows[name]["process"] = process
         self._show()
 
     def update(self, name: str, **values) -> None:
@@ -92,12 +129,25 @@ class RunStatus:
         self._rows.pop(name, None)
         self._show()
 
-    def finish(self, name: str, *, failed: bool = False) -> None:
-        """Remove a finished recording or group and count it."""
+    def finish(
+        self, name: str, *, failed: bool = False, memory: int | None = None
+    ) -> None:
+        """Remove a finished recording or group, count it and send its result."""
+        if self._display is _send:
+            start = self._rows.get(name, {}).get("start")
+            _send(
+                {
+                    "run_item": {
+                        "name": name,
+                        "failed": failed,
+                        "seconds": None if start is None else time.time() - start,
+                        "memory": memory,
+                    }
+                }
+            )
         if failed:
             self._failed.append(name)
-        unit = self._loop["unit"]
-        self._processed[unit] = self._processed.get(unit, 0) + 1
+        self._processed[self._kind] = self._processed.get(self._kind, 0) + 1
         self._loop["done"] += 1
         self.remove(name)
 
@@ -121,18 +171,31 @@ class RunStatus:
         atexit.unregister(self.close)
 
 
+def in_app() -> bool:
+    """Whether the output is read by the app, or by a parallel run."""
+    return os.environ.get(CONSOLE_ENV) == "1"
+
+
 def _send(status: dict) -> None:
     process_log.worker_marker(json.dumps(status))
 
 
 def send_error(entry: dict) -> None:
     """Send an entry of the error overview to the app or the run of a worker."""
-    if os.environ.get(CONSOLE_ENV) == "1":
+    if in_app():
         _send({"run_error": entry})
 
 
+def send_output(process: int, item: str | None, text: str) -> None:
+    """Send new output of a parallel process, shown in a window of its own."""
+    if in_app():
+        for start in range(0, len(text), _OUTPUT_SIZE):
+            part = text[start : start + _OUTPUT_SIZE]
+            _send({"run_output": {"process": process, "item": item, "text": part}})
+
+
 def parse(line: bytes) -> dict | None:
-    """Return the status or error sent in a line, None for other output."""
+    """Return the status or another message in a line, None for other output."""
     match = _LINE.search(line)
     return json.loads(match[1]) if match else None
 
@@ -148,8 +211,25 @@ def _count(number: int, unit: str) -> str:
     return f"{number} {unit.removesuffix('s') if number == 1 else unit}"
 
 
-def summary(status: dict) -> str:
-    """Return the progress of a run as one line."""
+def parallel_text(status: dict) -> str:
+    """Return how many recordings or groups are processed at the same time."""
+    workers = status["workers"]
+    return f"{workers} in parallel" if workers > 1 else "one at a time"
+
+
+def memory_text() -> str:
+    """Return the memory in use on this device."""
+    memory = psutil.virtual_memory()
+    used = (memory.total - memory.available) / 1024**3
+    return f"RAM {used:.0f} of {memory.total / 1024**3:.0f} GB"
+
+
+def summary(status: dict, *, details: bool = True) -> str:
+    """Return the progress of a run as one line.
+
+    ``details`` are the number in parallel and the memory, which the app shows
+    elsewhere.
+    """
     if status["finished"]:
         processed = [_count(n, unit) for unit, n in status["processed"].items()]
         duration = process_log.duration(status["finished"] - status["start"])
@@ -160,11 +240,8 @@ def summary(status: dict) -> str:
     if status.get("end"):
         left = max(1.0, status["end"] - time.time())
         parts.append(f"about {process_log.rough_duration(left)} left")
-    workers = status["workers"]
-    parts.append(f"{workers} in parallel" if workers > 1 else "one at a time")
-    memory = psutil.virtual_memory()
-    used = (memory.total - memory.available) / 1024**3
-    parts.append(f"RAM {used:.0f} of {memory.total / 1024**3:.0f} GB")
+    if details:
+        parts += [parallel_text(status), memory_text()]
     return " · ".join(parts)
 
 

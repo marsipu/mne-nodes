@@ -99,6 +99,11 @@ as a line of JSON between `\x1e` characters if the output is read by the app, wh
 `gui.console` takes out of the output and shows in a `RunStatusBar`. Workers send
 theirs to the run in the same way. In a terminal, `rich` shows progress bars instead.
 
+Further messages of this kind have a single key: `run_item` is the result of a finished
+recording or group, `run_error` an [error](#errors) and `run_output` new output of a
+worker, which the app shows in a `ProcessOutputDialog`. A `RunView` collects them for each
+run and shows them in a `RunOverview` when its process ended.
+
 ### Errors
 
 If a node fails, `backend.pipeline_script` returns a `FailedResult` in place of its
@@ -115,7 +120,9 @@ a result of their recordings is missing, since an older file may still exist.
 logarithm of time or memory on those of channels, samples, sources, cores and
 parallel recordings. It is pulled towards proportional growth, so that it works
 with a single measurement. `RunPerformance.choose_workers` compares the estimates for
-different numbers of parallel recordings and limits them by their memory. Time spent
+different numbers of parallel recordings and limits them by their memory. It passes the
+compared numbers and its reasons to `decide`, which the status sends to the
+`RunDecisionDialog`. Time spent
 in event loops of Qt, i.e. by the user at a window, is not measured. Workers use the memory estimate before claiming a
 recording, and the run stops workers if the memory is almost used up.
 

@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import ClassVar
 
+from mne_nodes.backend.traceback_parts import traceback_parts
+
 RESET = "\x1b[0m"
 BOLD = "\x1b[1m"
 GRAY = "\x1b[90m"
@@ -24,6 +26,14 @@ YELLOW = "\x1b[33m"
 BLUE = "\x1b[94m"
 MAGENTA = "\x1b[35m"
 CYAN = "\x1b[36m"
+_TRACEBACK_STYLES = {
+    "file": (CYAN,),
+    "line": (MAGENTA,),
+    "function": (GREEN,),
+    "marks": (RED,),
+    "header": (GRAY,),
+    "error": (BOLD, RED),
+}
 
 RULE_WIDTH = 70
 _UNICODE = {
@@ -310,21 +320,29 @@ def rough_duration(seconds: float) -> str:
 
 
 def estimate(seconds: float, *, start: bool) -> None:
-    """Show the estimated time of a loop, or what is left of it."""
+    """Show the estimated time of a run, or what is left of it."""
     text = rough_duration(seconds)
     text = f"Estimated time: about {text}" if start else f"About {text} left"
     note(text, in_status=not start)
 
 
-def parallel_start(n_items: int, workers: int, cores: int, reason: str) -> None:
-    """Announce recordings processed by several processes."""
+def parallel_start(
+    n_items: int, workers: int, cores: int, reason: str, *, live: bool = False
+) -> None:
+    """Announce recordings processed by several processes.
+
+    With ``live``, the app shows the output of each process while it runs.
+    """
     close_item()
     _emit()
     each = "1 core" if cores == 1 else f"{cores} cores"
     text = f"Processing {n_items} recordings in {workers} processes with {each} each"
     _emit(style(f"{_glyphs()['start']} {text}", CYAN))
     _emit(style(f"{reason}.", GRAY))
-    _emit(style("Their output is shown when they are finished.", GRAY))
+    text = "Their output is shown here when they are finished"
+    if live:
+        text += ". Use the button next to a recording below to follow it"
+    _emit(style(f"{text}.", GRAY))
 
 
 def parallel_item(item, index: int, total: int) -> None:
@@ -408,10 +426,23 @@ def function_skipped(name: str, cause: str) -> None:
     _State.last = "function"
 
 
+def style_traceback(text: str) -> str:
+    """Color the files, lines and messages of a traceback if styling is enabled."""
+    if not use_color():
+        return text
+    lines = []
+    for line in text.split("\n"):
+        for start, end, kind in reversed(traceback_parts(line)):
+            colored = style(line[start:end], *_TRACEBACK_STYLES[kind])
+            line = line[:start] + colored + line[end:]
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def error(text: str) -> None:
-    """Show an error after which the run continues."""
+    """Show the traceback of an error after which the run continues."""
     # In stdout, so that it stays in order with the other output in the app
-    _emit(style(text, RED))
+    _emit(style_traceback(text))
 
 
 def save_skipped(name: str, target) -> None:
