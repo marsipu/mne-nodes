@@ -66,6 +66,7 @@ from mne_nodes.backend.dataset_profile import (
 )
 from mne_nodes.backend.events import changed_event_id, events_from_raw, read_event_id
 from mne_nodes.backend.execution import build_command
+from mne_nodes.backend.fif_header import read_recording_info
 from mne_nodes.backend.freesurfer import (
     ExternalError,
     discover_freesurfer,
@@ -2270,11 +2271,7 @@ class Controller:
         """
 
         def _load(bp):
-            bp = bp.copy().update(root=self.bids_root)
-            if bp.extension in (".fif", ".fif.gz"):
-                return mne.io.read_info(bp.fpath)
-            with read_raw_bids(bp, extra_params={"preload": False}) as recording:
-                return recording.info
+            return read_recording_info(bp.copy().update(root=self.bids_root))
 
         if isinstance(items, list):
             if raw is not None:

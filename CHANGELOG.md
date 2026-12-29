@@ -124,6 +124,9 @@ authors. Versions up to 0.1.1 are described on the
 * Buttons keep their size instead of filling the width of dialogs and panels.
 * The Python console opens right away and tells what it is waiting for and which data
   it loads.
+* The coregistration view opens faster for datasets with many FIF recordings. It, the
+  import of recordings and **Events and conditions** also read several files at the
+  same time, which saves time on slow drives, e.g. network drives.
 
 ### Fixed
 

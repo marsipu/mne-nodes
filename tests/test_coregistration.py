@@ -15,6 +15,7 @@ from qtpy.QtWidgets import QPushButton
 from mne_nodes.backend import coregistration as backend
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.execution import WorkerSignals
+from mne_nodes.backend.fif_header import read_fif_info
 from mne_nodes.backend.template_brain import find_participants_without_mri
 from mne_nodes.gui.dialogs import coreg_dialog, template_brain_dialog
 
@@ -74,7 +75,6 @@ def make_controller(tmp_path):
         get_datatype_items=Mock(
             side_effect=lambda dt: ["sub-01"] if dt == "subject" else []
         ),
-        load_info=lambda path: mne.io.read_info(path.fpath),
         get=lambda key, default=None: values.get(key, default),
         set=lambda key, value: values.__setitem__(key, value),
     )
@@ -184,6 +184,36 @@ def test_discover_non_fif_recording(ct):
     recording = next(r for r in recordings if r.bids_path.extension == ".vhdr")
     assert recording.error is None
     assert recording.info is not None and recording.info["dig"]
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_read_fif_info(tmp_path, monkeypatch, fallback):
+    """Read the same info as MNE, also if its private functions changed."""
+    info = make_info()
+    # MNE-Python writes the processing history after the info block.
+    with info._unlock():
+        info["proc_history"] = [
+            {
+                "block_id": info["file_id"] or mne._fiff.write.get_new_file_id(),
+                "date": (1, 0),
+                "experimenter": "test",
+                "creator": "test",
+                "max_info": {},
+            }
+        ]
+    path = tmp_path / "test_raw.fif"
+    mne.io.RawArray(np.zeros((1, 1000)), info).save(path)
+    expected = mne.io.read_info(path)
+    assert expected["dig"] and expected["proc_history"]
+    slow_reader = Mock(wraps=mne.io.read_info)
+    monkeypatch.setattr(mne.io, "read_info", slow_reader)
+    if fallback:
+        monkeypatch.setattr(
+            "mne_nodes.backend.fif_header._read_header_info",
+            Mock(side_effect=ImportError),
+        )
+    assert mne.utils.object_diff(read_fif_info(path), expected) == ""
+    assert slow_reader.called == fallback
 
 
 def test_trans_paths_and_lookup(tmp_path):
