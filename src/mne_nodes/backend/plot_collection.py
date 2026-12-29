@@ -19,7 +19,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from mne_nodes.backend import process_log
-from mne_nodes.backend.held_plots import is_holding
+from mne_nodes.backend.held_plots import is_holding, set_repeated
 from mne_nodes.backend.pipeline_utils import open_plot_windows
 from mne_nodes.backend.plot_images import keep_plot
 from mne_nodes.backend.plot_windows import sync_plot_windows
@@ -173,7 +173,7 @@ class PlotSender:
         if (
             arguments is not None
             and (windows or None in copies)
-            and self._write("call", (labels, arguments))
+            and self._write("call", (labels, arguments), len(figures) + len(windows))
         ):
             for plot in (*figures, *windows):
                 # Later nodes of the recording may use it.
@@ -189,10 +189,13 @@ class PlotSender:
                 figure.canvas.manager.collected = True
                 figure.canvas.manager.window.show()
 
-    def _write(self, kind: str, content: tuple) -> bool:
-        """Write a file for the run, False if this is not possible."""
+    def _write(self, kind: str, content: tuple, n_plots: int = 1) -> bool:
+        """Write a file for the run, False if this is not possible.
+
+        Its name ends with the number of plots, see ``_count_plots``.
+        """
         self._count += 1
-        path = self._folder / f"{kind}-{os.getpid()}-{self._count:06}"
+        path = self._folder / f"{kind}-{os.getpid()}-{self._count:06}-{n_plots}"
         temporary = path.with_name(f".{path.name}")
         try:
             with temporary.open("wb") as file:
@@ -203,6 +206,11 @@ class PlotSender:
             temporary.unlink(missing_ok=True)
             return False
         return True
+
+
+def _count_plots(paths: list[Path]) -> int:
+    """Return the number of plots in files of workers."""
+    return sum(int(path.name.rpartition("-")[2]) for path in paths)
 
 
 def receive_plots(folder: Path, *, finished: bool = False) -> None:
@@ -218,14 +226,17 @@ def receive_plots(folder: Path, *, finished: bool = False) -> None:
         path.unlink()
         _collection.receive(pickle.loads(data), labels)
         sync_plot_windows()
-    if is_holding() and not finished:
-        return
     calls = sorted(folder.glob("call-*"))
+    if is_holding() and not finished:
+        set_repeated(_count_plots(calls))
+        sync_plot_windows()
+        return
     if calls and is_holding():
         process_log.note(
             "Opening the interactive plots of recordings processed in parallel."
         )
-    for path in calls:
+    for number, path in enumerate(calls, 1):
+        set_repeated(_count_plots(calls[number:]))
         labels = {}
         try:
             with path.open("rb") as file:

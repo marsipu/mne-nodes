@@ -127,7 +127,16 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     worker_window = plot_window("worker", data=[1])
     assert not worker_window.isVisible()
     close_kept_plots()
-    assert len(list(tmp_path.glob("call-*"))) == 1
+    (call,) = tmp_path.glob("call-*")
+    # Until the run plots it again at the end, it counts as held back.
+    (tmp_path / "held").mkdir()
+    (tmp_path / "held" / call.name).write_bytes(call.read_bytes())
+    with monkeypatch.context() as patch:
+        patch.setattr(held_plots, "_enabled", True)
+        patch.setattr(held_plots, "_holding", True)
+        n_held = held_plots.count_held()
+        receive_plots(tmp_path / "held")
+        assert held_plots.count_held() == n_held + 1
 
     collection = plot_collection._collection
     monkeypatch.setattr(collection, "_sender", None)

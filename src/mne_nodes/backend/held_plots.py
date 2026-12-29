@@ -19,6 +19,8 @@ _holding = False
 _enabled = False
 # Windows held back since before the current node
 _earlier: list = []
+# The number of plots of parallel recordings that are plotted again at the end
+_n_repeated = 0
 
 
 def _attribute():
@@ -89,6 +91,12 @@ def _plot_manager():
     return module and module.PlotManager.existing()
 
 
+def set_repeated(number: int) -> None:
+    """Set how many plots of parallel recordings still have to be plotted again."""
+    global _n_repeated
+    _n_repeated = number
+
+
 def count_held() -> int:
     """Return the number of plots that are shown when the run is finished."""
     if not _enabled:
@@ -97,7 +105,7 @@ def count_held() -> int:
     collected = 0
     if manager is not None and not manager.isVisible():
         collected = len(manager.plots)
-    return collected + len(_held_windows())
+    return collected + len(_held_windows()) + _n_repeated
 
 
 def start_node() -> None:
