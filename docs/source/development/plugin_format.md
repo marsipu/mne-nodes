@@ -33,7 +33,9 @@ with a value matching its widget, e.g. an empty list for a `LabelGui`. Descripti
 functions and parameters are read from the docstring, unless a `description`
 is given.
 
-Names must resolve to callables exposed by the plugin. Widget names refer to
+Each function name must be the name of a callable exposed by the plugin.
+mne-nodes doesn't check this when it loads the plugin, so a misspelled name still
+gives a node, which fails when it runs. Widget names refer to
 classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express
 connection compatibility. An input is required unless `"optional": true` is
 specified; use it for an input argument with a default value. Do not confuse

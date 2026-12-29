@@ -145,6 +145,7 @@ default_config = {
     "shutdown": False,
     # Plugins: type, identity and version. Their paths are device settings.
     "plugin_meta": {},
+    "removed_plugins": [],  # Not added again when they are found installed
     "function_aliases": {},
     # Nodes
     "node_config": {"nodes": {}, "connections": {}},
@@ -2836,6 +2837,13 @@ class Controller:
         else:
             self.package_plugin_paths[plugin_name] = paths
         self.set_dict_value("plugin_meta", plugin_name, registration)
+        self._mark_plugin_removed(plugin_name, False)
+
+    def _mark_plugin_removed(self, plugin_name: str, removed: bool) -> None:
+        """Save whether discovery must not add a plugin to this pipeline again."""
+        names = set(self.get("removed_plugins", []))
+        if (plugin_name in names) is not removed:
+            self.set("removed_plugins", sorted(names ^ {plugin_name}))
 
     def plugin_paths(self, plugin_name: str) -> dict[str, Any]:
         """Return the source paths of a registered plugin on this device.
@@ -3053,6 +3061,10 @@ class Controller:
         plugin_meta_all = self.get("plugin_meta", {})
         if plugin_name is None:
             plugin_names = list(plugin_meta_all)
+            # They may still be loaded from the previous pipeline.
+            for name in set(self.get("removed_plugins", [])) - set(plugin_names):
+                if name in self.plugins:
+                    self._unload_plugin_session(name)
         elif plugin_name in plugin_meta_all:
             plugin_names = [plugin_name]
         else:
@@ -3243,7 +3255,8 @@ class Controller:
 
         Run at startup and when refreshing the manager, including packages
         installed externally since startup. Explicitly disabled plugins stay
-        disabled. Failed registrations remain visible in the manager with errors.
+        disabled, removed ones stay removed. Failed registrations remain visible in
+        the manager with errors.
         """
         installed = {
             identity: record
@@ -3311,6 +3324,12 @@ class Controller:
                     if not isinstance(plugin, ModuleType):
                         raise TypeError("Plugin entry points must reference modules.")
                     name = getattr(plugin, "PLUGIN_NAME", None) or plugin.__name__
+                    if name not in registered and name in self.get(
+                        "removed_plugins", []
+                    ):
+                        # The manager offers to add it again.
+                        record["plugin_name"] = name
+                        continue
                     disabled = name in self.settings.get("disabled_plugins", [])
                     if name in registered:
                         meta = registered[name]
@@ -3453,7 +3472,7 @@ class Controller:
             self.settings.set("disabled_plugins", list(disabled))
             raise
 
-    def remove_plugin(self, plugin_name: str) -> None:
+    def remove_plugin(self, plugin_name: str, *, remember: bool = True) -> None:
         """Unload a plugin and remove its registration from the project.
 
         Plugin files, installed distributions and the plugin's location in the
@@ -3463,6 +3482,9 @@ class Controller:
         ----------
         plugin_name : str
             Name of the plugin to remove.
+        remember : bool
+            Whether the plugin stays removed if it is found installed, until it is
+            loaded again or :meth:`restore_plugin` is called.
         """
         # Unload from current session (also removes viewer nodes)
         removed = self._unload_plugin_session(plugin_name)
@@ -3471,6 +3493,8 @@ class Controller:
         plugin_meta_config = self.get("plugin_meta", {})
         plugin_meta_config.pop(plugin_name, None)
         self.set("plugin_meta", plugin_meta_config)
+        if remember:
+            self._mark_plugin_removed(plugin_name, True)
         # The device path stays known for other pipelines using the plugin.
         self.package_plugin_paths.pop(plugin_name, None)
         disabled_plugins = set(self.settings.get("disabled_plugins", []))
@@ -3489,6 +3513,14 @@ class Controller:
         self.set("function_aliases", aliases)
         for name in restored:
             self.load_recent_plugins(name)
+
+    def restore_plugin(self, plugin_name: str) -> None:
+        """Add an installed plugin again that was removed from this pipeline."""
+        self._mark_plugin_removed(plugin_name, False)
+        disabled = set(self.settings.get("disabled_plugins", []))
+        disabled.discard(plugin_name)
+        self.settings.set("disabled_plugins", list(disabled))
+        self.discover_installed_plugins()
 
     def reload_plugins(self, plugin_name: str | None = None) -> None:
         """Reload all plugins in the controller.

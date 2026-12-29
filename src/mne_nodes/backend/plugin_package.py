@@ -563,8 +563,8 @@ SCRIPT_PATH = Path(__file__).parent / {quote(script_name)}
 Run `uv pip install --python python .` (or add `-e` for development).
 Alternatively, use `python -m pip install .`.
 MNE-Nodes discovers and enables newly installed plugins automatically.
-Use **Plugins > Manage Plugins** to refresh discovery or enable/disable plugins.
-Only explicitly selected plugins are activated in a project.
+Use **Plugins > Manage Plugins** to refresh discovery, disable a plugin on this
+device or remove it from a pipeline.
 Without installing, load `src/{module_name}/{config_name}` using
 **Plugins > Add Plugin...**.
 

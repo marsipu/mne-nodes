@@ -453,8 +453,6 @@ def test_manager_uninstalls_installed_distribution(
     card = manager._rows_layout.itemAt(manager._rows_layout.count() - 1).widget()
     buttons = {button.text(): button for button in card.findChildren(QPushButton)}
     assert buttons["Uninstall..."].isEnabled()
-    if not broken:
-        assert not buttons["Remove"].isEnabled()
     buttons["Uninstall..."].click()
     assert len(questions) == 1
     assert record["distribution_name"] in questions[0]
