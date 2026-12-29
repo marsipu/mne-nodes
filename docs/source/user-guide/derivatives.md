@@ -46,6 +46,11 @@ describes as a BIDS derivative dataset in its `dataset_description.json`. To
 use another folder, choose it in **BIDS > Dataset folders...**. Existing results are not
 moved. Coregistration transformations are stored in the same folder.
 
+If the default folder is missing, e.g. after you emptied the dataset, it is created
+again. If another folder you chose is missing, mne-nodes asks for a new one. You can
+cancel this and still edit the pipeline or switch to another dataset. You are asked again
+when the folder is needed, e.g. when you run the pipeline.
+
 Each saved output gets its own file, named after its recording and its node with
 the BIDS entity `desc-`, e.g. `sub-01_task-rest_desc-filterRaw_raw.fif` for the
 node `filter_raw`. A second node of the same function, `filter_raw-1`, saves to

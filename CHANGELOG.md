@@ -167,6 +167,10 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* If the folder for results is missing, e.g. after you emptied the dataset, canceling the
+  question for a new one neither shows an error nor locks the node graph. You are asked
+  again when you run the pipeline. The default folder is created again without asking. See
+  [Where results go](https://marsipu.github.io/mne-nodes/user-guide/derivatives.html#where-results-go).
 * Removing the last recording of a session or participant also removes it from the
   sessions and participants tables if the dataset has a sessions table. References to
   removed recordings in other files of the dataset, e.g. to an empty-room recording, are

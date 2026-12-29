@@ -3,6 +3,7 @@ import importlib.metadata
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -2575,8 +2576,27 @@ def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     separate.rmdir()
     with pytest.raises(RuntimeError, match="derivatives root"):
         ct.ensure_ready(interactive=False)
+    # Canceled, the setup goes on, but nothing runs until a folder is chosen.
+    answers = [None, None, True]
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.ask_user_custom",
+        lambda *args, **kwargs: answers.pop(0),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.raise_user_attention", warnings.append
+    )
     ct.ensure_ready()
-    assert ct.deriv_root == moved / "derivatives" / "mne-nodes"
+    assert ct.deriv_root is None
+    assert ct.prepare_process() is None
+    assert len(warnings) == 1
+    assert ct.prepare_process() is not None
+    default_root = moved / "derivatives" / "mne-nodes"
+    assert ct.deriv_root == default_root
+    # The default folder is created again without a question.
+    shutil.rmtree(default_root)
+    ct.ensure_ready()
+    assert ct.deriv_root == default_root
 
     # Choosing the moved dataset from the menu keeps the selections and folders.
     ct.set("selected_inputs", {"subject": ["01"]})

@@ -65,6 +65,7 @@ from mne_nodes.backend.dataset_profile import (
     write_profile,
 )
 from mne_nodes.backend.events import changed_event_id, events_from_raw, read_event_id
+from mne_nodes.backend.exception_handling import SetupCanceled
 from mne_nodes.backend.execution import build_command
 from mne_nodes.backend.fif_header import read_recording_info
 from mne_nodes.backend.freesurfer import (
@@ -533,7 +534,7 @@ class Controller:
     def _choose_writable_folder(self, message: str) -> Path:
         """Ask for a folder replacing one that can't be written.
 
-        Raises ``RuntimeError`` if the user cancels.
+        Raises ``SetupCanceled`` if the user cancels.
         """
         logger.warning(message)
         while True:
@@ -541,7 +542,7 @@ class Controller:
                 get_user_input(f"{message} Select/create another folder.", "folder")
             )
             if folder is None:
-                raise RuntimeError(message)
+                raise SetupCanceled(message)
             if self._writable(folder):
                 return folder
             message = f"mne-nodes can't write to {folder} either."
@@ -984,6 +985,10 @@ class Controller:
         """
         bids_root = self.ensure_bids_root(interactive=interactive)
         configured = self._as_path(self.settings.get("deriv_root"))
+        default = bids_root / "derivatives" / "mne-nodes"
+        if configured == default:
+            # It is created again, e.g. after the dataset was emptied.
+            configured = None
         if configured is not None and not configured.is_dir():
             message = f"The derivatives root {configured} does not exist."
             if not interactive:
@@ -993,7 +998,7 @@ class Controller:
         if configured is not None:
             deriv_root = configured
         else:
-            deriv_root = bids_root / "derivatives" / "mne-nodes"
+            deriv_root = default
             if not deriv_root.resolve().is_relative_to(bids_root.resolve()):
                 raise ValueError(
                     f"Derivatives directory points outside the dataset: {deriv_root}"
@@ -1016,10 +1021,14 @@ class Controller:
             buttons=("Inside BIDS dataset", "Select folder"),
         )
         if inside is None:
-            raise RuntimeError(message)
+            raise SetupCanceled(message)
         if inside:
             return None
-        folder = self._prompt_path("Please select/create a folder.")
+        folder = self._as_path(
+            get_user_input("Please select/create a folder.", "folder")
+        )
+        if folder is None:
+            raise SetupCanceled(message)
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 
@@ -1173,7 +1182,7 @@ class Controller:
             self.subjects_dir = configured
         if configured is not None:
             return Path(configured)
-        self.ensure_deriv_root(interactive=False)
+        self.ensure_deriv_root(interactive=interactive)
         subjects_dir = self.subjects_dir or bids_root / "derivatives" / "freesurfer"
         if not subjects_dir.resolve().is_relative_to(bids_root.resolve()):
             raise ValueError(
@@ -1193,6 +1202,11 @@ class Controller:
         ),
         interactive: bool = True,
     ) -> None:
+        """Set up what is required, or raise ``RuntimeError`` with what is missing.
+
+        Folders the user does not want to choose yet are not missing. They are asked
+        for again when they are needed, e.g. to run the pipeline.
+        """
         missing = []
         ensure_map = {
             "config_path": self.ensure_config_path,
@@ -1209,6 +1223,8 @@ class Controller:
                 raise ValueError(f"Unknown required controller state: {item}")
             try:
                 ensure_func(interactive=interactive)
+            except SetupCanceled as canceled:
+                logger.info(f"Setup of {item} postponed by the user. {canceled}")
             except (RuntimeError, ValueError, OSError) as error:
                 missing.append(f"{item} ({error})")
         if missing:

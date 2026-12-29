@@ -72,6 +72,10 @@ GRAPH_LOCKED_MESSAGE = (
     "The node graph is locked until setup finishes. Fix the folders with BIDS > "
     "Dataset folders..."
 )
+NO_RESULTS_FOLDER_MESSAGE = (
+    "There is no folder for results yet. You are asked for it when you run the "
+    "pipeline, or choose it with BIDS > Dataset folders..."
+)
 GRAPH_LOAD_FAILED_MESSAGE = (
     "The node graph could not be loaded and is kept unchanged in the pipeline file. "
     "Load or create another pipeline from the File menu."
@@ -468,7 +472,10 @@ class MainWindow(QMainWindow):
         if reload or not self.viewer.graph_loaded:
             self.viewer.load_active_graph()
         if self.viewer.graph_loaded:
-            self.statusBar().showMessage(f"{self.controller.name} is ready.")
+            message = f"{self.controller.name} is ready."
+            if self.controller.deriv_root is None:
+                message = NO_RESULTS_FOLDER_MESSAGE
+            self.statusBar().showMessage(message)
 
     def retry_controller_setup(self) -> None:
         """Finish a failed setup once the user has repaired the folders."""
