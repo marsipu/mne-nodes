@@ -138,15 +138,12 @@ def test_plugin_view_runs(ct, spikes_plugin):
     assert ct.plugins["spikes"].drawn == [([1, 2], "blue")]
 
 
-def test_plot_node_in_pipeline(ct, nodeviewer, monkeypatch):
+def test_plot_node_in_pipeline(ct, nodeviewer, monkeypatch, agg_backend):
     """Pipelines plot the data with the view and its parameters."""
-    import matplotlib.pyplot as plt
-
     from mne_nodes.backend.code_generation import CodeGenerator
     from tests._test_utils import run_generated
 
     monkeypatch.setattr(ct, "wait_for_plots", lambda: None)
-    plt.switch_backend("agg")
     recording = next(ct.bids_root.rglob("*_eeg.vhdr")).name
     ct.set("selected_inputs", {"eeg": [recording]})
     plots = ct.ensure_deriv_root(False) / "plots"

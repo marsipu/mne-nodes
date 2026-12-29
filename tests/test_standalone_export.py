@@ -4,7 +4,6 @@ import json
 import subprocess
 import sys
 
-import matplotlib.pyplot as plt
 import mne
 import numpy as np
 
@@ -68,16 +67,13 @@ CONFIG = {
 }
 
 
-def test_standalone_export(ct, tmp_path, monkeypatch):
+def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
     """The standalone script gives the results of mne-nodes, without it."""
     from mne_nodes.backend.code_generation import CodeGenerator
     from mne_nodes.backend.standalone_export import StandaloneCodeGenerator
     from tests._test_utils import run_generated
 
     monkeypatch.setattr(ct, "wait_for_plots", lambda: None)
-    # Showing plots doesn't wait, also in the standalone script.
-    monkeypatch.setenv("MPLBACKEND", "agg")
-    plt.switch_backend("agg")
     plugin = tmp_path / "standalone_steps"
     plugin.mkdir()
     (plugin / "standalone_steps.py").write_text(PLUGIN, encoding="utf-8")
