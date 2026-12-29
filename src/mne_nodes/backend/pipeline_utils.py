@@ -234,6 +234,31 @@ def label_plot_windows(name: str) -> None:
                 window.setWindowTitle(f"{title} - {name}" if title else name)
 
 
+def theme_plot_windows() -> None:
+    """Show the plot windows of a run in the theme of mne-nodes.
+
+    The packages that plot create the application of Qt when they need it, which must
+    not happen earlier, as runs without plots work without a display.
+    """
+    from qtpy.QtWidgets import QApplication
+
+    def set_theme() -> None:
+        from mne_nodes.gui.gui_theme import set_plot_theme
+
+        set_plot_theme()
+
+    if QApplication.instance() is not None:
+        set_theme()
+        return
+    create = QApplication.__init__
+
+    def themed(app, *args, **kwargs):
+        create(app, *args, **kwargs)
+        set_theme()
+
+    QApplication.__init__ = themed
+
+
 def sleep_with_plots(seconds: float) -> None:
     """Wait, but let the user work with open plot windows meanwhile."""
     end = time.monotonic() + seconds

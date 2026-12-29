@@ -231,6 +231,9 @@ If a node opens several plots, e.g. one per channel type, they are shown in rows
 The toolbar and interactive functions of each plot work as usual. **Same scale** gives
 the lines in Matplotlib figures next to each other the same y-axis.
 
+Plot windows use the theme of mne-nodes from the [settings](settings.md) when the run
+starts. The figures of Matplotlib and the background of 3D plots keep their own colors.
+
 Matplotlib figures of
 [recordings processed in parallel](#run-recordings-in-parallel) are copies.
 You can zoom in them, but not e.g. click on channels. Figures with sliders or buttons

@@ -190,7 +190,7 @@ class Pipeline:
 
     def __init__(self, config, *, project_root=None):
         from mne_nodes.backend import controller as controller_module
-        from mne_nodes.backend.pipeline_utils import init_plotting
+        from mne_nodes.backend.pipeline_utils import init_plotting, theme_plot_windows
 
         script = None
         if not isinstance(config, str | os.PathLike):
@@ -223,6 +223,7 @@ class Pipeline:
             self._parallel = create_run(script, self.ct.settings)
             self._performance = None
             if script is not None:
+                theme_plot_windows()
                 if self.ct.settings.get("plot_manager"):
                     is_worker = isinstance(self._parallel, RunWorker)
                     start_collection(self._parallel.folder if is_worker else None)

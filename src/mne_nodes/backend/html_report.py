@@ -123,18 +123,21 @@ def write_report(
 
 @contextmanager
 def _light_theme():
-    """Draw figures of MNE light like the report, also on a dark desktop."""
-    names = ("MNE_BROWSER_THEME", "MNE_3D_OPTION_THEME")
-    previous = {name: os.environ.get(name) for name in names}
-    os.environ.update(dict.fromkeys(names, "light"))
+    """Draw browser figures of MNE light like the report, also on a dark desktop.
+
+    The theme of 3D plots only applies to their controls, which are not in the report.
+    MNE would also change it for plots which are already open.
+    """
+    name = "MNE_BROWSER_THEME"
+    previous = os.environ.get(name)
+    os.environ[name] = "light"
     try:
         yield
     finally:
-        for name, value in previous.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+        if previous is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = previous
 
 
 def _add_sections(report, sections: list[ReportSection], context) -> None:

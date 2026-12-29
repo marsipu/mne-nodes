@@ -49,7 +49,7 @@ authors. Versions up to 0.1.1 are described on the
   by route, condition, task or subject. This includes Matplotlib figures, which can get
   the same scale, 3D plots and the Qt data browser of MNE. Disable
   **Compare plots in one window** in the settings to open each plot
-  in a window of its own as before. See
+  in a window of its own as before. Plot windows follow the theme of mne-nodes. See
   [Compare plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#compare-plots).
 * Plots of a run open when it is finished, as they do not respond before. Plots you have
   to close before the run continues still open right away. Disable **Show plots when the
