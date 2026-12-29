@@ -105,10 +105,6 @@ authors. Versions up to 0.1.1 are described on the
 * Buttons keep their size instead of filling the width of dialogs and panels.
 * The Python console opens right away and tells what it is waiting for and which data
   it loads.
-* Connecting a node between two connected nodes removes the direct connection between
-  them. Connect them again to keep both, e.g. to compare filtered with unfiltered
-  data. See
-  [Connect nodes](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#3-connect-nodes).
 * Nodes can no longer be dragged onto other nodes. They stop next to them.
 
 ### Fixed

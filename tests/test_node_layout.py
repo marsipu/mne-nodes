@@ -222,22 +222,3 @@ def test_route_between_close_nodes(viewer):
     _connect(middle, target)
     viewer.pipe_layout = "routed"
     assert _obstructions(viewer) == 0
-
-
-def test_replace_direct_pipe(viewer):
-    """A new node in between replaces the direct pipe to the same input."""
-    source = _node(viewer, "source", outputs=("raw", "info"))
-    middle = _node(viewer, "middle")
-    target = _node(viewer, "target", inputs=("raw", "info"))
-    raw, new = source.output(port_name="raw"), middle.output(port_name="raw")
-    port_input = target.input(port_name="raw")
-    _connect(source, target)
-    _connect(source, target, "info", "info")
-    viewer._connect(raw, middle.input(port_name="raw"))
-    assert port_input.connected_ports == [raw]
-    viewer._connect(new, port_input)
-    assert port_input.connected_ports == [new]
-    assert target.input(port_name="info").connected_ports
-    # Added on purpose afterwards, e.g. to compare both.
-    viewer._connect(raw, port_input)
-    assert port_input.connected_ports == [new, raw]

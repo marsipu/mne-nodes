@@ -564,7 +564,7 @@ class NodeViewer(QGraphicsView):
                 else (target_port, port_from)
             )
             if self._validate_execution_connection(output, input_, port_from):
-                self._connect(output, input_)
+                port_from.connect_to(target_port)
         # Shows whether Run includes the node.
         self._queue_run_controls_refresh()
         return node
@@ -3000,7 +3000,7 @@ class NodeViewer(QGraphicsView):
             start_port.disconnect_from(self._detached_port)
 
         # Make connection
-        self._connect(output_port, input_port)
+        output_port.connect_to(input_port)
 
         self._detached_port = None
         self.end_live_connection()
@@ -3032,54 +3032,6 @@ class NodeViewer(QGraphicsView):
                 pending.extend(downstream.get(node, ()))
         return False
 
-    def _direct_pipes(self, inputs) -> set[tuple[Port, Port]]:
-        """Return the pipes whose data also reaches the same input through nodes.
-
-        ``inputs`` maps input ports to their connected outputs. Pipes to different
-        inputs carry different data, and inputs which get all routes at once may
-        compare data before and after a node, so both don't count.
-        """
-
-        def feeding(output):
-            """Return the outputs upstream of *output*."""
-            found, pending = set(), [output.node]
-            while pending:
-                for port in pending.pop().inputs:
-                    for source in inputs.get(port, []):
-                        if source not in found:
-                            found.add(source)
-                            pending.append(source.node)
-            return found
-
-        direct = set()
-        for port, sources in inputs.items():
-            if len(sources) < 2:
-                continue
-            if isinstance(port.node, FunctionNode):
-                meta = self.ct.get_function_meta(port.node.name)["inputs"]
-                if meta.get(port.name, {}).get("all_routes"):
-                    continue
-            for output in sources:
-                upstream = feeding(output) - {output}
-                direct.update((s, port) for s in sources if s in upstream)
-        return direct
-
-    def _connect(self, output_port: Port, input_port: Port) -> None:
-        """Connect two ports and remove direct pipes past the nodes in between.
-
-        A direct pipe added after the nodes in between is kept, e.g. to compare
-        filtered with unfiltered data.
-        """
-        before = self._direct_pipes(self._connected_inputs())
-        output_port.connect_to(input_port)
-        after = self._direct_pipes(self._connected_inputs())
-        for source, port in after - before - {(output_port, input_port)}:
-            source.disconnect_from(port)
-            logger.info(
-                f"Removed the direct pipe from {source.node.name} to "
-                f"{port.node.name}, which are now connected through other nodes."
-            )
-
     def _validate_execution_connection(
         self, output_port: Port, input_port: Port, start_port: Port
     ) -> bool:
@@ -3106,16 +3058,9 @@ class NodeViewer(QGraphicsView):
                     sources.remove(output_port)
         if output_port not in inputs[input_port]:
             inputs[input_port].append(output_port)
-        cycle = self._closes_cycle(inputs, output_port.node, input_port.node)
-        if not cycle:
-            # Direct pipes past a new node in between are removed, see _connect.
-            replaced = self._direct_pipes(inputs)
-            replaced -= self._direct_pipes(self._connected_inputs())
-            for source, port in replaced - {(output_port, input_port)}:
-                inputs[port].remove(source)
         datatypes = {self._datatype(port) for port in inputs[input_port]}
         message = None
-        if cycle:
+        if self._closes_cycle(inputs, output_port.node, input_port.node):
             message = (
                 f"Connecting {output_port.node.name} to {input_port.node.name} "
                 "would form a cycle, which can't run."
