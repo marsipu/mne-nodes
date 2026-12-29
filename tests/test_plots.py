@@ -224,10 +224,13 @@ def test_brains_share_controls(qtbot, monkeypatch):
     """The sidebar of one brain also controls the others, and those shown later."""
     import mne
     import numpy as np
+    import pyvista
 
     from mne_nodes.gui.plot_manager import PlotManager
     from tests.conftest import tiny_derivatives_root
 
+    # Set in CI, where brains would not be interactive then
+    monkeypatch.setattr(pyvista, "OFF_SCREEN", False)
     monkeypatch.setattr(plot_collection, "_collection", None)
     monkeypatch.setattr(PlotManager, "_instance", None)
     monkeypatch.setattr(held_plots, "_enabled", False)
