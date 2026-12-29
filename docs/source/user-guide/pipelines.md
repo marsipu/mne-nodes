@@ -225,21 +225,30 @@ e.g. of source estimates on the brain, and the Qt data browser of MNE. Choose th
 node at the top and what to **Compare**, e.g. routes, conditions, tasks, sessions or
 subjects. Everything else that differs between the plots gets a selection of its
 own. For example, compare the tasks and select the subject and the condition for
-which to compare them.
+which to compare them. Choose **Recording** to see all recordings at once, whatever
+they differ in.
 
 If a node opens several plots, e.g. one per channel type, they are shown in rows.
 The toolbar and interactive functions of each plot work as usual. **Same scale** gives
-the lines in Matplotlib figures next to each other the same y-axis.
+the lines in Matplotlib figures next to each other the same y-axis, and brains the same
+color limits.
+
+Brains next to each other share one sidebar. The time, playback, color limits,
+orientation, surface and all other settings there apply to all of them, also to those
+you select later, e.g. of another condition. You can still turn each brain on its own
+with the mouse.
 
 Plot windows use the theme of mne-nodes from the [settings](settings.md) when the run
 starts. The figures of Matplotlib and the background of 3D plots keep their own colors.
 
 Matplotlib figures of
 [recordings processed in parallel](#run-recordings-in-parallel) are copies.
-You can zoom in them, but not e.g. click on channels. Figures with sliders or buttons
-and those that can't be copied, e.g. topographies of `plot_topo`, 3D plots and the data
-browser, open in windows of their own then. To compare them, disable parallel
-recordings.
+You can zoom in them, but not e.g. click on channels. Plots that can't be copied, e.g.
+3D plots, the data browser and figures with sliders or buttons, are plotted again when
+the recordings are finished, which takes a moment. This needs a plot node, i.e. a
+function with "plot" in its name or with a figure as output, see
+[Save plots](derivatives.md#save-plots). Such plots of other nodes open in windows of
+their own.
 
 To open each plot in a window of its own, disable **Compare plots in one window** in
 the [settings](settings.md).
@@ -255,8 +264,7 @@ To keep plots as image files, turn on [Save](derivatives.md#save-plots) in the p
 Turn off **Show** there if you don't need to see them.
 
 Plot windows are lost if you stop the run, or if it stops at the first error because
-**Continue after errors** is disabled. With recordings processed in parallel, plots that
-can't be copied open when their process is finished.
+**Continue after errors** is disabled.
 
 To see each plot as soon as its node is finished, disable **Show plots when the run is
 finished** in the [settings](settings.md). Also do this for a function that waits for its

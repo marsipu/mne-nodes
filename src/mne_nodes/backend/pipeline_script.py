@@ -54,7 +54,12 @@ from mne_nodes.backend.parallel_run import (
     limit_n_jobs,
 )
 from mne_nodes.backend.performance import RunPerformance, stop_process
-from mne_nodes.backend.plot_collection import plot_labels, start_collection
+from mne_nodes.backend.plot_collection import (
+    call_plotting,
+    plot_labels,
+    start_collection,
+    start_plot_node,
+)
 from mne_nodes.backend.plot_images import PLOT_SUFFIX, PLOTS_FOLDER, remove_plots
 from mne_nodes.backend.plot_windows import count_saved_plots, sync_plot_windows
 from mne_nodes.backend.provenance import (
@@ -226,7 +231,9 @@ class Pipeline:
                 theme_plot_windows()
                 if self.ct.settings.get("plot_manager"):
                     is_worker = isinstance(self._parallel, RunWorker)
-                    start_collection(self._parallel.folder if is_worker else None)
+                    start_collection(
+                        self._parallel.folder if is_worker else None, self._plot_again
+                    )
                 sys.excepthook = _show_error
                 self._measure(script)
                 if self.ct.settings.get("plots_at_end"):
@@ -245,6 +252,12 @@ class Pipeline:
         self.reports: list[dict] = []
         self.free_memory = bool(self.ct.settings.get("free_memory_early"))
         self._start = process_log.pipeline_start(self.ct.name)
+
+    def _plot_again(self, name: str, arguments: dict) -> None:
+        """Call a plot function as a worker did, whose windows can't be sent."""
+        meta = self.ct.get_function_meta(name)
+        receiver = meta["class_name"].lower() if meta.get("class_name") else None
+        call_plotting(self.resolve(name), arguments, receiver)
 
     def _measure(self, script: str) -> None:
         """Measure the nodes of the run and watch its memory."""
@@ -1116,7 +1129,9 @@ class PipelineItem:
                 needed += value.values()
         start_node()
         capture = nullcontext()
-        if offers_figures(name, meta):
+        plots = offers_figures(name, meta)
+        start_plot_node(plots)
+        if plots:
             settings = self.ct.settings
             save_as = (settings.get("plot_format"), settings.get("plot_dpi"))
             capture = capture_figures(
@@ -1468,12 +1483,7 @@ class PipelineItem:
                     args[param] = all_conditions(args[param])
 
                 def run():
-                    if receiver is not None:
-                        kwargs = dict(args)
-                        return getattr(kwargs.pop(receiver), function)(
-                            **kwargs, **parameters
-                        )
-                    return function(**args, **parameters)
+                    return call_plotting(function, {**args, **parameters}, receiver)
 
         subject_level = (
             not per_condition

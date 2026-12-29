@@ -36,7 +36,7 @@ from typing import Any
 from mne_bids import BIDSPath
 
 from mne_nodes.backend.bids_mapping import bids_label
-from mne_nodes.backend.plot_collection import plot_labels
+from mne_nodes.backend.plot_collection import call_plotting, plot_labels
 from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.logger import logger
 
@@ -347,10 +347,7 @@ def call_per_condition(
         if condition_parameter is not None:
             kwargs[condition_parameter] = condition
         with plot_labels(Condition=condition.name):
-            if receiver is not None:
-                result = getattr(kwargs.pop(receiver), function)(**kwargs)
-            else:
-                result = function(**kwargs)
+            result = call_plotting(function, kwargs, receiver)
         values = result if n_outputs > 1 else (result,)
         for output, value in zip(results, values, strict=True):
             output[condition.name] = value

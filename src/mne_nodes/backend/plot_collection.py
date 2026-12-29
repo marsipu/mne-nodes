@@ -6,8 +6,9 @@ route and condition they belong to. Other windows of Qt, e.g. 3D plots of PyVist
 the data browser of MNE, open first and are handed over when the function returns.
 
 Workers for parallel recordings send copies of their Matplotlib figures to the run,
-so figures of all recordings end up in the same process. Other plots can't be copied
-and stay in windows of their own.
+so figures of all recordings end up in the same process. Other plots can't be copied.
+For these, workers send the data the function was called with, and the run plots it
+again.
 """
 
 import os
@@ -17,12 +18,18 @@ from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+from mne_nodes.backend import process_log
+from mne_nodes.backend.held_plots import is_holding
 from mne_nodes.backend.pipeline_utils import open_plot_windows
+from mne_nodes.backend.plot_images import keep_plot
 from mne_nodes.backend.plot_windows import sync_plot_windows
 from mne_nodes.backend.report_figures import capture_labels
+from mne_nodes.backend.run_errors import describe
 
 # Gets a figure or window with its labels
 Receiver = Callable[[object, dict[str, str]], None]
+# Calls the function of a node with its arguments
+Plotter = Callable[[str, dict], None]
 
 _collection: "PlotCollection | None" = None
 
@@ -31,14 +38,26 @@ class PlotCollection:
     """Hands figures shown by nodes to ``receive`` instead of opening windows.
 
     Only figures of the Qt backend are collected, others open as usual. Other plot
-    windows are handed to ``receive_window``, or left alone without it.
+    windows are handed to ``receive_window``. In a worker, ``sender`` gets the call that
+    made them instead. ``plot`` repeats such calls in the run.
     """
 
-    def __init__(self, receive: Receiver, receive_window: Receiver | None = None):
+    def __init__(
+        self,
+        receive: Receiver,
+        receive_window: Receiver,
+        sender: "PlotSender | None" = None,
+        plot: Plotter | None = None,
+    ):
         from matplotlib.backends.backend_qt import FigureManagerQT
 
         self._receive = receive
         self._receive_window = receive_window
+        self._sender = sender
+        self.plot = plot
+        # Whether the current node is a plot node, which can be called again
+        self.repeatable = False
+        self._arguments: dict | None = None
         self._known_windows: list = []
         self._labels: list[dict[str, str | None]] = []
         self._pending: list = []
@@ -85,6 +104,11 @@ class PlotCollection:
             self._labels.pop()
             self._collect(merged)
 
+    def remember_call(self, arguments: dict) -> None:
+        """Remember how the function of the current labels was called."""
+        if self._sender is not None and self.repeatable:
+            self._arguments = arguments
+
     def _collect(self, labels: dict[str, str]) -> None:
         # A request to close the plots does not include those of this function, which
         # the user has not seen yet.
@@ -94,10 +118,14 @@ class PlotCollection:
         # Receiving a figure can open the window for comparing them.
         shown = [manager.window for manager in opened]
         windows = [w for w in self._new_windows() if w not in shown]
+        arguments, self._arguments = self._arguments, None
+        if self._sender is not None:
+            self._sender.send(
+                [m.canvas.figure for m in opened], windows, labels, arguments
+            )
+            return
         for number, manager in enumerate(opened, 1):
             self.receive(manager.canvas.figure, {**labels, "Figure": str(number)})
-        if self._receive_window is None:
-            return
         for number, window in enumerate(windows, len(opened) + 1):
             self._receive_window(window, {**labels, "Figure": str(number)})
         self._known_windows = open_plot_windows()
@@ -120,37 +148,94 @@ class PlotCollection:
         self._receive(figure, labels)
 
 
-class FigureSender:
-    """Sends copies of the figures of a worker process to its run."""
+class PlotSender:
+    """Sends the plots of a worker process to its run."""
 
     def __init__(self, folder: Path):
         self._folder = folder
         self._count = 0
 
-    def __call__(self, figure, labels: dict[str, str]) -> None:
-        import matplotlib.pyplot as plt
+    def send(
+        self,
+        figures: list,
+        windows: list,
+        labels: dict[str, str],
+        arguments: dict | None,
+    ) -> None:
+        """Send copies of the figures, or the arguments to plot everything again.
 
-        data = None if _has_controls(figure) else _pickled(figure)
-        if data is None:
-            # It only works in this process, so it stays in a window of its own.
-            figure.canvas.manager.window.show()
+        ``windows`` are those of other libraries, which can't be copied. Without
+        ``arguments``, what can't be copied stays in a window of its own.
+        """
+        if not figures and not windows:
             return
+        copies = [None if _has_controls(f) else _pickled(f) for f in figures]
+        if (
+            arguments is not None
+            and (windows or None in copies)
+            and self._write("call", (labels, arguments))
+        ):
+            for plot in (*figures, *windows):
+                # Later nodes of the recording may use it.
+                keep_plot(plot)
+            for window in windows:
+                window.hide()
+            return
+        for number, (figure, copy) in enumerate(zip(figures, copies, strict=True), 1):
+            figure_labels = {**labels, "Figure": str(number)}
+            if copy is not None and self._write("figure", (figure_labels, copy)):
+                keep_plot(figure)
+            else:
+                figure.canvas.manager.collected = True
+                figure.canvas.manager.window.show()
+
+    def _write(self, kind: str, content: tuple) -> bool:
+        """Write a file for the run, False if this is not possible."""
         self._count += 1
-        path = self._folder / f"figure-{os.getpid()}-{self._count:06}"
+        path = self._folder / f"{kind}-{os.getpid()}-{self._count:06}"
         temporary = path.with_name(f".{path.name}")
-        temporary.write_bytes(pickle.dumps((labels, data)))
-        temporary.replace(path)
-        plt.close(figure)
+        try:
+            with temporary.open("wb") as file:
+                pickle.dump(content, file, protocol=pickle.HIGHEST_PROTOCOL)
+            temporary.replace(path)
+        except (pickle.PicklingError, TypeError, AttributeError, OSError):
+            # E.g. data with local functions, or the disk is full
+            temporary.unlink(missing_ok=True)
+            return False
+        return True
 
 
-def receive_figures(folder: Path) -> None:
-    """Collect the figures that workers sent to this run."""
+def receive_plots(folder: Path, *, finished: bool = False) -> None:
+    """Collect the plots that workers sent to this run.
+
+    Those to plot again are left until all workers are ``finished`` if plots are shown
+    at the end of the run anyway, as the run does not respond meanwhile.
+    """
     if _collection is None:
         return
     for path in sorted(folder.glob("figure-*")):
         labels, data = pickle.loads(path.read_bytes())
         path.unlink()
         _collection.receive(pickle.loads(data), labels)
+        sync_plot_windows()
+    if is_holding() and not finished:
+        return
+    calls = sorted(folder.glob("call-*"))
+    if calls and is_holding():
+        process_log.note(
+            "Opening the interactive plots of recordings processed in parallel."
+        )
+    for path in calls:
+        labels = {}
+        try:
+            with path.open("rb") as file:
+                labels, arguments = pickle.load(file)
+            with plot_labels(**labels):
+                _collection.plot(labels["Node"], arguments)
+        except Exception as error:  # noqa: BLE001 - printed
+            # The node itself worked, so only its window is missing.
+            process_log.error(f"{labels.get('Node', 'Plot')}: {describe(error)[1]}")
+        path.unlink()
         sync_plot_windows()
 
 
@@ -184,11 +269,12 @@ def _has_controls(figure) -> bool:
     )
 
 
-def start_collection(folder: Path | None = None) -> None:
+def start_collection(folder: Path | None = None, plot: Plotter | None = None) -> None:
     """Collect the figures of all following nodes.
 
     They are shown in the plot manager, or sent to the run if this is a worker, for
-    which ``folder`` is shared with the run.
+    which ``folder`` is shared with the run. ``plot`` calls the function of a node
+    again for plots of workers that can't be copied.
     """
     global _collection
     import matplotlib.pyplot as plt
@@ -199,10 +285,10 @@ def start_collection(folder: Path | None = None) -> None:
             plt.switch_backend("qtagg")
     # All figures stay open on purpose.
     plt.rcParams["figure.max_open_warning"] = 0
-    if folder is not None:
-        _collection = PlotCollection(FigureSender(folder))
-    else:
-        _collection = PlotCollection(_show_in_manager, _show_window_in_manager)
+    sender = None if folder is None else PlotSender(folder)
+    _collection = PlotCollection(
+        _show_in_manager, _show_window_in_manager, sender, plot
+    )
 
 
 def _show_in_manager(figure, labels: dict[str, str]) -> None:
@@ -227,6 +313,26 @@ def plot_labels(**labels: str | None):
     collected = nullcontext() if _collection is None else _collection.labels(**labels)
     with collected, capture_labels(**labels):
         yield
+
+
+def start_plot_node(repeatable: bool) -> None:
+    """Tell whether the next node is a plot node, whose function can be called again."""
+    if _collection is not None:
+        _collection.repeatable = repeatable
+
+
+def call_plotting(function, arguments: dict, receiver: str | None = None):
+    """Call a function, or the method of the argument ``receiver`` with this name.
+
+    The arguments are remembered in case its plots have to be made in the run again.
+    """
+    kwargs = dict(arguments)
+    if receiver is not None:
+        function = getattr(kwargs.pop(receiver), function)
+    result = function(**kwargs)
+    if _collection is not None:
+        _collection.remember_call(arguments)
+    return result
 
 
 def show_held_back() -> None:
