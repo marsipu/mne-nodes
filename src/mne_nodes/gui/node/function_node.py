@@ -336,6 +336,9 @@ class FunctionNode(BaseNode):
         """Add the ports of the inputs, or update those which exist."""
         old_ids = old_ids or {}
         for input_name, input_kwargs in inputs.items():
+            if input_kwargs.get("shared_with"):
+                # Connected to another input, see ``split_sources``
+                continue
             accepted_ports = [input_name, *input_kwargs.get("accepted_ports", [])]
             if input_name == "raw":
                 accepted_ports += [*self.ct.raw_datatypes]
@@ -762,11 +765,14 @@ class FunctionNode(BaseNode):
         """
         memo = {} if memo is None else memo
         return [
-            port.name
+            name
             for port in self.inputs
+            for name, sources in self.split_sources(
+                port, port.execution_connected_ports
+            ).items()
             if any(
                 getattr(cp.node, "produces_conditions", lambda _memo: False)(memo)
-                for cp in port.execution_connected_ports
+                for cp in sources
             )
         ]
 

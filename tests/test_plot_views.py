@@ -10,12 +10,19 @@ from mne_nodes.backend.array_plot import array_plot_module, plot_array
 from mne_nodes.backend.plot_views import DATA, data_type, draw, type_views, view_meta
 
 PLUGIN = '''
+import mne
 import numpy as np
 
 
 def make_array(raw):
     """Return two time courses and their times."""
     return raw.get_data()[:2, :50], raw.times[:50]
+
+
+def make_dipoles(raw):
+    """Return a dipole in the head."""
+    dipoles = mne.Dipole([0.0], [[0, 0, 0.05]], [1e-8], [[0, 1, 0]], [90.0])
+    return dipoles, mne.transforms.Transform("head", "mri"), "fsaverage"
 
 
 def make_spikes(raw):
@@ -32,6 +39,10 @@ drawn = []
 '''
 CONFIG = {
     "make_array": {"inputs": {"raw": {}}, "outputs": {"envelope": {}, "times": {}}},
+    "make_dipoles": {
+        "inputs": {"raw": {}},
+        "outputs": {"dipoles": {}, "trans": {}, "subject": {}},
+    },
     "make_spikes": {"inputs": {"raw": {}}, "outputs": {"spikes": {}}},
     "plot_spikes": {
         "inputs": {"spikes": {}, "raw": {"optional": True}},
@@ -138,6 +149,138 @@ def test_plot_node(ct, nodeviewer, spikes_plugin):
     }
     ct.disable_plugin("spikes")
     assert node.view == "plot_spikes" and not node.parameter_guis
+
+
+def test_connect_figure(ct, nodeviewer, spikes_plugin):
+    """A 3D figure shares the input with the data, and limits the views."""
+    raw = nodeviewer.input_node.output(port_name="eeg")
+    dipoles = nodeviewer.add_function_node("make_dipoles").output(port_name="dipoles")
+    evokeds = nodeviewer.add_function_node("test_evokeds").output(port_name="evokeds")
+    figure = nodeviewer.add_function_node("plot").output(port_name="fig")
+    node = nodeviewer.add_function_node("plot", connected={"d": {"port_to": dipoles}})
+    data = node.input(port_name=DATA)
+    ct.set_parameter("mode", "outlines", node.name)
+    data.connect_to(figure)
+    assert node.view == "Dipole.plot_locations"
+    assert node.parameter_guis["mode"].value == "arrow"
+    description = node.get_description()[0]
+    assert description["inputs"][DATA] == ["make_dipoles"]
+    assert description["inputs"]["fig"] == ["plot"]
+    assert nodeviewer.node_routes()[0][node] is None
+    # Only one figure, and only data with a view that can draw into it
+    other = nodeviewer.add_function_node("plot").output(port_name="fig")
+    assert not data.compatible(other) and not data.compatible(raw)
+    data.disconnect_from(dipoles)
+    assert data.missing_connection
+    data.connect_to(evokeds)
+    assert node.view == "Evoked.plot_field" and not data.missing_connection
+    nodeviewer.from_dict(nodeviewer.to_dict())
+    node = nodeviewer.function_nodes["plot-1"]
+    assert node.view == "Evoked.plot_field"
+    assert node.get_description()[0]["inputs"]["fig"] == ["plot"]
+    # Without the figure, all views are offered again.
+    data = node.input(port_name=DATA)
+    data.disconnect_from(nodeviewer.function_nodes["plot"].output(port_name="fig"))
+    assert node.view_combo.count() > 1
+
+
+@pytest.mark.native_window
+def test_draw_into_figure(ct, nodeviewer, spikes_plugin, monkeypatch, tmp_path):
+    """Plots are drawn into the 3D figure of another node, also a hidden one."""
+    import pyvista
+    from qtpy.QtWidgets import QApplication, QWidget
+
+    from mne_nodes.backend import held_plots, plot_collection
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.pipeline_utils import open_plot_windows
+    from mne_nodes.backend.plot_images import close_kept_plots
+    from mne_nodes.backend.standalone_export import StandaloneCodeGenerator
+    from tests._test_utils import run_generated
+
+    monkeypatch.setattr(pyvista, "OFF_SCREEN", False)
+    monkeypatch.setattr(ct, "wait_for_plots", lambda: None)
+    monkeypatch.setattr(plot_collection, "_collection", None)
+    monkeypatch.setattr(held_plots, "_enabled", False)
+    monkeypatch.setattr(held_plots, "_holding", False)
+    for name in held_plots._SHOW_METHODS:
+        monkeypatch.setattr(QWidget, name, getattr(QWidget, name))
+    held_plots.hold_plots()
+    recording = next(ct.bids_root.rglob("*_eeg.vhdr")).name
+    ct.set("selected_inputs", {"eeg": [recording]})
+    folder = ct.ensure_deriv_root(False) / "plots"
+    dipoles = nodeviewer.add_function_node("make_dipoles")
+    nodeviewer.input_node.output(port_name="eeg").connect_to(
+        dipoles.input(port_name="raw")
+    )
+    nodes = []
+    for color, scale in (("#ff0000", 0.02), ("#00ff00", 0.03), ("#0000ff", 0.01)):
+        connected = {"d": {"port_to": dipoles.output(port_name="dipoles")}}
+        node = nodeviewer.add_function_node("plot", connected=connected)
+        for name in ("trans", "subject"):
+            dipoles.output(port_name=name).connect_to(node.input(port_name=name))
+        if nodes:
+            # Two plots are drawn into the same figure.
+            node.input(port_name=DATA).connect_to(nodes[0].output(port_name="fig"))
+        for name, value in (("mode", "sphere"), ("color", color), ("scale", scale)):
+            ct.set_parameter(name, value, node.name)
+        node.figures_button.setChecked(True)
+        node.show_button.setChecked(bool(nodes))
+        nodes.append(node)
+    sequence = nodeviewer.get_node_sequence([nodeviewer.input_node])
+    for description in (node for group in sequence.values() for node in group):
+        description["checked"] = False
+    earlier = open_plot_windows()
+
+    def shown():
+        return [window for window in open_plot_windows() if window not in earlier]
+
+    code = StandaloneCodeGenerator(ct, sequence, results_root=tmp_path).code
+    assert code.count("fig=figure_3d(") == 2
+    compile(code, "standalone", "exec")
+    with mne.viz.use_3d_backend("pyvistaqt"):
+        run_generated(ct, CodeGenerator(ct, sequence))
+        assert len(shown()) == 1
+        images = {
+            p.stem.split("desc-")[1]: p.read_bytes() for p in folder.rglob("*.png")
+        }
+        assert len(images) == 3 and len(set(images.values())) >= 2
+        shown()[0].close()
+
+        # The run repeats plots of workers with the figures they are drawn into.
+        plot_collection.start_collection(tmp_path)
+        collection = plot_collection._collection
+        plot_collection.start_plot_node(repeatable=True)
+        dipole = ct.plugins["spikes"].make_dipoles(None)[0]
+
+        def plot(dipoles, fig=None):
+            return dipoles.plot_locations(None, None, mode="sphere", fig=fig)
+
+        def call(node, **arguments):
+            with plot_collection.plot_labels(Node=node, Task="rest"):
+                return plot_collection.call_plotting(plot, arguments)
+
+        figure = call("first", dipoles=dipole)
+        with plot_collection.plot_labels(Node="second", Task="rest"):
+            held_plots.show_kept(figure.plotter.app_window)
+            plot_collection.call_plotting(plot, {"dipoles": dipole, "fig": figure})
+        assert len(list(tmp_path.glob("call-*"))) == 2
+        close_kept_plots()
+        monkeypatch.setattr(collection, "_sender", None)
+        monkeypatch.setattr(collection, "_receive_window", lambda *_args: None)
+        drawn = []
+
+        def plot_again(name, arguments):
+            result = plot(**arguments)
+            drawn.append((name, arguments.get("fig"), result))
+            return result
+
+        monkeypatch.setattr(collection, "plot", plot_again)
+        monkeypatch.setattr(held_plots, "_holding", False)
+        plot_collection.receive_plots(tmp_path, finished=True)
+        (_, _, first), (name, target, _) = drawn
+        assert name == "second" and target is first
+        first.plotter.app_window.close()
+    QApplication.processEvents()
 
 
 def test_plugin_view_runs(ct, spikes_plugin):

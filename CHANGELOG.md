@@ -47,6 +47,9 @@ authors. Versions up to 0.1.1 are described on the
   dimensions. The x-axis is another array or set by `tmin`, `tmax` and `tstep`. Save the
   configured plot as a custom node with its Matplotlib code. See
   [Plot arrays](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#plot-arrays).
+* Draw several plots into one 3D figure, e.g. dipoles into an alignment, by connecting the
+  figure to the `plot` node together with the data. See
+  [Combine 3D plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#combine-3d-plots).
 * Plugins can add views to the `plot` node with `"plot_for"` in the configuration of a
   function, and hide rarely needed parameters behind a button with `"advanced"`. See
   [Views of the plot node](https://marsipu.github.io/mne-nodes/development/plugin_format.html#views-of-the-plot-node).

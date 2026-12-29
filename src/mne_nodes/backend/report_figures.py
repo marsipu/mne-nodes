@@ -7,11 +7,13 @@ are compared in one window. Those for reports are saved for later runs and group
 import json
 import sys
 import zipfile
+from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from weakref import WeakSet
 
 from mne_nodes.backend import process_log
+from mne_nodes.backend.held_plots import show_kept
 from mne_nodes.backend.pipeline_utils import delete_closed_windows, open_plot_windows
 from mne_nodes.backend.plot_images import SCREEN_DPI, close_plot, keep_plot, plot_image
 from mne_nodes.backend.run_errors import describe
@@ -62,6 +64,9 @@ class FigureCapture:
     ``close``, the figures are closed afterwards instead of being shown to the user,
     or only hidden with ``keep``, as later nodes use them. Otherwise, figures the function
     created without showing them are shown, so that a later node doesn't show them.
+
+    ``drawn_into`` are the windows of figures of earlier nodes which the function draws
+    into. Images of them are taken too, but they stay open.
     """
 
     def __init__(
@@ -70,8 +75,11 @@ class FigureCapture:
         save_as: tuple[str, int] | None = None,
         close: bool = False,
         keep: bool = False,
+        drawn_into: Sequence = (),
     ) -> None:
         self.close = close
+        self._drawn_into = list(drawn_into)
+        self._changed: list = []
         self.keep = keep
         self.report = report
         self.save_as = save_as
@@ -79,7 +87,7 @@ class FigureCapture:
         self.images: list[tuple[dict[str, str], bytes, str]] = []
         self._labels: list[dict[str, str | None]] = []
         self._seen: WeakSet = WeakSet()
-        self._seen.update(self._open())
+        self._seen.update([*self._open(), *self._drawn_into])
 
     @staticmethod
     def _open() -> list:
@@ -107,6 +115,10 @@ class FigureCapture:
     def labels(self, **labels: str | None):
         """Label the figures opened in this context."""
         self._labels.append(labels)
+        self._changed = list(self._drawn_into)
+        if not self.close:
+            for window in self._drawn_into:
+                show_kept(window)
         try:
             yield
             self._take()
@@ -124,7 +136,8 @@ class FigureCapture:
 
     def _take(self) -> None:
         labels = {k: v for part in self._labels for k, v in part.items() if v}
-        for figure in self._new():
+        changed, self._changed = self._changed, []
+        for figure in [*changed, *self._new()]:
             # Figures to close are closed right after this.
             if not self.close:
                 self._seen.add(figure)
@@ -167,10 +180,11 @@ def capture_figures(
     save_as: tuple[str, int] | None = None,
     close: bool = False,
     keep: bool = False,
+    drawn_into: Sequence = (),
 ):
     """Take images of the figures opened in this context, see ``FigureCapture``."""
     global _capture
-    _capture = FigureCapture(report, save_as, close, keep)
+    _capture = FigureCapture(report, save_as, close, keep, drawn_into)
     try:
         yield _capture
     finally:

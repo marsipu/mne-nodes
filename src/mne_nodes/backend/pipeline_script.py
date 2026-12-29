@@ -38,6 +38,7 @@ from mne_nodes.backend.conditions import (
     condition_parameter,
     input_conditions,
 )
+from mne_nodes.backend.figures_3d import copy_data, figure_window, figures_in, is_open
 from mne_nodes.backend.function_meta import FIGURES, offers_figures
 from mne_nodes.backend.held_plots import hide_plots, hold_plots, start_node
 from mne_nodes.backend.html_report import (
@@ -95,7 +96,7 @@ def copy(value):
     Generated scripts pass a copy if a node result is used again later, so the
     next node cannot change it.
     """
-    result = deepcopy(value)
+    result = copy_data(value)
     if _active is not None:
         _active.registry.alias(result, value)
         if isinstance(value, RouteResults):
@@ -254,11 +255,11 @@ class Pipeline:
         self.free_memory = bool(self.ct.settings.get("free_memory_early"))
         self._start = process_log.pipeline_start(self.ct.name)
 
-    def _plot_again(self, name: str, arguments: dict) -> None:
+    def _plot_again(self, name: str, arguments: dict):
         """Call a plot function as a worker did, whose windows can't be sent."""
         meta = self.ct.get_function_meta(name)
         receiver = meta["class_name"].lower() if meta.get("class_name") else None
-        call_plotting(self.resolve(name), arguments, receiver)
+        return call_plotting(self.resolve(name), arguments, receiver)
 
     def _measure(self, script: str) -> None:
         """Measure the nodes of the run and watch its memory."""
@@ -1143,6 +1144,11 @@ class PipelineItem:
                 save_as if save_figures else None,
                 close=not show_figures,
                 keep=keep_figures,
+                drawn_into=[
+                    window
+                    for figure in figures_in(inputs)
+                    if is_open(figure) and (window := figure_window(figure)) is not None
+                ],
             )
         hidden = nullcontext() if show_figures else hide_plots()
         labels = plot_labels(Node=name, **self.plot_labels())
@@ -1333,7 +1339,7 @@ class PipelineItem:
                     origins[param] = self._origins(value[route])
                     continue
                 # Data shared by the routes is kept unchanged for the next route.
-                route_args[param] = deepcopy(value) if route != names[-1] else value
+                route_args[param] = copy_data(value) if route != names[-1] else value
                 origins[param] = context[param]
             call = partial(self._call, name, meta, route_args, origins, context)
             with plot_labels(Route=route):
@@ -1407,7 +1413,7 @@ class PipelineItem:
         # Data of the dataset is kept for later nodes, so nodes change a copy.
         # Copying it together keeps shared parts shared, e.g. raw and raw.info.
         copied = any(origin.dataset for param in origins.values() for origin in param)
-        args = deepcopy(inputs) if copied else dict(inputs)
+        args = copy_data(inputs) if copied else dict(inputs)
         parameters = ct.func_parameters(name)
         fingerprint_parameters = parameters
         # The cores of a run don't change results, so they are not recorded.

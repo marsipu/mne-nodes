@@ -13,7 +13,14 @@ from mne_nodes.backend.array_plot import (
     used_parameters,
 )
 from mne_nodes.backend.function_meta import expand_function_meta
-from mne_nodes.backend.plot_views import DATA, VIEW, type_label
+from mne_nodes.backend.plot_views import (
+    DATA,
+    VIEW,
+    figure_input,
+    is_figure,
+    type_label,
+    view_meta,
+)
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.node.base_node import NodeProxyWidget
@@ -46,7 +53,8 @@ class PlotNode(FunctionNode):
     """Node adapting its inputs and parameters to the connected data and its view.
 
     The data type of the outputs connected to the input ``data`` defines the views to
-    choose from. Inputs which another view needed stay connected, but are not used.
+    choose from. A 3D figure of another plot can be connected to it as well, then the
+    node offers the views which can draw into it. Inputs which another view needed stay connected, but are not used.
 
     Parameters
     ----------
@@ -105,8 +113,53 @@ class PlotNode(FunctionNode):
         return self.ct.get("parameters").get(self.name, {}).get(VIEW)
 
     def function_inputs(self) -> dict:
-        """Return the inputs of the view with their options."""
-        return self.ct.get_function_meta(self.name)["inputs"]
+        """Return the inputs of the view with their options.
+
+        The one for a figure is left out, as it is connected to the data input.
+        """
+        inputs = self.ct.get_function_meta(self.name)["inputs"]
+        return {k: v for k, v in inputs.items() if not v.get("shared_with")}
+
+    # Figure to draw into #########################################################
+    @staticmethod
+    def is_figure(output) -> bool:
+        """Whether an output is a figure, which isn't data of a view."""
+        return is_figure([output.name, *output.accepted_ports])
+
+    def has_figure(self) -> bool:
+        """Whether a figure to draw into is connected."""
+        sources = self.input(port_name=DATA).connected_ports
+        return any(self.is_figure(port) for port in sources)
+
+    def split_sources(self, input_port, ports: list) -> dict[str, list]:
+        """Tell the figure to draw into from the data."""
+        if input_port.name != DATA:
+            return super().split_sources(input_port, ports)
+        figures = [port for port in ports if self.is_figure(port)]
+        sources = {DATA: [port for port in ports if port not in figures]}
+        name = figure_input(self.ct.get_function_meta(self.name))
+        return sources if name is None else {**sources, name: figures}
+
+    def _set_figure_parameters(self) -> None:
+        """Change parameters whose values can't draw into the connected figure."""
+        if not self.has_figure():
+            return
+        needed = self.ct.get_function_meta(self.name).get("figure_parameters", {})
+        for name, options in needed.items():
+            if self.ct.parameter(name, self.name) not in options:
+                self.ct.set_parameter(name, options[0], self.name)
+
+    def _available_views(self, kind: str | None) -> dict[str, str]:
+        """Return the titles of the views, with a figure only those drawing into it."""
+        views = self.ct.type_views(kind)
+        return self._figure_views(views) if self.has_figure() else views
+
+    def _figure_views(self, views: dict[str, str]) -> dict[str, str]:
+        """Return the views which can draw into the figure of another plot."""
+        metas = {view: view_meta(view, self.ct.function_meta) for view in views}
+        return {
+            view: title for view, title in views.items() if figure_input(metas[view])
+        }
 
     # Type of the data ###########################################################
     def type_of(self, output, _visited=()) -> str | None:
@@ -138,9 +191,19 @@ class PlotNode(FunctionNode):
             if kind is None:
                 return None
             return self.type_of(output_port) == kind
+        if self.is_figure(output_port):
+            others = [
+                port for port in input_port.connected_ports if port != output_port
+            ]
+            if any(self.is_figure(port) for port in others):
+                return False
+            views = self.ct.type_views(self.connected_type())
+            return not views or bool(self._figure_views(views))
         # The type of "inst" is not known before its node is connected.
-        is_instance = output_port.name.startswith("inst")
-        return is_instance or self.type_of(output_port) is not None
+        if output_port.name.startswith("inst"):
+            return True
+        kind = self.type_of(output_port)
+        return kind is not None and bool(self._available_views(kind))
 
     def matching_port(self, target_port):
         """Connect new nodes with their data."""
@@ -155,10 +218,14 @@ class PlotNode(FunctionNode):
             return
         if input_port.name == DATA:
             kind = self.connected_type()
-            views = self.ct.type_views(kind)
+            views = self._available_views(kind)
             if views and self.view not in views:
                 self.set_view(next(iter(views)))
                 return
+            if self.has_figure():
+                self._set_figure_parameters()
+                self.replace_parameters()
+                self.parameter_frames[VIEW] = self._view_frame
             self._update_view_combo()
             return
         self._update_replaced()
@@ -173,7 +240,7 @@ class PlotNode(FunctionNode):
         combo = self.view_combo
         combo.clear()
         kind = self.connected_type() or self.ct.view_type(self.view)
-        views = self.ct.type_views(kind)
+        views = self._available_views(kind)
         if self.view is not None and self.view not in views:
             # E.g. of a plugin which is not installed
             views = {**views, self.view: f"{self.view} (not available)"}
@@ -196,6 +263,7 @@ class PlotNode(FunctionNode):
     def set_view(self, view: str | None) -> None:
         """Show the data with another view, whose parameters are kept per view."""
         self.ct.set_view(self.name, view)
+        self._set_figure_parameters()
         self.reload_view()
         self._parameter_changed(VIEW)
 
@@ -296,8 +364,13 @@ class PlotNode(FunctionNode):
         )
 
     def used_sources(self, ports: list, input_port) -> list:
-        """Leave out data for inputs which the view doesn't use."""
-        return ports if input_port.name in self.function_inputs() else []
+        """Leave out data and figures which the view doesn't use."""
+        if input_port.name not in self.function_inputs():
+            return []
+        data = [port for port in ports if not self.is_figure(port)]
+        if not data or figure_input(self.ct.get_function_meta(self.name)) is None:
+            return data
+        return ports
 
     def get_description(self):
         """Return the description without inputs the view doesn't use."""
@@ -305,6 +378,17 @@ class PlotNode(FunctionNode):
         used = self.function_inputs()
         for key in ("inputs", "input_ports"):
             description[key] = {k: v for k, v in description[key].items() if k in used}
+        port = self.input(port_name=DATA)
+        sources = self.split_sources(port, port.execution_connected_ports)
+        for name, outputs in sources.items():
+            description["inputs"][name] = [output.node.name for output in outputs]
+            description["input_ports"][name] = [output.name for output in outputs]
+        # The figure is no data of the dataset, unlike maybe the data next to it.
+        data = sources[DATA]
+        dataset = [name for name in description["dataset_inputs"] if name != DATA]
+        if data and all(getattr(p.node, "provides_dataset", False) for p in data):
+            dataset.append(DATA)
+        description["dataset_inputs"] = dataset
         return description, target
 
     def to_dict(self):

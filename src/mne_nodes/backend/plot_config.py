@@ -259,20 +259,6 @@ _OTHER_CLASSES = {"inverseoperator"}
 
 # Functions with a view which can't do everything they do, so they stay nodes
 _PARTLY_COVERED = {
-    # Draw into the 3D figure of another plot
-    "Dipole.plot_locations",
-    "Evoked.plot_field",
-    "MixedSourceEstimate.plot",
-    "MixedVectorSourceEstimate.plot",
-    "SourceEstimate.plot",
-    "SourceSpaces.plot",
-    "VectorSourceEstimate.plot",
-    "VolSourceEstimate.plot_3d",
-    "VolVectorSourceEstimate.plot_3d",
-    "plot_alignment",
-    "plot_evoked_field",
-    "plot_source_estimates",
-    "plot_vector_source_estimates",
     # Take another image as background
     "VolSourceEstimate.plot",
     "VolVectorSourceEstimate.plot",
@@ -282,6 +268,7 @@ _PARTLY_COVERED = {
     "plot_dipole_locations",
     "plot_evoked_topo",
     # Have more parameters
+    "VolVectorSourceEstimate.plot_3d",
     "plot_raw_psd",
     "plot_sensors",
 }
@@ -322,6 +309,25 @@ _INPUTS = {
     "ICA.plot_scores": {"scores": ["scores"]},
     "plot_bridged_electrodes": {"ed_matrix": ["ed_matrix"]},
     "plot_ch_adjacency": {"ch_names": ["ch_names"]},
+}
+
+# Values of parameters needed to draw into the 3D figure of another plot
+# The time viewer marks peaks with spheres of 4.5 mm, which would be 4.5 m here.
+_NO_VIEWER = {"time_viewer": [False]}
+# Inflated surfaces would not match the positions of the other plot.
+_BRAIN = {"surface": ["white", "pial", "orig", "smoothwm"], **_NO_VIEWER}
+_FIGURE_PARAMETERS = {
+    "Dipole.plot_locations": {"mode": ["arrow", "sphere"]},
+    "SourceEstimate.plot": _BRAIN,
+    "VectorSourceEstimate.plot": _NO_VIEWER,
+    "VolSourceEstimate.plot_3d": _BRAIN,
+}
+# Further arguments for this. Brains are in mm by default, but other plots in m.
+_METERS = {"brain_kwargs": {"units": "m"}}
+_FIGURE_ARGUMENTS = {
+    "SourceEstimate.plot": _METERS,
+    "VectorSourceEstimate.plot": _METERS,
+    "VolSourceEstimate.plot_3d": _METERS,
 }
 
 # Inputs which only label the plot
@@ -402,7 +408,12 @@ def _view(name: str, meta: dict[str, Any], argument: str) -> dict[str, Any]:
     signature = inspect.signature(resolve_function_object(meta, name)).parameters
     inputs, parameters = {}, {}
     known_inputs = _INPUTS.get(name, {})
+    figure = {}
     for port, port_meta in meta["inputs"].items():
+        if port in ("fig", "figure") and "figure3d" in port_meta["accepted_ports"]:
+            # It is connected to the input for the data.
+            figure[port] = {**deepcopy(port_meta), "shared_with": DATA}
+            continue
         if port in _REMOVED | _LABELS.get(name, set()) or port == argument:
             continue
         if port not in _VALUES:
@@ -438,9 +449,13 @@ def _view(name: str, meta: dict[str, Any], argument: str) -> dict[str, Any]:
         "title": _title(name),
         "module_name": meta["module_name"],
         "callable_name": name,
-        "inputs": {DATA: data, **inputs},
+        "inputs": {DATA: data, **inputs, **figure},
         "parameters": parameters,
     }
+    if name in _FIGURE_PARAMETERS:
+        view["figure_parameters"] = _FIGURE_PARAMETERS[name]
+    if name in _FIGURE_ARGUMENTS:
+        view["figure_arguments"] = _FIGURE_ARGUMENTS[name]
     if meta["class_name"] is None:
         view["argument"] = argument
     return view

@@ -16,9 +16,11 @@ import pickle
 import sys
 from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 
 from mne_nodes.backend import process_log
+from mne_nodes.backend.figures_3d import figures_in
 from mne_nodes.backend.held_plots import is_holding, set_repeated
 from mne_nodes.backend.pipeline_utils import open_plot_windows
 from mne_nodes.backend.plot_images import keep_plot
@@ -29,9 +31,26 @@ from mne_nodes.backend.run_errors import describe
 # Gets a figure or window with its labels
 Receiver = Callable[[object, dict[str, str]], None]
 # Calls the function of a node with its arguments
-Plotter = Callable[[str, dict], None]
+Plotter = Callable[[str, dict], object]
 
 _collection: "PlotCollection | None" = None
+
+
+@dataclass
+class PlotCall:
+    """A call of a plot function in a worker, which the run repeats."""
+
+    id: str
+    node: str
+    arguments: dict
+
+
+@dataclass
+class DrawnFigure:
+    """Stands for the 3D figure a call made, in the arguments of a later call."""
+
+    call: PlotCall
+    index: int
 
 
 class PlotCollection:
@@ -57,7 +76,13 @@ class PlotCollection:
         self.plot = plot
         # Whether the current node is a plot node, which can be called again
         self.repeatable = False
-        self._arguments: dict | None = None
+        self._call: PlotCall | None = None
+        # The 3D figures of the current item of a worker with the calls that made them
+        self._made: dict[int, tuple[object, DrawnFigure]] = {}
+        self._item: dict | None = None
+        self._n_calls = 0
+        # The 3D figures of repeated calls
+        self._repeated: dict[str, list] = {}
         self._known_windows: list = []
         self._labels: list[dict[str, str | None]] = []
         self._pending: list = []
@@ -96,6 +121,11 @@ class PlotCollection:
         """Collect the figures shown in this context with these labels."""
         if not self._labels:
             self._known_windows = open_plot_windows()
+            item = {k: v for k, v in labels.items() if k != "Node"}
+            if item != self._item:
+                # Only nodes of the same item use its figures.
+                self._item = item
+                self._made.clear()
         self._labels.append(labels)
         try:
             yield
@@ -104,10 +134,45 @@ class PlotCollection:
             self._labels.pop()
             self._collect(merged)
 
-    def remember_call(self, arguments: dict) -> None:
+    def remember_call(self, arguments: dict, result) -> None:
         """Remember how the function of the current labels was called."""
-        if self._sender is not None and self.repeatable:
-            self._arguments = arguments
+        if self._sender is None or not self.repeatable:
+            return
+        self._n_calls += 1
+        node = next((part["Node"] for part in self._labels if part.get("Node")), "")
+        call = PlotCall(
+            f"{os.getpid()}-{self._n_calls}",
+            node,
+            {name: self._without_figures(value) for name, value in arguments.items()},
+        )
+        self._call = call
+        for index, figure in enumerate(figures_in(result)):
+            self._made[id(figure)] = (figure, DrawnFigure(call, index))
+
+    def _without_figures(self, value):
+        """Replace 3D figures, which can't be sent, by the calls that made them."""
+        figures = [self._made.get(id(figure)) for figure in figures_in(value)]
+        if not figures or None in figures:
+            return value
+        drawn = [made for _, made in figures]
+        return drawn if isinstance(value, list | tuple) else drawn[0]
+
+    def repeat(self, call: PlotCall) -> list:
+        """Repeat a call of a worker once, returning its 3D figures."""
+        if call.id not in self._repeated:
+
+            def restore(value):
+                if isinstance(value, DrawnFigure):
+                    return self.repeat(value.call)[value.index]
+                if type(value) is list and any(
+                    isinstance(item, DrawnFigure) for item in value
+                ):
+                    return [restore(item) for item in value]
+                return value
+
+            arguments = {name: restore(value) for name, value in call.arguments.items()}
+            self._repeated[call.id] = figures_in(self.plot(call.node, arguments))
+        return self._repeated[call.id]
 
     def _collect(self, labels: dict[str, str]) -> None:
         # A request to close the plots does not include those of this function, which
@@ -118,11 +183,9 @@ class PlotCollection:
         # Receiving a figure can open the window for comparing them.
         shown = [manager.window for manager in opened]
         windows = [w for w in self._new_windows() if w not in shown]
-        arguments, self._arguments = self._arguments, None
+        call, self._call = self._call, None
         if self._sender is not None:
-            self._sender.send(
-                [m.canvas.figure for m in opened], windows, labels, arguments
-            )
+            self._sender.send([m.canvas.figure for m in opened], windows, labels, call)
             return
         for number, manager in enumerate(opened, 1):
             self.receive(manager.canvas.figure, {**labels, "Figure": str(number)})
@@ -160,20 +223,20 @@ class PlotSender:
         figures: list,
         windows: list,
         labels: dict[str, str],
-        arguments: dict | None,
+        call: PlotCall | None,
     ) -> None:
-        """Send copies of the figures, or the arguments to plot everything again.
+        """Send copies of the figures, or the call to plot everything again.
 
         ``windows`` are those of other libraries, which can't be copied. Without
-        ``arguments``, what can't be copied stays in a window of its own.
+        ``call``, what can't be copied stays in a window of its own.
         """
         if not figures and not windows:
             return
         copies = [None if _has_controls(f) else _pickled(f) for f in figures]
         if (
-            arguments is not None
+            call is not None
             and (windows or None in copies)
-            and self._write("call", (labels, arguments), len(figures) + len(windows))
+            and self._write("call", (labels, call), len(figures) + len(windows))
         ):
             for plot in (*figures, *windows):
                 # Later nodes of the recording may use it.
@@ -240,9 +303,9 @@ def receive_plots(folder: Path, *, finished: bool = False) -> None:
         labels = {}
         try:
             with path.open("rb") as file:
-                labels, arguments = pickle.load(file)
+                labels, call = pickle.load(file)
             with plot_labels(**labels):
-                _collection.plot(labels["Node"], arguments)
+                _collection.repeat(call)
         except Exception as error:  # noqa: BLE001 - printed
             # The node itself worked, so only its window is missing.
             process_log.error(f"{labels.get('Node', 'Plot')}: {describe(error)[1]}")
@@ -342,7 +405,7 @@ def call_plotting(function, arguments: dict, receiver: str | None = None):
         function = getattr(kwargs.pop(receiver), function)
     result = function(**kwargs)
     if _collection is not None:
-        _collection.remember_call(arguments)
+        _collection.remember_call(arguments, result)
     return result
 
 

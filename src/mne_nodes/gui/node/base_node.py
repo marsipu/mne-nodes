@@ -546,6 +546,10 @@ class BaseNode(QGraphicsItem):
         """Return the outputs connected to an input which the node uses."""
         return ports
 
+    def split_sources(self, input_port, ports: list) -> dict[str, list]:
+        """Return the outputs connected to an input by the argument they are for."""
+        return {input_port.name: ports}
+
     def accepts(self, input_port, output_port) -> bool | None:
         """Whether an input of this node takes an output, None to compare their names."""
         return None

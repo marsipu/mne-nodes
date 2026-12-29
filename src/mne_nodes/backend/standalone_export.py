@@ -29,7 +29,7 @@ from mne_nodes.backend.coregistration import find_trans
 from mne_nodes.backend.function_meta import FIGURES, offers_figures
 from mne_nodes.backend.io_registry import resolve_function_object
 from mne_nodes.backend.pipeline_script import DATASET, node_identifier
-from mne_nodes.backend.plot_views import DATA, VIEW, receiver_input
+from mne_nodes.backend.plot_views import DATA, VIEW, figure_input, receiver_input
 from mne_nodes.backend.routes import member_names, route_names
 
 # Code lines wrap at this length.
@@ -144,6 +144,16 @@ def all_routes(data):
         for route, conditions in data.items()
         for name, value in conditions.items()
     }
+''',
+    "figure_3d": '''
+def figure_3d(plot):
+    """Return the 3D figure of a plot to draw into, e.g. of a brain or field map."""
+    while isinstance(plot, list):
+        plot = plot[0]
+    # Only field maps can be drawn into brains in mm, which are passed themselves.
+    if not hasattr(plot, "_renderer") or getattr(plot, "_units", "m") == "mm":
+        return plot
+    return plot._renderer.scene()
 ''',
     "unzip": '''
 def unzip(results, count):
@@ -786,6 +796,11 @@ class StandaloneCodeGenerator(CodeGenerator):
             }
             if meta.get("plot_node") and receiver is None and DATA in values:
                 values = {meta["argument"]: values.pop(DATA), **values}
+            if (figure := figure_input(meta)) in values:
+                self._use("figure_3d")
+                values[figure] = f"figure_3d({values[figure]})"
+                for argument, value in meta.get("figure_arguments", {}).items():
+                    values[argument] = literal(value)
             if selecting is not None:
                 values[selecting] = "condition"
             if receiver is not None:
@@ -857,7 +872,9 @@ class StandaloneCodeGenerator(CodeGenerator):
         (``source``).
         """
         shapes = [self._shapes.get(key, (None, False)) for key, _ in members]
-        later = any(pending[key] > 0 for key, _ in members)
+        # 3D figures can't be copied, and plots are drawn into the same one.
+        figures = bool(meta.get("shared_with"))
+        later = not figures and any(pending[key] > 0 for key, _ in members)
         has_conditions = shapes[0][1]
         if any(conditions != has_conditions for _, conditions in shapes):
             self._problems.append(
@@ -912,7 +929,7 @@ class StandaloneCodeGenerator(CodeGenerator):
             elif runs_conditions:
                 code = f"{code}[{condition}]"
             # Data used later, or by the next route, is passed as a copy.
-            if later or (not runs_routes and not last_route):
+            if later or (not figures and not runs_routes and not last_route):
                 self._uses_deepcopy = True
                 code = f"deepcopy({code})"
             return code

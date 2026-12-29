@@ -9,7 +9,7 @@ the user, the windows it opened are shown right away.
 import sys
 from contextlib import contextmanager, suppress
 
-from mne_nodes.backend.pipeline_utils import open_plot_windows
+from mne_nodes.backend.pipeline_utils import KEPT_PLOT, open_plot_windows
 
 _SHOW_METHODS = ("show", "showNormal", "showMaximized", "showFullScreen")
 
@@ -135,6 +135,17 @@ def show_plots() -> None:
     manager = _plot_manager()
     if manager is not None and not manager.isVisible():
         manager.open_window()
+
+
+def show_kept(window) -> None:
+    """Show a plot which was only kept for later nodes, as one of them draws into it."""
+    if not window.property(KEPT_PLOT) or not window.isWindow():
+        return
+    window.setProperty(KEPT_PLOT, None)
+    if not window.isVisible():
+        window.show()
+    elif not _enabled and is_held(window):
+        _show([window])
 
 
 def _show(windows: list) -> None:

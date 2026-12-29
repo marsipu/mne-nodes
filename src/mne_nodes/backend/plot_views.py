@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from mne_nodes.backend.array_plot import ARRAY, ARRAY_META, ARRAY_VIEW
+from mne_nodes.backend.figures_3d import figures_in, is_open, scene
 from mne_nodes.backend.function_meta import expand_function_meta, expand_plugin_config
 from mne_nodes.backend.io import type_json_hook
 from mne_nodes.backend.io_registry import resolve_function_object
@@ -134,6 +135,22 @@ def _other_classes() -> frozenset[str]:
     return frozenset(_registry()["other"])
 
 
+def is_figure(names: list[str]) -> bool:
+    """Whether an output is a figure by its name and accepted ports."""
+    return not {"fig", "figure", "figure3d", "brain"}.isdisjoint(
+        name.lower() for name in names
+    )
+
+
+def figure_input(meta: dict[str, Any]) -> str | None:
+    """Return the input of a view for a 3D figure to draw into, if it has one.
+
+    Figures are connected to the same input as the data.
+    """
+    inputs = meta["inputs"].items()
+    return next((name for name, port in inputs if port.get("shared_with")), None)
+
+
 def type_label(kind: str) -> str:
     """Return the name of a type of data to show to the user."""
     return _registry()["types"].get(kind, {}).get("label", kind)
@@ -223,6 +240,9 @@ def draw(meta: dict[str, Any], function, data, view=None, **arguments):
         reason = f"The view '{view}' is not available" if view else "No view is chosen"
         raise ValueError(f"{reason}. Choose a view for the connected data in the node.")
     title = meta.get("title", meta["callable_name"])
+    if (name := figure_input(meta)) in arguments:
+        arguments[name] = _figure_to_draw_into(arguments[name], meta, arguments)
+        arguments.update(meta.get("figure_arguments", {}))
     if (argument := meta.get("argument")) is not None:
         if function is None:
             raise ValueError(f"The installed version of MNE has no view '{title}'.")
@@ -247,6 +267,35 @@ def draw(meta: dict[str, Any], function, data, view=None, **arguments):
             message += f" without {', '.join(missing)}"
         raise ValueError(f"{message}. Choose another view in the node.")
     return method(**known)
+
+
+def _figure_to_draw_into(value, meta: dict[str, Any], arguments: dict[str, Any]):
+    """Return the 3D figure connected to a view, checking that it can be used."""
+    title = meta["title"]
+    figures = list({id(scene(figure)): figure for figure in figures_in(value)}.values())
+    if len(figures) != 1:
+        raise ValueError(
+            f"The view '{title}' needs one 3D figure to draw into, but the connected "
+            f"plot has {len(figures)}. Choose a 3D view there, or disconnect it."
+        )
+    figure = figures[0]
+    if not is_open(figure):
+        raise ValueError(f"The figure for the view '{title}' was closed already.")
+    for name, options in meta.get("figure_parameters", {}).items():
+        if arguments.get(name) not in options:
+            raise ValueError(
+                f"The view '{title}' only draws into another figure if '{name}' is "
+                f"{' or '.join(map(str, options))}."
+            )
+    if meta["callable_name"] == "Evoked.plot_field":
+        # It converts the units of brains.
+        return figure if type(figure).__name__ == "Brain" else scene(figure)
+    if getattr(figure, "_units", "m") != "m":
+        raise ValueError(
+            f"The view '{title}' can't draw into a source estimate, which has other "
+            "units. Connect its figure to the plot of the source estimate instead."
+        )
+    return scene(figure)
 
 
 def _known(function, arguments: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:

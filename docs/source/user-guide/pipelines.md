@@ -70,8 +70,24 @@ same data in two views, add a second **plot** node.
 The views cover the plot functions of MNE-Python, and
 [plugins can add their own](../development/plugin_format.md#views-of-the-plot-node).
 Functions the **plot** node covers completely are no longer listed when you add nodes.
-Others are still nodes of their own, e.g. to draw dipoles into the 3D figure of another
-plot with `Dipole.plot_locations`, or several evoked data with `plot_evoked_topo`.
+Others are still nodes of their own, e.g. to plot several evoked data with
+`plot_evoked_topo`.
+
+#### Combine 3D plots
+
+To draw several plots into one 3D figure, e.g. dipoles, a field map and a source estimate
+into the plot of an alignment, connect the output **fig** of the first plot to the input
+**data** of the next one, next to its data. The node then only offers views which can draw
+into a 3D figure. Several plots can be drawn into the same figure.
+
+Some parameters are changed for this when you connect the figure:
+
+- Dipoles are shown as arrows or spheres.
+- Source estimates need an anatomical surface, e.g. `white` instead of `inflated`, and are
+  shown without the time viewer.
+
+A field map can also be drawn into the figure of a source estimate. For other plots, start
+with one of them and connect its figure to the plot of the source estimate.
 
 #### Plot arrays
 

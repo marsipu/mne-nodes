@@ -182,6 +182,11 @@ for custom nodes and standalone scripts. The pipeline calls `plot_views.draw`, w
 of the data. `gui.node.plot_node.PlotNode` updates its ports and parameters when the
 view or the type of the connected data changes.
 
+A 3D figure to draw into is connected to the same input as the data.
+`PlotNode.split_sources` tells them apart and passes the figure to the argument marked with
+`"shared_with"` in the view. `backend.figures_3d` recognizes these figures at runtime.
+They are never copied, and workers send the calls that made them.
+
 ### Python console
 
 `gui.data_console.DataConsole` shows the data of outputs in a console

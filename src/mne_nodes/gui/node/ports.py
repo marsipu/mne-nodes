@@ -168,8 +168,10 @@ class Port(QGraphicsItem):
 
     @property
     def missing_connection(self) -> bool:
-        """Whether a required input has no connection."""
-        return self.port_type == "in" and not self.optional and not self.connected_ports
+        """Whether a required input has no connection with its data."""
+        if self.port_type != "in" or self.optional:
+            return False
+        return not self.node.split_sources(self, self.connected_ports)[self.name]
 
     # --------------------------------------------------------------------------------------
     # Qt methods

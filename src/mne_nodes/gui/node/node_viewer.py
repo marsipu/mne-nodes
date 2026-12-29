@@ -1426,12 +1426,16 @@ class NodeViewer(QGraphicsView):
                 return None
             meta = self.ct.get_function_meta(node.name)["inputs"]
             found = None
-            for port in node.inputs:
-                if port.name not in meta:
-                    # Not used by the view of a plot node
-                    continue
-                sources = route_order(inputs.get(port, []))
-                if not sources:
+            arguments = [
+                (name, route_order(sources))
+                for port in node.inputs
+                for name, sources in node.split_sources(
+                    port, inputs.get(port, [])
+                ).items()
+            ]
+            for argument, sources in arguments:
+                if argument not in meta or not sources:
+                    # Not used by the view of a plot node, or not connected
                     continue
                 if len(sources) > 1:
                     names = member_names([(s.node.name, s.name) for s in sources])
@@ -1444,7 +1448,7 @@ class NodeViewer(QGraphicsView):
                     port_routes = routes_of(sources[0].node)
                 if port_routes is None:
                     continue
-                if meta.get(port.name, {}).get("all_routes"):
+                if meta[argument].get("all_routes"):
                     combined.setdefault(node, []).extend(port_routes)
                     continue
                 if found is not None and port_routes != found:
