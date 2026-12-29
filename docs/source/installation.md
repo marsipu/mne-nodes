@@ -150,7 +150,7 @@ one of the [example datasets](user-guide/data.md#example-datasets) for it. The
 dialog shows which are already on your computer. With a slow internet
 connection, use the tiny BIDS data, which need no download. Restart the tour any
 time with
-**Help > Restart Welcome Tour**. Your open pipeline and dataset are not changed
+**About > Restart Welcome Tour**. Your open pipeline and dataset are not changed
 by the tour and are reopened when it ends.
 
 Next: [Build and run a pipeline](user-guide/pipelines.md).

@@ -269,6 +269,9 @@ Runs also watch the memory, unless you disable **Watch memory** in the settings:
 * If a single recording doesn't fit into the memory, the run stops with a message
   before the system freezes.
 
+**About > About this system** lists the median time and highest memory measured for
+each function.
+
 The measurements are in `performance.jsonl` next to the
 [settings file](settings.md). They contain names of functions and the size of the
 data, but not of recordings, and never leave your device. Delete the file to start

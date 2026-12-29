@@ -69,6 +69,8 @@ authors. Versions up to 0.1.1 are described on the
 * `recon-all` is a built-in node, so FreeSurfer reconstructions need no plugin. It is
   skipped for subjects that already have a finished reconstruction. See
   [Run FreeSurfer](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
+* **About > About this system** shows your device, the versions of the installed packages
+  and the time and memory measured for nodes in earlier runs.
 * **BIDS > Open subject in FreeView...** shows the T1 image and surfaces of a
   FreeSurfer subject.
 * Functions of MNE-Python that need FreeSurfer, e.g. `make_scalp_surfaces`, are
@@ -76,6 +78,7 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Changed
 
+* The **Help** menu is now called **About**.
 * A new run reuses the tab of a finished run and replaces its output. Another
   tab opens only while a run is still in progress. The tabs are named **Run 1**,
   **Run 2** and so on instead of **Process 0**.

@@ -69,18 +69,20 @@ def test_main_window_lifecycle(settings, qtbot, tmp_path):
 
 
 def test_documentation_action_opens_online_docs(main_window, monkeypatch):
-    """The Help menu opens the online documentation in the default browser."""
+    """The About menu opens the online documentation in the default browser."""
     opened_urls = []
     monkeypatch.setattr(
         "mne_nodes.gui.main_window.QDesktopServices.openUrl",
         lambda url: opened_urls.append(url) or True,
     )
-    help_menu_action = next(
-        action for action in main_window.menuBar().actions() if action.text() == "&Help"
+    about_menu_action = next(
+        action
+        for action in main_window.menuBar().actions()
+        if action.text() == "&About"
     )
     documentation_action = next(
         action
-        for action in help_menu_action.menu().actions()
+        for action in about_menu_action.menu().actions()
         if action.text() == "&Documentation"
     )
 
@@ -248,20 +250,20 @@ def test_replacing_input_node_removes_previous_dataset(main_window):
 
 
 def test_restart_welcome_tour_action(ct, main_window, monkeypatch):
-    """The Help action must start a tour even after the first session."""
+    """The menu action must start a tour even after the first session."""
     calls = []
     ct.settings.set("first_start", False)
     monkeypatch.setattr(
         main_window, "initialize_welcome_tour", lambda **kwargs: calls.append(kwargs)
     )
-    help_menu = next(
+    about_menu = next(
         menu
         for menu in main_window.menuBar().findChildren(QMenu)
-        if menu.title() == "&Help"
+        if menu.title() == "&About"
     )
     action = next(
         action
-        for action in help_menu.actions()
+        for action in about_menu.actions()
         if action.text() == "&Restart Welcome Tour"
     )
     action.trigger()
@@ -903,7 +905,7 @@ def test_welcome_tour_decline_or_failure_keeps_session(
             "mne_nodes.gui.main_window.ErrorDialog",
             lambda *args: SimpleNamespace(exec=lambda: errors.append(args[0])),
         )
-        # The help menu sets up the reopened pipeline, as startup does.
+        # The About menu sets up the reopened pipeline, as startup does.
         main_window.restart_welcome_tour()
         assert "Tour construction failed" in str(errors[0])
         assert "example_plugin" not in ct.get("plugin_meta")

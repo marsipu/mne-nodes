@@ -189,6 +189,11 @@ def _features(quantity: str, record: dict) -> list[float]:
     return [math.log(max(1, record.get(key) or 1)) for key in keys]
 
 
+def measurements_path(settings) -> Path:
+    """Return the file with the measurements, next to the settings of the device."""
+    return Path(settings.settings_path).with_name(FILE_NAME)
+
+
 class Measurements:
     """The measurements of this device, by function."""
 
@@ -244,6 +249,26 @@ class Measurements:
             temporary.replace(self.path)
         self._position = 0
         self.records = {}
+
+    def summary(self) -> list[tuple[str, int, float, float]]:
+        """Return each function with its measurements used for estimates.
+
+        These are their number, the median seconds and the highest memory in GB, which
+        is NaN if it was not measured.
+        """
+        names = {OTHER: "Loading, saving and other steps", START: "Start of a process"}
+        rows = []
+        for function, records in self.records.items():
+            seconds = [r["seconds"] for r in records if r.get("seconds") is not None]
+            memory = [r["memory"] for r in records if r.get("memory") is not None]
+            if seconds:
+                name = function
+                for key, text in names.items():
+                    name = name.replace(key, text)
+                highest = round(max(memory) / 1024**3, 2) if memory else math.nan
+                median = round(float(np.median(seconds)), 2)
+                rows.append((name, len(seconds), median, highest))
+        return rows
 
     def predict(self, quantity: str, target: dict) -> float | None:
         """Estimate ``"seconds"`` or ``"memory"`` of a function for a data size.
@@ -380,7 +405,7 @@ class RunPerformance:
     def __init__(self, pipeline, script: str, load: float | None = None):
         self.ct = pipeline.ct
         self.pipeline = pipeline
-        path = Path(self.ct.settings.settings_path).with_name(FILE_NAME)
+        path = measurements_path(self.ct.settings)
         self.measurements = Measurements(path)
         # Share of the CPU used by other applications
         self.load = psutil.cpu_percent(0.2) / 100 if load is None else load

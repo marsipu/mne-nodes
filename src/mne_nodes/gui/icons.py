@@ -93,13 +93,14 @@ ICONS = {
     "yes": "mdi6.check",
     "no": "mdi6.close",
     "table": "mdi6.table-edit",
-    # Help and messages
+    # About and messages
     "tour": "mdi6.map-marker-path",
     "documentation": "mdi6.book-open-variant",
     "github": "mdi6.github",
     "error": "mdi6.alert-circle-outline",
     "info": "mdi6.information-outline",
     "license": "mdi6.license",
+    "system": "mdi6.desktop-tower-monitor",
 }
 
 
