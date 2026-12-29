@@ -43,6 +43,7 @@ from mne_nodes.gui.node.base_node import (
 )
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.parameter.condition_gui import ConditionGui
+from mne_nodes.gui.parameter.multitype_gui import MultiTypeGui
 from mne_nodes.gui.parameter.param import align_titles
 from mne_nodes.gui.widget_registry import dialog_parent
 
@@ -307,6 +308,9 @@ class FunctionNode(BaseNode):
         self._parameter_dialog = None
         self.param_proxy = self.add_widget(self.param_box)
         self._fit_parameters()
+        for gui in self.parameter_guis.values():
+            if isinstance(gui, MultiTypeGui):
+                gui.typeChanging.connect(self._parameter_type_changing)
         # In compact nodes, this button in the upper-right corner replaces the
         # parameters in the node and opens them in a window.
         self.parameter_button = QToolButton()
@@ -548,6 +552,21 @@ class FunctionNode(BaseNode):
             panel.setFixedSize(
                 hint.width() + scrollbar, min(hint.height(), _MAX_PANEL_HEIGHT)
             )
+
+    def _parameter_type_changing(self, changing: bool) -> None:
+        """Fit the node to a parameter of another type without moving other nodes."""
+        self._drawing = True
+        if changing:
+            return
+        try:
+            self._fit_parameters()
+            invalidate_layouts(self.param_box)
+            self.param_proxy.updateGeometry()
+            self.param_proxy.resize(QSizeF(self.param_box.sizeHint()))
+        finally:
+            self._drawing = False
+        if self.scene() is not None:
+            self.draw_node()
 
     def apply_font(self) -> None:
         """Take over a changed application font."""

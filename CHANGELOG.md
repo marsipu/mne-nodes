@@ -183,6 +183,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* Nodes with a parameter of several types, e.g. `n_jobs`, are only as large as the
+  selected type needs. Before, they left space for the editors of all types.
 * If the folder for results is missing, e.g. after you emptied the dataset, canceling the
   question for a new one neither shows an error nor locks the node graph. You are asked
   again when you run the pipeline. The default folder is created again without asking. See
