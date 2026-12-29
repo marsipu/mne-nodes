@@ -46,8 +46,10 @@ authors. Versions up to 0.1.1 are described on the
   settings to stop at the first error as before. See
   [When a node fails](https://marsipu.github.io/mne-nodes/user-guide/errors.html#when-a-node-fails).
 * The plots of a run open next to each other in one window, where you compare them e.g.
-  by route, condition, task or subject. This includes Matplotlib figures, which can get
-  the same scale, 3D plots and the Qt data browser of MNE. Disable
+  by route, condition, recording, task or subject. This includes Matplotlib figures, 3D
+  plots and the Qt data browser of MNE, also of recordings processed in parallel. Lines
+  and brains can get the same scale, and brains share one sidebar with their controls.
+  Disable
   **Compare plots in one window** in the settings to open each plot
   in a window of its own as before. See
   [Compare plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#compare-plots).

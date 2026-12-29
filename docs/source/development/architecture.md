@@ -134,7 +134,9 @@ of the recording. Other plot windows, e.g. of PyVista or the data browser of MNE
 taken over with the same labels after the function returned.
 `gui.plot_manager.PlotManager` shows all of them in the process of the run, embedding
 the original windows. Workers for parallel recordings send pickled copies of their
-Matplotlib figures to it and keep other windows, which can't be copied. With
+Matplotlib figures to it. Other windows can't be copied, so workers send the arguments
+of the plot function and the run calls it again. `gui.brain_controls` moves the controls
+of one brain next to the plots and applies its changes to all brains shown. With
 `backend.plot_windows`, the app counts and closes the windows of all processes of a
 run through a temporary folder.
 

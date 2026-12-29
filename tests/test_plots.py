@@ -21,10 +21,12 @@ from mne_nodes.backend.pipeline_utils import (
     wait_for_plots,
 )
 from mne_nodes.backend.plot_collection import (
+    call_plotting,
     plot_labels,
-    receive_figures,
+    receive_plots,
     start_collection,
 )
+from mne_nodes.backend.plot_images import close_kept_plots
 from mne_nodes.backend.plot_windows import FOLDER_ENV, RunPlots
 from mne_nodes.backend.report_figures import capture_figures
 
@@ -103,24 +105,44 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     assert len(open_plot_windows()) == 2
     plt.close("all")
 
-    # Other windows, e.g. 3D plots, are compared too, but not sent by workers.
-    def plot_window(condition):
-        with plot_labels(Node="window", Condition=condition):
-            window = QMainWindow()
-            window.show()
+    # Other windows, e.g. 3D plots, are compared too. The run opens those of workers
+    # again, unless their function is not only for plotting or gets unusual data.
+    def open_window(data=None):
+        window = QMainWindow()
+        window.show()
         return window
 
+    def plot_window(condition, data=None):
+        with plot_labels(Node="window", Condition=condition):
+            return call_plotting(open_window, {"data": data})
+
     worker_window = plot_window("worker")
-    assert worker_window.isWindow()
+    assert worker_window.isVisible()
     worker_window.close()
+    plot_collection.start_plot_node(repeatable=True)
+    worker_window = plot_window("worker", data=lambda: None)
+    assert worker_window.isVisible()
+    worker_window.close()
+    # Later nodes of the worker can still use it.
+    worker_window = plot_window("worker", data=[1])
+    assert not worker_window.isVisible()
+    close_kept_plots()
+    assert len(list(tmp_path.glob("call-*"))) == 1
 
     collection = plot_collection._collection
-    monkeypatch.setattr(collection, "_receive", plot_collection._show_in_manager)
-    show_window = plot_collection._show_window_in_manager
-    monkeypatch.setattr(collection, "_receive_window", show_window)
+    monkeypatch.setattr(collection, "_sender", None)
+    plotted = []
+
+    def plot_again(name, arguments):
+        plotted.append((name, arguments))
+        open_window(**arguments)
+
+    monkeypatch.setattr(collection, "plot", plot_again)
     # The first figure opens the manager, which is no plot itself.
     plot_recording("audvis")
-    receive_figures(tmp_path)
+    receive_plots(tmp_path)
+    assert plotted == [("window", {"data": [1]})]
+    assert not list(tmp_path.glob("*-*"))
     # It deletes itself when it is closed.
     manager = PlotManager.instance()
     assert open_plot_windows() == [manager]
@@ -147,6 +169,19 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(canvas, "draw_idle", lambda: redrawn.append(True))
     manager.update_view()
     assert not redrawn
+
+    # All recordings can be compared at once, whatever they differ in.
+    for subject, run in (("b", "1"), ("a", "10"), ("a", "2")):
+        with plot_labels(Node="recordings", Subject=subject, Run=run):
+            plt.figure().show()
+    manager.node_combo.setCurrentText("recordings")
+    manager.node_combo.activated.emit(0)
+    assert manager.compare_combo.currentText() == "Recording"
+    assert not manager.filter_combos
+    grid = manager._grid
+    panes = [grid.itemAt(index).widget() for index in range(grid.count())]
+    titles = [p.title.text() for pane in panes for p in manager.plots if p.pane is pane]
+    assert titles == ["Subject: a, Run: 2", "Subject: a, Run: 10", "Subject: b, Run: 1"]
 
     windows = [plot_window(condition) for condition in ("left", "right")]
     assert [plot.window for plot in manager.plots[-2:]] == windows
@@ -182,6 +217,54 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     manager.close()
     assert plt.get_fignums() == []
     plt.switch_backend(backend)
+
+
+@pytest.mark.native_window
+def test_brains_share_controls(qtbot, monkeypatch):
+    """The sidebar of one brain also controls the others, and those shown later."""
+    import mne
+    import numpy as np
+
+    from mne_nodes.gui.plot_manager import PlotManager
+    from tests.conftest import tiny_derivatives_root
+
+    monkeypatch.setattr(plot_collection, "_collection", None)
+    monkeypatch.setattr(PlotManager, "_instance", None)
+    monkeypatch.setattr(held_plots, "_enabled", False)
+    monkeypatch.setattr(held_plots, "_holding", False)
+    for name in held_plots._SHOW_METHODS:
+        monkeypatch.setattr(QWidget, name, getattr(QWidget, name))
+    # VTK needs native windows, but they don't have to appear on screen.
+    held_plots.hold_plots()
+    start_collection()
+    manager = PlotManager.instance()
+    manager.show()
+    subjects_dir = tiny_derivatives_root / "subjects"
+    with mne.viz.use_3d_backend("pyvistaqt"):
+        for subject, condition in (("a", "left"), ("b", "left"), ("b", "right")):
+            data = np.linspace(1, 10, 500).reshape(100, 5)
+            vertices = [np.arange(100), np.array([], int)]
+            stc = mne.SourceEstimate(data, vertices, 0, 0.1, "fsaverage")
+            with plot_labels(Node="brain", Subject=subject, Condition=condition):
+                stc.plot(subjects_dir=subjects_dir, hemi="lh", smoothing_steps=1)
+    first, second, later = (plot.brain for plot in manager.plots)
+    manager.compare_combo.setCurrentText("Subject")
+    manager.compare_combo.activated.emit(0)
+    controls = manager.brain_controls
+    assert controls.brains == [first, second]
+    first._renderer._widgets["time_slider"].set_value(2)
+    first.widgets["surf"].set_value("white")
+    first.update_lut(fmax=8)
+    assert second._current_time == first._current_time == pytest.approx(0.2)
+    assert (second._surf, second._data["fmax"]) == ("white", 8)
+    # Closing the brain whose controls are shown leaves those of another one.
+    manager.plots[0].window.close()
+    qtbot.waitUntil(lambda: len(manager.plots) == 2)
+    assert controls._leader is second and controls._panel.isVisible()
+    # The conditions of the other subject are compared now.
+    assert controls.brains == [second, later]
+    assert later._current_time == pytest.approx(0.2)
+    manager.close()
 
 
 def test_plots_open_after_run(qtbot, monkeypatch):

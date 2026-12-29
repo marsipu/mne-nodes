@@ -1,5 +1,6 @@
 """A window showing the plots of a run next to each other."""
 
+import re
 from contextlib import suppress
 from dataclasses import dataclass, field
 
@@ -17,12 +18,17 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.held_plots import is_holding
+from mne_nodes.gui.brain_controls import BrainControls, find_brain
 from mne_nodes.gui.gui_utils import fit_to_window
 
 NODE = "Node"
 FIGURE = "Figure"
+# Compares all recordings, whatever they differ in
+RECORDING = "Recording"
+# Labels that do not tell recordings apart
+_NO_ENTITIES = (NODE, FIGURE, "Route", "Condition", "Group")
 # What to compare first, if there are several of them. Others follow.
-_ORDER = ("Route", "Condition", "Task", "Session", "Run", "Subject", "Group")
+_ORDER = ("Route", "Condition", RECORDING, "Task", "Session", "Run", "Subject", "Group")
 # Panes don't get smaller than this, the window scrolls instead.
 _PANE_SIZE = (380, 300)
 
@@ -37,6 +43,8 @@ class _Plot:
     labels: dict[str, str]
     pane: QWidget
     title: QLabel
+    # Only for 3D brains of MNE
+    brain: object | None = None
     # The y-limits it was drawn with, while a common scale is used
     limits: dict = field(default_factory=dict)
     # The y-limits of all axes when it was redrawn last
@@ -52,7 +60,7 @@ def _is_closed(window: QWidget) -> bool:
 
 
 class PlotManager(QWidget):
-    """Compares the plots of a node, e.g. by route, condition or task.
+    """Compares the plots of a node, e.g. by route, condition, recording or task.
 
     Each label of the plots with several values can be compared. The others are
     selected above the plots. A pane keeps the window made for the plot, e.g. by
@@ -80,6 +88,9 @@ class PlotManager(QWidget):
         self.compare_label = QLabel("Compare")
         self.compare_combo = QComboBox()
         self.compare_combo.activated.connect(self._compare_selected)
+        for combo in (self.node_combo, self.compare_combo):
+            # They are filled again whenever plots are added.
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         controls.addWidget(self.compare_label)
         controls.addWidget(self.compare_combo)
         self._filters = QHBoxLayout()
@@ -88,7 +99,8 @@ class PlotManager(QWidget):
         controls.addStretch()
         self.scale_box = QCheckBox("Same scale")
         self.scale_box.setToolTip(
-            "Use the same y-axis for lines in figures next to each other"
+            "Use the same y-axis for lines and the same colors for brains next to "
+            "each other"
         )
         self.scale_box.toggled.connect(self._update_scale)
         controls.addWidget(self.scale_box)
@@ -98,7 +110,11 @@ class PlotManager(QWidget):
         self._container = QWidget()
         self._grid = QGridLayout(self._container)
         self._area.setWidget(self._container)
-        layout.addWidget(self._area, 1)
+        self.brain_controls = BrainControls()
+        content = QHBoxLayout()
+        content.addWidget(self.brain_controls)
+        content.addWidget(self._area, 1)
+        layout.addLayout(content, 1)
         self._rows: list[list[_Plot]] = []
 
     def sizeHint(self) -> QSize:
@@ -144,7 +160,8 @@ class PlotManager(QWidget):
         window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, False)
         window.show()
         window.installEventFilter(self)
-        self.plots.append(_Plot(window, figure, labels, pane, title))
+        brain = find_brain(window) if figure is None else None
+        self.plots.append(_Plot(window, figure, labels, pane, title, brain))
         self.update_view()
         if not self.isVisible() and not is_holding():
             self.open_window()
@@ -182,6 +199,7 @@ class PlotManager(QWidget):
                     plot.window.close()
             self.plots = []
             self._rows = []
+            self.brain_controls.show_brains("", [])
             self.deleteLater()
         super().closeEvent(event)
 
@@ -199,10 +217,30 @@ class PlotManager(QWidget):
             for name in names
             if name not in (NODE, FIGURE) and len(self._values(plots, name)) > 1
         ]
+        if len(self._entities(plots)) > 1:
+            varying.append(RECORDING)
         return sorted(
             varying,
             key=lambda name: _ORDER.index(name) if name in _ORDER else len(_ORDER),
         )
+
+    def _entities(self, plots: list[_Plot]) -> list[str]:
+        """Return the labels in which the recordings of the plots differ."""
+        names = dict.fromkeys(name for plot in plots for name in plot.labels)
+        return [
+            name
+            for name in names
+            if name not in _NO_ENTITIES and len(self._values(plots, name)) > 1
+        ]
+
+    @staticmethod
+    def _recording_key(plot: _Plot, entities: list[str]) -> list[list]:
+        """Sort recordings by their labels, with run 2 before run 10."""
+        values = (plot.labels.get(name, "") for name in entities)
+        return [
+            [int(part) if part.isdecimal() else part for part in re.split(r"(\d+)", v)]
+            for v in values
+        ]
 
     def _node_selected(self) -> None:
         self._selected[NODE] = self.node_combo.currentText()
@@ -243,7 +281,12 @@ class PlotManager(QWidget):
             widget.hide()
             widget.deleteLater()
         self.filter_combos = {}
+        entities = self._entities(plots)
         for name in names:
+            if len(entities) > 1 and (
+                name == RECORDING or (compared == RECORDING and name in entities)
+            ):
+                continue
             # Only offer what exists for the values selected before.
             values = self._values(plots, name)
             if name == compared or len(values) < 2:
@@ -255,44 +298,62 @@ class PlotManager(QWidget):
             self._filters.addWidget(QLabel(name))
             self._filters.addWidget(combo)
             plots = [plot for plot in plots if plot.labels.get(name, "") == value]
-        self._show_plots(plots, compared)
+        if compared == RECORDING:
+            # Parallel recordings arrive in any order.
+            plots = sorted(plots, key=lambda plot: self._recording_key(plot, entities))
+            values = [
+                ", ".join(f"{n}: {p.labels.get(n, 'None')}" for n in entities)
+                for p in plots
+            ]
+        else:
+            values = [p.labels.get(compared, "") if compared else "" for p in plots]
+        self._show_plots(plots, compared, values)
+        shown = [plot.brain for plot in plots if plot.brain is not None]
+        self.brain_controls.show_brains(node, shown)
+        self.scale_box.setVisible(any(self._rows) or len(shown) > 1)
+        self._update_scale()
 
-    def _show_plots(self, plots: list[_Plot], compared: str | None) -> None:
-        """Show a column per compared value and a row per figure of a call."""
+    def _show_plots(
+        self, plots: list[_Plot], compared: str | None, values: list[str]
+    ) -> None:
+        """Show a column per compared value and a row per figure of a call.
+
+        ``values`` are those of the plots.
+        """
         self._restore_scale()
         while self._grid.count():
             self._grid.takeAt(0)
         numbers = self._values(plots, FIGURE)
-        columns = self._values(plots, compared) if compared else [""]
+        columns = list(dict.fromkeys(values))
         self._rows = [
             [p for p in plots if p.figure and p.labels.get(FIGURE) == n]
             for n in numbers
         ]
-        self.scale_box.setVisible(any(self._rows))
         # A single row or column is wrapped to use the space of the window.
         n_wrapped = 1
         while n_wrapped**2 < len(plots):
             n_wrapped += 1
         single = len(numbers) == 1 or len(columns) == 1
-        for index, plot in enumerate(plots):
-            value = plot.labels.get(compared, "") if compared else ""
+        for index, (plot, value) in enumerate(zip(plots, values, strict=True)):
             if single:
                 row, column = divmod(index, n_wrapped)
             else:
                 row = numbers.index(plot.labels.get(FIGURE, ""))
                 column = columns.index(value)
-            plot.title.setText(f"{compared}: {value or 'None'}")
+            title = f"{compared}: {value or 'None'}"
+            plot.title.setText(value if compared == RECORDING else title)
             plot.title.setVisible(compared is not None)
             self._grid.addWidget(plot.pane, row, column)
         for plot in self.plots:
             plot.pane.setVisible(plot in plots)
-        self._update_scale()
 
     # Scale ############################################################################
     def _update_scale(self) -> None:
         """Use a common y-axis for the same axes of the figures in a row."""
         self._restore_scale()
+        self.brain_controls.restore_scale()
         if self.scale_box.isChecked():
+            self.brain_controls.share_scale()
             for plots in self._rows:
                 axes = [plot.figure.axes for plot in plots]
                 if len({len(group) for group in axes}) != 1:
