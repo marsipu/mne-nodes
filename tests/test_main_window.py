@@ -250,6 +250,21 @@ def test_change_derivative_storage(main_window, monkeypatch, tmp_path, case, sto
         freesurfer.reconstructions.open_freeview()
         assert opened == ["sub-new"]
 
+        # Subjects are only deleted after a confirmation, others are kept.
+        for part in ("mri", "surf", "label"):
+            (tmp_path / "other" / "sub-other" / part).mkdir(parents=True)
+        freesurfer.reload()
+        answer = Mock(return_value=False)
+        monkeypatch.setattr(
+            "mne_nodes.gui.dialogs.freesurfer_coregistration_dialog.ask_user", answer
+        )
+        freesurfer.reconstructions.delete_button.click()
+        assert (tmp_path / "other" / "sub-new").is_dir()
+        answer.return_value = True
+        freesurfer.reconstructions.delete_button.click()
+        assert [p.name for p in (tmp_path / "other").iterdir()] == ["sub-other"]
+        assert freesurfer.reconstructions.subjects.model._data == ["sub-other"]
+
 
 def test_replacing_input_node_removes_previous_dataset(main_window):
     """Replacing the input must remove the old node, scene item and connections."""

@@ -145,6 +145,30 @@ def import_freesurfer_subjects(
     return imported
 
 
+def delete_freesurfer_subjects(
+    subjects: list[str],
+    subjects_dir: Path,
+    *,
+    worker_signals: WorkerSignals | None = None,
+) -> None:
+    """Delete subjects from a subjects directory, but not the targets of links.
+
+    Each subject is moved away first, so that a subject with files in use is kept
+    as a whole and no partial subject is left behind.
+    """
+    paths = [subjects_dir / subject for subject in subjects]
+    for path in paths:
+        if path.parent != subjects_dir or not is_freesurfer_subject(path):
+            raise ValueError(f"Not a FreeSurfer subject: {path}")
+    worker_signals = worker_signals or WorkerSignals()
+    worker_signals.pgbar_max.emit(len(paths))
+    for number, path in enumerate(paths, 1):
+        worker_signals.pgbar_text.emit(f"Deleting FreeSurfer subject: {path.name}")
+        with TemporaryDirectory(prefix=".mne-nodes-delete-", dir=subjects_dir) as trash:
+            path.rename(Path(trash) / path.name)
+        worker_signals.pgbar_n.emit(number)
+
+
 _DISCOVER = r"""
 set -e
 python=$1

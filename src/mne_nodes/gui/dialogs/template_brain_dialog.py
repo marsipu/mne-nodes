@@ -1,4 +1,4 @@
-"""Dialog to assign a template brain to participants without an MRI."""
+"""Dialog to assign a template brain to participants."""
 
 from qtpy.QtCore import QSize, Signal
 from qtpy.QtWidgets import (
@@ -13,7 +13,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
 from mne_nodes.backend.template_brain import (
     FSAVERAGE,
-    ParticipantWithoutMRI,
+    ParticipantBrains,
     fetch_fsaverage,
     fsaverage_is_unreadable,
 )
@@ -25,10 +25,16 @@ from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.widgets.list_widgets import CheckList
 
 
-def _participant_text(participant: ParticipantWithoutMRI) -> str:
+def _participant_text(participant: ParticipantBrains) -> str:
     """Describe the recordings and the current brains of a participant."""
     count = len(participant.assignments)
-    brains = sorted({name or "no brain" for name in participant.assignments.values()})
+    default = f"{participant.own} (own)" if participant.own else "no brain"
+    brains = sorted(
+        {
+            default if name in (None, "", participant.own) else name
+            for name in participant.assignments.values()
+        }
+    )
     text = ", ".join(brains)
     if participant.unresolved and brains != ["no brain"]:
         text += ", not available for all recordings"
@@ -37,14 +43,14 @@ def _participant_text(participant: ParticipantWithoutMRI) -> str:
 
 
 class TemplateBrainDialog(BaseDialog):
-    """Assign a brain to all recordings of participants without an MRI."""
+    """Assign a brain to all recordings of participants."""
 
     close_button = False
     # Emits what was done
     assigned = Signal(str)
 
     def __init__(
-        self, controller, participants: list[ParticipantWithoutMRI], parent=None
+        self, controller, participants: list[ParticipantBrains], parent=None
     ) -> None:
         super().__init__(parent)
         self.ct = controller
@@ -54,9 +60,10 @@ class TemplateBrainDialog(BaseDialog):
         self.setWindowTitle("Assign template brain")
         layout = QVBoxLayout(self)
         description = QLabel(
-            "Use another brain for participants without a FreeSurfer reconstruction "
-            "of their own. Source locations are then less accurate. Participants "
-            "with their own reconstruction are not listed."
+            "Use another brain for participants, e.g. if they have no FreeSurfer "
+            "reconstruction of their own. Source locations are then less accurate. "
+            "An own reconstruction is kept and used again if you remove the "
+            "assignment."
         )
         description.setWordWrap(True)
         layout.addWidget(description)
@@ -108,9 +115,9 @@ class TemplateBrainDialog(BaseDialog):
         """Assign the brain to the checked participants."""
         brain = self.brain.currentData()
         participants = [self.participants[text] for text in self.checked]
-        if brain is not None and not (
-            self._confirm_trans(participants, brain) and self._provide(brain)
-        ):
+        if not self._confirm_trans(participants, brain):
+            return
+        if brain is not None and not self._provide(brain):
             return
         recordings = [name for p in participants for name in p.assignments]
         with gui_error():
@@ -125,20 +132,24 @@ class TemplateBrainDialog(BaseDialog):
             )
 
     def _confirm_trans(
-        self, participants: list[ParticipantWithoutMRI], brain: str
+        self, participants: list[ParticipantBrains], brain: str | None
     ) -> bool:
         """Warn about transformations that belong to another brain."""
         outdated = [
             f"sub-{p.label}"
             for p in participants
-            if p.has_trans and set(p.assignments.values()) != {brain}
+            if p.has_trans
+            # Without any brain, the transformation is not used.
+            and (brain or p.own)
+            and {name or p.own for name in p.assignments.values()} != {brain or p.own}
         ]
         return not outdated or bool(
             ask_user(
                 "These participants already have a transformation, which was made for "
-                f"another MRI and is wrong for {brain}: {', '.join(outdated)}.\n\n"
+                f"another MRI and is wrong for {brain or 'their own'}: "
+                f"{', '.join(outdated)}.\n\n"
                 "It is not deleted. Run the coregistration again for these "
-                "participants before using it. Assign the brain now?",
+                "participants before using it. Change the brain now?",
                 parent=self,
             )
         )

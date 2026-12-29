@@ -25,6 +25,13 @@ Nodes always use this directory. Functions with a parameter for it, e.g.
 The import copies the checked subjects. It never overwrites existing subjects
 and never changes the originals.
 
+To delete subjects, select them in the **Reconstructions** tab and click **Delete
+selected...**. This deletes their folders with all files and cannot be undone. If you
+chose another folder for the subjects, they are deleted there, so other datasets using
+this folder lose them too. Of a linked subject, only the link is deleted. Transformations,
+pipeline results and [assignments](coregistration.md#participants-without-an-mri) to
+recordings are kept: assign another brain to recordings that used a deleted subject.
+
 The fsaverage of MNE-Python already includes BEM surfaces, a BEM solution and source
 spaces. An fsaverage from a FreeSurfer installation can lack them. mne-nodes uses an
 existing fsaverage as it is. On Windows, a

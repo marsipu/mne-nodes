@@ -80,9 +80,9 @@ authors. Versions up to 0.1.1 are described on the
   comes with mne-nodes and needs no download. The dialog shows which datasets
   are already on your computer. See
   [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
-* Assign fsaverage or another brain to participants without an MRI with **Assign
-  template brain...** in the **Coregistration** tab. fsaverage is downloaded if
-  necessary. See
+* Assign fsaverage or another brain to participants with **Assign template
+  brain...** in the **Coregistration** tab, e.g. if they have no MRI, but also instead
+  of their own reconstruction. fsaverage is downloaded if necessary. See
   [Participants without an MRI](https://marsipu.github.io/mne-nodes/user-guide/coregistration.html#participants-without-an-mri).
 * **Add from events...** in **BIDS > Events and conditions** turns events into
   conditions of the same name, so that you don't have to define each. See
@@ -90,6 +90,9 @@ authors. Versions up to 0.1.1 are described on the
 * `recon-all` is a built-in node, so FreeSurfer reconstructions need no plugin. It is
   skipped for subjects that already have a finished reconstruction. See
   [Run FreeSurfer](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
+* Delete FreeSurfer subjects with **Delete selected...** in the **Reconstructions**
+  tab of **BIDS > FreeSurfer and coregistration...**. See
+  [Use existing reconstructions](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#use-existing-reconstructions).
 * **Open in FreeView** in **BIDS > FreeSurfer and coregistration...** shows the T1
   image and surfaces of a FreeSurfer subject.
 * Functions of MNE-Python that need FreeSurfer, e.g. `make_scalp_surfaces`, are

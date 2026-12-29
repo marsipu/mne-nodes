@@ -13,12 +13,12 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.backend.freesurfer import start_freeview
+from mne_nodes.backend.freesurfer import delete_freesurfer_subjects, start_freeview
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregWidget
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
-from mne_nodes.gui.dialogs.user_interaction import warning_message
+from mne_nodes.gui.dialogs.user_interaction import ask_user, warning_message
 from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import SimpleList
@@ -26,10 +26,11 @@ from mne_nodes.gui.widgets.misc_widgets import LinkLabel
 
 
 class ReconstructionsWidget(QWidget):
-    """Show the available FreeSurfer subjects."""
+    """Show, import and delete the available FreeSurfer subjects."""
 
     subjects_changed = Signal()
     folders_requested = Signal()
+    delete_requested = Signal()
     # Keep the processes of FreeView, whose windows stay open without the dialog
     processes: ClassVar[list[subprocess.Popen]] = []
 
@@ -37,7 +38,9 @@ class ReconstructionsWidget(QWidget):
         super().__init__(parent)
         self.ct = controller
         layout = QVBoxLayout(self)
-        self.subjects = SimpleList([], title="Available subjects")
+        self.subjects = SimpleList(
+            [], extended_selection=True, title="Available subjects"
+        )
         self.subjects.view.doubleClicked.connect(self.open_freeview)
         layout.addWidget(self.subjects, 1)
         self.location = LinkLabel(
@@ -60,9 +63,12 @@ class ReconstructionsWidget(QWidget):
             "exist."
         )
         self.freeview_button.clicked.connect(self.open_freeview)
+        self.delete_button = QPushButton(icon("delete"), "Delete selected...")
+        self.delete_button.clicked.connect(self.delete_requested)
         buttons = QHBoxLayout()
         buttons.addWidget(self.import_button)
         buttons.addWidget(self.freeview_button)
+        buttons.addWidget(self.delete_button)
         buttons.addStretch()
         layout.addLayout(buttons)
         self.refresh_subjects()
@@ -71,6 +77,42 @@ class ReconstructionsWidget(QWidget):
         dialog = FreeSurferImportDialog(self.ct, self)
         dialog.subjects_imported.connect(self.subjects_changed)
         dialog.open()
+
+    def delete_selected(self) -> None:
+        """Delete the selected subjects after a confirmation."""
+        subjects = self.subjects.get_selected()
+        subjects_dir = self.ct.subjects_dir
+        if not subjects or subjects_dir is None:
+            return
+        prompt = (
+            f"Delete {len(subjects)} FreeSurfer subject(s) from {subjects_dir}? This "
+            "deletes all their files, including BEM surfaces, and cannot be undone."
+            f"\n\n{', '.join(subjects)}\n\nRecordings using them need another brain "
+            "for source analysis. Transformations and pipeline results are kept."
+        )
+        if not subjects_dir.resolve().is_relative_to(self.ct.bids_root.resolve()):
+            prompt += (
+                "\n\nThis folder is outside of the dataset, so other datasets may "
+                "use these subjects too."
+            )
+        if not ask_user(prompt, cancel_allowed=False, parent=self):
+            return
+        try:
+            BackgroundTask.run(
+                self,
+                delete_freesurfer_subjects,
+                title="Deleting FreeSurfer subjects",
+                dialog=True,
+                subjects=subjects,
+                subjects_dir=subjects_dir,
+            )
+        except OSError as error:
+            warning_message(
+                "Not all subjects could be deleted. Close programs using their files, "
+                f"e.g. FreeView, and try again.\n\n{error}",
+                parent=self,
+            )
+        self.subjects_changed.emit()
 
     def open_freeview(self) -> None:
         """Open the selected subject, reporting problems of the setup as a warning."""
@@ -104,6 +146,7 @@ class ReconstructionsWidget(QWidget):
         self.subjects.replace_data(subjects)
         self.subjects.select(subjects[:1])
         self.freeview_button.setEnabled(bool(subjects))
+        self.delete_button.setEnabled(bool(subjects))
         self.empty.setVisible(not subjects)
         self.import_button.setEnabled(self.ct.bids_root is not None)
 
@@ -152,6 +195,7 @@ class FreeSurferDialog(BaseDialog):
         layout.addWidget(setup)
         self.tabs.currentChanged.connect(self._read_recordings)
         self.reconstructions.folders_requested.connect(self._request_folders)
+        self.reconstructions.delete_requested.connect(self._delete_subjects)
         for widget in (self.reconstructions, self.coregistration):
             widget.subjects_changed.connect(self._refresh_subjects)
         self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
@@ -180,6 +224,13 @@ class FreeSurferDialog(BaseDialog):
             warning_message("Close the coregistration operation first.", parent=self)
         else:
             self.folders_requested.emit()
+
+    def _delete_subjects(self) -> None:
+        # A running coregistration reads the files of its subject.
+        if self.coregistration.busy:
+            warning_message("Close the coregistration operation first.", parent=self)
+        else:
+            self.reconstructions.delete_selected()
 
     def reload(self) -> None:
         """Read everything again, since the folders or the dataset changed."""

@@ -25,10 +25,7 @@ from mne_nodes.backend.coregistration import (
     trans_path,
 )
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
-from mne_nodes.backend.template_brain import (
-    ParticipantWithoutMRI,
-    find_participants_without_mri,
-)
+from mne_nodes.backend.template_brain import ParticipantBrains, find_participants
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
@@ -81,7 +78,7 @@ class CoregWidget(QWidget):
         details.addWidget(self.import_button, 0, 2)
         self.template_button = QPushButton(icon("subjects"), "Assign template brain...")
         self.template_button.setToolTip(
-            "Use fsaverage or another brain for participants without an MRI."
+            "Use fsaverage or another brain for participants, also instead of their own."
         )
         self.template_button.clicked.connect(self._find_participants)
         details.addWidget(self.template_button, 0, 3)
@@ -123,22 +120,17 @@ class CoregWidget(QWidget):
         with gui_error():
             self.ct.ensure_subjects_dir()
             self._start_worker(
-                find_participants_without_mri,
+                find_participants,
                 self._choose_template,
-                title="Looking for participants without an MRI",
+                title="Looking for participants",
                 controller=self.ct,
             )
 
-    def _choose_template(self, participants: list[ParticipantWithoutMRI] | None):
+    def _choose_template(self, participants: list[ParticipantBrains] | None):
         if participants is None:
             return
         if not participants:
-            raise_user_attention(
-                "All participants have their own FreeSurfer reconstruction, so no "
-                "template brain is needed.",
-                "info",
-                parent=self,
-            )
+            raise_user_attention("No recordings found.", "info", parent=self)
             return
         dialog = TemplateBrainDialog(self.ct, participants, self)
         dialog.assigned.connect(self._template_assigned)
@@ -253,9 +245,11 @@ class CoregWidget(QWidget):
         recording = group.recordings[0]
         saved = self.ct.get("coreg_subjects", {}).get(recording.bids_path.basename)
         subject = recording.bids_path.subject
-        candidates = (saved, f"sub-{subject}", subject)
+        # Like Controller.resolve_recording_subject: never replace a missing brain,
+        # e.g. a deleted template, unasked.
+        candidates = (saved,) if saved else (f"sub-{subject}", subject)
         selected = next(
-            (s for s in candidates if s and self.mri_subject.findText(s) >= 0), ""
+            (s for s in candidates if self.mri_subject.findText(s) >= 0), ""
         )
         self.mri_subject.setCurrentText(selected)
         self._subject_changed(selected)

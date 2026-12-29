@@ -1,4 +1,4 @@
-"""Template brains for participants without a FreeSurfer reconstruction."""
+"""Brains assigned to participants, e.g. a template if they have no MRI."""
 
 import os
 from dataclasses import dataclass, field
@@ -21,8 +21,8 @@ FSAVERAGE = "fsaverage"
 
 
 @dataclass
-class ParticipantWithoutMRI:
-    """A participant without an own reconstruction, and the assigned brains."""
+class ParticipantBrains:
+    """The own reconstruction of a participant and the assigned brains."""
 
     label: str
     # Recording file name -> saved FreeSurfer subject, None if there is none
@@ -31,26 +31,27 @@ class ParticipantWithoutMRI:
     unresolved: bool = False
     # Whether a recording has a head-to-MRI transformation
     has_trans: bool = False
+    # The participant's own FreeSurfer subject, None if there is none
+    own: str | None = None
 
 
-def find_participants_without_mri(
+def find_participants(
     controller: "Controller", worker_signals: WorkerSignals
-) -> list[ParticipantWithoutMRI] | None:
-    """List the participants without an own reconstruction, None if canceled."""
+) -> list[ParticipantBrains] | None:
+    """List the participants and their brains, None if canceled."""
     available = controller.get_datatype_items("subject")
     mapping = controller.get("coreg_subjects", {})
-    recordings = [
-        recording
-        for recording in controller.available_recordings()
-        if not {f"sub-{recording.subject}", recording.subject} & set(available)
-    ]
+    recordings = controller.available_recordings()
     worker_signals.pgbar_max.emit(len(recordings))
-    participants: dict[str, ParticipantWithoutMRI] = {}
+    participants: dict[str, ParticipantBrains] = {}
     for number, recording in enumerate(recordings, 1):
         if worker_signals.was_canceled:
             return None
         label = recording.subject
-        participant = participants.setdefault(label, ParticipantWithoutMRI(label))
+        if label not in participants:
+            own = next((s for s in (f"sub-{label}", label) if s in available), None)
+            participants[label] = ParticipantBrains(label, own=own)
+        participant = participants[label]
         participant.assignments[recording.basename] = mapping.get(recording.basename)
         try:
             controller.resolve_recording_subject(recording, available=available)

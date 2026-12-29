@@ -37,11 +37,12 @@ The transformation is saved for every recording of the group.
 
 Without an MRI of a participant, you can use a template brain, usually
 [fsaverage](https://mne.tools/stable/documentation/datasets.html#fsaverage), or
-another reconstruction of the dataset.
+another reconstruction of the dataset. You can also use it instead of the
+participant's own reconstruction, e.g. to analyze all participants with the same brain.
 
 1. Click **Assign template brain...** in the **Coregistration** tab. The dialog lists
-   the participants without a reconstruction of their own. Those whose recordings
-   have no brain yet are checked.
+   all participants with the brain they use, marked with *(own)* if it is their own
+   reconstruction. Those whose recordings have no brain yet are checked.
 2. Choose the brain and click **Assign**. It applies to all recordings of the checked
    participants. If fsaverage is not in the FreeSurfer subjects directory yet, it is
    downloaded with MNE-Python and copied there, which takes about 760 MB.
@@ -66,10 +67,10 @@ Keep in mind:
   transformation again. The next run then updates the forward solutions and what
   depends on them, see [Save results](derivatives.md#when-results-are-overwritten).
 
-To remove an assignment, choose **None (remove the assignment)** as the brain. If the
-participant's own reconstruction becomes available later, the assigned brain stays in
-use. Choose the reconstruction as **FreeSurfer subject** for each group of the
-participant and fit the transformation again.
+Assigning a brain never changes the participant's own reconstruction. The assigned
+brain stays in use, also if an own reconstruction becomes available later. To use the
+own reconstruction again, choose **None (remove the assignment)** as the brain and fit
+the transformation again.
 
 ## Shared transformations
 

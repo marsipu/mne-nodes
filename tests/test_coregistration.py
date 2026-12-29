@@ -16,7 +16,7 @@ from mne_nodes.backend import coregistration as backend
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.execution import WorkerSignals
 from mne_nodes.backend.fif_header import read_fif_info
-from mne_nodes.backend.template_brain import find_participants_without_mri
+from mne_nodes.backend.template_brain import find_participants
 from mne_nodes.gui.dialogs import coreg_dialog, template_brain_dialog
 
 
@@ -553,19 +553,23 @@ def test_manual_real_mne_gui(qtbot, tmp_path, monkeypatch):
 
 
 def test_assign_template_brain(ct, qtbot, tmp_path, monkeypatch):
-    """Only participants without an MRI get a brain, once fsaverage is in place."""
+    """Checked participants get a brain, once fsaverage is in place."""
 
     def make_subject(folder, name):
         for part in ("mri", "surf", "label"):
             (folder / name / part).mkdir(parents=True)
         return folder / name
 
-    def assign(brain):
+    def assign(brain, *labels):
         """Assign a brain with the dialog and return the listed participants."""
-        listed = find_participants_without_mri(ct, WorkerSignals())
+        listed = find_participants(ct, WorkerSignals())
         dialog = template_brain_dialog.TemplateBrainDialog(ct, listed)
         qtbot.addWidget(dialog)
-        dialog.checked[:] = list(dialog.participants)
+        dialog.checked[:] = [
+            text
+            for text, p in dialog.participants.items()
+            if p.label in (labels or {r.subject for r in others})
+        ]
         dialog.brain.setCurrentIndex(dialog.brain.findData(brain))
         dialog.assign()
         return listed
@@ -592,8 +596,11 @@ def test_assign_template_brain(ct, qtbot, tmp_path, monkeypatch):
 
     # Keeping an old transformation of another MRI needs a confirmation.
     listed = assign("fsaverage")
-    assert {p.label for p in listed} == {r.subject for r in others}
-    assert all(p.unresolved for p in listed)
+    assert {p.label: p.own for p in listed} == {
+        "01": "sub-01",
+        **{r.subject: None for r in others},
+    }
+    assert all(p.unresolved == (p.own is None) for p in listed)
     questions.assert_called_once()
     fetch.assert_not_called()
     # A failed download and a broken link or folder change nothing.
@@ -618,3 +625,14 @@ def test_assign_template_brain(ct, qtbot, tmp_path, monkeypatch):
     assert fetch.call_count == 2
     assign(None)
     assert ct.get("coreg_subjects") == {own: "sub-01"}
+
+    # A template can replace an own reconstruction until it is removed again. Both
+    # need a confirmation if there is a transformation for the other brain.
+    recording = next(r for r in recordings if r.basename == own)
+    write_trans_file(backend.trans_path(recording, ct.ensure_deriv_root(False)))
+    questions.reset_mock()
+    assign("fsaverage", "01")
+    assert ct.resolve_recording_subject(recording) == "fsaverage"
+    assign(None, "01")
+    assert ct.resolve_recording_subject(recording) == "sub-01"
+    assert questions.call_count == 2
