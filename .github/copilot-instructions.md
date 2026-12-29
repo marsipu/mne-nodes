@@ -38,6 +38,9 @@ MNE-Python.
 - Other sessions may be working in this checkout. Never stash, reset, check out
   or restore changes you did not make. To compare with the committed state, use
   `git show HEAD:<path>` or a separate `git worktree`.
+- Take care of the git worktrees you create and remove them once they are not
+  needed anymore. Before removing one, make sure it holds no uncommitted or
+  unpushed work, and keep its branch.
 
 ## Commits
 
