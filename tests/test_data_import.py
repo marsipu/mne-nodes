@@ -1,7 +1,9 @@
 """Sample BIDS imports expose anatomy, segmentation and head-to-MRI transforms."""
 
 import json
+import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -13,6 +15,12 @@ from mne_bids import BIDSPath, read_raw_bids
 
 from mne_nodes.backend import bids_conversion, data_import
 from mne_nodes.backend.bids_conversion import RecordingImport, convert_recordings
+from mne_nodes.backend.bids_editing import (
+    RecordingLabels,
+    dataset_recordings,
+    relabel_recordings,
+    remove_recordings,
+)
 from mne_nodes.backend.bids_mapping import (
     BIDSRecording,
     convert_run_labels,
@@ -162,7 +170,7 @@ def test_import_selects_converted_recording(main_window, tmp_path, monkeypatch):
     """The input node can immediately use a newly converted source recording."""
     import mne_nodes
     from mne_nodes.gui.dialogs import recording_import_dialog
-    from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
+    from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
 
     monkeypatch.setattr(mne_nodes, "gui_mode", True)
     warnings = []
@@ -181,7 +189,9 @@ def test_import_selects_converted_recording(main_window, tmp_path, monkeypatch):
     (originals / "notes.bad").write_text("ignored", encoding="utf-8")
     root = tmp_path / "converted"
     root.mkdir()
-    dialog = RecordingImportDialog(main_window.controller, main_window)
+    main_window.show_recordings("import")
+    recordings_dialog = main_window.findChild(RecordingsDialog)
+    dialog = recordings_dialog.importer
     dialog.destination.setText(str(root))
     # Unreadable files in a folder are skipped and reported, not fatal.
     dialog.add_sources([originals])
@@ -191,6 +201,7 @@ def test_import_selects_converted_recording(main_window, tmp_path, monkeypatch):
     dialog._apply_pattern()
     dialog._infer_sessions()
     dialog._import()
+    assert not recordings_dialog.isVisible()
     controller = main_window.controller
     assert controller.bids_root == root
     selected = controller.selected_recordings()
@@ -211,10 +222,11 @@ def test_relabel_and_remove_recordings(main_window, tmp_path, monkeypatch):
 
     import mne_nodes
     from mne_nodes.gui.dialogs import recording_editor_dialog
-    from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
+    from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
 
     monkeypatch.setattr(mne_nodes, "gui_mode", True)
-    monkeypatch.setattr(recording_editor_dialog, "ask_user", lambda *a, **k: True)
+    answer = Mock(return_value=True)
+    monkeypatch.setattr(recording_editor_dialog, "ask_user", answer)
     monkeypatch.setattr(
         recording_editor_dialog, "ask_user_custom", lambda *a, **k: True
     )
@@ -247,7 +259,9 @@ def test_relabel_and_remove_recordings(main_window, tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
-    dialog = RecordingEditorDialog(controller, main_window)
+    main_window.show_recordings("manage")
+    recordings_dialog = main_window.findChild(RecordingsDialog)
+    dialog = recordings_dialog.editor
     assert [path.fpath.name for path in dialog.recordings] == [
         first.fpath.name,
         second.fpath.name,
@@ -255,6 +269,11 @@ def test_relabel_and_remove_recordings(main_window, tmp_path, monkeypatch):
     model = dialog.table.model
     model.setData(model.index(0, 2), "02", Qt.ItemDataRole.EditRole)
     model.setData(model.index(0, 4), "a", Qt.ItemDataRole.EditRole)
+    # Closing asks before it discards edits, and reading again keeps them.
+    answer.return_value = False
+    assert not recordings_dialog.close()
+    dialog.reload()
+    answer.return_value = True
     dialog._apply()
     moved = BIDSPath(
         subject="02",
@@ -293,6 +312,129 @@ def test_relabel_and_remove_recordings(main_window, tmp_path, monkeypatch):
         second.basename
     ]
     assert second.fpath.is_file()
+
+
+@pytest.fixture
+def tiny_copy(tmp_path):
+    """Copy the sources of the small dataset, which has sessions and MEG files."""
+    return shutil.copytree(
+        Path(__file__).parent / "tiny_bids",
+        tmp_path / "bids",
+        ignore=shutil.ignore_patterns("derivatives"),
+    )
+
+
+def test_relabel_recordings_moves_session_files(tiny_copy):
+    """Relabelling leaves no remnants, unless information would be lost."""
+    root = tiny_copy
+
+    def relabel(subject, new_subject, session):
+        recording = next(r for r in dataset_recordings(root) if r.subject == subject)
+        labels = RecordingLabels(
+            recording, new_subject, recording.task, session, recording.run or ""
+        )
+        relabel_recordings(root, [labels])
+        return (root / "participants.tsv").read_text(encoding="utf-8")
+
+    def sessions(subject):
+        return root / f"sub-{subject}" / f"sub-{subject}_sessions.tsv"
+
+    description = sessions("01").with_suffix(".json").read_bytes()
+    participants = relabel("01", "03", "a")
+    assert not (root / "sub-01").exists()
+    assert "sub-01" not in participants and "sub-03\t29\tF" in participants
+    text = sessions("03").read_text(encoding="utf-8")
+    assert "ses-a\t2000" in text and "Parkinson" in text and "ses-eeg" not in text
+    assert sessions("03").with_suffix(".json").read_bytes() == description
+
+    meg = root / "sub-02" / "ses-meg" / "meg"
+    calibration = {p.name: p.read_bytes() for p in meg.glob("*_acq-c*")}
+    assert len(calibration) == 2
+    assert "sub-02" not in relabel("02", "04", "b")
+    assert not (root / "sub-02").exists()
+    assert {p.name: p.read_bytes() for p in root.glob("sub-04/ses-b/meg/*_acq-c*")} == {
+        name.replace("sub-02_ses-meg", "sub-04_ses-b"): content
+        for name, content in calibration.items()
+    }
+
+    # The table of a removed session label has no other place.
+    relabel("03", "05", "")
+    assert "Parkinson" in sessions("03").read_text(encoding="utf-8")
+    # Different values of an existing session are kept, too.
+    sessions("05").write_text("session_id\tpathology\nses-b\tnone\n")
+    sessions("04").write_text("session_id\tpathology\nses-b\tother\n")
+    relabel("04", "05", "b")
+    assert "none" in sessions("05").read_text(encoding="utf-8")
+    assert "other" in sessions("04").read_text(encoding="utf-8")
+    # An invalid table is kept, too, instead of stopping halfway.
+    sessions("05").write_text("session_id\tpathology\nses-b\n")
+    relabel("05", "06", "c")
+    assert sessions("05").is_file()
+    moved = {(path.subject, path.session) for path in dataset_recordings(root)}
+    assert ("06", "c") in moved and ("05", "b") not in moved
+
+
+def test_remove_recordings_leaves_no_remnants(tiny_copy):
+    """Tables and sidecars forget removed recordings, but keep everything else."""
+    root = tiny_copy
+    recordings = {path.subject: path for path in dataset_recordings(root)}
+    first, second = recordings["01"], recordings["02"]
+    name = first.fpath.name
+    other = f"bids:raw:sub-01/{name}"
+    sidecar = second.copy().update(extension=".json").fpath
+    content = json.loads(sidecar.read_text(encoding="utf-8"))
+    references = {"AssociatedEmptyRoom": f"sub-01/{name}"}
+    references["IntendedFor"] = [f"bids::sub-01/{name}", other]
+    sidecar.write_text(json.dumps(content | references), encoding="utf-8")
+    broken = root / "sub-02" / "broken.json"
+    broken.write_text("{IntendedFor", encoding="utf-8")
+    # A second session with an MRI keeps the participant.
+    image = root / "sub-01" / "ses-mri" / "anat" / "sub-01_ses-mri_T1w.nii.gz"
+    image.parent.mkdir(parents=True)
+    image.touch()
+    sessions = root / "sub-01" / "sub-01_sessions.tsv"
+    with sessions.open("a", encoding="utf-8", newline="") as file:
+        file.write("ses-mri\tn/a\tn/a\n")
+    participants = root / "participants.tsv"
+
+    remove_recordings(root, [first])
+    assert not first.directory.parent.exists() and image.is_file()
+    text = sessions.read_text(encoding="utf-8")
+    assert "ses-eeg" not in text and "ses-mri" in text
+    assert "sub-01" in participants.read_text(encoding="utf-8")
+    assert json.loads(sidecar.read_text(encoding="utf-8")) == content | {
+        "IntendedFor": [other]
+    }
+    assert broken.read_text(encoding="utf-8") == "{IntendedFor"
+
+    # Invalid tables don't stop the removal halfway.
+    invalid = root / "sub-03" / "sub-03_sessions.tsv"
+    third = second.copy().update(subject="03")
+    third.directory.mkdir(parents=True)
+    shutil.copyfile(second.fpath, third.fpath)
+    invalid.write_text("session_id\tpathology\nses-meg\n")
+    scans = third.directory.parent / "sub-03_ses-meg_scans.tsv"
+    scans.write_text(f"filename\tacq_time\nmeg/{third.fpath.name}\n")
+    # Neither does a write-protected sidecar.
+    reference = {"AssociatedEmptyRoom": f"sub-03/{third.fpath.name}"}
+    sidecar.write_text(json.dumps(reference), encoding="utf-8")
+    sidecar.chmod(0o444)
+    assert remove_recordings(root, [third]) == [third.fpath.name]
+    sidecar.chmod(0o644)
+
+    # The calibration files are kept until the last MEG recording is removed. Without
+    # other data, the participant is removed with its tables.
+    broken.unlink()
+    calibration = list(second.directory.glob("*_acq-c*"))
+    assert len(calibration) == 2
+    last = second.copy().update(run="2")
+    shutil.copyfile(second.fpath, last.fpath)
+    remove_recordings(root, [second])
+    assert all(path.is_file() for path in calibration)
+    remove_recordings(root, [last])
+    assert not (root / "sub-02").exists()
+    text = participants.read_text(encoding="utf-8")
+    assert "sub-02" not in text and "sub-01" in text
 
 
 def test_convert_distinct_digitizations(tmp_path):
@@ -584,17 +726,17 @@ def test_clean_input_node_refresh_after_import_or_root_selection(
     monkeypatch.setattr(
         "mne_nodes.backend.controller.ask_user", lambda *args, **kwargs: True
     )
-    monkeypatch.setattr(
-        "mne_nodes.gui.main_window.get_user_input", lambda *args, **kwargs: target
-    )
     if action == "import-new":
         monkeypatch.setattr(
-            "mne_nodes.gui.main_window.choose_example_dataset",
-            lambda *args, **kwargs: "sample",
+            "mne_nodes.gui.dialogs.example_dataset_dialog.get_user_input",
+            lambda *args, **kwargs: target,
         )
+        from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
+
         # Use the real BackgroundTask dialog, not a mocked factory.
         monkeypatch.setattr("mne_nodes.gui_mode", True)
-        window.add_example_dataset()
+        window.show_recordings("examples")
+        window.findChild(RecordingsDialog).examples.add("sample")
     else:
         controller.bids_root = target
     assert controller.bids_root == target

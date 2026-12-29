@@ -8,6 +8,7 @@ from mne_bids import BIDSPath
 
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.performance import estimate_run
 from mne_nodes.backend.provenance import (
     SavedParameterHistory,
     inspect_parameter_history,
@@ -62,6 +63,8 @@ def inspect_selection_history(
                 groups.extend(((scope, name), name, available[name]) for name in names)
     by_name = {node.name: node for node in nodes}
     contexts = {}
+    # FreeSurfer subjects and transformations, looked up once per recording
+    anatomy = {}
     reports = {}
     report_owners = {}
     total = sum(
@@ -120,7 +123,10 @@ def inspect_selection_history(
                             "Item": entry_item,
                             "Node": name,
                             "Context": controller.processing_context(
-                                name, ancestor.description, recordings_for_entry
+                                name,
+                                ancestor.description,
+                                recordings_for_entry,
+                                anatomy,
                             ),
                         }
                     expected.append(contexts[key])
@@ -194,6 +200,10 @@ class RunPlan:
     updated: int = 0
     created: int = 0
     skipped: int = 0
+    # The selected recordings, also through groups
+    n_recordings: int = 0
+    # The expected time, None if not estimated or a node was never measured
+    seconds: float | None = None
 
 
 def _overwrites(description: dict, output: str | None = None) -> bool:
@@ -214,10 +224,12 @@ def plan_run(
     nodes: list[HistoryNode],
     worker_signals=None,
     targets: list[str] | None = None,
+    estimate: bool = False,
 ) -> RunPlan:
     """Plan only needed work, preserving unchanged saved outputs per recording.
 
-    With ``targets``, only these nodes and what they depend on are planned.
+    With ``targets``, only these nodes and what they depend on are planned. With
+    ``estimate``, the plan has the expected time of the run, if it is known.
     """
     reports = inspect_selection_history(
         controller, nodes, worker_signals=worker_signals
@@ -388,6 +400,23 @@ def plan_run(
     plan.updated = sum(status == "updated" for status in statuses.values())
     plan.created = sum(status == "created" for status in statuses.values())
     plan.skipped = sum(status == "skipped" for status in statuses.values())
+    plan.n_recordings = len(recordings)
+    if estimate:
+        # Items with the same nodes run in the same loop.
+        item_nodes = {}
+        for name, items in plan.runs.items():
+            for item in items:
+                item_nodes.setdefault((by_name[name].target, item), []).append(name)
+        loops = {}
+        for (target, item), names in item_nodes.items():
+            source = groups[item] if target == "group" else files[item][0]
+            loops.setdefault((target, *names), []).append(source)
+        forced = {node.name for node in nodes if _overwrites(node.description)}
+        plan.seconds = estimate_run(
+            controller,
+            [(target, names, sources) for (target, *names), sources in loops.items()],
+            forced,
+        )
     return plan
 
 

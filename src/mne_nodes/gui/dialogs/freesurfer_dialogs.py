@@ -1,8 +1,6 @@
-"""Dialogs for FreeSurfer setup and subject import."""
+"""FreeSurfer setup of the settings and the dialog to import FreeSurfer subjects."""
 
-import subprocess
 from pathlib import Path
-from typing import ClassVar
 
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (
@@ -14,29 +12,31 @@ from qtpy.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from mne_nodes import iswin
 from mne_nodes.backend.exception_handling import ExceptionTuple, gui_error
-from mne_nodes.backend.execution import Worker
 from mne_nodes.backend.freesurfer import (
-    FreeSurferRuntime,
+    FreeSurferCheck,
+    check_freesurfer,
     find_freesurfer_subjects,
     import_freesurfer_subjects,
     is_freesurfer_subject,
-    start_freeview,
 )
+from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.background_task import BackgroundTask
-from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, warning_message
-from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
+from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.icons import icon
-from mne_nodes.gui.widgets.list_widgets import CheckList, SimpleList
+from mne_nodes.gui.widgets.list_widgets import CheckList
+from mne_nodes.gui.widgets.misc_widgets import CollapsibleSection
 
 _LINKS = {
     "wsl": "https://learn.microsoft.com/windows/wsl/install",
     "freesurfer": "https://surfer.nmr.mgh.harvard.edu/fswiki/DownloadAndInstall",
+    "license": "https://surfer.nmr.mgh.harvard.edu/registration.html",
     "miniforge": "https://conda-forge.org/download/",
     "docs": "https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html"
     "#run-freesurfer-from-mne-nodes",
@@ -65,30 +65,24 @@ def _installation_steps() -> str:
     )
 
 
-class FreeSurferSetupDialog(QDialog):
+class FreeSurferSetupWidget(QWidget):
     """Discover FreeSurfer/WSL and explain installation without changing the OS."""
 
-    def __init__(self, controller, parent=None) -> None:
+    def __init__(self, settings: Settings, parent=None) -> None:
         super().__init__(parent)
-        self.ct = controller
-        self.setWindowTitle("FreeSurfer setup")
+        self.settings = settings
         layout = QVBoxLayout(self)
-        install_title = QLabel("Installation")
-        install_title.setObjectName("sectionTitle")
-        layout.addWidget(install_title)
         steps = QLabel(_installation_steps())
         steps.setWordWrap(True)
         steps.setOpenExternalLinks(True)
         steps.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        layout.addWidget(steps)
+        self.instructions = CollapsibleSection("Installation instructions", steps)
+        layout.addWidget(self.instructions)
 
-        check_title = QLabel("Check")
-        check_title.setObjectName("sectionTitle")
-        layout.addWidget(check_title)
         form = QFormLayout()
-        self.distribution = QLineEdit(
-            str(controller.settings.get("wsl_distribution") or "")
-        )
+        self.distribution = QLineEdit()
+        self.read_settings()
+        self.distribution.editingFinished.connect(self._save_distribution)
         self.distribution.setPlaceholderText("Default distribution")
         form.addRow("WSL distribution:", self.distribution)
         if not iswin:
@@ -105,6 +99,7 @@ class FreeSurferSetupDialog(QDialog):
         layout.addLayout(form)
         self.status = QLabel()
         self.status.setWordWrap(True)
+        self.status.setOpenExternalLinks(True)
         self.status.hide()
         layout.addWidget(self.status)
         # The output of the shell can be long, so it scrolls.
@@ -114,16 +109,33 @@ class FreeSurferSetupDialog(QDialog):
         self.details.hide()
         layout.addWidget(self.details)
         layout.addStretch()
-        self.discover_button = QPushButton(icon("search"), "Discover")
+        self.discover_button = QPushButton(icon("search"), "Check FreeSurfer")
         self.discover_button.setToolTip(
-            "Search for FreeSurfer and Python. Nothing is installed or changed."
+            "Search for FreeSurfer and Python and run a short FreeSurfer command, "
+            "which needs a valid license. Nothing is installed or changed."
         )
         self.discover_button.clicked.connect(self.discover)
         layout.addWidget(self.discover_button, alignment=Qt.AlignmentFlag.AlignRight)
-        add_close_button(self, layout)
-        self.resize(620, self.sizeHint().height())
 
-    def _show_result(self, freesurfer: str, python: str, missing: str, status: str):
+    def read_settings(self) -> None:
+        """Show the saved distribution, which another dialog may have changed."""
+        self.distribution.setText(str(self.settings.get("wsl_distribution") or ""))
+
+    def _save_distribution(self) -> None:
+        if iswin:
+            self.settings.set(
+                "wsl_distribution", self.distribution.text().strip() or None
+            )
+
+    def _show_result(
+        self,
+        freesurfer: str = "",
+        python: str = "",
+        *,
+        missing: str = "Not found",
+        status: str = "",
+        details: str = "",
+    ) -> None:
         """Show found paths, or *missing* in empty fields, and a message."""
         for field, path in (
             (self.freesurfer_path, freesurfer),
@@ -134,85 +146,51 @@ class FreeSurferSetupDialog(QDialog):
             field.setToolTip(path)
         self.status.setText(status)
         self.status.setVisible(bool(status))
-        self.details.hide()
+        self.details.setPlainText(details)
+        self.details.setVisible(bool(details))
 
     def discover(self) -> None:
         """Check installations in a worker so WSL startup cannot block Qt."""
-        if iswin:
-            self.ct.settings.set(
-                "wsl_distribution", self.distribution.text().strip() or None
-            )
+        self._save_distribution()
         self.discover_button.setEnabled(False)
-        self._show_result("", "", "Checking...", "")
-        self.worker = Worker(self.ct.freesurfer_runtime)
-        self.worker.signals.finished.connect(self._discovered)
-        self.worker.signals.error.connect(self._discovery_error)
-        self.worker.start()
-
-    def _discovered(self, runtime: FreeSurferRuntime) -> None:
-        self.discover_button.setEnabled(True)
-        status = "FreeSurfer also needs a valid license, which is not checked here."
-        if not runtime.python:
-            status = f"Python functions need a Python with MNE. {status}"
-        self._show_result(runtime.fs_path, runtime.python or "", "Not found", status)
-
-    def _discovery_error(self, error: ExceptionTuple) -> None:
-        self.discover_button.setEnabled(True)
-        self._show_result("", "", "Not found", "The check failed:")
-        self.details.setPlainText(str(error[1]).strip())
-        self.details.show()
-        height = self.layout().totalHeightForWidth(self.width())
-        self.resize(self.width(), max(self.height(), height))
-
-
-class FreeViewDialog(BaseDialog):
-    """Open the FreeSurfer subjects of the dataset in FreeView."""
-
-    # Keep the processes, whose windows stay open without the dialog
-    processes: ClassVar[list[subprocess.Popen]] = []
-
-    def __init__(self, controller, subjects: list[str], parent=None) -> None:
-        super().__init__(parent)
-        self.ct = controller
-        self.setWindowTitle("Open Subject in FreeView")
-        layout = QVBoxLayout(self)
-        label = QLabel(
-            "FreeView shows the T1 image with the white (yellow) and pial (red) "
-            "surfaces, the BEM surfaces and the segmentation (hidden), if they exist."
+        self._show_result(missing="Checking...")
+        # The dialog of the task also keeps this widget alive until it finished.
+        task = BackgroundTask(
+            self,
+            check_freesurfer,
+            distribution=self.settings.get("wsl_distribution"),
+            title="Checking FreeSurfer",
+            dialog=True,
         )
-        label.setWordWrap(True)
-        layout.addWidget(label)
-        self.subjects = SimpleList(subjects)
-        self.subjects.view.doubleClicked.connect(self.open_subject)
-        layout.addWidget(self.subjects)
-        button = QPushButton(icon("brain"), "Open in FreeView")
-        button.clicked.connect(self.open_subject)
-        layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignRight)
-        self.subjects.select(subjects[:1])
-        self.resize(fit_to_window(self, 0.7))
+        task.finished.connect(self._discovered)
 
-    def open_subject(self) -> None:
-        """Open the current subject, reporting problems of the setup as a warning."""
-        subject = self.subjects.get_current()
-        if subject is None:
-            return
-        try:
-            process = BackgroundTask.run(
-                self,
-                start_freeview,
-                title=f"Opening {subject} in FreeView",
-                subject=subject,
-                subjects_dir=self.ct.subjects_dir,
-                distribution=self.ct.settings.get("wsl_distribution"),
+    def _discovered(self, result: FreeSurferCheck | ExceptionTuple) -> None:
+        self.discover_button.setEnabled(True)
+        if isinstance(result, ExceptionTuple):
+            self._show_result(
+                status="The check failed:", details=str(result[1]).strip()
             )
-        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            warning_message(
-                f"{error}\n\nCheck the installation with BIDS > FreeSurfer setup...",
-                parent=self,
-            )
+            self.instructions.set_expanded(True)
             return
-        self.processes[:] = [p for p in self.processes if p.poll() is None]
-        self.processes.append(process)
+        status = "FreeSurfer works. A test command ran successfully."
+        if "license" in result.error.lower():
+            status = (
+                "FreeSurfer was found, but not a valid license. Get a "
+                f'<a href="{_LINKS["license"]}">free license</a> and save it as '
+                "<code>license.txt</code> in the FreeSurfer folder, or set "
+                "<code>FS_LICENSE</code> to its path in the startup file of your "
+                "shell."
+            )
+        elif result.error:
+            status = "FreeSurfer was found, but a test command failed:"
+        if not result.runtime.python:
+            status += " Python functions need a Python with MNE."
+        self._show_result(
+            result.runtime.fs_path,
+            result.runtime.python or "",
+            status=status,
+            details=result.error,
+        )
 
 
 class FreeSurferImportDialog(QDialog):

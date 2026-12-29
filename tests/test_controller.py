@@ -15,6 +15,7 @@ import pytest
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.io import TypedJSONEncoder
+from mne_nodes.backend.performance import FILE_NAME, OTHER, Measurements
 
 
 def test_condition_group_with_missing_members():
@@ -39,11 +40,14 @@ def test_condition_group_with_missing_members():
     assert len(set(labels)) == len(names) and all(labels)
 
 
-def test_recording_selection_rejects_invalid_regex():
-    from mne_nodes.backend.recording_selection import RecordingSelection
-
-    with pytest.raises(re.error):
-        RecordingSelection(mode="regex", regex="[").validate()
+def test_condition_sets_follow_renamed_recordings(ct):
+    """Condition sets with file names follow relabelled and removed recordings."""
+    rule = {"mode": "regex", "regex": "task-rest"}
+    names = {"mode": "recordings", "recordings": ["old", "removed", "kept"]}
+    ct.set("conditions", [{"recordings": names}, {"recordings": rule}])
+    ct.rename_recordings({"old": "new", "removed": None})
+    names = {"mode": "recordings", "recordings": ["new", "kept"]}
+    assert ct.get("conditions") == [{"recordings": names}, {"recordings": rule}]
 
 
 def test_datatype_items(ct, monkeypatch):
@@ -773,6 +777,15 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     step.parameter_guis["gain"].value = 1
     plan = viewer.run_plan()
     assert (plan.updated, plan.created, plan.skipped) == (2, 0, 2)
+    # The time of a run is only known if all of its nodes were measured.
+    assert plan.n_recordings == 2 and plan.seconds is None
+    plugin = ct.get_plugin_from_function("history_step")
+    measured = {"parameters": "", "seconds": 10}
+    measurements = Measurements(Path(ct.settings.settings_path).with_name(FILE_NAME))
+    measurements.add([{**measured, "function": f"{plugin}.history_step"}])
+    assert viewer.run_plan().seconds is None
+    measurements.add([{**measured, "function": OTHER}])
+    assert viewer.run_plan().seconds > 0
     sequence = viewer.run_pipeline()
     assert [node["name"] for node in sequence["file"]] == ["history_step"]
     finish()
@@ -1028,6 +1041,92 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     assert [
         output(recording, "epo", "historyStep").read_text() for recording in recordings
     ] == ["8", "8", "8"]
+
+
+def test_changed_anatomy_updates_results(ct, qtbot, monkeypatch):
+    """Saved results are updated for another brain or if theirs is unknown."""
+    from types import SimpleNamespace
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.provenance import sidecar_path
+    from mne_nodes.gui.node.node_viewer import NodeViewer
+    from tests._test_utils import run_generated
+
+    def meta(inputs=None, outputs=None):
+        return {
+            "inputs": inputs or {},
+            "parameters": {},
+            "outputs": outputs or {},
+            "class_name": None,
+            "plugin": "anatomy_plugin",
+            "target": "file",
+        }
+
+    port = {
+        "accepted_ports": ["model"],
+        "suffix": "model",
+        "extension": ".txt",
+        "read": "anatomy_read",
+        "write": "anatomy_write",
+    }
+    ct.function_meta.update(
+        {
+            "anatomy_model": meta(
+                {"subject": {"accepted_ports": ["subject"]}}, {"model": port}
+            ),
+            "anatomy_read": meta(),
+            "anatomy_write": meta(),
+        }
+    )
+    ct.plugins["anatomy_plugin"] = SimpleNamespace(
+        anatomy_model=lambda subject: subject,
+        anatomy_read=lambda path: Path(path).read_text(),
+        anatomy_write=lambda path, value: Path(path).write_text(value),
+    )
+    for name in ("fsaverage", "other"):
+        for part in ("mri", "surf", "label"):
+            (ct.ensure_subjects_dir(False) / name / part).mkdir(parents=True)
+    ct.settings.set("keep_plots_open", False)
+    root = ct.ensure_deriv_root(False)
+    recording = ct.get_datatype_items("eeg")[0]
+    ct.set("selected_inputs", {"eeg": [recording]})
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    node = viewer.add_function_node("anatomy_model")
+    viewer.add_input_node().output(port_name="subject").connect_to(
+        node.input(port_name="subject")
+    )
+    node.setChecked(True)
+    monkeypatch.setattr(
+        viewer,
+        "run_sequence",
+        lambda sequence: run_generated(ct, CodeGenerator(ct, sequence)),
+    )
+
+    def run_and_check(brain):
+        plan = viewer.run_plan()
+        assert plan.updated + plan.created == 1
+        viewer.run_pipeline()
+        (result,) = root.rglob("*_model.txt")
+        assert result.read_text() == brain
+        assert viewer.run_plan().skipped == 1
+        return sidecar_path(result)
+
+    ct.assign_subject([recording], "fsaverage")
+    run_and_check("fsaverage")
+    # The input node shows that the result is outdated.
+    label = viewer.input_node.input_widget.status_labels["updated"]
+    viewer.cancel_pending_refresh()
+    viewer.input_node.update_run_controls()
+    assert label.text() == "0"
+    ct.assign_subject([recording], "other")
+    qtbot.waitUntil(lambda: label.text() == "1")
+    sidecar = run_and_check("other")
+    # Results of earlier versions do not tell which brain they used.
+    fields = json.loads(sidecar.read_text())
+    del fields["MNENodes"]["ProcessingHistory"][0]["Context"]["Subjects"]
+    sidecar.write_text(json.dumps(fields))
+    run_and_check("other")
 
 
 @pytest.mark.parametrize("converged", [False, True])
@@ -1381,6 +1480,37 @@ def test_trans_lookup_availability(ct):
     assert ct.find_recording_trans(path) == legacy
     assert "trans" not in ct.input_output_availability()
     assert isinstance(ct.load_trans(path), mne.transforms.Transform)
+
+    # Results of nodes using them notice another brain or transformation.
+    def context(*ports):
+        node = {
+            "inputs": {port: ["input"] for port in ports},
+            "input_ports": {port: [port] for port in ports},
+            "dataset_inputs": list(ports),
+        }
+        return ct.processing_context("test_filter", node, path)
+
+    assert "Subjects" not in context("eeg") and "Transformations" not in context("eeg")
+    for name_ in ("fsaverage", "other"):
+        for part in ("mri", "surf", "label"):
+            (ct.ensure_subjects_dir(False) / name_ / part).mkdir(parents=True)
+    ct.assign_subject([path.basename], "fsaverage")
+    before = context("subject", "trans")
+    assert before["Subjects"] == ["fsaverage"] and before["Transformations"] != [None]
+    # Only the content of the transformation counts, not when it was written.
+    mne.write_trans(legacy, ct.load_trans(path), overwrite=True)
+    assert context("subject", "trans") == before
+    moved = mne.transforms.Transform("head", "mri", mne.transforms.translation(z=0.01))
+    mne.write_trans(legacy, moved, overwrite=True)
+    ct.assign_subject([path.basename], "other")
+    after = context("subject", "trans")
+    assert after["Subjects"] == ["other"]
+    assert after["Transformations"] != before["Transformations"]
+    # An empty file, e.g. of an interrupted run, only fails when it is loaded.
+    legacy.write_bytes(b"")
+    assert context("trans")["Transformations"] == [None]
+    mne.write_trans(legacy, moved, overwrite=True)
+    ct.assign_subject([path.basename], None)
 
     path = path.copy().update(run="99")
     path.fpath.touch()

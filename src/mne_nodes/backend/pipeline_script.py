@@ -1291,8 +1291,14 @@ class PipelineItem:
         parameters = limit_n_jobs(parameters)
         files = self._subject_files(name, args, origins, fingerprint_parameters)
         if files is not None and "overwrite" in parameters:
-            # Files that no run recorded, e.g. edited ones, are not replaced unasked.
-            overwrite = force or files.recorded or bool(parameters["overwrite"])
+            # Files that no run recorded, e.g. edited ones, are not replaced unasked,
+            # unless some are missing or older than a new reconstruction.
+            overwrite = (
+                force
+                or files.recorded
+                or files.outdated()
+                or bool(parameters["overwrite"])
+            )
             parameters = {**parameters, "overwrite": overwrite}
         per_condition = False
         label = name if route is None else f"{name} ({route})"

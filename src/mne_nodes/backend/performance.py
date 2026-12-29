@@ -67,6 +67,8 @@ _BYTES_PER_VALUE = 8
 # Copies of a recording assumed to be in memory without measurements
 _ASSUMED_COPIES = 4
 _MEGABYTE = 1024**2
+# Memory of a process without data, assumed before a run starts
+_ASSUMED_BASELINE = 300 * _MEGABYTE
 
 
 # Memory ###############################################################################
@@ -374,35 +376,298 @@ def _parameter_hash(value: Any) -> str:
     return hashlib.sha256(repr(value).encode()).hexdigest()[:12]
 
 
-class RunPerformance:
+class _RunEstimates:
+    """Estimates the time and memory of the loops of a run from measurements."""
+
+    def __init__(self, ct):
+        self.ct = ct
+        path = Path(ct.settings.settings_path).with_name(FILE_NAME)
+        self.measurements = Measurements(path)
+        self.cores = 1
+        self.workers = 1
+        self._loop = -1
+        self._skipped: dict[tuple[str, str], bool] = {}
+        self._sizes: dict[tuple, DataSize] = {}
+        self._bases: dict[tuple, list] = {}
+
+    def _loop_nodes(self) -> list[str]:
+        """Return the names of the nodes in the current loop."""
+        raise NotImplementedError
+
+    def _forced_nodes(self) -> set[str]:
+        """Return the names of the nodes that always run."""
+        raise NotImplementedError
+
+    def set_workers(self, workers: int, cores: int | None = None) -> None:
+        """Set how many recordings run in parallel and the cores of each."""
+        self.workers = workers
+        self.cores = cores or parallel_run.core_limit() or 1
+
+    def _item_size(self, source) -> DataSize:
+        sources = source if isinstance(source, list) else [source] if source else []
+        key = tuple(item.basename for item in sources)
+        if key not in self._sizes:
+            self._sizes[key] = data_size(self.ct, sources)
+        return self._sizes[key]
+
+    def _target(self, function, parameters, target, size: DataSize) -> dict:
+        return {
+            "function": function if target == "file" else f"{function} for groups",
+            "parameters": _parameter_hash(parameters),
+            "channels": size.channels,
+            "samples": size.samples,
+            "cores": self.cores,
+            "workers": self.workers,
+        }
+
+    def _node_target(self, name: str, target: str, size: DataSize) -> dict:
+        parameters = self.ct.func_parameters(name)
+        parameters.pop("n_jobs", None)
+        plugin = self.ct.get_plugin_from_function(name)
+        function = re.sub(r"-\d+$", "", name)
+        return self._target(f"{plugin}.{function}", parameters, target, size)
+
+    def _is_skipped(self, name: str, source) -> bool:
+        """Whether a node is expected to find the files of its subject up to date."""
+        if source is None or isinstance(source, list):
+            return False
+        key = (name, source.basename)
+        if key not in self._skipped:
+            # The files last, since reading the settings per recording is slow
+            self._skipped[key] = (
+                name not in self._forced_nodes()
+                and self.ct.writes_subject_files(name)
+                and self._has_subject_files(name, source)
+            )
+        return self._skipped[key]
+
+    def _has_subject_files(self, name: str, source) -> bool:
+        """Whether the files a node writes for a subject seem up to date."""
+        root = self.ct.subjects_dir
+        if root is None:
+            return False
+        saved = self.ct.get("coreg_subjects", {}).get(source.basename)
+        subjects = (saved,) if saved else (f"sub-{source.subject}", source.subject)
+        return any(
+            expected_up_to_date(
+                root / subject,
+                name,
+                self.ct.func_parameters(name),
+                self.ct.get_function_meta(name).get("subject_files", []),
+            )
+            for subject in subjects
+        )
+
+    def _targets(self, target: str, source) -> list[dict]:
+        """Return what to estimate for a recording or group, node by node."""
+        size = self._item_size(source)
+        key = (self._loop, target)
+        if key not in self._bases:
+            nodes = self._loop_nodes()
+            self._bases[key] = [
+                *(self._node_target(name, target, size) for name in nodes),
+                self._target(OTHER, nodes, target, size),
+            ]
+        data = {
+            "channels": size.channels,
+            "samples": size.samples,
+            "cores": self.cores,
+            "workers": self.workers,
+        }
+        return [{**base, **data} for base in self._bases[key]]
+
+    def _measured_workers(self, source) -> int:
+        """Return the most recordings the nodes were measured with in parallel."""
+        records = self.measurements.records
+        measured = [
+            record.get("workers", 1)
+            for target in self._targets("file", source)
+            for record in records.get(target["function"], [])
+        ]
+        return max(measured, default=1)
+
+    def _parallel_limits(
+        self, sources: list, cores: int, baseline: int
+    ) -> tuple[int, int, float, list[int]]:
+        """Return what limits the number of recordings processed in parallel.
+
+        These are the most ones to try, those fitting into the memory, the seconds
+        their processes take to start, and the memory needed by each recording.
+        """
+        records = self.measurements.records
+        most = max(_FIRST_WORKERS, 2 * self._measured_workers(sources[0]))
+        available = available_memory() - reserved_memory()
+        needed = [self.needed_memory(source) + baseline for source in sources]
+        totals = np.cumsum(sorted(needed, reverse=True))
+        fitting = max(1, int(np.sum(totals <= available)))
+        starts = [record["seconds"] for record in records.get(START, [])[-20:]]
+        start = float(np.median(starts)) if starts else _ASSUMED_START
+        return min(len(sources), cores, most), fitting, start, needed
+
+    def needed_memory(self, source) -> int:
+        """Return the memory a process is expected to need for a recording, in bytes.
+
+        Like the measurements, this includes data it still has of the one before.
+        """
+        *nodes, other = self._targets("file", source)
+        names = self._loop_nodes()
+        targets = [
+            target
+            for name, target in zip(names, nodes, strict=True)
+            if not self._is_skipped(name, source)
+        ]
+        if any(
+            record["parameters"] == other["parameters"]
+            and record.get("memory") is not None
+            for record in self.measurements.records.get(OTHER, [])
+        ):
+            # Whole recordings with these nodes were measured. The memory of the
+            # nodes includes data of the pipelines they were measured in.
+            targets = []
+        known = [
+            memory
+            for target in [*targets, other]
+            if (memory := self.measurements.predict("memory", target)) is not None
+        ]
+        return int(max(known, default=self._item_size(source).assumed_memory))
+
+    def remaining_time(
+        self,
+        target: str,
+        sources: list,
+        *,
+        partial: bool = False,
+        shared: set | None = None,
+    ) -> float | None:
+        """Estimate the time for recordings or groups of the loop not finished yet.
+
+        Returns None if one of their nodes was never measured, unless ``partial``.
+        ``shared`` collects the nodes that run once per subject.
+        """
+        if not partial and not self._loop_nodes():
+            return None
+        if not partial:
+            self.measurements.load()
+        times = []
+        shared = set() if shared is None else shared
+        for source in sources:
+            total = 0.0
+            members = source if isinstance(source, list) else [source]
+            subjects = tuple(sorted({str(member.subject) for member in members}))
+            names = [*self._loop_nodes(), OTHER]
+            for name, entry in zip(names, self._targets(target, source), strict=True):
+                if name != OTHER and self._is_skipped(name, source):
+                    continue
+                records = self.measurements.records.get(entry["function"])
+                seconds = self.measurements.predict("seconds", entry)
+                if seconds is None:
+                    if partial:
+                        continue
+                    return None
+                if records and records[-1].get("once"):
+                    key = (entry["function"], entry["parameters"], subjects)
+                    if key in shared:
+                        continue
+                    shared.add(key)
+                total += seconds
+            times.append(total)
+        return max(sum(times) / self.workers, max(times, default=0.0))
+
+
+class _PlannedRun(_RunEstimates):
+    """Estimates the time of a run before it starts."""
+
+    def __init__(self, ct, loops, forced: set[str]):
+        super().__init__(ct)
+        self._loops = loops
+        self._forced = forced
+
+    def _loop_nodes(self) -> list[str]:
+        return self._loops[self._loop][1]
+
+    def _forced_nodes(self) -> set[str]:
+        return self._forced
+
+    def seconds(self) -> float | None:
+        """Return the expected time, None if one of the nodes was never measured."""
+        if not self.measurements.records:
+            return None
+        settings = self.ct.settings
+        parallel = bool(settings.get("parallel_runs"))
+        cores = int(settings.get("run_cores") or 0)
+        if parallel and cores <= 0:
+            cores = parallel_run.available_cores()
+        cores = max(1, cores)
+        total = 0.0
+        shared: set = set()
+        for index, (target, _, sources) in enumerate(self._loops):
+            self._loop = index
+            self.set_workers(1, cores)
+            start = 0.0
+            if self.remaining_time(target, sources) is None:
+                return None
+            if parallel and target == "file" and min(cores, len(sources)) > 1:
+                most, fitting, start, _ = self._parallel_limits(
+                    sources, cores, _ASSUMED_BASELINE
+                )
+
+                def seconds(workers, sources=sources, start=start):
+                    self.set_workers(workers, cores // workers)
+                    time_ = self.remaining_time("file", sources) or 0.0
+                    return time_ + (start if workers > 1 else 0)
+
+                workers = best_workers(seconds, max(1, min(most, fitting)))
+                self.set_workers(workers, cores // workers)
+                start = start if workers > 1 else 0.0
+            total += start + self.remaining_time(target, sources, shared=shared)
+        return total
+
+
+def estimate_run(
+    ct, loops: list[tuple[str, list[str], list]], forced: set[str]
+) -> float | None:
+    """Estimate the seconds of a run that did not start yet.
+
+    Parameters
+    ----------
+    ct : Controller
+        The controller of the pipeline.
+    loops : list of tuple
+        The target (``"file"`` or ``"group"``), the names of the nodes and the
+        recordings, or the recordings of each group, processed with these nodes.
+    forced : set of str
+        The nodes that always run, even if their files are up to date.
+
+    Returns
+    -------
+    seconds : float | None
+        None if there is nothing to run or if a node was never measured.
+    """
+    return _PlannedRun(ct, loops, forced).seconds() if loops else None
+
+
+class RunPerformance(_RunEstimates):
     """Measures the nodes of a run and estimates its remaining time and memory."""
 
     def __init__(self, pipeline, script: str, load: float | None = None):
-        self.ct = pipeline.ct
+        super().__init__(pipeline.ct)
         self.pipeline = pipeline
-        path = Path(self.ct.settings.settings_path).with_name(FILE_NAME)
-        self.measurements = Measurements(path)
         # Share of the CPU used by other applications
         self.load = psutil.cpu_percent(0.2) / 100 if load is None else load
         self.guard = bool(self.ct.settings.get("memory_guard"))
         # Set to stop this process if its own data does not fit into memory
         self.on_critical_memory: Callable[[], None] | None = None
         self.status = RunStatus()
-        self.cores = 1
-        self.workers = 1
         # Why this number of recordings is processed in parallel, see decide
         self.decision: dict = {}
         self._measured_first = ""
         self._node_times: dict[str, float] = {}
         self._loops = script_loops(script)
         self._forced = forced_nodes(script)
-        self._skipped: dict[tuple[str, str], bool] = {}
-        self._loop = -1
         self._kind = "recordings"
         self._n_items = 0
         # Recordings and groups of the loops before the current one
         self.n_before = 0
-        self._sizes: dict[tuple, DataSize] = {}
         self._baseline = used_memory()
         self._peak = 0
         self._node_peak = 0
@@ -411,7 +676,6 @@ class RunPerformance:
         self._start = 0.0
         self._waited = 0.0
         self._item = None
-        self._bases: dict[tuple, list] = {}
         self.user_time = UserTime(self._on_user_wait)
         # Called when a node waits for the user to close a window
         self.on_window: Callable[[], None] | None = None
@@ -556,11 +820,6 @@ class RunPerformance:
         return result
 
     # Estimating -----------------------------------------------------------------------
-    def set_workers(self, workers: int, cores: int | None = None) -> None:
-        """Set how many recordings run in parallel and the cores of each."""
-        self.workers = workers
-        self.cores = cores or parallel_run.core_limit() or 1
-
     def next_loop(self, kind: str, n_items: int) -> None:
         """Tell that the next loop of the script over recordings or groups starts."""
         self._loop += 1
@@ -622,73 +881,8 @@ class RunPerformance:
         nodes = self.pipeline.nodes
         return [getattr(nodes, name).name for name in self._loops[self._loop].nodes]
 
-    def _item_size(self, source) -> DataSize:
-        sources = source if isinstance(source, list) else [source] if source else []
-        key = tuple(item.basename for item in sources)
-        if key not in self._sizes:
-            self._sizes[key] = data_size(self.ct, sources)
-        return self._sizes[key]
-
-    def _target(self, function, parameters, target, size: DataSize) -> dict:
-        return {
-            "function": function if target == "file" else f"{function} for groups",
-            "parameters": _parameter_hash(parameters),
-            "channels": size.channels,
-            "samples": size.samples,
-            "cores": self.cores,
-            "workers": self.workers,
-        }
-
-    def _node_target(self, name: str, target: str, size: DataSize) -> dict:
-        parameters = self.ct.func_parameters(name)
-        parameters.pop("n_jobs", None)
-        plugin = self.ct.get_plugin_from_function(name)
-        function = re.sub(r"-\d+$", "", name)
-        return self._target(f"{plugin}.{function}", parameters, target, size)
-
-    def _is_skipped(self, name: str, source) -> bool:
-        """Whether a node is expected to find the files of its subject up to date."""
-        if source is None or isinstance(source, list):
-            return False
-        key = (name, source.basename)
-        if key not in self._skipped:
-            forced = {getattr(self.pipeline.nodes, node).name for node in self._forced}
-            root = self.ct.subjects_dir
-            saved = self.ct.get("coreg_subjects", {}).get(source.basename)
-            subjects = (saved,) if saved else (f"sub-{source.subject}", source.subject)
-            self._skipped[key] = (
-                root is not None
-                and name not in forced
-                and self.ct.writes_subject_files(name)
-                and any(
-                    expected_up_to_date(
-                        root / subject,
-                        name,
-                        self.ct.func_parameters(name),
-                        self.ct.get_function_meta(name).get("subject_files", []),
-                    )
-                    for subject in subjects
-                )
-            )
-        return self._skipped[key]
-
-    def _targets(self, target: str, source) -> list[dict]:
-        """Return what to estimate for a recording or group, node by node."""
-        size = self._item_size(source)
-        key = (self._loop, target)
-        if key not in self._bases:
-            nodes = self._loop_nodes()
-            self._bases[key] = [
-                *(self._node_target(name, target, size) for name in nodes),
-                self._target(OTHER, nodes, target, size),
-            ]
-        data = {
-            "channels": size.channels,
-            "samples": size.samples,
-            "cores": self.cores,
-            "workers": self.workers,
-        }
-        return [{**base, **data} for base in self._bases[key]]
+    def _forced_nodes(self) -> set[str]:
+        return {getattr(self.pipeline.nodes, name).name for name in self._forced}
 
     def decide(self, reason: str, details=(), options=()) -> None:
         """Set why recordings are processed one after another or in parallel.
@@ -741,21 +935,10 @@ class RunPerformance:
         ``running`` processes do not have to be started.
         """
         self.measurements.load()
-        records = self.measurements.records
-        measured = [
-            record.get("workers", 1)
-            for target in self._targets("file", sources[0])
-            for record in records.get(target["function"], [])
-        ]
-        most = min(
-            len(sources), cores, max(_FIRST_WORKERS, 2 * max(measured, default=1))
-        )
         available = available_memory() - reserved_memory()
-        needed = [self.needed_memory(source) + self._baseline for source in sources]
-        totals = np.cumsum(sorted(needed, reverse=True))
-        fitting = max(1, int(np.sum(totals <= available)))
-        starts = [record["seconds"] for record in records.get(START, [])[-20:]]
-        start = float(np.median(starts)) if starts else _ASSUMED_START
+        most, fitting, start, needed = self._parallel_limits(
+            sources, cores, self._baseline
+        )
 
         options = []
 
@@ -809,7 +992,7 @@ class RunPerformance:
         if most < min(len(sources), cores, fitting):
             details.append(
                 f"At most {most} are tried for now, because no run with more than "
-                f"{max(measured, default=1)} was measured yet"
+                f"{self._measured_workers(sources[0])} was measured yet"
             )
         details.append(
             f"Parallel recordings have to save at least {_MIN_GAIN:.0%} of the time. "
@@ -821,79 +1004,10 @@ class RunPerformance:
         self.decide(reason, details, options if known else [])
         return workers
 
-    def needed_memory(self, source) -> int:
-        """Return the memory a process is expected to need for a recording, in bytes.
-
-        Like the measurements, this includes data it still has of the one before.
-        """
-        *nodes, other = self._targets("file", source)
-        names = self._loop_nodes()
-        targets = [
-            target
-            for name, target in zip(names, nodes, strict=True)
-            if not self._is_skipped(name, source)
-        ]
-        if any(
-            record["parameters"] == other["parameters"]
-            and record.get("memory") is not None
-            for record in self.measurements.records.get(OTHER, [])
-        ):
-            # Whole recordings with these nodes were measured. The memory of the
-            # nodes includes data of the pipelines they were measured in.
-            targets = []
-        known = [
-            memory
-            for target in [*targets, other]
-            if (memory := self.measurements.predict("memory", target)) is not None
-        ]
-        return int(max(known, default=self._item_size(source).assumed_memory))
-
     def additional_memory(self, source) -> int:
         """Return what this process needs for a recording besides what it uses."""
         kept = max(0, used_memory() - self._baseline)
         return max(0, self.needed_memory(source) - kept)
-
-    def remaining_time(
-        self,
-        target: str,
-        sources: list,
-        *,
-        partial: bool = False,
-        shared: set | None = None,
-    ) -> float | None:
-        """Estimate the time for recordings or groups of the loop not finished yet.
-
-        Returns None if one of their nodes was never measured, unless ``partial``.
-        ``shared`` collects the nodes that run once per subject.
-        """
-        if not partial and not self._loop_nodes():
-            return None
-        if not partial:
-            self.measurements.load()
-        times = []
-        shared = set() if shared is None else shared
-        for source in sources:
-            total = 0.0
-            members = source if isinstance(source, list) else [source]
-            subjects = tuple(sorted({str(member.subject) for member in members}))
-            names = [*self._loop_nodes(), OTHER]
-            for name, entry in zip(names, self._targets(target, source), strict=True):
-                if name != OTHER and self._is_skipped(name, source):
-                    continue
-                records = self.measurements.records.get(entry["function"])
-                seconds = self.measurements.predict("seconds", entry)
-                if seconds is None:
-                    if partial:
-                        continue
-                    return None
-                if records and records[-1].get("once"):
-                    key = (entry["function"], entry["parameters"], subjects)
-                    if key in shared:
-                        continue
-                    shared.add(key)
-                total += seconds
-            times.append(total)
-        return max(sum(times) / self.workers, max(times, default=0.0))
 
     def _later_time(self, shared: set) -> float | None:
         """Estimate the time for the loops that did not start yet, None if unknown."""

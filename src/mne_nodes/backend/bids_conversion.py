@@ -17,6 +17,7 @@ from mne_bids import BIDSPath, make_dataset_description, write_raw_bids
 from mne_bids.config import ALLOWED_INPUT_EXTENSIONS
 
 from mne_nodes.backend.bids_mapping import coordinate_acquisitions, validate_bids_label
+from mne_nodes.backend.threads import map_threads
 
 _LOCK_NAME = ".mne-nodes-import.lock"
 
@@ -133,16 +134,12 @@ def inspect_recordings(
     sources: list[Path], *, worker_signals=None
 ) -> list[RecordingInfo]:
     """Read recording metadata without loading the signal data."""
-    result = []
-    if worker_signals is not None:
-        worker_signals.pgbar_max.emit(len(sources))
-    for index, source in enumerate(sources):
-        if worker_signals is not None:
-            worker_signals.pgbar_text.emit(f"Reading {Path(source).name}")
-        result.append(_inspect(source)[0])
-        if worker_signals is not None:
-            worker_signals.pgbar_n.emit(index + 1)
-    return result
+    return map_threads(
+        lambda source: _inspect(source)[0],
+        sources,
+        worker_signals=worker_signals,
+        text=lambda source: f"Reading {Path(source).name}",
+    )
 
 
 def find_recordings(
@@ -154,26 +151,29 @@ def find_recordings(
     Files that belong to another recording, such as the data file of a
     BrainVision header or a split FIF part, are not listed separately.
     """
-    candidates = recording_candidates(sources)
-    if worker_signals is not None:
-        worker_signals.pgbar_max.emit(len(candidates))
-    found = {}
-    failed = {}
-    covered = set()
-    for index, source in enumerate(candidates):
-        if worker_signals is not None:
-            if worker_signals.was_canceled:
-                break
-            worker_signals.pgbar_text.emit(f"Reading {source.name}")
+
+    def inspect(source: Path) -> tuple[Path, RecordingInfo | None, set[Path], str]:
         try:
             info, files = _inspect(source)
         except Exception as error:  # noqa: BLE001 - reported to the user
-            failed[source] = str(error) or type(error).__name__
+            return source, None, set(), str(error) or type(error).__name__
+        return source, info, files, ""
+
+    results = map_threads(
+        inspect,
+        recording_candidates(sources),
+        worker_signals=worker_signals,
+        text=lambda source: f"Reading {source.name}",
+    )
+    found = {}
+    failed = {}
+    covered = set()
+    for source, info, files, error in results:
+        if info is None:
+            failed[source] = error
         else:
             found[info.source] = info
             covered.update(files - {info.source})
-        if worker_signals is not None:
-            worker_signals.pgbar_n.emit(index + 1)
     infos = [info for path, info in found.items() if path not in covered]
     skipped = {
         path: reason for path, reason in failed.items() if path.resolve() not in covered
