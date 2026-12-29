@@ -412,6 +412,7 @@ class Port(QGraphicsItem):
         else:
             input_port = target_port
             output_port = self
+        output_port.node.update_hidden_outputs()
         # Draw pipe
         if self.scene():
             pipe = Pipe(input_port, output_port)
@@ -480,6 +481,7 @@ class Port(QGraphicsItem):
         rm_pipe = self.connected_pipes.pop(target_port.id, None)
         if rm_pipe is not None:
             rm_pipe.delete()
+        (self if self.port_type == "out" else target_port).node.update_hidden_outputs()
 
         # emit signal
         if self.port_type == "in":

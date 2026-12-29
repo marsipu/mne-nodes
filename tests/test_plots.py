@@ -480,8 +480,23 @@ def test_pipeline_plots_stay_open(
         nodes[source].output(port_name=port).connect_to(
             nodes[target].input(port_name=port)
         )
-    # Reports take results of any type and the figures of plot nodes.
+    # Outputs easily confused with "figures" are hidden until they are needed.
     contents = nodes["html_report"].input(port_name="contents")
+    hidden = nodes["plot_evoked_figure"].output(port_name="fig")
+    assert nodes["plot_raw_browser"].output(port_name="fig").isVisible()
+    assert not hidden.isVisible()
+    viewer.start_live_connection(nodes["use_browser"].input(port_name="fig"))
+    assert hidden.isVisible()
+    viewer.end_live_connection()
+    assert not hidden.isVisible()
+    messages = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.node.node_viewer.raise_user_attention",
+        lambda message, **_kwargs: messages.append(message),
+    )
+    assert not viewer._validate_execution_connection(hidden, contents, hidden)
+    assert len(messages) == 1
+    # Reports take results of any type and the figures of plot nodes.
     for source, port in (
         ("plot_raw_browser", "figures"),
         ("make_epochs", "epochs"),

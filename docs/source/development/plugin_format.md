@@ -46,7 +46,9 @@ with an own output `figures` are never plot nodes.
 A plot function can return its figure, but should not list it in `outputs`. The output
 **figures** works for reports of recordings and groups and for all kinds of plots, while a
 figure as an output of its own can't be saved for later runs. Only add one if later nodes
-change the plot, e.g. add labels to a `brain`. If you remove it from an existing plugin,
+change the plot, e.g. add labels to a `brain`. If "plot" is in the name of the function,
+its node [hides such outputs](../user-guide/derivatives.md#figure-outputs) until they are
+needed. If you remove it from an existing plugin,
 pipelines lose the connections to it.
 
 ## Names and ports

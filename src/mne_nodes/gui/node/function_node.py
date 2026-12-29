@@ -1,6 +1,6 @@
 from copy import deepcopy
 
-from qtpy.QtCore import QPointF, Qt
+from qtpy.QtCore import QPointF, QSizeF, Qt
 from qtpy.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from qtpy.QtWidgets import (
     QDialog,
@@ -15,7 +15,12 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter, split_entry
 from mne_nodes.backend.exception_handling import get_exception_tuple
-from mne_nodes.backend.function_meta import FIGURES, is_subjects_dir, offers_figures
+from mne_nodes.backend.function_meta import (
+    FIGURES,
+    figure_outputs,
+    is_subjects_dir,
+    offers_figures,
+)
 from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plugin_package import get_plugin_source
 from mne_nodes.gui.colors import datatype_color
@@ -202,6 +207,10 @@ class FunctionNode(BaseNode):
         # Buttons to show the figures of plot nodes and to save images of them
         self.show_button = None
         self.figures_button = None
+        # Figure outputs of plot nodes, which are hidden until they are needed, and
+        # the button to show them, see update_hidden_outputs
+        self.extra_outputs = []
+        self.extra_button = None
         # Button of nodes which only write files of the FreeSurfer subject
         self.files_button = None
         if ct.writes_subject_files(self.name):
@@ -266,7 +275,20 @@ class FunctionNode(BaseNode):
                 "saved or added to a report, if this is on.",
             )
             self.show_button.setChecked(True)
-            self._add_bar(FIGURES, self.show_button, self.figures_button)
+            buttons = [self.show_button, self.figures_button]
+            # Others, e.g. Brain, are made to pass on their figure.
+            if "plot" in self.name.lower():
+                names = figure_outputs(self.name, func_meta)
+                self.extra_outputs = [p for p in self.outputs if p.name in names]
+            if self.extra_outputs:
+                self.extra_button = QToolButton()
+                self.extra_button.setCheckable(True)
+                self.extra_button.toggled.connect(
+                    lambda _checked: self.update_hidden_outputs()
+                )
+                buttons.insert(0, self.extra_button)
+            self._add_bar(FIGURES, *buttons)
+            self.update_hidden_outputs()
         if overwrite_outputs is None:
             overwrite_outputs = list(self.overwrite_buttons) * bool(force_overwrite)
         for name, button in self.overwrite_buttons.items():
@@ -350,6 +372,44 @@ class FunctionNode(BaseNode):
         proxy = NodeProxyWidget(self, self)
         proxy.setWidget(bar)
         self.output_bars[name] = proxy
+
+    def update_hidden_outputs(self, dragged_input=None) -> None:
+        """Hide the figure outputs of a plot node unless they are needed.
+
+        They are easily confused with the output ``figures``. They are shown if they
+        are connected, fit to *dragged_input*, or if the user wants to see them.
+        """
+        if self.extra_button is None:
+            return
+        unused = [port for port in self.extra_outputs if not port.connected_ports]
+        changed = self.extra_button.isHidden() == bool(unused)
+        for port in self.extra_outputs:
+            visible = (
+                port not in unused
+                or self.extra_button.isChecked()
+                or (dragged_input is not None and port.compatible(dragged_input, False))
+            )
+            changed |= visible != port.isVisible()
+            port.setVisible(visible)
+        self.extra_button.setVisible(bool(unused))
+        text = f"+{len(unused)}"
+        changed |= text != self.extra_button.text()
+        self.extra_button.setText(text)
+        self.extra_button.setToolTip(
+            f"Show or hide: {', '.join(port.name for port in unused)}\n"
+            f"Use {FIGURES} for reports. Only nodes that change the plot, e.g. to add "
+            "labels, need the figure itself."
+        )
+        if not changed:
+            return
+        bar = self.output_bars[FIGURES]
+        invalidate_layouts(bar.widget())
+        # Otherwise, the bar keeps the minimum size of its previous buttons.
+        bar.widget().layout().activate()
+        bar.updateGeometry()
+        bar.resize(QSizeF(bar.widget().sizeHint()))
+        if self.scene() is not None:
+            self.draw_node()
 
     @property
     def saves_figures(self) -> bool:

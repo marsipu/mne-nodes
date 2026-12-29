@@ -42,6 +42,7 @@ from mne_nodes.backend.exception_handling import (
     get_exception_tuple,
     gui_error,
 )
+from mne_nodes.backend.function_meta import FIGURES, figure_outputs
 from mne_nodes.backend.provenance import (
     ParameterConflict,
     SavedParameterHistory,
@@ -3039,8 +3040,24 @@ class NodeViewer(QGraphicsView):
 
         Connections must not form a cycle, outputs converging on an input must
         have the same data type, unless it accepts any, and the inputs of a node must not come from
-        different routes.
+        different routes. Reports need the output ``figures`` of plot nodes, as they
+        can't show each figure passed on by another output.
         """
+        source, target = output_port.node, input_port.node
+        if (
+            isinstance(source, FunctionNode)
+            and isinstance(target, FunctionNode)
+            and self.ct.get_function_meta(target.name).get("report")
+            and output_port.name
+            in figure_outputs(source.name, self.ct.get_function_meta(source.name))
+        ):
+            raise_user_attention(
+                f"Connect the output {FIGURES} of {source.name} to the report instead "
+                f"of {output_port.name}. It works for all kinds of plots.",
+                message_type="info",
+                parent=self,
+            )
+            return False
         inputs = self._connected_inputs()
         if (detached := self._detached_port) is not None:
             old_output, old_input = (
@@ -3106,6 +3123,9 @@ class NodeViewer(QGraphicsView):
             start_port if start_port.port_type == "out" else None
         )
         self._LIVE_PIPE.setVisible(True)
+        if start_port.port_type == "in" and start_port.accepted_ports:
+            for node in self.nodes.values():
+                node.update_hidden_outputs(start_port)
         self._set_live_connection_port_highlights(start_port)
         origin_pos = self._origin_pos or self._previous_pos
         self._LIVE_PIPE.draw_index_pointer(selected_port, self.mapToScene(origin_pos))
@@ -3133,6 +3153,8 @@ class NodeViewer(QGraphicsView):
         self._LIVE_PIPE.setVisible(False)
         self._LIVE_PIPE.shift_selected = False
         self._start_port = None
+        for node in self.nodes.values():
+            node.update_hidden_outputs()
 
     def _ports_can_connect(
         self, start_port: Port, end_port: Port, verbose=False

@@ -39,6 +39,14 @@ FIGURES = "figures"
 _FIGURE_TYPES = {"fig", "figs", "figure", "brain"}
 
 
+def _is_figure(output: str, meta: dict[str, Any]) -> bool:
+    """Whether an output is a figure by its name or an accepted port."""
+    types = {
+        data_type.lower() for data_type in (output, *meta.get("accepted_ports", []))
+    }
+    return not _FIGURE_TYPES.isdisjoint(types)
+
+
 def offers_figures(name: str, func_meta: dict[str, Any]) -> bool:
     """Whether a node is a plot node, whose figures can be saved, hidden or reported.
 
@@ -57,12 +65,17 @@ def offers_figures(name: str, func_meta: dict[str, Any]) -> bool:
         return False
     if (plots := func_meta.get("plot")) is not None:
         return plots
-    types = {
-        data_type.lower()
-        for output, meta in outputs.items()
-        for data_type in (output, *meta.get("accepted_ports", []))
-    }
-    return "plot" in name.lower() or not _FIGURE_TYPES.isdisjoint(types)
+    return "plot" in name.lower() or any(
+        _is_figure(output, meta) for output, meta in outputs.items()
+    )
+
+
+def figure_outputs(name: str, func_meta: dict[str, Any]) -> list[str]:
+    """Names of the outputs of a plot node which are figures, besides ``figures``."""
+    if not offers_figures(name, func_meta):
+        return []
+    outputs = func_meta.get("outputs") or {}
+    return [output for output, meta in outputs.items() if _is_figure(output, meta)]
 
 
 def returns_only_plots(name: str, returned: list[str]) -> bool:

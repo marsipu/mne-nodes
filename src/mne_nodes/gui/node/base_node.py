@@ -546,6 +546,9 @@ class BaseNode(QGraphicsItem):
         """Return the outputs connected to an input which the node uses."""
         return ports
 
+    def update_hidden_outputs(self, dragged_input=None) -> None:
+        """Show or hide outputs which are only shown when needed."""
+
     def get_description(self):
         """Returns node description."""
         description = {

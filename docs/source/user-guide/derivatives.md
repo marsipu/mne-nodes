@@ -41,6 +41,15 @@ Images are taken when the function of the node returns, so changes you make in t
 plot window afterwards are not part of them. Figures the function closes itself can't be
 saved.
 
+### Figure outputs
+
+Some plot functions also return their figure as an output of its own, e.g. `fig` or `brain`.
+Only nodes that change the plot need it, e.g. to add labels. As it is easily confused with
+**figures**, the node hides it and shows **+1** next to **figures** instead, or a higher
+number for more outputs. Click it to show or hide them. They also appear while you drag a
+connection from an input they fit to, and stay visible while they are connected. Reports
+only accept **figures**.
+
 ## When results are overwritten
 
 Each saved file gets a JSON file of the same name, which records the source

@@ -65,7 +65,8 @@ authors. Versions up to 0.1.1 are described on the
   Turn off the new **Show** button of the node to save plots without opening them.
   Functions are plot nodes if they have "plot" in their name or a figure as output.
   Plugins can change this with `"plot"` in their configuration. The function importer no
-  longer adds an output for the figure returned by new plot functions. See
+  longer adds an output for the figure returned by new plot functions. Existing ones are
+  hidden behind **+1** in the node until you need them. See
   [Save plots](https://marsipu.github.io/mne-nodes/user-guide/derivatives.html#save-plots).
 * Close the plot windows of a run with **Close plots** below its output, or those of
   all runs with **Close all plots** next to the tabs or in the **View** menu. The run
