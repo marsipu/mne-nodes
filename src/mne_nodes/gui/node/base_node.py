@@ -739,6 +739,15 @@ class BaseNode(QGraphicsItem):
                     return
         super().mousePressEvent(event)
 
+    def mouseMoveEvent(self, event):
+        """Re-implemented to keep dragged nodes off other nodes.
+
+        Qt would also move nodes relative to where an earlier drag started, if
+        it missed the end of that drag, which made nodes jump over the canvas.
+        """
+        if self.viewer is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.viewer.drag_nodes(self, event.scenePos())
+
     def mouseReleaseEvent(self, event):
         """Re-implemented to ignore the event when Alt is pressed.
 

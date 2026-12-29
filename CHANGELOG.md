@@ -105,9 +105,21 @@ authors. Versions up to 0.1.1 are described on the
 * Buttons keep their size instead of filling the width of dialogs and panels.
 * The Python console opens right away and tells what it is waiting for and which data
   it loads.
+* Connecting a node between two connected nodes removes the direct connection between
+  them. Connect them again to keep both, e.g. to compare filtered with unfiltered
+  data. See
+  [Connect nodes](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#3-connect-nodes).
+* Nodes can no longer be dragged onto other nodes. They stop next to them.
 
 ### Fixed
 
+* A clicked node no longer jumps to a place far away on the canvas, e.g. after the
+  previous drag ended with the Alt key pressed or was interrupted by another window.
+  Clicking a node with a slightly moving mouse no longer moves it.
+* Connections routed around nodes no longer run across nodes if some of them are close
+  to each other, and are spread apart right after connecting nodes.
+* Dragging a node over a connection no longer selects the connection, so that **Delete**
+  removed both.
 * Dialogs for installing, updating or uninstalling packages have a **Close** button
   once they are done, instead of a disabled **Cancel** button.
 * mne-nodes no longer crashes in rare cases when work in the background ends, e.g.

@@ -37,7 +37,12 @@ be left unconnected, in which case the function's default is used.
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports.png#only-light)
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports-dark.png#only-dark)
 
-When you drop a node, it snaps to the grid of the canvas. Near the height of a
+To put a node between two connected nodes, connect it to both. The direct
+connection between them is then removed. It stays if it leads to another input,
+or to an input that gets all routes at once. To keep both ways, e.g. to
+[compare them](#compare-analysis-routes), connect the two nodes again.
+
+Nodes can't be dragged onto other nodes. When you drop a node, it snaps to the grid of the canvas. Near the height of a
 connected node, it snaps so that the connection between them is straight. Turn
 this off with **View > Snap Nodes**.
 

@@ -73,6 +73,7 @@ from mne_nodes.gui.node.input_node import InputNode
 from mne_nodes.gui.node.layout import (
     LayoutEdge,
     LayoutNode,
+    free_move,
     layered_layout,
     snap_offset,
 )
@@ -141,7 +142,6 @@ class NodeViewer(QGraphicsView):
     MovedNodes = Signal(object)
     ConnectionChanged = Signal(list, list)
     GraphStateChanged = Signal(object)
-    InsertNode = Signal(object, str, dict)
     NodeNameChanged = Signal(str, str)
 
     def __init__(self, ct, parent=None):
@@ -169,6 +169,10 @@ class NodeViewer(QGraphicsView):
         self._pipe_layout = defaults["viewer"]["pipe_layout"]
         self._pipe_redraw_pending = False
         self._nodes_moving = False
+        # Where the left button was pressed, and the nodes dragged from there.
+        self._press_scene_pos = QPointF()
+        self._press_node_positions: dict[BaseNode, QPointF] = {}
+        self._dragged_nodes: list[BaseNode] = []
         # Dropped nodes snap to the grid and to straight pipes.
         self.snap_nodes = True
         settings = getattr(ct, "settings", None)
@@ -184,11 +188,9 @@ class NodeViewer(QGraphicsView):
         self._previous_pos = QPoint(int(self.width() / 2), int(self.height() / 2))
         self._prev_selection_nodes: list[BaseNode] = []
         self._prev_selection_pipes: list[Pipe] = []
-        self._node_positions = {}
         self.LMB_state = False
         self.RMB_state = False
         self.MMB_state = False
-        self.COLLIDING_state = False
         self._rmb_dragged = False
         self._rubber_band_active = False
 
@@ -289,8 +291,13 @@ class NodeViewer(QGraphicsView):
         self._execution_refresh_timer.timeout.connect(self.update_route_badges)
         self._execution_refresh_timer.timeout.connect(self.update_group_marks)
         self.MovedNodes.connect(self._update_run_controls)
+        # Routes are ordered by the position of their nodes.
+        self.MovedNodes.connect(self.update_route_badges)
         self.PortConnected.connect(self._queue_run_controls_refresh)
         self.PortDisconnected.connect(self._queue_run_controls_refresh)
+        # Routed pipes share their channels with the other pipes.
+        self.PortConnected.connect(self.schedule_pipe_redraw)
+        self.PortDisconnected.connect(self.schedule_pipe_redraw)
 
     ####################################################################################
     # Properties
@@ -437,6 +444,7 @@ class NodeViewer(QGraphicsView):
             routes,
             defaults["pipes"]["padding"],
             max_offset=defaults["pipes"]["route_margin"] * 0.8,
+            obstacles=self._node_rects(self.nodes.values()),
         )
         for pipe, route in zip(routed, routes, strict=True):
             pipe.set_route(route)
@@ -554,7 +562,7 @@ class NodeViewer(QGraphicsView):
                 else (target_port, port_from)
             )
             if self._validate_execution_connection(output, input_, port_from):
-                port_from.connect_to(target_port)
+                self._connect(output, input_)
         # Shows whether Run includes the node.
         self._queue_run_controls_refresh()
         return node
@@ -848,8 +856,11 @@ class NodeViewer(QGraphicsView):
             for connected_port in list(port.connected_ports):
                 port.disconnect_from(connected_port)
         # Remove node
+        self._press_node_positions.pop(node, None)
+        self._dragged_nodes = [n for n in self._dragged_nodes if n is not node]
         if node in self.scene().items():
             self.scene().removeItem(node)
+        self.schedule_pipe_redraw()
         # Deliberately with room for KeyError to detect,
         # if nodes are not correctly added in the first place
         self.nodes.pop(node.id)
@@ -2205,25 +2216,23 @@ class NodeViewer(QGraphicsView):
         return rect
 
     def _items_near(self, pos, width=20, height=20):
-        """Filter node graph items from the specified position, width and
-        height area.
+        """Return the node graph items around the specified position.
 
         Parameters
         ----------
         pos : QPointF
             Scene position.
         width : int, optional
-            Width of search area, by default 20.
+            Distance searched to the left and right, by default 20.
         height : int, optional
-            Height of search area, by default 20.
+            Distance searched above and below, by default 20.
 
         Returns
         -------
         list
             Graphics items from the scene within the specified area.
         """
-        x, y = pos.x() - width, pos.y() - height
-        rect = QRectF(x, y, width, height)
+        rect = QRectF(pos.x() - width, pos.y() - height, 2 * width, 2 * height)
         items = []
         excl = [self._LIVE_PIPE, self._SLICER_PIPE]
         # exclude debug helpers from hit-tests
@@ -2379,9 +2388,60 @@ class NodeViewer(QGraphicsView):
         self.RMB_state = False
         event.accept()
 
+    def _reset_drag(self, scene_pos: QPointF) -> None:
+        """Start a new drag, also if the end of the last one was missed.
+
+        E.g. a window opening during a drag can take the release of the button.
+        """
+        self._finish_node_move()
+        self._rubber_band_active = False
+        self._rubber_band.hide()
+        grabber = self.scene().mouseGrabberItem()
+        if grabber is not None and self.isnode(grabber):
+            grabber.ungrabMouse()
+        self._press_scene_pos = scene_pos
+        self._press_node_positions = {n: n.pos() for n in self.nodes.values()}
+
+    def drag_nodes(self, node: BaseNode, scene_pos: QPointF) -> None:
+        """Move *node* and the selected nodes with the mouse, but not over others."""
+        if node not in self._press_node_positions or self._LIVE_PIPE.isVisible():
+            return
+        if not self._nodes_moving:
+            # A click with a slightly moving mouse is no drag.
+            moved = self.mapFromScene(scene_pos) - self.mapFromScene(
+                self._press_scene_pos
+            )
+            if moved.manhattanLength() < QApplication.startDragDistance():
+                return
+            # Pipes are re-routed once the drag ends (see _finish_node_move).
+            self._nodes_moving = True
+            self._dragged_nodes = list(dict.fromkeys([*self.selected_nodes(), node]))
+        offset = self._press_node_positions[node] + scene_pos - self._press_scene_pos
+        offset -= node.pos()
+        dx, dy = self._free_move(self._dragged_nodes, offset.x(), offset.y())
+        for dragged in self._dragged_nodes:
+            dragged.moveBy(dx, dy)
+
+    @staticmethod
+    def _node_rects(nodes) -> list[tuple[float, float, float, float]]:
+        """Return the edges of the visible *nodes* in the scene."""
+        return [n.sceneBoundingRect().getCoords() for n in nodes if n.isVisible()]
+
+    def _free_move(self, nodes, dx: float, dy: float) -> tuple[float, float]:
+        """Return how far *nodes* can move together without covering others."""
+        others = [node for node in self.nodes.values() if node not in nodes]
+        return free_move(
+            self._node_rects(nodes),
+            self._node_rects(others),
+            dx,
+            dy,
+            defaults["nodes"]["gap"],
+        )
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.LMB_state = True
+            self._reset_drag(self.mapToScene(event.pos()))
         elif event.button() == Qt.MouseButton.RightButton:
             self.RMB_state = True
             self._rmb_dragged = False
@@ -2413,22 +2473,11 @@ class NodeViewer(QGraphicsView):
         if event.modifiers() == Qt.KeyboardModifier.AltModifier:
             return
 
-        items = self._items_near(map_pos, 20, 20)
+        items = self._items_near(map_pos, 5, 5)
         nodes = [i for i in items if self.isnode(i)]
 
         if len(nodes) > 0:
             self.MMB_state = False
-            if self.LMB_state:
-                # Pipes are re-routed once the drag ends (see mouseReleaseEvent).
-                self._nodes_moving = True
-                self._press_node_positions = {
-                    node: node.pos() for node in self.nodes.values()
-                }
-
-        # update the recorded node positions.
-        selection = set()
-        selection.update(self.selected_nodes())
-        self._node_positions.update({n: n.xy_pos for n in selection})
 
         # show selection marquee.
         if self.LMB_state and not items:
@@ -2442,16 +2491,20 @@ class NodeViewer(QGraphicsView):
         super().mousePressEvent(event)
 
     def _finish_node_move(self):
-        """Re-route pipes after nodes were dragged."""
+        """Snap nodes and re-route pipes after nodes were dragged."""
+        positions, self._press_node_positions = self._press_node_positions, {}
+        self._dragged_nodes = []
         if not self._nodes_moving:
             return
         self._nodes_moving = False
-        positions, self._press_node_positions = self._press_node_positions, {}
         moved = [node for node, pos in positions.items() if node.pos() != pos]
         if moved:
             if self.snap_nodes:
                 self._snap(moved)
             self.schedule_pipe_redraw()
+            self.MovedNodes.emit(
+                {node: [positions[node].x(), positions[node].y()] for node in moved}
+            )
 
     def _snap(self, nodes) -> None:
         """Move dropped *nodes* together onto the grid or to straight pipes."""
@@ -2469,9 +2522,12 @@ class NodeViewer(QGraphicsView):
         dx, dy = snap_offset(
             (anchor.pos().x(), anchor.pos().y()), heights, grid, grid / 2
         )
-        if dx or dy:
-            for node in moved:
-                node.moveBy(dx, dy)
+        for move in ((dx, dy), (dx, 0.0), (0.0, dy)):
+            # Only snap to places which are free.
+            if self._free_move(nodes, *move) == move:
+                for node in moved:
+                    node.moveBy(*move)
+                break
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -2505,26 +2561,6 @@ class NodeViewer(QGraphicsView):
                 self._rubber_band.hide()
                 self.scene().update(map_rect)
                 return
-
-        # find position changed nodes and emit signal.
-        moved_nodes = {
-            n: xy_pos
-            for n, xy_pos in self._node_positions.items()
-            if n.xy_pos != xy_pos
-        }
-        # only emit of node is not colliding with a pipe.
-        if moved_nodes and not self.COLLIDING_state:
-            self.MovedNodes.emit(moved_nodes)
-
-        # reset recorded positions.
-        self._node_positions = {}
-
-        # emit signal if selected node collides with pipe.
-        # Note: if collide state is true then only 1 node is selected.
-        # ToDo: Implement colliding if necessary
-        # nodes, pipes = self.selected_items()
-        # if self.COLLIDING_state and nodes and pipes:
-        #     self.InsertNode.emit(pipes[0], nodes[0].id, moved_nodes)
 
         super().mouseReleaseEvent(event)
 
@@ -2592,30 +2628,6 @@ class NodeViewer(QGraphicsView):
                     path, mode=Qt.ItemSelectionMode.IntersectsItemShape
                 )
                 self.scene().update(map_rect)
-
-        elif self.LMB_state:
-            self.COLLIDING_state = False
-            nodes, pipes = self.selected_items()
-            if len(nodes) == 1:
-                node = nodes[0]
-                [p.setSelected(False) for p in pipes]
-
-                colliding_pipes = [
-                    i for i in node.collidingItems() if self.ispipe(i) and i.isVisible()
-                ]
-                for pipe in colliding_pipes:
-                    if pipe.input_port is None or pipe.output_port is None:
-                        continue
-                    port_node_check = all(
-                        [
-                            pipe.input_port.node is not node,
-                            pipe.output_port.node is not node,
-                        ]
-                    )
-                    if port_node_check:
-                        pipe.setSelected(True)
-                        self.COLLIDING_state = True
-                        break
 
         self._previous_pos = event.pos()
         super().mouseMoveEvent(event)
@@ -2837,7 +2849,7 @@ class NodeViewer(QGraphicsView):
             return
 
         pos = event.scenePos()
-        items = self._items_near(pos, 5, 5)
+        items = self._items_near(pos, 3, 3)
 
         # filter from the selection stack in the following order
         # "node, port, pipe" this is to avoid selecting items under items.
@@ -2866,13 +2878,6 @@ class NodeViewer(QGraphicsView):
             if not port.multi_connection:
                 [p.delete() for p in port.connected_pipes.values()]
             return
-
-        if node:
-            node_items = [i for i in self._items_near(pos, 3, 3) if self.isnode(i)]
-
-            # record the node positions at selection time.
-            for n in node_items:
-                self._node_positions[n] = n.xy_pos
 
         if pipe:
             # Just let Qt handle pipe selection via super().mousePressEvent()
@@ -2983,7 +2988,7 @@ class NodeViewer(QGraphicsView):
             start_port.disconnect_from(self._detached_port)
 
         # Make connection
-        output_port.connect_to(input_port)
+        self._connect(output_port, input_port)
 
         self._detached_port = None
         self.end_live_connection()
@@ -3015,6 +3020,54 @@ class NodeViewer(QGraphicsView):
                 pending.extend(downstream.get(node, ()))
         return False
 
+    def _direct_pipes(self, inputs) -> set[tuple[Port, Port]]:
+        """Return the pipes whose data also reaches the same input through nodes.
+
+        ``inputs`` maps input ports to their connected outputs. Pipes to different
+        inputs carry different data, and inputs which get all routes at once may
+        compare data before and after a node, so both don't count.
+        """
+
+        def feeding(output):
+            """Return the outputs upstream of *output*."""
+            found, pending = set(), [output.node]
+            while pending:
+                for port in pending.pop().inputs:
+                    for source in inputs.get(port, []):
+                        if source not in found:
+                            found.add(source)
+                            pending.append(source.node)
+            return found
+
+        direct = set()
+        for port, sources in inputs.items():
+            if len(sources) < 2:
+                continue
+            if isinstance(port.node, FunctionNode):
+                meta = self.ct.get_function_meta(port.node.name)["inputs"]
+                if meta.get(port.name, {}).get("all_routes"):
+                    continue
+            for output in sources:
+                upstream = feeding(output) - {output}
+                direct.update((s, port) for s in sources if s in upstream)
+        return direct
+
+    def _connect(self, output_port: Port, input_port: Port) -> None:
+        """Connect two ports and remove direct pipes past the nodes in between.
+
+        A direct pipe added after the nodes in between is kept, e.g. to compare
+        filtered with unfiltered data.
+        """
+        before = self._direct_pipes(self._connected_inputs())
+        output_port.connect_to(input_port)
+        after = self._direct_pipes(self._connected_inputs())
+        for source, port in after - before - {(output_port, input_port)}:
+            source.disconnect_from(port)
+            logger.info(
+                f"Removed the direct pipe from {source.node.name} to "
+                f"{port.node.name}, which are now connected through other nodes."
+            )
+
     def _validate_execution_connection(
         self, output_port: Port, input_port: Port, start_port: Port
     ) -> bool:
@@ -3041,9 +3094,16 @@ class NodeViewer(QGraphicsView):
                     sources.remove(output_port)
         if output_port not in inputs[input_port]:
             inputs[input_port].append(output_port)
+        cycle = self._closes_cycle(inputs, output_port.node, input_port.node)
+        if not cycle:
+            # Direct pipes past a new node in between are removed, see _connect.
+            replaced = self._direct_pipes(inputs)
+            replaced -= self._direct_pipes(self._connected_inputs())
+            for source, port in replaced - {(output_port, input_port)}:
+                inputs[port].remove(source)
         datatypes = {self._datatype(port) for port in inputs[input_port]}
         message = None
-        if self._closes_cycle(inputs, output_port.node, input_port.node):
+        if cycle:
             message = (
                 f"Connecting {output_port.node.name} to {input_port.node.name} "
                 "would form a cycle, which can't run."

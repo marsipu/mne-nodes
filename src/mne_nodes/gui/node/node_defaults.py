@@ -9,6 +9,8 @@ defaults = {
         "radius": 8.0,
         # Space around the title and between the body and its contents.
         "padding": 10,
+        # Smallest distance to other nodes when nodes are dragged.
+        "gap": 20,
         # Distance of port labels from the node border.
         "label_inset": 12,
         # Height of the colored line on top of nodes with a known datatype.
