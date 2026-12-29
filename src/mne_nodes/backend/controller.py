@@ -106,6 +106,7 @@ from mne_nodes.backend.package_utils import (
     update_pip_packages,
 )
 from mne_nodes.backend.pipeline_utils import delete_closed_windows, wait_for_plots
+from mne_nodes.backend.plot_images import close_kept_plots
 from mne_nodes.backend.plugin_package import (
     FunctionSource,
     check_plugin_import_name,
@@ -2748,6 +2749,8 @@ class Controller:
             expand_function_meta(func_meta)
             if not isinstance(func_meta.get("uses_freesurfer", False), bool):
                 raise TypeError(f"uses_freesurfer must be boolean for '{func}'.")
+            if not isinstance(func_meta.get("plot"), bool | None):
+                raise TypeError(f"plot must be boolean for '{func}'.")
             subject_files = func_meta.get("subject_files", [])
             if not isinstance(subject_files, list) or not all(
                 isinstance(name, str) for name in subject_files
@@ -3870,6 +3873,7 @@ class Controller:
 
     def wait_for_plots(self) -> None:
         """Keep plot windows open until closed, if enabled in the settings."""
+        close_kept_plots()
         if self.settings.get("keep_plots_open"):
             show_plots()
             wait_for_plots()

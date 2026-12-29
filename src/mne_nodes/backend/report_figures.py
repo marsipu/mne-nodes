@@ -13,7 +13,7 @@ from weakref import WeakSet
 
 from mne_nodes.backend import process_log
 from mne_nodes.backend.pipeline_utils import delete_closed_windows, open_plot_windows
-from mne_nodes.backend.plot_images import SCREEN_DPI, close_plot, plot_image
+from mne_nodes.backend.plot_images import SCREEN_DPI, close_plot, keep_plot, plot_image
 from mne_nodes.backend.run_errors import describe
 
 DPI = 120
@@ -59,7 +59,9 @@ class FigureCapture:
 
     With ``report``, ``figures`` are those for reports. With ``save_as``, a format and
     resolution, ``images`` are those to save as labels, image and format. With
-    ``close``, the figures are closed afterwards instead of being shown to the user.
+    ``close``, the figures are closed afterwards instead of being shown to the user,
+    or only hidden with ``keep``, as later nodes use them. Otherwise, figures the function
+    created without showing them are shown, so that a later node doesn't show them.
     """
 
     def __init__(
@@ -67,8 +69,10 @@ class FigureCapture:
         report: bool = True,
         save_as: tuple[str, int] | None = None,
         close: bool = False,
+        keep: bool = False,
     ) -> None:
         self.close = close
+        self.keep = keep
         self.report = report
         self.save_as = save_as
         self.figures = ReportFigures()
@@ -110,7 +114,7 @@ class FigureCapture:
             # Including those of a function that failed
             if self.close:
                 for figure in self._new():
-                    close_plot(figure)
+                    keep_plot(figure) if self.keep else close_plot(figure)
                 # Closed 3D plots and data browsers can crash Python later.
                 delete_closed_windows()
             self._labels.pop()
@@ -124,6 +128,7 @@ class FigureCapture:
             # Figures to close are closed right after this.
             if not self.close:
                 self._seen.add(figure)
+                _show(figure)
             try:
                 self._add(labels, figure)
             except Exception as error:  # noqa: BLE001 - printed
@@ -142,6 +147,14 @@ class FigureCapture:
             self.images.append((labels, *image))
 
 
+def _show(figure) -> None:
+    """Show a Matplotlib figure of the Qt backend, if it is not shown yet."""
+    manager = getattr(getattr(figure, "canvas", None), "manager", None)
+    window = getattr(manager, "window", None)
+    if hasattr(window, "isVisible") and not window.isVisible():
+        manager.show()
+
+
 def _window_type():
     from qtpy.QtCore import Qt
 
@@ -150,11 +163,14 @@ def _window_type():
 
 @contextmanager
 def capture_figures(
-    report: bool = True, save_as: tuple[str, int] | None = None, close: bool = False
+    report: bool = True,
+    save_as: tuple[str, int] | None = None,
+    close: bool = False,
+    keep: bool = False,
 ):
     """Take images of the figures opened in this context, see ``FigureCapture``."""
     global _capture
-    _capture = FigureCapture(report, save_as, close)
+    _capture = FigureCapture(report, save_as, close, keep)
     try:
         yield _capture
     finally:

@@ -185,6 +185,10 @@ def init_plotting() -> None:
     plt.show = show_nonblocking
 
 
+# Qt property of plots which are not shown, but kept for later nodes
+KEPT_PLOT = "mne_nodes_kept_plot"
+
+
 def open_plot_windows() -> list:
     """Return the visible top-level Qt windows of the current process.
 
@@ -205,6 +209,7 @@ def open_plot_windows() -> list:
         widget
         for widget in app.topLevelWidgets()
         if widget.isVisible()
+        and not widget.property(KEPT_PLOT)
         and widget.windowType() in window_types
         and widget.graphicsProxyWidget() is None
     ]

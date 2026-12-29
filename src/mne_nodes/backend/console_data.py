@@ -164,6 +164,7 @@ def _computation(controller, nodes, outputs, items, target, worker_signals) -> d
                     **node.description,
                     "checked": False,
                     "save_figures": False,
+                    "show_figures": True,
                     "run_items": plan.runs[node.name],
                     "save_outputs_by_item": {},
                 }

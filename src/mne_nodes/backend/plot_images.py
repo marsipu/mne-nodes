@@ -5,8 +5,11 @@ MNE, are saved the same way for reports and as image files in the results folder
 """
 
 import re
+import sys
 from io import BytesIO
 from pathlib import Path
+
+from mne_nodes.backend.pipeline_utils import KEPT_PLOT
 
 # The folder with the saved plots in the results folder
 PLOTS_FOLDER = "plots"
@@ -47,6 +50,27 @@ def close_plot(figure) -> None:
         return
     _wait_until_loaded(figure)
     figure.close()
+
+
+def keep_plot(figure) -> None:
+    """Keep a plot that is not shown for later nodes, until the run is finished."""
+    if hasattr(figure, "savefig"):
+        # Closed Matplotlib figures can still be used.
+        close_plot(figure)
+    else:
+        figure.setProperty(KEPT_PLOT, True)
+
+
+def close_kept_plots() -> None:
+    """Close the plots kept by ``keep_plot``."""
+    if "qtpy" not in sys.modules:
+        return
+    from qtpy.QtWidgets import QApplication
+
+    if QApplication.instance() is not None:
+        for window in QApplication.topLevelWidgets():
+            if window.property(KEPT_PLOT):
+                close_plot(window)
 
 
 def _wait_until_loaded(window) -> None:

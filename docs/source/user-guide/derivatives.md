@@ -14,13 +14,16 @@ other data, see [function importer](function_importer.md).
 
 ## Save plots
 
-Plot nodes have a **Save** button next to their **figures** output. Turn it on to save an
+Plot nodes have a **figures** output with the figures they open. mne-nodes recognizes them
+by "plot" in the name of the function or by an output that is a figure, and plugins can
+[mark other functions](../development/plugin_format.md#plot-functions). They have a **Save** button next to their **figures** output. Turn it on to save an
 image of each figure on every run, also without a [report](pipelines.md#create-reports).
 It is off by default.
 
 To save plots without opening them, turn off **Show**, the button with the eye next to
 **Save**. This works for all plot functions and saves memory in long runs, because the
-figures are closed right after they are saved. Only functions that wait for you, e.g. with
+figures are closed right after they are saved. If **Show** is on, figures open even if the
+function only creates them, e.g. with `show=False`. Only functions that wait for you, e.g. with
 `raw.plot(block=True)`, still open their plot.
 
 Plots have their own folder `plots` in the results folder, with the same subfolders per

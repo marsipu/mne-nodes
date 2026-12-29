@@ -13,6 +13,7 @@ from qtpy.QtCore import QTimer
 from qtpy.QtWidgets import QMainWindow, QWidget
 
 from mne_nodes.backend import held_plots, plot_collection, plot_windows
+from mne_nodes.backend.function_meta import offers_figures
 from mne_nodes.backend.html_report import _parts
 from mne_nodes.backend.pipeline_utils import (
     init_plotting,
@@ -219,6 +220,12 @@ def test_plots_open_after_run(qtbot, monkeypatch):
     assert len(open_plot_windows()) == 4
     assert not any(held_plots.is_held(window) for window in open_plot_windows())
 
+    # Figures a function created without showing them are shown for the right node.
+    with capture_figures(), plot_labels(Node="unshown"):
+        plt.figure()
+    assert len(open_plot_windows()) == 5
+    plt.close()
+
     # Nodes with Show turned off close their plots, also those that failed.
     figures = plt.get_fignums()
     with (
@@ -255,7 +262,13 @@ import mne
 def plot_raw_browser(raw):
     """Plot raw data with the Qt browser."""
     mne.viz.set_browser_backend("qt")
-    raw.plot(block=False)
+    return raw.plot(block=False)
+
+
+def use_browser(fig):
+    """Use the browser of the previous node."""
+    # Closing the browser deletes its plot.
+    print(f"Browser open: {hasattr(fig.mne, 'plt')}")
 
 
 def make_epochs(raw):
@@ -271,7 +284,7 @@ def make_evokeds(epochs):
 
 def plot_evoked_figure(evokeds):
     """Plot evokeds with Matplotlib."""
-    evokeds.plot(show=True)
+    return evokeds.plot(show=False)
 
 '''
 
@@ -291,11 +304,22 @@ def _func_config(inputs, outputs=(), parameters=None):
 
 
 PLOT_PLUGIN_CONFIG = {
-    "plot_raw_browser": _func_config(["raw"]),
+    "plot_raw_browser": _func_config(["raw"], ["fig"]),
+    "use_browser": _func_config(["fig"]),
     "make_epochs": _func_config(["raw"], ["epochs"]),
     "make_evokeds": _func_config(["epochs"], ["evokeds"]),
-    "plot_evoked_figure": _func_config(["evokeds"]),
+    "plot_evoked_figure": _func_config(["evokeds"], ["fig"]),
 }
+
+
+def test_plot_functions():
+    """Plot nodes are recognized, unless the plugin decides it."""
+    assert offers_figures("Evoked.plot-1", _func_config([]))
+    assert offers_figures("show_source", _func_config([], ["stc", "brain"]))
+    assert offers_figures("my_function", {**_func_config([]), "plot": True})
+    assert not offers_figures("plot_text", {**_func_config([]), "plot": False})
+    assert not offers_figures("export_raw", _func_config([]))
+    assert not offers_figures("plot_command", {**_func_config([]), "command": "x"})
 
 
 def test_wait_for_plots_blocks_until_closed(qtbot, ct):
@@ -436,6 +460,7 @@ def test_pipeline_plots_stay_open(
         name: viewer.add_function_node(name)
         for name in (
             "plot_raw_browser",
+            "use_browser",
             "make_epochs",
             "make_evokeds",
             "plot_evoked_figure",
@@ -448,6 +473,7 @@ def test_pipeline_plots_stay_open(
     eeg_out.connect_to(nodes["plot_raw_browser"].input(port_name="raw"))
     eeg_out.connect_to(nodes["make_epochs"].input(port_name="raw"))
     for source, port, target in (
+        ("plot_raw_browser", "fig", "use_browser"),
         ("make_epochs", "epochs", "make_evokeds"),
         ("make_evokeds", "evokeds", "plot_evoked_figure"),
     ):
@@ -477,7 +503,7 @@ def test_pipeline_plots_stay_open(
     for name in ("plot_raw_browser", "plot_evoked_figure"):
         assert not nodes[name].saves_figures
         nodes[name].figures_button.setChecked(True)
-    nodes["plot_evoked_figure"].show_button.setChecked(keep_plots_open)
+        nodes[name].show_button.setChecked(keep_plots_open)
     settings.set("plot_format", "svg")
     viewer.from_dict(viewer.to_dict())
     plot_node = viewer.node(node_name="plot_evoked_figure")
@@ -521,6 +547,8 @@ def test_pipeline_plots_stay_open(
     output = []
     try:
         _wait_for_line(queue, "Pipeline finished.", 300, output, process)
+        # Plots are kept for later nodes, also if they are not shown.
+        assert "Browser open: True" in "".join(output)
         folder = ct.deriv_root / "sub-01"
         report = next(folder.rglob("*_desc-htmlReport_report.html"))
         text = report.read_text(encoding="utf-8")

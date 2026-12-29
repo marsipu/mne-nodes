@@ -38,7 +38,7 @@ from mne_nodes.backend.conditions import (
     condition_parameter,
     input_conditions,
 )
-from mne_nodes.backend.function_meta import FIGURES
+from mne_nodes.backend.function_meta import FIGURES, offers_figures
 from mne_nodes.backend.held_plots import hide_plots, hold_plots, start_node
 from mne_nodes.backend.html_report import (
     REPORT_SUFFIX,
@@ -563,13 +563,15 @@ class PipelineFunction:
         capture_figures: bool = False,
         save_figures: bool = False,
         show_figures: bool = True,
+        keep_figures: bool = False,
         **inputs,
     ):
         """Run the node. With ``force``, it also replaces up-to-date files.
 
-        With ``capture_figures``, a plot node returns images of its figures. With
+        With ``capture_figures``, a plot node also returns images of its figures. With
         ``save_figures``, it saves them to the folder ``plots`` of the results. Without
-        ``show_figures``, they are closed instead of shown.
+        ``show_figures``, they are closed instead of shown, or only hidden with
+        ``keep_figures``, as later nodes use them.
         """
         if _active is None or _active.pipeline is not self.pipeline:
             raise RuntimeError(
@@ -583,6 +585,7 @@ class PipelineFunction:
             figures=capture_figures,
             save_figures=save_figures,
             show_figures=show_figures,
+            keep_figures=keep_figures,
         )
 
 
@@ -1080,6 +1083,7 @@ class PipelineItem:
         figures: bool = False,
         save_figures: bool = False,
         show_figures: bool = True,
+        keep_figures: bool = False,
     ):
         """Run a node function with the given data and record its results.
 
@@ -1092,9 +1096,10 @@ class PipelineItem:
         If the run continues after errors, a node that fails or misses data
         returns ``FailedResult`` for each output.
 
-        With ``figures``, a node without outputs returns images of its figures. With
+        With ``figures``, images of the figures are returned after the results. With
         ``save_figures``, they are saved as image files. Without ``show_figures``, they
-        are closed instead of shown, unless the function waits for the user.
+        are closed instead of shown, unless the function waits for the user, or only
+        hidden with ``keep_figures``.
         """
         meta = self.ct.get_function_meta(name)
         if meta.get("report"):
@@ -1109,11 +1114,14 @@ class PipelineItem:
                 needed += value.values()
         start_node()
         capture = nullcontext()
-        if figures or save_figures or not show_figures:
+        if offers_figures(name, meta):
             settings = self.ct.settings
             save_as = (settings.get("plot_format"), settings.get("plot_dpi"))
             capture = capture_figures(
-                figures, save_as if save_figures else None, close=not show_figures
+                figures,
+                save_as if save_figures else None,
+                close=not show_figures,
+                keep=keep_figures,
             )
         hidden = nullcontext() if show_figures else hide_plots()
         labels = plot_labels(Node=name, **self.plot_labels())
@@ -1127,14 +1135,17 @@ class PipelineItem:
         sync_plot_windows()
         # Figures of routes and conditions that worked are saved, too.
         images = captured.images if save_figures else []
-        report = figures and not isinstance(result, FailedResult)
-        if images or report:
+        if images or figures:
             origin = self._figures_origin(name, inputs)
-            if images:
-                self._save_plots(origin, images)
-            if report:
-                return self._keep_figures(origin, captured.figures)
-        return result
+        if images:
+            self._save_plots(origin, images)
+        if not figures:
+            return result
+        n_outputs = len(meta["outputs"])
+        results = result if n_outputs > 1 else (result,)
+        failed = next((r for r in results if isinstance(r, FailedResult)), None)
+        taken = failed or self._keep_figures(origin, captured.figures)
+        return (*results, taken) if n_outputs else taken
 
     def _figures_origin(self, name: str, inputs: dict[str, Any]) -> _Origin:
         """Record what the figures of a node were made from."""
@@ -1463,6 +1474,8 @@ class PipelineItem:
         subject_level = (
             not per_condition
             and (bool(outputs) or external)
+            # Each recording gets its own plots.
+            and not offers_figures(name, meta)
             and not meta.get("class_name")
             and bool(args)
             and all(

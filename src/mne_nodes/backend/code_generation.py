@@ -188,7 +188,7 @@ class CodeGenerator:
         """Whether an output is the images of the figures a node shows."""
         if output != FIGURES or producer == DATASET:
             return False
-        return offers_figures(controller.get_function_meta(producer))
+        return offers_figures(producer, controller.get_function_meta(producer))
 
     @staticmethod
     def saved_fields(controller, fields, producer, output):
@@ -477,15 +477,6 @@ class CodeGenerator:
 
     def _item_statements(self, target, nodes, descriptions, selection_type, item):
         """Return the statements processing one item with the given nodes."""
-        # How many of the following nodes use a node's results, which are kept
-        # unchanged for them by passing copies.
-        remaining = Counter(
-            producer
-            for node in nodes
-            for producer in {
-                source for sources in node["inputs"].values() for source in sources
-            }
-        )
         sources = {
             node["name"]: {
                 parameter: self._input_sources(node, parameter, descriptions)
@@ -494,6 +485,20 @@ class CodeGenerator:
             }
             for node in nodes
         }
+
+        def producers(keys):
+            """Return the nodes with these results, without images of figures."""
+            return {key[0] for key in keys if not self.is_figures(self.ct, *key)}
+
+        # How many of the following nodes use a node's results, which are kept
+        # unchanged for them by passing copies.
+        remaining = Counter(
+            producer
+            for node_sources in sources.values()
+            for producer in producers(
+                key for members in node_sources.values() for key, _ in members
+            )
+        )
         # Later uses of each result or dataset value, which keep its variable
         pending = Counter(
             key
@@ -601,7 +606,7 @@ class CodeGenerator:
             used = [key for members in node_sources.values() for key, _ in members]
             for key in used:
                 pending[key] -= 1
-            for producer in {key[0] for key in used}:
+            for producer in producers(used):
                 remaining[producer] -= 1
             outputs = [assign((name, output), output) for output in n["outputs"]]
             code = self._call_code(
@@ -668,12 +673,17 @@ class CodeGenerator:
             calls.append(f"{parameter}=routes({{{entries}}})")
         if n.get("overwrite_files"):
             calls.append("force=True")
-        if outputs and offers_figures(self.ct.get_function_meta(n["name"])):
+        # Of plot nodes, it is only part of the outputs while it is connected.
+        if any(self.is_figures(self.ct, n["name"], output) for output in n["outputs"]):
             calls.append("capture_figures=True")
         if n.get("save_figures"):
             calls.append("save_figures=True")
         if not n.get("show_figures", True):
             calls.append("show_figures=False")
+            connected = [o for o, nodes in n["outputs"].items() if nodes]
+            if set(connected) - {FIGURES}:
+                # Later nodes may use the figures.
+                calls.append("keep_figures=True")
         call = f"nodes.{self._functions[n['name']]}({', '.join(calls)})"
         return f"{', '.join(outputs)} = {call}\n" if outputs else f"{call}\n"
 

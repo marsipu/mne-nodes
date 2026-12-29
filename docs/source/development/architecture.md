@@ -152,7 +152,8 @@ windows. If **Save** is on, the generated script calls the node with `save_figur
 and `PipelineItem` saves the images in the folder `plots` of the derivatives. In pipeline
 files, this is `"figures"` in the `save_outputs` of the node. If **Show** is off, this has
 `"hidden_figures"` and the node is called with `show_figures=False`: `FigureCapture` then
-closes the figures before they are handed over.
+closes the figures before they are handed over. If another output of the node is connected,
+`keep_figures=True` keeps them hidden for later nodes until the run is finished.
 
 ### Reports
 
@@ -160,7 +161,7 @@ closes the figures before they are handed over.
 functions of plugins, and writes `mne.Report` files. Its parameter `report_per` decides
 whether it runs per recording or group, see `Controller.function_target`. Its input has
 `"accepts_any": true` in its metadata: it accepts outputs of all types and reads each source by the type of its
-output. Plot nodes offer an output `figures`, which is only part of the pipeline while it
+output. Plot nodes (see `function_meta.offers_figures`) offer an additional output `figures`, which is only part of the pipeline while it
 is connected. The generated script then calls them with `capture_figures=True` and
 `backend.report_figures` takes images of their figures, saved in a zip file for later runs
 and groups. Paths of reports are sent like the status, from workers to the run and from

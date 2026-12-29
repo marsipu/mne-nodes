@@ -25,7 +25,7 @@ from pathlib import Path
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, _Statement
 from mne_nodes.backend.conditions import ALL_TRIALS, Condition, condition_parameter
 from mne_nodes.backend.coregistration import find_trans
-from mne_nodes.backend.function_meta import offers_figures
+from mne_nodes.backend.function_meta import FIGURES, offers_figures
 from mne_nodes.backend.io_registry import resolve_function_object
 from mne_nodes.backend.pipeline_script import DATASET, node_identifier
 from mne_nodes.backend.routes import member_names, route_names
@@ -340,8 +340,14 @@ class StandaloneCodeGenerator(CodeGenerator):
                 meta = controller.get_function_meta(node["name"])
                 if meta.get("report"):
                     continue
-                if offers_figures(meta):
-                    node = {**node, "outputs": {}, "output_ports": {}}
+                if offers_figures(node["name"], meta):
+                    node = {
+                        **node,
+                        **{
+                            key: {k: v for k, v in node[key].items() if k != FIGURES}
+                            for key in ("outputs", "output_ports")
+                        },
+                    }
             kept.append(node)
         return kept
 

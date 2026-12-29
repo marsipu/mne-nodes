@@ -33,6 +33,24 @@ with a value matching its widget, e.g. an empty list for a `LabelGui`. Descripti
 functions and parameters are read from the docstring, unless a `description`
 is given.
 
+## Plot functions
+
+Plot nodes have an additional output **figures** and buttons to
+[save and show their plots](../user-guide/derivatives.md#save-plots). mne-nodes adds them
+if the name of the function contains "plot", or if the name or an accepted port of one of
+its outputs is `fig`, `figs`, `figure` or `brain`. If this is wrong for a function, set
+`"plot"` to `true` or `false` in its configuration. The function needs no parameters for
+saving and showing its plots. Commands, functions with `uses_freesurfer` and functions
+with an own output `figures` are never plot nodes.
+
+A plot function can return its figure, but should not list it in `outputs`. The output
+**figures** works for reports of recordings and groups and for all kinds of plots, while a
+figure as an output of its own can't be saved for later runs. Only add one if later nodes
+change the plot, e.g. add labels to a `brain`. If you remove it from an existing plugin,
+pipelines lose the connections to it.
+
+## Names and ports
+
 Names must resolve to callables exposed by the plugin. Widget names refer to
 classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express
 connection compatibility. An input is required unless `"optional": true` is

@@ -293,6 +293,8 @@ def plan_run(
         )
 
     def _can_load(node, port, upstream, item, source, output, single=False):
+        if CodeGenerator.is_figures(controller, upstream.name, output):
+            return False
         if (
             port in {"raw", "raw_er", "event_id", "info", "anat", "subject", "trans"}
             or upstream.target == "group"
@@ -358,6 +360,8 @@ def plan_run(
             continue
         items = groups if node.target == "group" else files
         terminal = node.connected and not any(node.description["outputs"].values())
+        # Plots are saved on every run, also if other results are up to date.
+        saves_plots = node.connected and node.description.get("save_figures")
         for item, source in items.items():
             if not source:
                 continue
@@ -375,8 +379,10 @@ def plan_run(
                 for output in node.outputs
             )
             scope, name = item if isinstance(item, tuple) else (None, item)
-            if needs_write or (
-                terminal and (scope, name, node.name) not in by_item_node
+            if (
+                needs_write
+                or saves_plots
+                or (terminal and (scope, name, node.name) not in by_item_node)
             ):
                 require(node.name, item, source)
     for (scope, item, name, output), status in statuses.items():

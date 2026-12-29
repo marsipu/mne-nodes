@@ -62,7 +62,10 @@ authors. Versions up to 0.1.1 are described on the
 * Save the plots of a run as images with the new **Save** button of plot nodes, in the
   folder `plots` of the results. Matplotlib figures can be saved as PNG, PDF or SVG, 3D
   plots and the data browser as PNG. Choose the format and resolution in the settings.
-  Turn off the new **Show** button of the node to save plots without opening them. See
+  Turn off the new **Show** button of the node to save plots without opening them.
+  Functions are plot nodes if they have "plot" in their name or a figure as output.
+  Plugins can change this with `"plot"` in their configuration. The function importer no
+  longer adds an output for the figure returned by new plot functions. See
   [Save plots](https://marsipu.github.io/mne-nodes/user-guide/derivatives.html#save-plots).
 * Close the plot windows of a run with **Close plots** below its output, or those of
   all runs with **Close all plots** next to the tabs or in the **View** menu. The run

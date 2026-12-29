@@ -33,15 +33,45 @@ _SUBJECTS_DIR = re.compile(
 PLUGIN_FORMAT_VERSION = 1
 
 
-# Output of nodes without results for reports, see ``offers_figures``
+# Additional output of plot nodes for reports, see ``offers_figures``
 FIGURES = "figures"
+# Data types of outputs which are figures
+_FIGURE_TYPES = {"fig", "figs", "figure", "brain"}
 
 
-def offers_figures(func_meta: dict[str, Any]) -> bool:
-    """Whether a node has an output with the figures it shows, for reports."""
-    return not (
-        func_meta.get("outputs") or func_meta.get("report") or "command" in func_meta
-    )
+def offers_figures(name: str, func_meta: dict[str, Any]) -> bool:
+    """Whether a node is a plot node, whose figures can be saved, hidden or reported.
+
+    Plugins decide this with ``"plot"``. Otherwise, a function plots if its name
+    contains "plot" or one of its outputs is a figure.
+    """
+    outputs = func_meta.get("outputs") or {}
+    if (
+        func_meta.get("report")
+        or "command" in func_meta
+        # It runs in another process.
+        or func_meta.get("uses_freesurfer")
+        # The output of the function itself has priority.
+        or FIGURES in outputs
+    ):
+        return False
+    if (plots := func_meta.get("plot")) is not None:
+        return plots
+    types = {
+        data_type.lower()
+        for output, meta in outputs.items()
+        for data_type in (output, *meta.get("accepted_ports", []))
+    }
+    return "plot" in name.lower() or not _FIGURE_TYPES.isdisjoint(types)
+
+
+def returns_only_plots(name: str, returned: list[str]) -> bool:
+    """Whether a plot function returns nothing but its figures.
+
+    They need no output, as plot nodes have the output ``figures``.
+    """
+    figures = all(output.lower() in _FIGURE_TYPES for output in returned)
+    return "plot" in name.lower() and bool(returned) and figures
 
 
 def is_subjects_dir(parameter_name: str) -> bool:

@@ -247,7 +247,7 @@ class FunctionNode(BaseNode):
                 output_kwargs.get("write"),
             ):
                 self._add_output_bar(output_name)
-        if offers_figures(func_meta):
+        if offers_figures(self.name, func_meta):
             port = self.add_output(
                 FIGURES,
                 multi_connection=True,
@@ -537,12 +537,14 @@ class FunctionNode(BaseNode):
         description["overwrite_outputs"] = self.overwritten_outputs()
         description["overwrite_files"] = self.overwrite_files
         description["condition_inputs"] = self.condition_inputs()
-        if offers_figures(self.ct.get_function_meta(self.name)) and not any(
-            description["outputs"].values()
-        ):
+        if self.figures_button is not None and not description["outputs"][FIGURES]:
             # Images of the figures are only taken for reports.
-            description["outputs"] = {}
-            description["output_ports"] = {}
+            for key in ("outputs", "output_ports"):
+                description[key] = {
+                    name: value
+                    for name, value in description[key].items()
+                    if name != FIGURES
+                }
         return description, target
 
     def set_routes(
