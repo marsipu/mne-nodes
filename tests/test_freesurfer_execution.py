@@ -18,7 +18,7 @@ from mne_nodes.backend._freesurfer_worker import PathPickler
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.execution import build_command
 from mne_nodes.backend.pipeline_script import Pipeline
-from mne_nodes.backend.subject_files import expected_up_to_date
+from mne_nodes.backend.subject_files import SubjectFiles, expected_up_to_date
 
 
 @pytest.fixture
@@ -492,8 +492,6 @@ def test_subject_files_up_to_date(qtbot, ct, monkeypatch, external_plugin):
             run()
     # If the node declares them, it is skipped and they are used.
     meta["subject_files"] = ["{subject}.done", "bem.surf"]
-    with pytest.raises(freesurfer.ExternalError, match="already exists"):
-        run()
     (folder / "shared.done").touch()
     assert run() == run() == 0
     assert expected_up_to_date(folder, name, {}, meta["subject_files"])
@@ -514,6 +512,21 @@ def test_subject_files_up_to_date(qtbot, ct, monkeypatch, external_plugin):
         run()
     ct.set_parameter("volume", "brain", name)
     assert run() == run() == 6
+    # If only some of the declared files exist, it writes them without being asked.
+    shutil.rmtree(folder / "mne-nodes")
+    (folder / "shared.done").unlink()
+    assert run() == run() == 7
+    # Files of others are also outdated after a new reconstruction.
+    shutil.rmtree(folder / "mne-nodes")
+    (folder / "shared.done").touch()
+    files = SubjectFiles(folder, name, {}, {}, ["recon-all"], meta["subject_files"])
+    assert files.exist_unrecorded() and not files.outdated()
+    record = folder / "mne-nodes" / "recon-all.json"
+    record.parent.mkdir()
+    record.write_text("{}")
+    later = surface.stat().st_mtime + 10
+    os.utime(record, (later, later))
+    assert files.outdated() and not files.exist_unrecorded()
 
     # The button replaces the parameter of the function, also in older pipelines.
     ct.set_parameter("overwrite", True, name)

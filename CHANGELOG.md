@@ -41,7 +41,9 @@ authors. Versions up to 0.1.1 are described on the
   settings to stop at the first error as before. See
   [When a node fails](https://marsipu.github.io/mne-nodes/user-guide/errors.html#when-a-node-fails).
 * Plugins can list the files a FreeSurfer node writes in `subject_files`. If they
-  exist, but were not made by mne-nodes, the node is skipped instead of failing. See
+  exist, but were not made by mne-nodes, the node is skipped instead of failing. If any
+  is missing, or `recon-all` ran later, it runs and replaces them, even if **Overwrite
+  files** is off. See
   [Files of a subject](https://marsipu.github.io/mne-nodes/development/freesurfer.html#files-of-a-subject).
 * Nodes that only write files of a FreeSurfer subject, e.g. `watershed_bem` or
   `recon-all`, are skipped if their files exist and no parameter of them or a

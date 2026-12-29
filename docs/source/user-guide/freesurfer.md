@@ -118,11 +118,13 @@ icon in the upper-right corner of the node. This also updates the saved results 
 the following nodes.
 
 Surfaces that were not created by a run of this version, e.g. by FreeSurfer or MNE
-directly, are used as they are: the watershed node is skipped if all its files exist.
+directly, are used as they are: the watershed node is skipped if `inner_skull.surf`,
+`outer_skull.surf` and `outer_skin.surf` exist in the `bem` folder of the subject.
 mne-nodes doesn't know their parameters, so changing a parameter has no effect on them.
-Turn on **Overwrite files** for one run to replace them. If only some of the files
-exist, or `recon-all` ran again after they were made, the node fails instead of
-replacing them unasked.
+Turn on **Overwrite files** for one run to replace them. If any of the files is missing,
+or the `recon-all` node ran after they were made, the watershed node runs and replaces
+all its files, even if **Overwrite files** is off. Back up surfaces you edited by hand
+before.
 
 For your own functions that need FreeSurfer, enable **Run in FreeSurfer
 environment** in the [function importer](function_importer.md). It is enabled

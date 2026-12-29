@@ -126,20 +126,26 @@ class SubjectFiles:
             and all((self.folder / name).is_file() for name in self._record["Files"])
         )
 
+    def outdated(self) -> bool:
+        """Whether files the node declares are missing or have to be made again.
+
+        The latter is the case if a node before it wrote files of the subject later.
+        """
+        if not self._declared:
+            return False
+        if not all(path.is_file() for path in self._declared):
+            return True
+        oldest = min(path.stat().st_mtime for path in self._declared)
+        return any(
+            path.stat().st_mtime > oldest for path in self._upstream if path.is_file()
+        )
+
     def exist_unrecorded(self) -> bool:
         """Whether the files of the node exist, but were not made by a run.
 
-        They can come from FreeSurfer, another tool or an earlier version. They are
-        outdated if a node before it wrote files of the subject later.
+        They can come from FreeSurfer, another tool or an earlier version.
         """
-        if self._record or not self._declared:
-            return False
-        if not all(path.is_file() for path in self._declared):
-            return False
-        oldest = min(path.stat().st_mtime for path in self._declared)
-        return all(
-            path.stat().st_mtime <= oldest for path in self._upstream if path.is_file()
-        )
+        return not self._record and bool(self._declared) and not self.outdated()
 
     def start(self) -> None:
         """Prepare a run, whose files are not up to date until it finishes."""
