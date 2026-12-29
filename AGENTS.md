@@ -42,6 +42,13 @@ MNE-Python.
 - Take care of the git worktrees you create and remove them once they are not
   needed anymore. Before removing one, make sure it holds no uncommitted or
   unpushed work, and keep its branch.
+- A session cannot remove the worktree it runs in. At the start of a new session,
+  look for stale worktrees of earlier ones with `git worktree list`, e.g. those
+  whose pull request is merged, and remove them with `git worktree remove`, without
+  `--force`. Keep any with uncommitted changes, with commits that are neither pushed
+  nor part of the merged pull request, or that another session may be using. After a
+  squash merge, commits are missing on `main`, so check the pull request instead,
+  e.g. with `gh pr list --state merged --head <branch>`.
 
 ## Commits
 
