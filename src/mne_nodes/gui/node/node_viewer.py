@@ -1353,6 +1353,8 @@ class NodeViewer(QGraphicsView):
         if not selection_only:
             # Also after changes of the custom groups
             self._update_data_console()
+            # Another brain or transformation outdates saved results.
+            self._queue_run_controls_refresh()
 
     def _remove_function_nodes(self, function_names: list[str]) -> None:
         removed = False

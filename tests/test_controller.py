@@ -1100,7 +1100,13 @@ def test_changed_anatomy_updates_results(ct, qtbot, monkeypatch):
 
     ct.assign_subject([recording], "fsaverage")
     run_and_check("fsaverage")
+    # The input node shows that the result is outdated.
+    label = viewer.input_node.input_widget.status_labels["updated"]
+    viewer.cancel_pending_refresh()
+    viewer.input_node.update_run_controls()
+    assert label.text() == "0"
     ct.assign_subject([recording], "other")
+    qtbot.waitUntil(lambda: label.text() == "1")
     sidecar = run_and_check("other")
     # Results of earlier versions do not tell which brain they used.
     fields = json.loads(sidecar.read_text())
@@ -1486,6 +1492,10 @@ def test_trans_lookup_availability(ct):
     after = context("subject", "trans")
     assert after["Subjects"] == ["other"]
     assert after["Transformations"] != before["Transformations"]
+    # An empty file, e.g. of an interrupted run, only fails when it is loaded.
+    legacy.write_bytes(b"")
+    assert context("trans")["Transformations"] == [None]
+    mne.write_trans(legacy, moved, overwrite=True)
     ct.assign_subject([path.basename], None)
 
     path = path.copy().update(run="99")

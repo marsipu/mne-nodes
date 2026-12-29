@@ -80,7 +80,8 @@ class FreeSurferSetupWidget(QWidget):
         layout.addWidget(self.instructions)
 
         form = QFormLayout()
-        self.distribution = QLineEdit(str(settings.get("wsl_distribution") or ""))
+        self.distribution = QLineEdit()
+        self.read_settings()
         self.distribution.editingFinished.connect(self._save_distribution)
         self.distribution.setPlaceholderText("Default distribution")
         form.addRow("WSL distribution:", self.distribution)
@@ -115,6 +116,10 @@ class FreeSurferSetupWidget(QWidget):
         )
         self.discover_button.clicked.connect(self.discover)
         layout.addWidget(self.discover_button, alignment=Qt.AlignmentFlag.AlignRight)
+
+    def read_settings(self) -> None:
+        """Show the saved distribution, which another dialog may have changed."""
+        self.distribution.setText(str(self.settings.get("wsl_distribution") or ""))
 
     def _save_distribution(self) -> None:
         if iswin:

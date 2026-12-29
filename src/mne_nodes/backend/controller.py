@@ -1046,7 +1046,8 @@ class Controller:
                 if port not in cache:
                     cache[port] = (self.deriv_root, self.other_derivative_roots())
                 # Several or unreadable transformations fail when they are loaded.
-                with suppress(OSError, ValueError):
+                # MNE-Python raises an AttributeError for empty files.
+                with suppress(OSError, ValueError, AttributeError):
                     path = find_trans(recording, *cache[port])
                     if path is not None:
                         matrix = mne.read_trans(path)["trans"].tolist()

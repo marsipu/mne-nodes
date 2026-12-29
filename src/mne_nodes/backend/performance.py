@@ -433,24 +433,30 @@ class _RunEstimates:
             return False
         key = (name, source.basename)
         if key not in self._skipped:
-            root = self.ct.subjects_dir
-            saved = self.ct.get("coreg_subjects", {}).get(source.basename)
-            subjects = (saved,) if saved else (f"sub-{source.subject}", source.subject)
+            # The files last, since reading the settings per recording is slow
             self._skipped[key] = (
-                root is not None
-                and name not in self._forced_nodes()
+                name not in self._forced_nodes()
                 and self.ct.writes_subject_files(name)
-                and any(
-                    expected_up_to_date(
-                        root / subject,
-                        name,
-                        self.ct.func_parameters(name),
-                        self.ct.get_function_meta(name).get("subject_files", []),
-                    )
-                    for subject in subjects
-                )
+                and self._has_subject_files(name, source)
             )
         return self._skipped[key]
+
+    def _has_subject_files(self, name: str, source) -> bool:
+        """Whether the files a node writes for a subject seem up to date."""
+        root = self.ct.subjects_dir
+        if root is None:
+            return False
+        saved = self.ct.get("coreg_subjects", {}).get(source.basename)
+        subjects = (saved,) if saved else (f"sub-{source.subject}", source.subject)
+        return any(
+            expected_up_to_date(
+                root / subject,
+                name,
+                self.ct.func_parameters(name),
+                self.ct.get_function_meta(name).get("subject_files", []),
+            )
+            for subject in subjects
+        )
 
     def _targets(self, target: str, source) -> list[dict]:
         """Return what to estimate for a recording or group, node by node."""

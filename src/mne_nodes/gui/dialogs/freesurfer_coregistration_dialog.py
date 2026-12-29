@@ -234,6 +234,8 @@ class FreeSurferDialog(BaseDialog):
 
     def reload(self) -> None:
         """Read everything again, since the folders or the dataset changed."""
+        # Otherwise, recordings of the previous dataset get a subject in the new one.
+        self.coregistration.clear_groups()
         self._refresh_subjects()
         self._recordings_read = False
         self._read_recordings()

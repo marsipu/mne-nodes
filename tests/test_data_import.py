@@ -366,6 +366,12 @@ def test_relabel_recordings_moves_session_files(tiny_copy):
     relabel("04", "05", "b")
     assert "none" in sessions("05").read_text(encoding="utf-8")
     assert "other" in sessions("04").read_text(encoding="utf-8")
+    # An invalid table is kept, too, instead of stopping halfway.
+    sessions("05").write_text("session_id\tpathology\nses-b\n")
+    relabel("05", "06", "c")
+    assert sessions("05").is_file()
+    moved = {(path.subject, path.session) for path in dataset_recordings(root)}
+    assert ("06", "c") in moved and ("05", "b") not in moved
 
 
 def test_remove_recordings_leaves_no_remnants(tiny_copy):
@@ -400,6 +406,19 @@ def test_remove_recordings_leaves_no_remnants(tiny_copy):
         "IntendedFor": [other]
     }
     assert broken.read_text(encoding="utf-8") == "{IntendedFor"
+
+    # An invalid table doesn't stop the removal halfway.
+    invalid = root / "sub-03" / "sub-03_sessions.tsv"
+    third = second.copy().update(subject="03")
+    third.directory.mkdir(parents=True)
+    shutil.copyfile(second.fpath, third.fpath)
+    invalid.write_text("session_id\tpathology\nses-meg\n")
+    # Neither does a write-protected sidecar.
+    reference = {"AssociatedEmptyRoom": f"sub-03/{third.fpath.name}"}
+    sidecar.write_text(json.dumps(reference), encoding="utf-8")
+    sidecar.chmod(0o444)
+    assert remove_recordings(root, [third]) == [third.fpath.name]
+    sidecar.chmod(0o644)
 
     # The calibration files are kept until the last MEG recording is removed. Without
     # other data, the participant is removed with its tables.

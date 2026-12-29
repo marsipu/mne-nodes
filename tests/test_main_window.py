@@ -7,6 +7,7 @@ import pytest
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QDialog, QMenu
 
+from mne_nodes.backend.coregistration import CoregGroup, CoregRecording
 from mne_nodes.backend.example_datasets import EXAMPLE_DATASETS
 from mne_nodes.backend.io import type_json_hook
 from mne_nodes.gui.dialogs.dataset_folders_dialog import DatasetFoldersDialog
@@ -189,8 +190,10 @@ def test_settings_dialog(main_window, qtbot):
     assert restored_settings.get("unrelated_setting") == {"keep": [1, 2, 3]}
 
     main_window.set_console_word_wrap(True)
+    settings.set("wsl_distribution", "Ubuntu")
     main_window.show_settings()
     assert dialog.widgets["console_word_wrap"].value is True
+    assert dialog.freesurfer.distribution.text() == "Ubuntu"
     dialog.close()
 
 
@@ -264,6 +267,16 @@ def test_change_derivative_storage(main_window, monkeypatch, tmp_path, case, sto
         freesurfer.reconstructions.delete_button.click()
         assert [p.name for p in (tmp_path / "other").iterdir()] == ["sub-other"]
         assert freesurfer.reconstructions.subjects.model._data == ["sub-other"]
+
+        # Recordings of the previous dataset get no subject in another one.
+        group = CoregGroup([CoregRecording(ct.available_recordings()[0], None)])
+        freesurfer.coregistration._discovered([group])
+        monkeypatch.setattr("mne_nodes.backend.controller.ask_user", lambda *a: True)
+        ct.bids_root = external
+        for part in ("mri", "surf", "label"):
+            (ct.ensure_subjects_dir() / "sub-01" / part).mkdir(parents=True)
+        freesurfer.reload()
+        assert ct.get("coreg_subjects") == {}
 
 
 def test_replacing_input_node_removes_previous_dataset(main_window):

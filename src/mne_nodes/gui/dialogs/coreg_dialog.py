@@ -140,6 +140,12 @@ class CoregWidget(QWidget):
         self.subjects_changed.emit()
         self.status.setText(message)
 
+    def clear_groups(self) -> None:
+        """Forget the recordings, e.g. of the previous dataset."""
+        self.groups = {}
+        self._refresh_marks()
+        self._update_buttons()
+
     def refresh_subjects(self) -> None:
         """List the available subjects and select the one of the current group."""
         selected = self.mri_subject.currentText()

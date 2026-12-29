@@ -366,8 +366,13 @@ def _carry_session_files(change: RecordingLabels) -> bool:
     if (old.subject, old.session) == (new.subject, new.session):
         return True
     labels = {"subject": new.subject, "session": new.session}
+    try:
+        row_carried = _carry_session_row(old, new)
+    except (OSError, ValueError) as error:
+        logger.warning(f"The sessions table was not updated: {error}")
+        row_carried = False
     carried = [
-        _carry_session_row(old, new),
+        row_carried,
         _carry_file(
             _scans_path(old).with_suffix(".json"), _scans_path(new).with_suffix(".json")
         ),
@@ -500,10 +505,19 @@ def _remove_participant_rows(recording: BIDSPath) -> None:
     directory = root / subject
     if recording.session:
         session = f"ses-{recording.session}"
-        if _remove_without_data(directory / session):
-            _drop_rows(directory / f"{subject}_sessions.tsv", "session_id", {session})
-    if _remove_without_data(directory):
-        _drop_rows(root / "participants.tsv", "participant_id", {subject})
+        table = directory / f"{subject}_sessions.tsv"
+        # The recording is removed already, so finish without the tables if they
+        # are invalid or can't be written, e.g. while they are open in Excel.
+        try:
+            if _remove_without_data(directory / session):
+                _drop_rows(table, "session_id", {session})
+        except (OSError, ValueError) as error:
+            logger.warning(f"The sessions table was not updated: {error}")
+    try:
+        if _remove_without_data(directory):
+            _drop_rows(root / "participants.tsv", "participant_id", {subject})
+    except (OSError, ValueError) as error:
+        logger.warning(f"The participants table was not updated: {error}")
 
 
 def _remove_references(root: Path, names: set[str]) -> None:
@@ -541,9 +555,11 @@ def _remove_references(root: Path, names: set[str]) -> None:
             else:
                 del data[field]
         if changed:
-            path.write_text(
-                json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8"
-            )
+            text = json.dumps(data, indent=4, ensure_ascii=False)
+            try:
+                path.write_text(text, encoding="utf-8")
+            except OSError as error:
+                logger.warning(f"The references in {path} were not removed: {error}")
 
 
 def remove_recordings(

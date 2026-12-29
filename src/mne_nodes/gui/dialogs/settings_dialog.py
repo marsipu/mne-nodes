@@ -95,3 +95,4 @@ class SettingsDlg(QDialog):
         for widget in self.widgets.values():
             widget.read_param()
             widget._update_gui()
+        self.freesurfer.read_settings()
