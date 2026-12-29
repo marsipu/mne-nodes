@@ -670,6 +670,10 @@ class CodeGenerator:
             calls.append("force=True")
         if outputs and offers_figures(self.ct.get_function_meta(n["name"])):
             calls.append("capture_figures=True")
+        if n.get("save_figures"):
+            calls.append("save_figures=True")
+        if not n.get("show_figures", True):
+            calls.append("show_figures=False")
         call = f"nodes.{self._functions[n['name']]}({', '.join(calls)})"
         return f"{', '.join(outputs)} = {call}\n" if outputs else f"{call}\n"
 

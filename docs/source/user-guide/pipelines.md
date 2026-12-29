@@ -248,7 +248,10 @@ running. Until then, the number of plots that are ready is shown below the outpu
 functions wait until you close their plot, e.g. to mark bad channels with
 `raw.plot(block=True)`. These plots open right away.
 
-Plots are lost if you stop the run, or if it stops at the first error because
+To keep plots as image files, turn on [Save](derivatives.md#save-plots) in the plot node.
+Turn off **Show** there if you don't need to see them.
+
+Plot windows are lost if you stop the run, or if it stops at the first error because
 **Continue after errors** is disabled. With recordings processed in parallel, plots that
 can't be copied open when their process is finished.
 

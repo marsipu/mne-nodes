@@ -12,6 +12,32 @@ saves and loads MNE data, such as epochs, evoked data or ICA solutions, with
 the matching mne-python functions. A plugin can define its own functions for
 other data, see [function importer](function_importer.md).
 
+## Save plots
+
+Plot nodes have a **Save** button next to their **figures** output. Turn it on to save an
+image of each figure on every run, also without a [report](pipelines.md#create-reports).
+It is off by default.
+
+To save plots without opening them, turn off **Show**, the button with the eye next to
+**Save**. This works for all plot functions and saves memory in long runs, because the
+figures are closed right after they are saved. Only functions that wait for you, e.g. with
+`raw.plot(block=True)`, still open their plot.
+
+Plots have their own folder `plots` in the results folder, with the same subfolders per
+subject and session, e.g.
+`plots/sub-01/eeg/sub-01_task-rest_desc-plotEvoked_plot.png`. Routes and conditions are
+added to the `desc-` label. If a node opens several figures, the further ones are numbered,
+e.g. `_plot2.png`. A JSON file next to each image records the parameters and the processing
+history. Each run replaces the images of the previous one.
+
+Choose the file format (PNG, PDF or SVG) and the resolution under **Plots** in the
+[settings](settings.md). PDF and SVG only apply to Matplotlib figures. 3D plots, e.g. of
+source estimates, and the data browser are always saved as PNG.
+
+Images are taken when the function of the node returns, so changes you make in the
+plot window afterwards are not part of them. Figures the function closes itself can't be
+saved.
+
 ## When results are overwritten
 
 Each saved file gets a JSON file of the same name, which records the source

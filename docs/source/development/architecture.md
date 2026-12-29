@@ -143,6 +143,17 @@ they do not respond while a node computes. Windows count as visible for Qt, so f
 and images for reports work as usual. When a function waits in an event loop of Qt, the
 windows it opened are shown.
 
+### Images of plots
+
+`backend.report_figures.FigureCapture` takes images of the figures a plot node opened when
+its function returns, before they are handed to the comparison window.
+`backend.plot_images` has a helper for each kind of plot: Matplotlib, PyVista and other Qt
+windows. If **Save** is on, the generated script calls the node with `save_figures=True`,
+and `PipelineItem` saves the images in the folder `plots` of the derivatives. In pipeline
+files, this is `"figures"` in the `save_outputs` of the node. If **Show** is off, this has
+`"hidden_figures"` and the node is called with `show_figures=False`: `FigureCapture` then
+closes the figures before they are handed over.
+
 ### Reports
 
 `backend.html_report` defines the built-in report node, which the controller adds to the

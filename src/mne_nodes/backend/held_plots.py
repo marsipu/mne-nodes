@@ -7,7 +7,7 @@ the user, the windows it opened are shown right away.
 """
 
 import sys
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 
 from mne_nodes.backend.pipeline_utils import open_plot_windows
 
@@ -34,7 +34,22 @@ def hold_plots() -> None:
 
     _holding = _enabled = True
     for name in _SHOW_METHODS:
-        setattr(QWidget, name, _hold_back(getattr(QWidget, name)))
+        show = getattr(QWidget, name)
+        if not hasattr(show, "holds_back"):
+            setattr(QWidget, name, _hold_back(show))
+
+
+@contextmanager
+def hide_plots():
+    """Keep plots off the screen that are closed in this context."""
+    if _enabled:
+        yield
+        return
+    hold_plots()
+    try:
+        yield
+    finally:
+        show_plots()
 
 
 def _hold_back(show):
@@ -50,6 +65,7 @@ def _hold_back(show):
             window.setAttribute(_attribute(), True)
         return show(window)
 
+    held.holds_back = True
     return held
 
 

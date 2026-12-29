@@ -15,7 +15,7 @@ from copy import copy, deepcopy
 from importlib import import_module
 from importlib.util import find_spec, module_from_spec, spec_from_file_location
 from inspect import getsourcefile, getsourcelines, unwrap
-from os.path import isdir, isfile
+from os.path import isfile
 from pathlib import Path, PureWindowsPath
 from time import perf_counter
 from types import ModuleType
@@ -144,8 +144,6 @@ default_config = {
     "parameters": {},
     "allow_mixed_parameters": False,
     # Pipelined Configuration
-    "show_plots": True,
-    "save_plots": True,
     "overwrite": False,
     "shutdown": False,
     # Plugins: type, identity and version. Their paths are device settings.
@@ -413,7 +411,6 @@ class Controller:
             if not keep_graph:
                 self.signals.pipeline_switched.emit()
             self.settings.set("deriv_root", None)
-            self.settings.set("plot_root", None)
             self._bids_root_confirmation_pending = (
                 self._paths_config_path is not None and self.bids_root is not None
             )
@@ -766,7 +763,6 @@ class Controller:
         # Selections and groups come from the profile of the new dataset.
         self.settings.set("deriv_root", None)
         self.settings.set("code_root", None)
-        self.settings.set("plot_root", None)
         self.signals.dataset_changed.emit()
 
     @property
@@ -858,41 +854,6 @@ class Controller:
     def find_recording_trans(self, recording: BIDSPath) -> Path | None:
         """Find a recording's transformation across all derivative pipelines."""
         return find_trans(recording, self.deriv_root, self.other_derivative_roots())
-
-    @property
-    def plot_root(self) -> Path | None:
-        """Configured plot output directory, if available."""
-        return self._setting_folder("plot_root")
-
-    @plot_root.setter
-    def plot_root(self, value):
-        if value is None:
-            self.settings.set("plot_root", None)
-            self.settings.set("plot_root_is_config_specific", False)
-            return
-        self._set_setting_path(
-            key="plot_root",
-            value=value,
-            prompt="Please select/create a folder for saving plots.",
-            missing_message=(
-                "Path {path} does not exist! If you moved from another device, "
-                "please select/create the folder where plots should be saved."
-            ),
-            reprompt_on_none=True,
-        )
-        self.settings.set("plot_root_is_config_specific", False)
-
-    @property
-    def plot_path(self) -> Path:
-        """Path to the plot directory for the current project."""
-        plot_root = self.ensure_plot_root(interactive=False)
-        if self.settings.get("plot_root_is_config_specific", False):
-            return plot_root
-        name = self.ensure_name(interactive=False)
-        plot_path = plot_root / name
-        if not isdir(plot_path):
-            plot_path.mkdir(parents=True, exist_ok=True)
-        return plot_path
 
     def ensure_config_path(self, interactive: bool = True) -> Path:
         if self._config_path is not None:
@@ -1159,16 +1120,6 @@ class Controller:
         snapshot.signals = ControllerSignals()
         return snapshot
 
-    def ensure_plot_root(self, interactive: bool = True) -> Path:
-        """Require an explicitly configured optional plot root without prompting."""
-        root = self.plot_root
-        if root is None:
-            raise RuntimeError(
-                "Optional plot output folder is not configured. "
-                "Set plot_root explicitly when plot exports are needed."
-            )
-        return root
-
     def ensure_subjects_dir(self, interactive: bool = True) -> Path:
         """Validate a chosen FreeSurfer directory or create the dataset-local default."""
         bids_root = self.ensure_bids_root(interactive=interactive)
@@ -1215,7 +1166,6 @@ class Controller:
             "bids_root": self.ensure_bids_root,
             "deriv_root": self.ensure_deriv_root,
             "code_root": self.ensure_code_root,
-            "plot_root": self.ensure_plot_root,
             "subjects_dir": self.ensure_subjects_dir,
         }
         for item in required:
@@ -1349,6 +1299,9 @@ class Controller:
                 "mne-nodes. Update mne-nodes to use all of its settings."
             )
         self._newer_config = config_path if newer else None
+        # Without effect in earlier versions, plot nodes have buttons instead.
+        config.pop("save_plots", None)
+        config.pop("show_plots", None)
 
         if not self._bids_root_confirmation_pending:
             self._migrate_legacy_config(config)

@@ -71,7 +71,7 @@ available, or use the ZIP to share a snapshot of the pipeline configuration.
 For the ZIP, extract the files and run `uv run pipeline.py`, which installs the
 dependencies listed in `pyproject.toml`. Put the BIDS dataset in the extracted `data` folder, or
 set `MNENODES_BIDS_ROOT` to its location before running. The project writes
-derivatives and plots inside the extracted folder. Recordings, a Python
+derivatives inside the extracted folder. Recordings, a Python
 environment, external software and dependencies of local plugins are not
 included; install those separately. Review the requirements and plugin versions
 before sharing or rerunning the project.
@@ -85,7 +85,7 @@ parameters that differ from the functions' defaults, the selected recordings and
 groups, event IDs, the conditions each node runs for and the paths of the
 dataset. Reading and saving results is written out with MNE's functions, and
 the nodes are imported from their plugins.
-[Report nodes](pipelines.md#create-reports) are left out, as they need mne-nodes:
+[Report nodes](pipelines.md#create-reports) and the buttons to [save or hide plots](derivatives.md#save-plots) are left out, as they need mne-nodes:
 
 ```python
 from my_plugin import compute_evoked, filter_raw, make_epochs

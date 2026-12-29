@@ -29,8 +29,6 @@ default_device_settings = {
     "deriv_root": None,  # BIDS derivatives root directory
     "code_root": None,  # Folder of dataset settings and code, if not in the dataset
     "subjects_dirs": {},  # FreeSurfer directory overrides keyed by BIDS root
-    "plot_root": None,  # Plot export root directory
-    "plot_root_is_config_specific": False,  # Root already includes the config name
     "wsl_distribution": None,  # None uses the default WSL distribution
     "use_qthread": 1,  # Kept for backwards compatibility
     "enable_cuda": 0,  # GPU usage flag

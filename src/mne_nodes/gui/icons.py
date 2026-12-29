@@ -44,6 +44,7 @@ ICONS = {
     "start": "mdi6.play-outline",
     "parameters": "mdi6.cog-outline",
     "save_results": "mdi6.content-save-outline",
+    "show_plots": "mdi6.eye-outline",
     "overwrite": "mdi6.file-replace-outline",
     "created": "mdi6.creation",
     "conflicts": "mdi6.file-compare",

@@ -1,19 +1,19 @@
-"""Images of the figures a node shows, for the reports it is connected to.
+"""Images of the figures a node shows, for reports and to save them.
 
 They are taken when the function returns, so they don't depend on whether its plots
-are compared in one window, and they are saved to be used by later runs and groups.
+are compared in one window. Those for reports are saved for later runs and groups.
 """
 
 import json
 import sys
 import zipfile
 from contextlib import contextmanager
-from io import BytesIO
 from pathlib import Path
 from weakref import WeakSet
 
 from mne_nodes.backend import process_log
-from mne_nodes.backend.pipeline_utils import open_plot_windows
+from mne_nodes.backend.pipeline_utils import delete_closed_windows, open_plot_windows
+from mne_nodes.backend.plot_images import SCREEN_DPI, close_plot, plot_image
 from mne_nodes.backend.run_errors import describe
 
 DPI = 120
@@ -55,10 +55,24 @@ class ReportFigures(list):
 
 
 class FigureCapture:
-    """Takes images of all figures opened since it was created."""
+    """Takes images of all figures opened since it was created.
 
-    def __init__(self) -> None:
+    With ``report``, ``figures`` are those for reports. With ``save_as``, a format and
+    resolution, ``images`` are those to save as labels, image and format. With
+    ``close``, the figures are closed afterwards instead of being shown to the user.
+    """
+
+    def __init__(
+        self,
+        report: bool = True,
+        save_as: tuple[str, int] | None = None,
+        close: bool = False,
+    ) -> None:
+        self.close = close
+        self.report = report
+        self.save_as = save_as
         self.figures = ReportFigures()
+        self.images: list[tuple[dict[str, str], bytes, str]] = []
         self._labels: list[dict[str, str | None]] = []
         self._seen: WeakSet = WeakSet()
         self._seen.update(self._open())
@@ -93,19 +107,39 @@ class FigureCapture:
             yield
             self._take()
         finally:
+            # Including those of a function that failed
+            if self.close:
+                for figure in self._new():
+                    close_plot(figure)
+                # Closed 3D plots and data browsers can crash Python later.
+                delete_closed_windows()
             self._labels.pop()
+
+    def _new(self) -> list:
+        return [figure for figure in self._open() if figure not in self._seen]
 
     def _take(self) -> None:
         labels = {k: v for part in self._labels for k, v in part.items() if v}
-        for figure in self._open():
-            if figure in self._seen:
-                continue
-            self._seen.add(figure)
+        for figure in self._new():
+            # Figures to close are closed right after this.
+            if not self.close:
+                self._seen.add(figure)
             try:
-                self.figures.append((labels, _image(figure)))
+                self._add(labels, figure)
             except Exception as error:  # noqa: BLE001 - printed
-                # The node itself worked, so only its report lacks the figure.
+                # The node itself worked, so only the image is missing.
                 process_log.error(describe(error)[1])
+
+    def _add(self, labels: dict[str, str], figure) -> None:
+        if self.report:
+            dpi = DPI
+            if hasattr(figure, "savefig"):
+                dpi = min(DPI, MAX_SIZE / max(figure.get_size_inches()))
+            self.figures.append((labels, plot_image(figure, dpi=dpi)[0]))
+        if self.save_as is not None:
+            file_format, dpi = self.save_as
+            image = plot_image(figure, file_format, dpi, scale=dpi / SCREEN_DPI)
+            self.images.append((labels, *image))
 
 
 def _window_type():
@@ -114,47 +148,15 @@ def _window_type():
     return Qt.WindowType.Window
 
 
-def _image(figure) -> bytes:
-    """Return a PNG image of a Matplotlib figure or a plot window."""
-    buffer = BytesIO()
-    if hasattr(figure, "savefig"):
-        dpi = min(DPI, MAX_SIZE / max(figure.get_size_inches()))
-        figure.savefig(buffer, format="png", dpi=dpi)
-        return buffer.getvalue()
-    from qtpy.QtCore import QBuffer
-    from qtpy.QtWidgets import QApplication, QGraphicsView, QWidget
-
-    # The data browser of MNE loads its data in a thread.
-    thread = getattr(figure, "load_thread", None)
-    if thread is not None and thread.isRunning():
-        thread.wait(30000)
-    # Windows are drawn when Qt processes their events.
-    QApplication.processEvents()
-    for view in figure.findChildren(QGraphicsView):
-        # The image would lack what the data browser draws with OpenGL.
-        if hasattr(view.viewport(), "context") and hasattr(view, "useOpenGL"):
-            view.useOpenGL(False)
-    for widget in figure.findChildren(QWidget):
-        # The view of a 3D plot without the controls around it
-        if hasattr(widget, "render_window") and hasattr(widget, "screenshot"):
-            from PIL import Image
-
-            pixels = widget.screenshot(None, return_img=True)
-            Image.fromarray(pixels).save(buffer, format="png")
-            return buffer.getvalue()
-    data = QBuffer()
-    data.open(QBuffer.OpenModeFlag.WriteOnly)
-    figure.grab().save(data, "PNG")
-    return bytes(data.data())
-
-
 @contextmanager
-def capture_figures():
-    """Take images of the figures opened in this context, see ``plot_labels``."""
+def capture_figures(
+    report: bool = True, save_as: tuple[str, int] | None = None, close: bool = False
+):
+    """Take images of the figures opened in this context, see ``FigureCapture``."""
     global _capture
-    _capture = FigureCapture()
+    _capture = FigureCapture(report, save_as, close)
     try:
-        yield _capture.figures
+        yield _capture
     finally:
         _capture = None
 

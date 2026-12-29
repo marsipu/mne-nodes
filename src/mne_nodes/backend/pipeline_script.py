@@ -39,7 +39,7 @@ from mne_nodes.backend.conditions import (
     input_conditions,
 )
 from mne_nodes.backend.function_meta import FIGURES
-from mne_nodes.backend.held_plots import hold_plots, start_node
+from mne_nodes.backend.held_plots import hide_plots, hold_plots, start_node
 from mne_nodes.backend.html_report import (
     REPORT_SUFFIX,
     ReportContext,
@@ -55,6 +55,7 @@ from mne_nodes.backend.parallel_run import (
 )
 from mne_nodes.backend.performance import RunPerformance, stop_process
 from mne_nodes.backend.plot_collection import plot_labels, start_collection
+from mne_nodes.backend.plot_images import PLOT_SUFFIX, PLOTS_FOLDER, remove_plots
 from mne_nodes.backend.plot_windows import sync_plot_windows
 from mne_nodes.backend.provenance import (
     adopt_legacy_result,
@@ -301,13 +302,9 @@ class Pipeline:
         bids_root = bids_root.expanduser().resolve()
         bids_root.mkdir(parents=True, exist_ok=True)
         settings.set("bids_root", bids_root)
-        for key, folder in (
-            ("deriv_root", project_root / "derivatives"),
-            ("plot_root", project_root / "plots"),
-        ):
-            folder.mkdir(parents=True, exist_ok=True)
-            settings.set(key, folder)
-        settings.set("plot_root_is_config_specific", True)
+        deriv_root = project_root / "derivatives"
+        deriv_root.mkdir(parents=True, exist_ok=True)
+        settings.set("deriv_root", deriv_root)
 
     def function(self, name: str) -> "PipelineFunction":
         """Return the function of a node, which runs with its parameters."""
@@ -559,17 +556,34 @@ class PipelineFunction:
     def __repr__(self) -> str:
         return f"<pipeline function {self.name}>"
 
-    def __call__(self, *, force: bool = False, capture_figures: bool = False, **inputs):
+    def __call__(
+        self,
+        *,
+        force: bool = False,
+        capture_figures: bool = False,
+        save_figures: bool = False,
+        show_figures: bool = True,
+        **inputs,
+    ):
         """Run the node. With ``force``, it also replaces up-to-date files.
 
-        With ``capture_figures``, a plot node returns images of its figures.
+        With ``capture_figures``, a plot node returns images of its figures. With
+        ``save_figures``, it saves them to the folder ``plots`` of the results. Without
+        ``show_figures``, they are closed instead of shown.
         """
         if _active is None or _active.pipeline is not self.pipeline:
             raise RuntimeError(
                 f"Start a recording or group of the pipeline before calling "
                 f"{self.name}, e.g. with 'for recording in pipeline.recordings(...)'."
             )
-        return _active.call(self.name, inputs, force=force, figures=capture_figures)
+        return _active.call(
+            self.name,
+            inputs,
+            force=force,
+            figures=capture_figures,
+            save_figures=save_figures,
+            show_figures=show_figures,
+        )
 
 
 class PipelineNodes:
@@ -1064,6 +1078,8 @@ class PipelineItem:
         *,
         force: bool = False,
         figures: bool = False,
+        save_figures: bool = False,
+        show_figures: bool = True,
     ):
         """Run a node function with the given data and record its results.
 
@@ -1076,7 +1092,9 @@ class PipelineItem:
         If the run continues after errors, a node that fails or misses data
         returns ``FailedResult`` for each output.
 
-        With ``figures``, a node without outputs returns images of its figures.
+        With ``figures``, a node without outputs returns images of its figures. With
+        ``save_figures``, they are saved as image files. Without ``show_figures``, they
+        are closed instead of shown, unless the function waits for the user.
         """
         meta = self.ct.get_function_meta(name)
         if meta.get("report"):
@@ -1090,8 +1108,16 @@ class PipelineItem:
             elif meta["inputs"].get(param, {}).get("all_routes"):
                 needed += value.values()
         start_node()
-        capture = capture_figures() if figures else nullcontext()
-        with capture as captured, plot_labels(Node=name, **self.plot_labels()):
+        capture = nullcontext()
+        if figures or save_figures or not show_figures:
+            settings = self.ct.settings
+            save_as = (settings.get("plot_format"), settings.get("plot_dpi"))
+            capture = capture_figures(
+                figures, save_as if save_figures else None, close=not show_figures
+            )
+        hidden = nullcontext() if show_figures else hide_plots()
+        labels = plot_labels(Node=name, **self.plot_labels())
+        with hidden, capture as captured, labels:
             result = self._unless_failed(
                 name,
                 len(meta["outputs"]),
@@ -1099,12 +1125,19 @@ class PipelineItem:
                 partial(self._call_routes, name, meta, inputs, force),
             )
         sync_plot_windows()
-        if figures and not isinstance(result, FailedResult):
-            return self._keep_figures(name, inputs, captured)
+        # Figures of routes and conditions that worked are saved, too.
+        images = captured.images if save_figures else []
+        report = figures and not isinstance(result, FailedResult)
+        if images or report:
+            origin = self._figures_origin(name, inputs)
+            if images:
+                self._save_plots(origin, images)
+            if report:
+                return self._keep_figures(origin, captured.figures)
         return result
 
-    def _keep_figures(self, name: str, inputs: dict[str, Any], figures: ReportFigures):
-        """Save the figures of a node for the reports of later runs and groups."""
+    def _figures_origin(self, name: str, inputs: dict[str, Any]) -> _Origin:
+        """Record what the figures of a node were made from."""
         origins = [o for value in inputs.values() for o in self._origins(value)]
         origin = _Origin(name, FIGURES)
         self.provenance.compute(
@@ -1113,6 +1146,53 @@ class PipelineItem:
             self.ct.func_parameters(name),
             sorted(known.name for known in origins),
         )
+        return origin
+
+    def _save_plots(self, origin: _Origin, images: list) -> None:
+        """Save images of the figures of a node, replacing those of the last run.
+
+        Figures of the same route and condition are numbered, e.g. ``_plot2.png``.
+        """
+        from mne_nodes.backend.code_generation import CodeGenerator
+
+        node = origin.node
+        label = CodeGenerator.output_label(self.ct, node, FIGURES, FIGURES)
+        fields = {
+            "root": self.ct.deriv_root / PLOTS_FOLDER,
+            "suffix": PLOT_SUFFIX,
+            "extension": ".png",
+            "description": label,
+        }
+        plots: dict[tuple, list] = {}
+        for labels, image, extension in images:
+            key = (labels.get("Route"), labels.get("Condition"))
+            plots.setdefault(key, []).append((image, extension))
+        try:
+            for (route, condition), members in plots.items():
+                first = Path(self._path(fields, condition, route))
+                remove_plots(first)
+                for number, (image, extension) in enumerate(members, 1):
+                    counter = number if number > 1 else ""
+                    path = first.with_name(f"{first.stem}{counter}.{extension}")
+                    process_log.save("plot", path)
+                    path.write_bytes(image)
+                    self.provenance.write_sidecar(
+                        origin.name,
+                        path,
+                        node,
+                        self.ct.func_parameters(node),
+                        condition=condition,
+                        route=route,
+                    )
+        except OSError as error:
+            # E.g. as the previous plot is open in another application
+            if not self.errors.enabled:
+                raise
+            self._report(node, f"Saving the plots of {node}", error)
+
+    def _keep_figures(self, origin: _Origin, figures: ReportFigures) -> ReportFigures:
+        """Save the figures of a node for the reports of later runs and groups."""
+        name = origin.node
         figures.history = self.provenance.histories[origin.name]
         self.registry.add(figures, origin)
         try:
@@ -1558,8 +1638,8 @@ class Recording(PipelineItem):
         if self.source is None:
             raise ValueError(f"No recording is known to save results of {self.name}.")
         updates = {
-            **self._description(fields, condition, route),
             "root": self.ct.deriv_root,
+            **self._description(fields, condition, route),
             "check": False,
         }
         path = self.source.copy().update(**updates).fpath
@@ -1591,9 +1671,9 @@ class Group(PipelineItem):
 
     def _path(self, fields, condition=None, route=None):
         updates = {
+            "root": self.ct.deriv_root,
             **self._description(fields, condition, route),
             "subject": self.name,
-            "root": self.ct.deriv_root,
         }
         path = self.source[0].copy().update(**updates, check=False)
         path.mkdir(exist_ok=True)

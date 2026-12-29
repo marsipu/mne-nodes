@@ -172,6 +172,11 @@ class ParameterDialog(QDialog):
         self.node._parameter_changed(name)
 
 
+# Marks plot nodes not showing their figures in ``save_outputs`` of pipeline files.
+# Older versions ignore it there, but drop nodes with unknown keys.
+HIDDEN_FIGURES = "hidden_figures"
+
+
 class FunctionNode(BaseNode):
     """Node for functions with inputs, outputs and parameters."""
 
@@ -194,6 +199,9 @@ class FunctionNode(BaseNode):
         # Buttons to save and overwrite outputs which can be saved, by name
         self.save_buttons = {}
         self.overwrite_buttons = {}
+        # Buttons to show the figures of plot nodes and to save images of them
+        self.show_button = None
+        self.figures_button = None
         # Button of nodes which only write files of the FreeSurfer subject
         self.files_button = None
         if ct.writes_subject_files(self.name):
@@ -249,6 +257,18 @@ class FunctionNode(BaseNode):
                 old_id=old_ids.get(("out", FIGURES)),
             )
             port.setToolTip("The figures of this node, to connect to a report")
+            self.figures_button = icon_toggle(
+                "save_results",
+                "Save plots: Store an image of each figure in the folder 'plots' of "
+                "the results on every run. The settings define the file format.",
+            )
+            self.show_button = icon_toggle(
+                "show_plots",
+                "Show plots: Open the figures in a window. Otherwise, they are only "
+                "saved or added to a report, if this is on.",
+            )
+            self.show_button.setChecked(True)
+            self._add_bar(FIGURES, self.show_button, self.figures_button)
         if overwrite_outputs is None:
             overwrite_outputs = list(self.overwrite_buttons) * bool(force_overwrite)
         for name, button in self.overwrite_buttons.items():
@@ -313,12 +333,18 @@ class FunctionNode(BaseNode):
         )
         overwrite.setEnabled(False)
         save.toggled.connect(overwrite.setEnabled)
+        self._add_bar(name, overwrite, save)
+        self.save_buttons[name] = save
+        self.overwrite_buttons[name] = overwrite
+
+    def _add_bar(self, name: str, *buttons) -> None:
+        """Show buttons next to the label of an output."""
         bar = QWidget()
         theme_window(bar)
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        for button in (overwrite, save):
+        for button in buttons:
             layout.addWidget(button)
             # Shown buttons count for the size of the bar before it is shown.
             button.show()
@@ -326,8 +352,11 @@ class FunctionNode(BaseNode):
         proxy = NodeProxyWidget(self, self)
         proxy.setWidget(bar)
         self.output_bars[name] = proxy
-        self.save_buttons[name] = save
-        self.overwrite_buttons[name] = overwrite
+
+    @property
+    def saves_figures(self) -> bool:
+        """Whether images of the figures of a plot node are saved."""
+        return self.figures_button is not None and self.figures_button.isChecked()
 
     def saved_outputs(self) -> list[str]:
         """Names of the outputs which are saved."""
@@ -342,8 +371,24 @@ class FunctionNode(BaseNode):
             if button.isChecked() and name in saved
         ]
 
+    @property
+    def shows_figures(self) -> bool:
+        """Whether the figures of a plot node are shown."""
+        return self.show_button is None or self.show_button.isChecked()
+
+    def save_settings(self) -> list[str]:
+        """Names of the saved outputs, including the settings of plot nodes."""
+        return [
+            *self.saved_outputs(),
+            *[FIGURES] * self.saves_figures,
+            *[HIDDEN_FIGURES] * (not self.shows_figures),
+        ]
+
     def set_saved_outputs(self, names) -> None:
-        """Save exactly the outputs in *names*."""
+        """Save exactly the outputs in *names*, see ``save_settings``."""
+        if self.figures_button is not None:
+            self.figures_button.setChecked(FIGURES in names)
+            self.show_button.setChecked(HIDDEN_FIGURES not in names)
         for name, button in self.save_buttons.items():
             button.setChecked(name in names)
 
@@ -489,6 +534,8 @@ class FunctionNode(BaseNode):
         description, target = super().get_description()
         description["force_overwrite"] = self.force_overwrite
         description["save_outputs"] = self.saved_outputs()
+        description["save_figures"] = self.saves_figures
+        description["show_figures"] = self.shows_figures
         description["overwrite_outputs"] = self.overwritten_outputs()
         description["overwrite_files"] = self.overwrite_files
         description["condition_inputs"] = self.condition_inputs()
@@ -628,7 +675,7 @@ class FunctionNode(BaseNode):
         # before per-output saving, which save all outputs or none.
         node_dict = super().to_dict()
         node_dict["force_overwrite"] = self.force_overwrite
-        node_dict["save_outputs"] = self.saved_outputs()
+        node_dict["save_outputs"] = self.save_settings()
         node_dict["overwrite_outputs"] = self.overwritten_outputs()
         return node_dict
 

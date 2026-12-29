@@ -966,7 +966,7 @@ class NodeViewer(QGraphicsView):
             new_node = node_class(
                 self.ct,
                 name=new_name,
-                save_outputs=node.saved_outputs(),
+                save_outputs=node.save_settings(),
                 overwrite_outputs=node.overwritten_outputs(),
                 force_overwrite=node.force_overwrite,
             )

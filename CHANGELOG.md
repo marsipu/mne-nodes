@@ -23,6 +23,9 @@ authors. Versions up to 0.1.1 are described on the
   Older versions of mne-nodes need the plugin for the `recon-all` node.
 * Older versions of mne-nodes do not know the report node and the **figures** output of
   plot nodes. Remove report nodes before you open a pipeline there.
+* Older versions of mne-nodes ignore the **Save** and **Show** buttons of plot nodes. The
+  pipeline options `save_plots` and `show_plots` had no effect and are removed when a
+  pipeline is saved.
 * Condition sets store the recordings they apply to instead of a rule for BIDS entities
   or file names. Saved rules keep working until you open **BIDS > Events and
   conditions...** and confirm it with **OK**. They then become the recordings they select,
@@ -56,6 +59,11 @@ authors. Versions up to 0.1.1 are described on the
   Connect results of any type and the new **figures** output of plot nodes. The report
   also lists the parameters used and opens in your browser. See
   [Create reports](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#create-reports).
+* Save the plots of a run as images with the new **Save** button of plot nodes, in the
+  folder `plots` of the results. Matplotlib figures can be saved as PNG, PDF or SVG, 3D
+  plots and the data browser as PNG. Choose the format and resolution in the settings.
+  Turn off the new **Show** button of the node to save plots without opening them. See
+  [Save plots](https://marsipu.github.io/mne-nodes/user-guide/derivatives.html#save-plots).
 * Close the plot windows of a run with **Close plots** below its output, or those of
   all runs with **Close all plots** next to the tabs or in the **View** menu. The run
   then ends as if you closed them one by one. See

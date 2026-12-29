@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from queue import Empty, Queue
 from threading import Thread
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from mne_nodes.backend.plot_collection import (
     start_collection,
 )
 from mne_nodes.backend.plot_windows import FOLDER_ENV, RunPlots
+from mne_nodes.backend.report_figures import capture_figures
 
 
 def test_init_plotting_keeps_show_nonblocking_without_interactive_mode(monkeypatch):
@@ -183,6 +185,8 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
 
 def test_plots_open_after_run(qtbot, monkeypatch):
     """Plots are held back during a run, unless their function waits for the user."""
+    import matplotlib.pyplot as plt
+
     monkeypatch.setattr(held_plots, "_enabled", False)
     monkeypatch.setattr(held_plots, "_holding", False)
     for name in held_plots._SHOW_METHODS:
@@ -214,6 +218,24 @@ def test_plots_open_after_run(qtbot, monkeypatch):
     assert held_plots.count_held() == 0
     assert len(open_plot_windows()) == 4
     assert not any(held_plots.is_held(window) for window in open_plot_windows())
+
+    # Nodes with Show turned off close their plots, also those that failed.
+    figures = plt.get_fignums()
+    with (
+        held_plots.hide_plots(),
+        capture_figures(close=True) as captured,
+        suppress(ValueError),
+        plot_labels(Node="hidden"),
+    ):
+        with plot_labels(Condition="left"):
+            assert held_plots.is_held(open_window())
+            plt.figure()
+        assert len(open_plot_windows()) == 4
+        open_window()
+        raise ValueError
+    assert [labels["Condition"] for labels, _ in captured.figures] == ["left"] * 2
+    assert len(open_plot_windows()) == 4 and plt.get_fignums() == figures
+    assert not held_plots.is_held(open_window())
 
 
 def test_report_parts_of_group():
@@ -451,7 +473,21 @@ def test_pipeline_plots_stay_open(
         nodes[source].output(port_name=port).connect_to(
             group_report.input(port_name="contents")
         )
-    ct.ensure_deriv_root()
+    # Images of plots can be saved, with or without a report.
+    for name in ("plot_raw_browser", "plot_evoked_figure"):
+        assert not nodes[name].saves_figures
+        nodes[name].figures_button.setChecked(True)
+    nodes["plot_evoked_figure"].show_button.setChecked(keep_plots_open)
+    settings.set("plot_format", "svg")
+    viewer.from_dict(viewer.to_dict())
+    plot_node = viewer.node(node_name="plot_evoked_figure")
+    assert plot_node.saves_figures and plot_node.shows_figures == keep_plots_open
+    deriv_root = ct.ensure_deriv_root()
+    old_plots = deriv_root / "plots" / recording.parent.relative_to(ct.bids_root)
+    old_plots.mkdir(parents=True)
+    old_plot = f"{recording.stem.rpartition('_')[0]}_desc-plotRawBrowser_plot"
+    for name in (f"{old_plot}.svg", f"{old_plot}2.png", f"{old_plot}ted.png"):
+        (old_plots / name).touch()
     ct.set("selected_inputs", {"eeg": [recording.name], "subject": ["01"]})
     ct.flush()
     node_sequence = viewer.get_node_sequence([viewer.input_node])
@@ -504,6 +540,18 @@ def test_pipeline_plots_stay_open(
         assert "plot_evoked_figure" in text and "x89PNG" not in text
         # The nodes the figures depend on are listed with their parameters.
         assert "make_epochs" in text
+        plots_folder = deriv_root / "plots"
+        # Those of an earlier run are replaced, but no other files.
+        assert sorted(p.name for p in old_plots.glob(f"{old_plot}*")) == [
+            f"{old_plot}.json",
+            f"{old_plot}.png",
+            f"{old_plot}ted.png",
+        ]
+        assert (old_plots / f"{old_plot}.png").read_bytes().startswith(b"\x89PNG")
+        evoked_plot = next(plots_folder.rglob("*_desc-plotEvokedFigure*_plot.svg"))
+        assert "<svg" in evoked_plot.read_text(encoding="utf-8")
+        sidecar = evoked_plot.with_suffix(".json").read_text(encoding="utf-8")
+        assert "make_epochs" in sidecar
         overview = (ct.deriv_root / "reports.html").read_text(encoding="utf-8")
         assert report.name in overview and group.name in overview
         if keep_plots_open:

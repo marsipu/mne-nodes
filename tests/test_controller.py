@@ -2262,7 +2262,6 @@ def test_fresh_controller_prompts(settings, tmp_path, monkeypatch):
     assert controller.config_path is None
     assert controller.bids_root is None
     assert controller.deriv_root is None
-    assert controller.plot_root is None
     assert controller.name is None
     with pytest.raises(RuntimeError):
         controller.ensure_ready(required=("config_path",), interactive=False)
@@ -2281,11 +2280,9 @@ def test_fresh_controller_prompts(settings, tmp_path, monkeypatch):
     controller.set("name", "test")
     controller.bids_root = None
     controller.deriv_root = None
-    controller.plot_root = None
     subjects_dir = controller.ensure_subjects_dir()
     assert controller.bids_root == bids_root
     assert controller.deriv_root == bids_root / "derivatives" / "mne-nodes"
-    assert controller.plot_root is None
     assert subjects_dir == bids_root / "derivatives" / "freesurfer"
 
     saved_path = Controller(settings=settings).new_config()
@@ -2307,7 +2304,6 @@ def test_config_switch_confirms_bids_and_resets_outputs(
     dataset_name = ct.get_dataset_name()
     root = ct.bids_root
     ct.ensure_deriv_root()
-    ct.plot_root = tmp_path
     new_config = tmp_path / "other_pipeline.json"
     new_config.write_text(
         json.dumps(
@@ -2336,7 +2332,6 @@ def test_config_switch_confirms_bids_and_resets_outputs(
     assert str(root) in confirmations[0]
     assert ct.bids_root == root
     assert ct.deriv_root == root / "derivatives" / "mne-nodes"
-    assert ct.plot_root is None
     if action == "load":
         assert ct.get("selected_inputs") == {"subject": ["01"]}
         assert ct.get("custom_groups") == {"group": ["01"]}
@@ -2347,7 +2342,6 @@ def test_config_switch_confirms_bids_and_resets_outputs(
 
 def test_startup_config_switch_defers_confirmation(ct, tmp_path, monkeypatch):
     ct.ensure_deriv_root()
-    ct.plot_root = tmp_path
     config_path = tmp_path / "startup_pipeline.json"
     config_path.write_text(json.dumps({"name": "startup"}), encoding="utf-8")
     confirmations = []
@@ -2359,7 +2353,6 @@ def test_startup_config_switch_defers_confirmation(ct, tmp_path, monkeypatch):
 
     assert confirmations == []
     assert controller.deriv_root == ct.bids_root / "derivatives" / "mne-nodes"
-    assert controller.plot_root is None
     with pytest.raises(RuntimeError, match="must be confirmed"):
         controller.ensure_bids_root(interactive=False)
     assert controller.ensure_bids_root() == ct.bids_root
@@ -2521,8 +2514,8 @@ def test_unwritable_dataset_asks_for_other_folders(ct, tmp_path, monkeypatch):
     assert profile["selected_inputs"] == {"eeg": ["old_file.vhdr"]}
 
 
-def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
-    """Derivatives default to the dataset; plots stay optional without prompts."""
+def test_output_roots(ct, tmp_path, monkeypatch):
+    """Derivatives default to the dataset without prompts."""
     monkeypatch.setattr(
         "mne_nodes.backend.controller.get_user_input",
         lambda *args, **kwargs: pytest.fail("Unexpected folder prompt."),
@@ -2532,34 +2525,22 @@ def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     default_root = ct.bids_root / "derivatives" / "mne-nodes"
     assert ct.deriv_root == default_root
     assert ct.deriv_root.is_dir()
-    assert ct.plot_root is None
-    with pytest.raises(RuntimeError, match="Optional plot"):
-        ct.ensure_plot_root()
-    with pytest.raises(RuntimeError, match="Optional plot"):
-        _ = ct.plot_path
 
     ct.flush()
     reloaded = Controller(config_path=ct.config_path, settings=ct.settings)
     assert reloaded.deriv_root == default_root
-    assert reloaded.plot_root is None
 
     new_config = tmp_path / "second_pipeline.json"
     new_config.write_text(json.dumps({"name": "second"}), encoding="utf-8")
     ct.load_config(new_config)
     ct.ensure_ready()
     assert ct.deriv_root == default_root
-    assert ct.plot_root is None
 
     # Explicit roots keep the legacy layout
     derivative = default_root / "custom"
     derivative.mkdir()
     ct.deriv_root = derivative
-    ct.plot_root = tmp_path
     assert ct.ensure_deriv_root(interactive=False) == derivative
-    assert ct.ensure_plot_root(interactive=False) == tmp_path
-    assert ct.plot_path == tmp_path / ct.name
-    ct.plot_root = None
-    assert ct.plot_root is None
 
     # On another device, the dataset is elsewhere and its derivatives follow it.
     moved = tmp_path / "moved_bids"
@@ -2640,7 +2621,6 @@ def test_input_directory_change(ct, tmp_path, monkeypatch, action, prompt_for_pa
     if action == "unchanged":
         new_directory = old_directory
     old_derivatives = ct.ensure_deriv_root()
-    ct.plot_root = tmp_path
     selections = {
         "subject": ["old-subject"],
         "eeg": ["old_file.vhdr"],
@@ -2676,7 +2656,6 @@ def test_input_directory_change(ct, tmp_path, monkeypatch, action, prompt_for_pa
         assert ct.get("custom_groups") == {}
         assert ct.get("coreg_subjects") == {}
         assert ct.deriv_root is None
-        assert ct.plot_root is None
         assert "subject" in confirmations[0]
         ct.flush()
         ct.load()
@@ -2687,7 +2666,6 @@ def test_input_directory_change(ct, tmp_path, monkeypatch, action, prompt_for_pa
         assert ct.get("custom_groups") == groups
         assert ct.get("coreg_subjects") == {"old_file.vhdr": "old-subject"}
         assert ct.deriv_root == old_derivatives
-        assert ct.plot_root == tmp_path
     if action == "accept":
         assert ct.subjects_dir is None
         assert ct.ensure_subjects_dir(False) == (
