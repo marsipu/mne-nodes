@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 
 import psutil
 
+from mne_nodes.backend.held_plots import count_held, is_held
 from mne_nodes.backend.pipeline_utils import non_qt_figures, open_plot_windows
 
 FOLDER_ENV = "MNE_NODES_PLOT_FOLDER"
@@ -32,15 +33,20 @@ class RunPlots:
         )
         self.folder = Path(self._temporary.name)
 
-    def count(self) -> int:
-        """Return the number of open plot windows of all processes of the run."""
-        total = 0
+    def count(self) -> tuple[int, int]:
+        """Return the number of open plot windows of all processes of the run.
+
+        The second number are the plots that are shown when it is finished.
+        """
+        opened = held = 0
         for path in self.folder.glob("windows-*"):
             # Processes may be stopped with open windows.
             if psutil.pid_exists(int(path.name.removeprefix("windows-"))):
-                with suppress(OSError, ValueError):
-                    total += int(path.read_text(encoding="utf-8"))
-        return total
+                with suppress(OSError, ValueError, IndexError):
+                    numbers = path.read_text(encoding="utf-8").split()
+                    opened += int(numbers[0])
+                    held += int(numbers[1])
+        return opened, held
 
     def close_windows(self) -> None:
         """Ask the processes to close the windows that are open now.
@@ -60,7 +66,7 @@ class _ProcessPlots:
     def __init__(self, folder: Path):
         self.folder = folder
         self._known: list = []
-        self._count = 0
+        self._count = (0, 0)
         self._request = self._read_request()
         self._timer = None
 
@@ -78,10 +84,12 @@ class _ProcessPlots:
             # The user has not seen newer ones when asking to close them.
             _close([plot for plot in _open_plots() if plot in self._known])
         self._known = _open_plots()
-        if len(self._known) != self._count:
+        count = (len(self._known), count_held())
+        if count != self._count:
             with suppress(OSError):
-                _write(self.folder / f"windows-{os.getpid()}", str(len(self._known)))
-                self._count = len(self._known)
+                path = self.folder / f"windows-{os.getpid()}"
+                _write(path, f"{count[0]} {count[1]}")
+                self._count = count
         self._start_timer()
 
     def _start_timer(self) -> None:
@@ -123,7 +131,8 @@ def close_plot_windows() -> None:
 
 def _open_plots() -> list:
     """Return the windows of Qt and the numbers of figures shown without it."""
-    return [*open_plot_windows(), *non_qt_figures()]
+    windows = [window for window in open_plot_windows() if not is_held(window)]
+    return [*windows, *non_qt_figures()]
 
 
 def _close(plots: list) -> None:

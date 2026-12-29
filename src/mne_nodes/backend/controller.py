@@ -89,6 +89,7 @@ from mne_nodes.backend.function_meta import (
     pop_plugin_format,
 )
 from mne_nodes.backend.function_parser import fallback_default
+from mne_nodes.backend.held_plots import show_plots
 from mne_nodes.backend.html_report import report_nodes
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
 from mne_nodes.backend.io_registry import (
@@ -3917,6 +3918,7 @@ class Controller:
     def wait_for_plots(self) -> None:
         """Keep plot windows open until closed, if enabled in the settings."""
         if self.settings.get("keep_plots_open"):
+            show_plots()
             wait_for_plots()
         delete_closed_windows()
 

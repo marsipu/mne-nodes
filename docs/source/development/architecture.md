@@ -138,6 +138,11 @@ Matplotlib figures to it and keep other windows, which can't be copied. With
 `backend.plot_windows`, the app counts and closes the windows of all processes of a
 run through a temporary folder.
 
+`backend.held_plots` keeps all plot windows off the screen until the run is finished, as
+they do not respond while a node computes. Windows count as visible for Qt, so functions
+and images for reports work as usual. When a function waits in an event loop of Qt, the
+windows it opened are shown.
+
 ### Reports
 
 `backend.html_report` defines the built-in report node, which the controller adds to the

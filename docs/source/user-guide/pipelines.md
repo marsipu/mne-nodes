@@ -241,6 +241,21 @@ recordings.
 To open each plot in a window of its own, disable **Compare plots in one window** in
 the [settings](settings.md).
 
+### When plots open
+
+Plots open when the run is finished, because they do not respond while nodes are
+running. Until then, the number of plots that are ready is shown below the output. Some
+functions wait until you close their plot, e.g. to mark bad channels with
+`raw.plot(block=True)`. These plots open right away.
+
+Plots are lost if you stop the run, or if it stops at the first error because
+**Continue after errors** is disabled. With recordings processed in parallel, plots that
+can't be copied open when their process is finished.
+
+To see each plot as soon as its node is finished, disable **Show plots when the run is
+finished** in the [settings](settings.md). Also do this for a function that waits for its
+plot in a loop of its own, since the plot would not open.
+
 ### Create reports
 
 A report shows the results of a recording in one HTML file, which you can open in any

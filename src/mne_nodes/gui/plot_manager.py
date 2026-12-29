@@ -16,6 +16,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from mne_nodes.backend.held_plots import is_holding
 from mne_nodes.gui.gui_utils import fit_to_window
 
 NODE = "Node"
@@ -111,6 +112,16 @@ class PlotManager(QWidget):
             cls._instance = cls()
         return cls._instance
 
+    @classmethod
+    def existing(cls) -> "PlotManager | None":
+        """Return the window if there is one, also if it is not shown yet."""
+        return cls._instance
+
+    def open_window(self) -> None:
+        """Show the window with the plots collected so far."""
+        self.resize(fit_to_window(self, 0.8))
+        self.show()
+
     # Figures ##########################################################################
     def add_figure(self, figure, labels: dict[str, str]) -> None:
         """Add a Matplotlib figure, which is closed together with this window."""
@@ -129,13 +140,14 @@ class PlotManager(QWidget):
         # In a single step, otherwise some 3D plots stay black.
         window.setParent(pane, Qt.WindowType.Widget)
         layout.addWidget(window, 1)
+        # It may have been held back until now, but this window decides from here on.
+        window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, False)
         window.show()
         window.installEventFilter(self)
         self.plots.append(_Plot(window, figure, labels, pane, title))
         self.update_view()
-        if not self.isVisible():
-            self.resize(fit_to_window(self, 0.8))
-            self.show()
+        if not self.isVisible() and not is_holding():
+            self.open_window()
         # The run keeps the event loop from drawing it until it waits.
         QApplication.processEvents()
 

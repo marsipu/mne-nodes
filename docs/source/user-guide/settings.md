@@ -12,7 +12,7 @@ only the window size needs a restart.
 | **Appearance** | Theme, font size, colors of the kinds of data, and window size at startup |
 | **Node Editor** | Style of the connections between nodes, compact nodes and snapping of dropped nodes |
 | **Console** | Word wrap |
-| **Plots** | Keep plot windows open or close them immediately. [Compare plots](pipelines.md#compare-plots) in one window |
+| **Plots** | Keep plot windows open or close them immediately. [Compare plots](pipelines.md#compare-plots) in one window. Show plots [when the run is finished](pipelines.md#when-plots-open) |
 | **Pipeline** | Free memory early: delete results after their last use in long pipelines. [Continue after errors](errors.md#when-a-node-fails). CPU cores and [process recordings in parallel](pipelines.md#run-recordings-in-parallel). [Watch memory](pipelines.md#time-and-memory-of-a-run) |
 | **FreeSurfer** | [Installation instructions and a check](freesurfer.md#run-freesurfer-from-mne-nodes) of FreeSurfer |
 

@@ -39,6 +39,7 @@ from mne_nodes.backend.conditions import (
     input_conditions,
 )
 from mne_nodes.backend.function_meta import FIGURES
+from mne_nodes.backend.held_plots import hold_plots, start_node
 from mne_nodes.backend.html_report import (
     REPORT_SUFFIX,
     ReportContext,
@@ -226,6 +227,8 @@ class Pipeline:
                     start_collection(self._parallel.folder if is_worker else None)
                 sys.excepthook = _show_error
                 self._measure(script)
+                if self.ct.settings.get("plots_at_end"):
+                    hold_plots()
         # In notebooks, an error stops the cell.
         self.errors = RunErrors(
             script is not None and bool(self.ct.settings.get("continue_on_error"))
@@ -1086,6 +1089,7 @@ class PipelineItem:
                 needed.append(value)
             elif meta["inputs"].get(param, {}).get("all_routes"):
                 needed += value.values()
+        start_node()
         capture = capture_figures() if figures else nullcontext()
         with capture as captured, plot_labels(Node=name, **self.plot_labels()):
             result = self._unless_failed(

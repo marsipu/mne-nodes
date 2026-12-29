@@ -83,6 +83,13 @@ default = true
 alias = "Compare plots in one window"
 description = "Show the plots of a run next to each other in one window, where you choose what to compare, e.g. conditions or tasks. Otherwise, each plot opens in a window of its own."
 
+[plots_at_end]
+tab = "Plots"
+gui_type = "BoolGui"
+default = true
+alias = "Show plots when the run is finished"
+description = "Open the plots of a run when it is finished, because they do not respond while nodes are running. Plots you have to close before the run continues open right away. Otherwise, plots open as soon as their node is finished."
+
 [free_memory_early]
 tab = "Pipeline"
 gui_type = "BoolGui"

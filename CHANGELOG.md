@@ -48,6 +48,10 @@ authors. Versions up to 0.1.1 are described on the
   **Compare plots in one window** in the settings to open each plot
   in a window of its own as before. See
   [Compare plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#compare-plots).
+* Plots of a run open when it is finished, as they do not respond before. Plots you have
+  to close before the run continues still open right away. Disable **Show plots when the
+  run is finished** in the settings to open plots during the run as before. See
+  [When plots open](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#when-plots-open).
 * Create an HTML report per recording or group with the new node `html_report`.
   Connect results of any type and the new **figures** output of plot nodes. The report
   also lists the parameters used and opens in your browser. See

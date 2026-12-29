@@ -151,6 +151,7 @@ def receive_figures(folder: Path) -> None:
         labels, data = pickle.loads(path.read_bytes())
         path.unlink()
         _collection.receive(pickle.loads(data), labels)
+        sync_plot_windows()
 
 
 def _pickled(figure) -> bytes | None:

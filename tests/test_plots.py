@@ -11,7 +11,7 @@ import pytest
 from qtpy.QtCore import QTimer
 from qtpy.QtWidgets import QMainWindow, QWidget
 
-from mne_nodes.backend import plot_collection, plot_windows
+from mne_nodes.backend import held_plots, plot_collection, plot_windows
 from mne_nodes.backend.html_report import _parts
 from mne_nodes.backend.pipeline_utils import (
     init_plotting,
@@ -179,6 +179,41 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     manager.close()
     assert plt.get_fignums() == []
     plt.switch_backend(backend)
+
+
+def test_plots_open_after_run(qtbot, monkeypatch):
+    """Plots are held back during a run, unless their function waits for the user."""
+    monkeypatch.setattr(held_plots, "_enabled", False)
+    monkeypatch.setattr(held_plots, "_holding", False)
+    for name in held_plots._SHOW_METHODS:
+        monkeypatch.setattr(QWidget, name, getattr(QWidget, name))
+
+    windows = []
+
+    def open_window():
+        window = QMainWindow()
+        windows.append(window)
+        qtbot.addWidget(window)
+        window.show()
+        return window
+
+    held_plots.hold_plots()
+    first = open_window()
+    # It counts as open, so that it is e.g. added to reports.
+    assert first in open_plot_windows()
+    assert held_plots.is_held(first)
+    held_plots.start_node()
+    second = open_window()
+    assert held_plots.count_held() == 2
+    held_plots.show_for_user(waiting=True)
+    assert held_plots.is_held(first) and not held_plots.is_held(second)
+    assert not held_plots.is_held(open_window())
+    held_plots.show_for_user(waiting=False)
+    assert held_plots.is_held(open_window())
+    held_plots.show_plots()
+    assert held_plots.count_held() == 0
+    assert len(open_plot_windows()) == 4
+    assert not any(held_plots.is_held(window) for window in open_plot_windows())
 
 
 def test_report_parts_of_group():
@@ -480,10 +515,10 @@ def test_pipeline_plots_stay_open(
             time.sleep(3)
             assert process.poll() is None, "Plots were closed with the process."
             # The app can close them, after which the run ends normally.
-            assert plots.count() == 1
+            assert plots.count() == (1, 0)
             plots.close_windows()
             assert process.wait(timeout=30) == 0, "".join(output)
-            assert plots.count() == 0
+            assert plots.count() == (0, 0)
         else:
             assert process.wait(timeout=60) == 0, "".join(output)
             while not queue.empty():

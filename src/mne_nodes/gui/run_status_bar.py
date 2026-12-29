@@ -85,6 +85,13 @@ class RunStatusBar(QWidget):
         self.errors_button.clicked.connect(self.show_errors)
         self.errors_button.hide()
         summary_layout.addWidget(self.errors_button)
+        self.held_label = QLabel()
+        self.held_label.setToolTip(
+            "The plots open when the run is finished. Change this with Show plots "
+            "when the run is finished in the settings."
+        )
+        self.held_label.hide()
+        summary_layout.addWidget(self.held_label)
         self.plots_button = QPushButton(icon("close"), "Close plots")
         self.plots_button.setToolTip(
             "Close the plot windows of this run. If a node is running, they are "
@@ -147,8 +154,13 @@ class RunStatusBar(QWidget):
         if self._errors_dialog is not None:
             self._errors_dialog.errors.set_entries(self.errors)
 
-    def set_plots(self, count: int) -> None:
-        """Offer to close the open plot windows of the run, if there are any."""
+    def set_plots(self, count: int, held: int) -> None:
+        """Offer to close the open plot windows of the run, if there are any.
+
+        ``held`` is the number of plots that open when the run is finished.
+        """
+        self.held_label.setText(f"{held} plot{'s' if held != 1 else ''} ready")
+        self.held_label.setVisible(held > 0)
         self.plots_button.setText(f"Close plots ({count})")
         self.plots_button.setVisible(count > 0)
 

@@ -131,9 +131,8 @@ def _image(figure) -> bytes:
     # Windows are drawn when Qt processes their events.
     QApplication.processEvents()
     for view in figure.findChildren(QGraphicsView):
-        # Without a display, the browser can't draw with OpenGL.
-        context = getattr(view.viewport(), "context", None)
-        if context is not None and context() is None and hasattr(view, "useOpenGL"):
+        # The image would lack what the data browser draws with OpenGL.
+        if hasattr(view.viewport(), "context") and hasattr(view, "useOpenGL"):
             view.useOpenGL(False)
     for widget in figure.findChildren(QWidget):
         # The view of a 3D plot without the controls around it
