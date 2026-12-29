@@ -196,6 +196,20 @@ def test_drag_nodes(viewer):
     assert second.pos() == QPointF(500, 100)
 
 
+def test_resize_node(viewer):
+    """A node which grows moves only the nodes it would cover."""
+    nodes = [_node(viewer, name, (150, 80)) for name in ("grown", "below", "far")]
+    grown, below, far = nodes
+    grown.setPos(0, 0)
+    below.setPos(0, grown.height + 30)
+    far.setPos(-900, 700)
+    grown.widgets[0].widget().setFixedSize(150, 300)
+    QApplication.processEvents()
+    assert grown.pos() == QPointF(0, 0)
+    assert far.pos() == QPointF(-900, 700)
+    assert not grown.sceneBoundingRect().intersects(below.sceneBoundingRect())
+
+
 def test_route_between_close_nodes(viewer):
     """Routed pipes also find their way between nodes close to each other."""
     nodes = [_node(viewer, name) for name in ("source", "middle", "target")]

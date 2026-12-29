@@ -413,6 +413,40 @@ def free_move(rects, obstacles, dx, dy, gap):
     return min(moves, key=lambda move: abs(move[0] - dx) + abs(move[1] - dy))
 
 
+def make_room(rects, fixed, gap):
+    """Return the shifts ``{key: (dx, dy)}`` which clear the rectangle *fixed*.
+
+    Only the nodes which it covers move, down or to the right, and those in
+    their way. All others keep their place.
+
+    Parameters
+    ----------
+    rects : dict
+        Rectangles ``(left, top, right, bottom)`` of all nodes by key.
+    fixed : hashable
+        The key of the node which keeps its place, e.g. because it grew.
+    gap : float
+        The distance of moved nodes to others.
+    """
+    rects = dict(rects)
+    placed = {fixed: rects.pop(fixed)}
+    shifts = {}
+    while covered := [
+        key
+        for key, rect in rects.items()
+        if any(_distance(rect, other) < 0 for other in placed.values())
+    ]:
+        key = min(covered, key=lambda key: (rects[key][1], rects[key][0]))
+        rect = start = rects.pop(key)
+        while blocking := [o for o in placed.values() if _distance(rect, o) < 0]:
+            other = blocking[0]
+            right, down = other[2] + gap - rect[0], other[3] + gap - rect[1]
+            rect = _shifted(rect, *((right, 0) if right < down else (0, down)))
+        placed[key] = rect
+        shifts[key] = rect[0] - start[0], rect[1] - start[1]
+    return shifts
+
+
 def snap_offset(anchor, port_heights, grid, tolerance):
     """Return the shift ``(dx, dy)`` which snaps dropped nodes into place.
 

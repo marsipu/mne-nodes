@@ -585,18 +585,11 @@ class BaseNode(QGraphicsItem):
         return proxy_widget
 
     def _on_proxywidget_resized(self):
-        """Update node geometry and auto-layout after embedded widget resize."""
+        """Update the node after a widget in it was resized."""
         if self.scene() is None or self._drawing:
             return
 
-        old_size = (self.width, self.height)
         self.draw_node()
-        if (self.width, self.height) == old_size:
-            return
-
-        viewer = self.viewer
-        if viewer is not None:
-            viewer.auto_layout_nodes(nodes=list(viewer.nodes.values()))
 
     def delete(self):
         """Remove node and owned graphics/widget objects from the scene."""
@@ -1012,6 +1005,7 @@ class BaseNode(QGraphicsItem):
         finally:
             self._drawing = False
         width, height, header_height = self.calc_size()
+        grown = width > self._width or height > self._height
         if (width, height, header_height) != (
             self._width,
             self._height,
@@ -1025,3 +1019,5 @@ class BaseNode(QGraphicsItem):
         self.align_ports()
         self.align_widgets()
         self.update()
+        if grown and self.viewer is not None:
+            self.viewer.make_room(self)

@@ -93,14 +93,25 @@ def route_orthogonal(start, end, obstacles, source_rect, target_rect, margin=20.
     target = (x_index[entry_point[0]], y_index[entry_point[1]])
     bend_penalty = margin * 3
 
+    # Steps to the right of and below each grid point which cross an obstacle.
+    # All edges are grid lines, so obstacles cover whole ranges of steps.
+    columns, rows = len(xs), len(ys)
+    blocked_right = [bytearray(columns) for _ in range(rows)]
+    blocked_down = [bytearray(rows) for _ in range(columns)]
+    for left, top, right, bottom in rects:
+        first_column, last_column = x_index[left], x_index[right]
+        first_row, last_row = y_index[top], y_index[bottom]
+        for row in range(first_row + 1, last_row):
+            blocked_right[row][first_column:last_column] = b"\x01" * (
+                last_column - first_column
+            )
+        for column in range(first_column + 1, last_column):
+            blocked_down[column][first_row:last_row] = b"\x01" * (last_row - first_row)
+
     def passable(a, b):
-        # Neighboring grid lines can't enclose an obstacle edge,
-        # so testing both endpoints and the midpoint is sufficient.
-        ax, ay = xs[a[0]], ys[a[1]]
-        bx, by = xs[b[0]], ys[b[1]]
-        return not (
-            _inside(bx, by, rects) or _inside((ax + bx) / 2, (ay + by) / 2, rects)
-        )
+        if a[1] == b[1]:
+            return not blocked_right[a[1]][min(a[0], b[0])]
+        return not blocked_down[a[0]][min(a[1], b[1])]
 
     def heuristic(cell):
         return abs(xs[cell[0]] - entry_point[0]) + abs(ys[cell[1]] - entry_point[1])
@@ -122,7 +133,7 @@ def route_orthogonal(start, end, obstacles, source_rect, target_rect, margin=20.
             if new_direction == direction ^ 1:
                 continue
             nxt = (cell[0] + dx, cell[1] + dy)
-            if not (0 <= nxt[0] < len(xs) and 0 <= nxt[1] < len(ys)):
+            if not (0 <= nxt[0] < columns and 0 <= nxt[1] < rows):
                 continue
             if not passable(cell, nxt):
                 continue

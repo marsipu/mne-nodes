@@ -75,6 +75,7 @@ from mne_nodes.gui.node.layout import (
     LayoutNode,
     free_move,
     layered_layout,
+    make_room,
     snap_offset,
 )
 from mne_nodes.gui.node.node_defaults import defaults
@@ -520,9 +521,10 @@ class NodeViewer(QGraphicsView):
         NodeGraph.registered_nodes : To list all node types
         """
         self.scene().addItem(node)
-        self._nodes[node.id] = node
-        # draw node after being added to the scene
+        # Draw the node once it is in the scene, but add it afterwards: it has no
+        # place yet to make room for.
         node.draw_node()
+        self._nodes[node.id] = node
         connections: list[tuple[Port, Port]] = []
         for port_config in (connected or {}).values():
             target_port = port_config["port_to"]
@@ -2426,6 +2428,16 @@ class NodeViewer(QGraphicsView):
     def _node_rects(nodes) -> list[tuple[float, float, float, float]]:
         """Return the edges of the visible *nodes* in the scene."""
         return [n.sceneBoundingRect().getCoords() for n in nodes if n.isVisible()]
+
+    def make_room(self, node) -> None:
+        """Move the nodes away which *node* covers after it grew."""
+        nodes = [n for n in self.nodes.values() if n.isVisible()]
+        if node not in nodes:
+            return
+        rects = dict(zip(nodes, self._node_rects(nodes), strict=True))
+        for other, shift in make_room(rects, node, defaults["nodes"]["gap"]).items():
+            other.moveBy(*shift)
+        self.schedule_pipe_redraw()
 
     def _free_move(self, nodes, dx: float, dy: float) -> tuple[float, float]:
         """Return how far *nodes* can move together without covering others."""

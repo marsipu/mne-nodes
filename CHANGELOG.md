@@ -118,6 +118,9 @@ authors. Versions up to 0.1.1 are described on the
   Clicking a node with a slightly moving mouse no longer moves it.
 * Connections routed around nodes no longer run across nodes if some of them are close
   to each other, and are spread apart right after connecting nodes.
+* A node which changes its size, e.g. when a pipeline is opened, no longer re-arranges
+  the whole graph. Only nodes which it would cover make room.
+* Large pipelines with connections routed around nodes respond faster.
 * Dragging a node over a connection no longer selects the connection, so that **Delete**
   removed both.
 * Dialogs for installing, updating or uninstalling packages have a **Close** button
