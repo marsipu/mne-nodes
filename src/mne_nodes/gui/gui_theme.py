@@ -401,6 +401,7 @@ QPushButton:default:hover, QPushButton[primary="true"]:hover { border-color: $te
 QPushButton[primary="true"]:disabled {
     background: $surface; color: $text_disabled; border-color: $border;
 }
+QLabel[warning="true"] { color: $warning; }
 QPushButton[attention="true"] { border: 2px solid $warning; }
 QToolButton {
     background: transparent; border: 1px solid transparent; border-radius: 5px;

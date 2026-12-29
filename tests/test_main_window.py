@@ -7,8 +7,14 @@ import pytest
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QDialog, QMenu
 
+from mne_nodes.backend.coregistration import CoregGroup, CoregRecording
 from mne_nodes.backend.example_datasets import EXAMPLE_DATASETS
 from mne_nodes.backend.io import type_json_hook
+from mne_nodes.gui.dialogs.dataset_folders_dialog import DatasetFoldersDialog
+from mne_nodes.gui.dialogs.freesurfer_coregistration_dialog import (
+    FreeSurferDialog,
+    ReconstructionsWidget,
+)
 from mne_nodes.gui.main_window import DOCUMENTATION_URL, MainWindow
 from mne_nodes.gui.node.node_viewer import GraphState
 from mne_nodes.gui.welcome_tour import WELCOME_CONFIG_PATH
@@ -184,14 +190,14 @@ def test_settings_dialog(main_window, qtbot):
     assert restored_settings.get("unrelated_setting") == {"keep": [1, 2, 3]}
 
     main_window.set_console_word_wrap(True)
+    settings.set("wsl_distribution", "Ubuntu")
     main_window.show_settings()
     assert dialog.widgets["console_word_wrap"].value is True
+    assert dialog.freesurfer.distribution.text() == "Ubuntu"
     dialog.close()
 
 
-@pytest.mark.parametrize(
-    "case", ["local", "separate", "cancel", "no_folder", "missing_folder"]
-)
+@pytest.mark.parametrize("case", ["local", "separate", "cancel", "missing_folder"])
 @pytest.mark.parametrize("storage", ["deriv_root", "subjects_dir"])
 def test_change_derivative_storage(main_window, monkeypatch, tmp_path, case, storage):
     """Storage switches roots; cancel or invalid input changes nothing."""
@@ -205,17 +211,17 @@ def test_change_derivative_storage(main_window, monkeypatch, tmp_path, case, sto
     previous = getattr(ct, storage)
     unchanged_storage = "subjects_dir" if storage == "deriv_root" else "deriv_root"
     unchanged = getattr(ct, unchanged_storage)
-    choice = {"local": True, "cancel": None}.get(case, False)
     folder = {"separate": external, "missing_folder": tmp_path / "missing"}.get(case)
-    monkeypatch.setattr(
-        "mne_nodes.gui.main_window.ask_user_custom", lambda *a, **k: choice
-    )
-    monkeypatch.setattr(
-        "mne_nodes.gui.main_window.get_user_input", lambda *a, **k: folder
-    )
+    module = "mne_nodes.gui.dialogs.dataset_folders_dialog"
+    monkeypatch.setattr(f"{module}.get_user_input", lambda *a, **k: folder)
     error_dialog = Mock()
-    monkeypatch.setattr("mne_nodes.gui.main_window.ErrorDialog", error_dialog)
-    getattr(main_window, f"change_{storage}")()
+    monkeypatch.setattr(f"{module}.ErrorDialog", error_dialog)
+    main_window.show_dataset_folders()
+    rows = main_window.findChild(DatasetFoldersDialog).rows
+    if case == "local":
+        rows.set_folder(storage, None)
+    else:
+        rows.choose(storage)
     expected = {
         "local": ct.bids_root
         / "derivatives"
@@ -224,7 +230,53 @@ def test_change_derivative_storage(main_window, monkeypatch, tmp_path, case, sto
     }.get(case, previous)
     assert getattr(ct, storage) == expected
     assert getattr(ct, unchanged_storage) == unchanged
+    assert rows.edits[storage].text() == str(expected)
     assert error_dialog.called == (case == "missing_folder")
+
+    # The FreeSurfer dialog links to the folders and shows changes afterwards.
+    if case == "separate" and storage == "subjects_dir":
+        main_window.show_freesurfer()
+        freesurfer = main_window.findChild(FreeSurferDialog)
+        for part in ("mri", "surf", "label"):
+            (tmp_path / "other" / "sub-new" / part).mkdir(parents=True)
+        freesurfer.reconstructions.location.clicked.emit()
+        folders = freesurfer.findChild(DatasetFoldersDialog)
+        folders.rows.set_folder(storage, tmp_path / "other")
+        folders.close()
+        assert freesurfer.reconstructions.subjects.model._data == ["sub-new"]
+        opened = []
+        monkeypatch.setattr(
+            "mne_nodes.gui.dialogs.freesurfer_coregistration_dialog.start_freeview",
+            lambda subject, **_kwargs: opened.append(subject) or Mock(),
+        )
+        monkeypatch.setattr(ReconstructionsWidget, "processes", [])
+        freesurfer.reconstructions.open_freeview()
+        assert opened == ["sub-new"]
+
+        # Subjects are only deleted after a confirmation, others are kept.
+        for part in ("mri", "surf", "label"):
+            (tmp_path / "other" / "sub-other" / part).mkdir(parents=True)
+        freesurfer.reload()
+        answer = Mock(return_value=False)
+        monkeypatch.setattr(
+            "mne_nodes.gui.dialogs.freesurfer_coregistration_dialog.ask_user", answer
+        )
+        freesurfer.reconstructions.delete_button.click()
+        assert (tmp_path / "other" / "sub-new").is_dir()
+        answer.return_value = True
+        freesurfer.reconstructions.delete_button.click()
+        assert [p.name for p in (tmp_path / "other").iterdir()] == ["sub-other"]
+        assert freesurfer.reconstructions.subjects.model._data == ["sub-other"]
+
+        # Recordings of the previous dataset get no subject in another one.
+        group = CoregGroup([CoregRecording(ct.available_recordings()[0], None)])
+        freesurfer.coregistration._discovered([group])
+        monkeypatch.setattr("mne_nodes.backend.controller.ask_user", lambda *a: True)
+        ct.bids_root = external
+        for part in ("mri", "surf", "label"):
+            (ct.ensure_subjects_dir() / "sub-01" / part).mkdir(parents=True)
+        freesurfer.reload()
+        assert ct.get("coreg_subjects") == {}
 
 
 def test_replacing_input_node_removes_previous_dataset(main_window):
@@ -443,7 +495,8 @@ def test_app_start(ct, main_window, qtbot, monkeypatch):
     monkeypatch.setattr(
         "mne_nodes.gui.main_window.get_user_input", lambda *a, **k: ct.bids_root
     )
-    retry_window.change_bids_root()
+    retry_window.show_dataset_folders()
+    retry_window.findChild(DatasetFoldersDialog).rows.choose("bids_root")
     assert retry_window.viewer.node(node_name="test_epochs") is not None
     # Save and Save As write the shown graph; Save As keeps it loaded.
     retry_window.viewer.add_function_node("test_evokeds")
@@ -570,7 +623,7 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
         assert widget.selected_inputs is ct.get("selected_inputs")
         assert widget.selected_inputs is not previous_selection
         for tab_index in range(widget.tab_widget.count() - 1):
-            model = widget.tab_widget.widget(tab_index).model
+            model = widget.tab_widget.widget(tab_index).recording_list.model
             for row in range(model.rowCount()):
                 assert (
                     model.index(row, 0).data(Qt.ItemDataRole.CheckStateRole)
@@ -602,7 +655,7 @@ def test_input_widget_refresh_uses_current_selection(ct, main_window):
     assert widget.selected_inputs is not previous_selection
     assert (
         widget.tab_widget.widget(0)
-        .model.index(0, 0)
+        .recording_list.model.index(0, 0)
         .data(Qt.ItemDataRole.CheckStateRole)
         == Qt.CheckState.Unchecked
     )
@@ -649,7 +702,7 @@ def test_bids_root_switch_replaces_input_dataset_information(
     assert [
         widget.tab_widget.tabText(index) for index in range(widget.tab_widget.count())
     ] == ["meg", "Groups"]
-    model = widget.tab_widget.widget(0).model
+    model = widget.tab_widget.widget(0).recording_list.model
     assert model.rowCount() == 1
     # A lone recording is labeled by its subject; the tooltip names its file.
     assert model.index(0, 0).data() == "sub-01"
@@ -783,7 +836,8 @@ def test_welcome_tour_creation_and_connection_tasks(
         assert not tour.widget.next_btn.isEnabled()
         assert tour._target is viewer.input_node.input_widget.graphicsProxyWidget()
         assert viewer.input_node.input_widget.isEnabled()
-        assert viewer.input_node.input_widget.tab_widget.widget(0).view.isEnabled()
+        selector = viewer.input_node.input_widget.tab_widget.widget(0)
+        assert selector.recording_list.view.isEnabled()
         ct.input_selection_changed(["sub-01_task-test_eeg.fif"], "eeg")
         qtbot.waitUntil(lambda: tour.index == 3)
         assert completed == [2]

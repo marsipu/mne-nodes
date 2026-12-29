@@ -5,7 +5,6 @@ from qtpy.QtWidgets import QDialog, QDialogButtonBox, QHeaderView, QLabel, QVBox
 
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.backend.provenance import ParameterConflict
-from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.widget_registry import dialog_parent
@@ -88,12 +87,7 @@ class ApplyParametersDialog(QDialog):
         )
         description.setWordWrap(True)
         layout.addWidget(description)
-        self.selection = {
-            "mode": "recordings",
-            "recordings": [
-                recording.basename for recording in viewer.ct.selected_recordings()
-            ],
-        }
+        checked = [recording.basename for recording in viewer.ct.selected_recordings()]
         controller = viewer.ct.analysis_copy()
         available_recordings = BackgroundTask.run(
             viewer,
@@ -101,7 +95,7 @@ class ApplyParametersDialog(QDialog):
             title="Finding available recordings",
         )
         self.selector = RecordingSelectionWidget(
-            available_recordings, self.selection, expand=True
+            available_recordings, checked, expand=True
         )
         layout.addWidget(self.selector, stretch=1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
@@ -115,8 +109,5 @@ class ApplyParametersDialog(QDialog):
 
     def _apply(self) -> None:
         with gui_error():
-            selection = RecordingSelection.from_dict(self.selection)
-            selection.validate()
-            recordings = selection.filter(self.selector.recordings)
-            self.viewer.apply_parameters(recordings)
+            self.viewer.apply_parameters(self.selector.selected())
             self.accept()

@@ -145,6 +145,30 @@ def import_freesurfer_subjects(
     return imported
 
 
+def delete_freesurfer_subjects(
+    subjects: list[str],
+    subjects_dir: Path,
+    *,
+    worker_signals: WorkerSignals | None = None,
+) -> None:
+    """Delete subjects from a subjects directory, but not the targets of links.
+
+    Each subject is moved away first, so that a subject with files in use is kept
+    as a whole and no partial subject is left behind.
+    """
+    paths = [subjects_dir / subject for subject in subjects]
+    for path in paths:
+        if path.parent != subjects_dir or not is_freesurfer_subject(path):
+            raise ValueError(f"Not a FreeSurfer subject: {path}")
+    worker_signals = worker_signals or WorkerSignals()
+    worker_signals.pgbar_max.emit(len(paths))
+    for number, path in enumerate(paths, 1):
+        worker_signals.pgbar_text.emit(f"Deleting FreeSurfer subject: {path.name}")
+        with TemporaryDirectory(prefix=".mne-nodes-delete-", dir=subjects_dir) as trash:
+            path.rename(Path(trash) / path.name)
+        worker_signals.pgbar_n.emit(number)
+
+
 _DISCOVER = r"""
 set -e
 python=$1
@@ -196,6 +220,20 @@ fi
 printf 'MNE_NODES_PYTHON=%s\n' "$python"
 """
 
+# mri_convert needs a valid license, unlike e.g. mri_info or recon-all -version.
+_TEST = r"""
+export FREESURFER_HOME=$1
+source "$FREESURFER_HOME/SetUpFreeSurfer.sh" >/dev/null 2>&1
+for volume in "$FREESURFER_HOME"/subjects/sample-001.mgz \
+    "$FREESURFER_HOME"/average/mni305.cor.mgz \
+    "$FREESURFER_HOME"/subjects/fsaverage/mri/brainmask.mgz; do
+    if [ -f "$volume" ]; then break; fi
+done
+folder=$(mktemp -d) || exit 1
+trap 'rm -rf "$folder"' EXIT
+mri_convert "$volume" "$folder/test.mgz" >&2
+"""
+
 _SETUP = r"""
 set -e
 export FREESURFER_HOME=$1
@@ -214,6 +252,14 @@ class FreeSurferRuntime:
     fs_path: str
     python: str | None
     distribution: str | None = None
+
+
+@dataclass(frozen=True)
+class FreeSurferCheck:
+    """A found FreeSurfer and the error of a test command, empty if it works."""
+
+    runtime: FreeSurferRuntime
+    error: str = ""
 
 
 def _wsl_prefix(distribution: str | None) -> list[str]:
@@ -259,6 +305,20 @@ def discover_freesurfer(distribution: str | None = None) -> FreeSurferRuntime:
     if not fields.get("FS"):
         raise RuntimeError(f"FreeSurfer discovery returned no installation:\n{output}")
     return FreeSurferRuntime(fields["FS"], fields.get("PYTHON") or None, distribution)
+
+
+def check_freesurfer(distribution: str | None = None) -> FreeSurferCheck:
+    """Find FreeSurfer and run a short command, which fails without a license.
+
+    The command converts a volume of FreeSurfer to a temporary file.
+    """
+    runtime = discover_freesurfer(distribution)
+    prefix = _wsl_prefix(distribution) if iswin else []
+    try:
+        _capture([*prefix, "bash", "-lic", _TEST, "mne-nodes", runtime.fs_path])
+    except RuntimeError as error:
+        return FreeSurferCheck(runtime, str(error))
+    return FreeSurferCheck(runtime)
 
 
 def _linux_path(value: str | Path, distribution: str | None) -> str:
