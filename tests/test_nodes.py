@@ -153,11 +153,21 @@ def test_rebuilding_input_checklists_removes_hidden_stale_selections(
         for index in range(tabs.count())
         if tabs.tabText(index) == "eeg"
     )
-    widget.clear_all()
+    widget.recording_list.clear_all()
     assert not node.output(port_name="eeg").isEnabled()
-    widget.select_all()
+    widget.recording_list.select_all()
     assert ct.get("selected_inputs")["eeg"] == ct.get_datatype_items("eeg")
     assert node.output(port_name="eeg").isEnabled()
+    tree = widget.recording_list
+    tree.regex_edit.setText("[")
+    tree.check_matching()
+    assert ct.get("selected_inputs")["eeg"] == ct.get_datatype_items("eeg")
+    tree.regex_edit.setText("sub-absent")
+    tree.check_matching()
+    assert ct.get("selected_inputs")["eeg"] == []
+    tree.regex_edit.setText("^sub-.*_eeg")
+    tree.check_matching()
+    assert ct.get("selected_inputs")["eeg"] == ct.get_datatype_items("eeg")
 
 
 def test_input_output_availability_tracks_all_selected_recordings(nodeviewer):

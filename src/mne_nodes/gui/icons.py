@@ -72,6 +72,7 @@ ICONS = {
     "move_down": "mdi6.arrow-down",
     "group_by": "mdi6.file-tree-outline",
     "file_names": "mdi6.label-outline",
+    "regex": "mdi6.regex",
     "settings": "mdi6.cog-outline",
     # Editing
     "add": "mdi6.plus",

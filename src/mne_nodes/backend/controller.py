@@ -1839,8 +1839,8 @@ class Controller:
     def rename_recordings(self, renamed: dict[str, str | None]) -> None:
         """Follow relabelled recordings, or forget removed ones (``None``).
 
-        Selections, custom groups and FreeSurfer-subject mappings refer to
-        recordings by file name.
+        Selections, custom groups, condition sets and FreeSurfer-subject mappings
+        refer to recordings by file name.
         """
 
         def rename(names: list[str]) -> list[str]:
@@ -1855,6 +1855,12 @@ class Controller:
                 for key, names in selected.items()
             },
         )
+        conditions = deepcopy(self.get("conditions"))
+        for condition_set in conditions:
+            selection = condition_set.get("recordings") or {}
+            if selection.get("mode") == "recordings":
+                selection["recordings"] = rename(selection.get("recordings", []))
+        self.set("conditions", conditions)
         groups = self.get("custom_groups")
         self.set("custom_groups", {key: rename(names) for key, names in groups.items()})
         subjects = self.get("coreg_subjects", {})

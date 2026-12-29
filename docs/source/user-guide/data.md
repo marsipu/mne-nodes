@@ -65,7 +65,7 @@ choose **Apply labels**, or select recordings and choose **Remove selected...**.
 Relabelling rewrites a recording under its new name with MNE-BIDS and keeps
 its sidecars, events and table rows. Its [saved results](derivatives.md) are
 renamed with it and stay available, but the next pipeline run recomputes them
-because the recording's identity changed. Selections, custom groups and
+because the recording's identity changed. Selections, custom groups, condition sets and
 FreeSurfer-subject assignments follow the new name. Relabelling stops if a
 recording with the new labels already exists; to swap two recordings' labels,
 first give one of them a temporary label.
@@ -126,20 +126,29 @@ dataset/
   deleted.
 
 ## Select recordings
-Select them by **BIDS entities**, such as session or task, or by a **Regular expression** for the file name. Entities and expressions also select recordings added to the dataset later. Without checked entity values, all recordings are selected.
-Check the recordings to process in the tab of their datatype.
+
+Choose the recordings to process in the tab of their datatype. The same list
+is used for [condition sets](conditions.md#define-conditions) and custom groups.
 The recordings are nested by the entities that tell them apart, e.g. subject
 and then run, so each row shows only a short label such as `run-1`. Check a
 subject or session to check all of its recordings. **Group by** sets the order
 of the levels, and the label button next to it shows the full file names; both
 apply to all lists of recordings.
 
+To check recordings by their file names, click the button with the regular
+expression, enter one, e.g. `run-0[12]`, and press Enter. This replaces the
+recordings checked before.
+
+The number of selected recordings is shown below the list, and highlighted if you
+have to select some first. Recordings added to the dataset later are not selected
+automatically.
+
 ![The input node with a checked recording](../_static/screenshots/linux/select-recordings.png#only-light)
 ![The input node with a checked recording](../_static/screenshots/linux/select-recordings-dark.png#only-dark)
 
 To process recordings together, switch to **Groups** and group them by subject,
 session, run, task, or your own custom groups. To fill a custom group, select its
-recordings the same way, by checking them or by BIDS entities.
+recordings the same way.
 
 ![The Groups tab of the input node](../_static/screenshots/linux/groups.png#only-light)
 ![The Groups tab of the input node](../_static/screenshots/linux/groups-dark.png#only-dark)

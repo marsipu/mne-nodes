@@ -17,6 +17,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.exception_handling import gui_error
+from mne_nodes.backend.process_log import rough_duration
 from mne_nodes.backend.selection_analysis import RunPlan, inspect_input_availability
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.colors import datatype_color, datatype_order
@@ -35,11 +36,9 @@ from mne_nodes.gui.gui_theme import set_style_property, theme_color
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widget_registry import get_widget
-from mne_nodes.gui.widgets.tree_widgets import (
-    CustomGroupTreeWidget,
-    RecordingTreeWidget,
-    ShallowTreeWidget,
-)
+from mne_nodes.gui.widgets.busy_overlay import BusyOverlay
+from mne_nodes.gui.widgets.recording_selection_widget import RecordingSelectionWidget
+from mne_nodes.gui.widgets.tree_widgets import CustomGroupTreeWidget, ShallowTreeWidget
 from mne_nodes.logger import logger
 
 
@@ -94,6 +93,7 @@ class InputWidget(QWidget):
         # Datatype Tab Widget
         self.tab_widget = QTabWidget()
         layout.addWidget(self.tab_widget)
+        self.busy_overlay = BusyOverlay(self.tab_widget, "Checking the selection...")
         # Group Widget
         self.group_widget = QWidget()
         self.group_tree = None
@@ -181,7 +181,16 @@ class InputWidget(QWidget):
             "inputs. Reuse unchanged saved results."
         )
         self.run_button.clicked.connect(self.runRequested.emit)
-        run_layout.addWidget(self.run_button, alignment=Qt.AlignmentFlag.AlignRight)
+        run_row = QHBoxLayout()
+        self.selected_label = QLabel()
+        self.selected_label.setToolTip(
+            "The recordings of all tabs and groups, and the time the run is expected "
+            "to take, if all of its nodes were measured on this device before."
+        )
+        run_row.addWidget(self.selected_label)
+        run_row.addStretch()
+        run_row.addWidget(self.run_button)
+        run_layout.addLayout(run_row)
         layout.addWidget(run_box)
 
         self.apply_font()
@@ -222,6 +231,14 @@ class InputWidget(QWidget):
         for status, label in self.status_labels.items():
             label.setText(str(counts[status]))
         self.details_button.setEnabled(bool(plan.outputs))
+        plural = "" if plan.n_recordings == 1 else "s"
+        text = f"{plan.n_recordings} recording{plural} selected"
+        if plan.seconds is not None:
+            text += f", about {rough_duration(plan.seconds)}"
+        if not plan.n_recordings:
+            text = "" if enabled else "No recordings selected"
+        self.selected_label.setText(text)
+        set_style_property(self.selected_label, "warning", not enabled)
         pending = plan.updated + plan.created
         set_style_property(self.run_button, "attention", bool(pending))
 
@@ -297,11 +314,15 @@ class InputWidget(QWidget):
         for dt, data in inventory.items():
             checked = self.selected_inputs.setdefault(dt, [])
             recordings = [get_bids_path_from_fname(name) for name in data]
-            dt_list = RecordingTreeWidget(recordings, checked)
-            dt_list.checkedChanged.connect(
-                lambda slct, dt=dt: self.ct.input_selection_changed(slct, data_type=dt)
+            # The warning is next to Run, since other tabs can have a selection.
+            selector = RecordingSelectionWidget(
+                recordings, checked, expand=True, warn_empty=False
             )
-            index = self.tab_widget.addTab(dt_list, dt)
+            selector.selectionChanged.connect(
+                lambda slct, dt=dt: self._selection_changed(slct, dt)
+            )
+            selector.layout().setContentsMargins(6, 6, 6, 6)
+            index = self.tab_widget.addTab(selector, dt)
             color = datatype_color(dt)
             if color is not None:
                 self.tab_widget.setTabIcon(index, color_dot(color))
@@ -314,6 +335,11 @@ class InputWidget(QWidget):
             self.cmbx_changed(gb)
         # Update enable/disable of start button
         self.ct.check_selection_enable()
+
+    def _selection_changed(self, selected: list[str], data_type: str) -> None:
+        """Take over a selection, which plans the run and checks its inputs."""
+        with self.busy_overlay.busy():
+            self.ct.input_selection_changed(selected, data_type)
 
     def show_recordings(self, tab: str) -> None:
         """Open a tab of the recordings dialog outside the node graph."""
@@ -366,8 +392,8 @@ class InputWidget(QWidget):
         self.group_tree.dataChanged.connect(self.ct.flush)
         self.group_tree.dataChanged.connect(self.ct.refresh_input_outputs)
         self.group_tree.checkedChanged.connect(
-            lambda checked, group_by=group_by: self.ct.input_selection_changed(
-                checked, data_type=group_by
+            lambda checked, group_by=group_by: self._selection_changed(
+                checked, group_by
             )
         )
         if group_by == "custom":

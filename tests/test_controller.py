@@ -15,6 +15,7 @@ import pytest
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.io import TypedJSONEncoder
+from mne_nodes.backend.performance import FILE_NAME, OTHER, Measurements
 
 
 def test_condition_group_with_missing_members():
@@ -39,11 +40,14 @@ def test_condition_group_with_missing_members():
     assert len(set(labels)) == len(names) and all(labels)
 
 
-def test_recording_selection_rejects_invalid_regex():
-    from mne_nodes.backend.recording_selection import RecordingSelection
-
-    with pytest.raises(re.error):
-        RecordingSelection(mode="regex", regex="[").validate()
+def test_condition_sets_follow_renamed_recordings(ct):
+    """Condition sets with file names follow relabelled and removed recordings."""
+    rule = {"mode": "regex", "regex": "task-rest"}
+    names = {"mode": "recordings", "recordings": ["old", "removed", "kept"]}
+    ct.set("conditions", [{"recordings": names}, {"recordings": rule}])
+    ct.rename_recordings({"old": "new", "removed": None})
+    names = {"mode": "recordings", "recordings": ["new", "kept"]}
+    assert ct.get("conditions") == [{"recordings": names}, {"recordings": rule}]
 
 
 def test_datatype_items(ct, monkeypatch):
@@ -773,6 +777,15 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     step.parameter_guis["gain"].value = 1
     plan = viewer.run_plan()
     assert (plan.updated, plan.created, plan.skipped) == (2, 0, 2)
+    # The time of a run is only known if all of its nodes were measured.
+    assert plan.n_recordings == 2 and plan.seconds is None
+    plugin = ct.get_plugin_from_function("history_step")
+    measured = {"parameters": "", "seconds": 10}
+    measurements = Measurements(Path(ct.settings.settings_path).with_name(FILE_NAME))
+    measurements.add([{**measured, "function": f"{plugin}.history_step"}])
+    assert viewer.run_plan().seconds is None
+    measurements.add([{**measured, "function": OTHER}])
+    assert viewer.run_plan().seconds > 0
     sequence = viewer.run_pipeline()
     assert [node["name"] for node in sequence["file"]] == ["history_step"]
     finish()

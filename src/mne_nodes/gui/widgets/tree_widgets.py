@@ -9,18 +9,16 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTreeView,
     QVBoxLayout,
 )
 
-from mne_nodes.backend.recording_selection import (
-    SELECTION_ENTITIES,
-    RecordingSelection,
-    recording_tree,
-)
+from mne_nodes.backend.recording_selection import SELECTION_ENTITIES, recording_tree
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
+from mne_nodes.gui.gui_theme import set_style_property
 from mne_nodes.gui.widget_models.tree_models import ShallowTreeModel, TreeModel
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.base import Base, ItemToolBar
@@ -190,12 +188,22 @@ class _RecordingLevels(QObject):
 recording_levels = _RecordingLevels()
 
 
+class _ExpressionEdit(QLineEdit):
+    """A line edit whose Enter key doesn't also press the default button."""
+
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()
+
+
 class RecordingTreeWidget(BaseTree):
     """Recordings in a tree of their BIDS entities, e.g. subject › session.
 
     Each level shows one entity, so a recording needs only a short label, e.g.
     ``run-1``. Its file name is its tooltip. **Group by** chooses the entities
-    of the levels for all recording trees on this device.
+    of the levels for all recording trees on this device. Another button shows a
+    field to check the recordings matching a regular expression.
 
     Parameters
     ----------
@@ -264,6 +272,13 @@ class RecordingTreeWidget(BaseTree):
             )
             self.names_button.setCheckable(True)
             self.names_button.setChecked(Settings().get("recording_file_names"))
+            if self.model.checkable:
+                self.regex_button = toolbar.add_button(
+                    "regex",
+                    "Check recordings by a regular expression for their file names",
+                    self.show_expression,
+                )
+                self.regex_button.setCheckable(True)
             self.add_expand_buttons(toolbar)
             if self.model.checkable:
                 toolbar.add_stretch()
@@ -272,6 +287,17 @@ class RecordingTreeWidget(BaseTree):
                     "check_none", "Uncheck all recordings", self.clear_all
                 )
         self.build_layout(toolbar)
+        self.regex_edit = _ExpressionEdit()
+        self.regex_edit.setPlaceholderText("e.g. task-rest_run-0[12], then press Enter")
+        self.regex_edit.setToolTip(
+            "Enter checks only the recordings whose file names match this regular "
+            "expression."
+        )
+        self.regex_edit.hide()
+        self.regex_edit.textChanged.connect(self._validate_expression)
+        self.regex_edit.returnPressed.connect(self.check_matching)
+        layout = self.layout()
+        layout.insertWidget(layout.count() - 1, self.regex_edit)
 
     def _tree(self):
         settings = Settings()
@@ -313,6 +339,29 @@ class RecordingTreeWidget(BaseTree):
         """Label the recordings of all recording trees by their full file names."""
         Settings().set("recording_file_names", show)
         recording_levels.changed.emit()
+
+    def show_expression(self, show: bool):
+        """Show or hide the field for a regular expression."""
+        self.regex_edit.setVisible(show)
+        if show:
+            self.regex_edit.setFocus()
+
+    def _validate_expression(self, *_args) -> re.Pattern | None:
+        """Return the entered expression, None if it is invalid, and mark it then."""
+        try:
+            pattern = re.compile(self.regex_edit.text())
+        except re.error:
+            pattern = None
+        set_style_property(self.regex_edit, "invalid", pattern is None)
+        return pattern
+
+    def check_matching(self):
+        """Check only the recordings matching the entered expression."""
+        pattern = self._validate_expression()
+        if pattern is None or not pattern.pattern:
+            return
+        names = [recording.basename for recording in self.recordings]
+        self._set_checked([name for name in names if pattern.search(name)])
 
     def get_checked(self):
         return self.model._checked
@@ -563,7 +612,6 @@ class _SelectFilesDialog(QDialog):
         self.datatype_items = datatype_items
         self.used_items = used_items or []
         self.available = []
-        self.selection = {}
         self.file_list = None
 
         layout = QVBoxLayout(self)
@@ -607,25 +655,12 @@ class _SelectFilesDialog(QDialog):
             for item in self.datatype_items.get(datatype, [])
             if item not in self.used_items
         ]
-        self.selection = {"mode": "recordings"}
-        self.file_list = RecordingSelectionWidget(
-            self.available, self.selection, expand=True
-        )
+        self.file_list = RecordingSelectionWidget(self.available, [], expand=True)
         self.list_layout.addWidget(self.file_list)
-
-    def accept(self):
-        """Close only with a valid selection."""
-        try:
-            RecordingSelection.from_dict(self.selection).validate()
-        except re.error as error:
-            raise_user_attention(f"Invalid regular expression: {error}", parent=self)
-            return
-        super().accept()
 
     def selected_files(self):
         """Return the file names of the selected recordings."""
-        selection = RecordingSelection.from_dict(self.selection)
-        return [recording.basename for recording in selection.filter(self.available)]
+        return [recording.basename for recording in self.file_list.selected()]
 
 
 class CustomGroupTreeWidget(ShallowTreeWidget):

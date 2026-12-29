@@ -132,7 +132,9 @@ groups and no group is checked in the **Groups** tab. Nodes after a node of
 groups run for groups, too.
 
 The line above **Run** counts the saved outputs **to update** (orange arrows),
-**new** (green plus) and **skipped** (gray check). Counts
+**new** (green plus) and **skipped** (gray check). Next to **Run**, you see the
+number of selected recordings and, if all nodes to run were measured on your device
+in earlier runs, how long the run is expected to take. Counts
 are per recording and saved output. **Details** lists them per recording, with
 the node, output and file of each, nested like the
 [recordings of the input node](data.md#select-recordings). Group

@@ -21,9 +21,19 @@ authors. Versions up to 0.1.1 are described on the
   current `mne-functions` plugin provides `make_watershed_bem`. Pipelines keep their
   nodes and results. The plugin still works, remove it in **Plugins > Manage Plugins**.
   Older versions of mne-nodes need the plugin for the `recon-all` node.
+* Condition sets store the recordings they apply to instead of a rule for BIDS entities
+  or file names. Saved rules keep working until you open **BIDS > Events and
+  conditions...** and confirm it with **OK**. They then become the recordings they select,
+  so check recordings you add to the dataset later in the condition set. Older versions
+  of mne-nodes read these condition sets, too.
 
 ### Added
 
+* Check recordings by a regular expression for their file names with a button below lists
+  of recordings. See
+  [Select recordings](https://marsipu.github.io/mne-nodes/user-guide/data.html#select-recordings).
+* The input node shows how many recordings are selected and how long the run is expected
+  to take, if its nodes were measured on your device before.
 * Runs continue after errors. Only nodes that need the result of a failed node are
   skipped, all others run, also for the other recordings and groups. A button below
   the console opens an overview of all errors and skipped nodes. Scripts print it at
@@ -87,6 +97,12 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Changed
 
+* Recordings are selected in the same tree everywhere, also for condition sets and custom
+  groups, instead of by BIDS entities in a separate view. Use **Group by** and check a
+  branch, e.g. a session. If no recordings are selected, this is highlighted. A new
+  condition set applies to no recordings until you check some.
+* While the input node checks a changed selection, e.g. of many recordings, its lists are
+  grayed out with a spinning wheel.
 * The **BIDS** menu is shorter. **Set BIDS root**, **Derivative storage**, **Code
   storage** and **FreeSurfer subjects directory** are now in **BIDS > Dataset
   folders...**, which shows all folders of the dataset. **Import recordings**,

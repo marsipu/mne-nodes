@@ -1786,6 +1786,7 @@ class NodeViewer(QGraphicsView):
             title="Planning derivative updates",
             controller=self.ct.analysis_copy(),
             nodes=self._history_nodes(),
+            estimate=True,
         )
 
     def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list] | None:

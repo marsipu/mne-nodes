@@ -595,7 +595,7 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
         assert widget.selected_inputs is ct.get("selected_inputs")
         assert widget.selected_inputs is not previous_selection
         for tab_index in range(widget.tab_widget.count() - 1):
-            model = widget.tab_widget.widget(tab_index).model
+            model = widget.tab_widget.widget(tab_index).recording_list.model
             for row in range(model.rowCount()):
                 assert (
                     model.index(row, 0).data(Qt.ItemDataRole.CheckStateRole)
@@ -627,7 +627,7 @@ def test_input_widget_refresh_uses_current_selection(ct, main_window):
     assert widget.selected_inputs is not previous_selection
     assert (
         widget.tab_widget.widget(0)
-        .model.index(0, 0)
+        .recording_list.model.index(0, 0)
         .data(Qt.ItemDataRole.CheckStateRole)
         == Qt.CheckState.Unchecked
     )
@@ -674,7 +674,7 @@ def test_bids_root_switch_replaces_input_dataset_information(
     assert [
         widget.tab_widget.tabText(index) for index in range(widget.tab_widget.count())
     ] == ["meg", "Groups"]
-    model = widget.tab_widget.widget(0).model
+    model = widget.tab_widget.widget(0).recording_list.model
     assert model.rowCount() == 1
     # A lone recording is labeled by its subject; the tooltip names its file.
     assert model.index(0, 0).data() == "sub-01"
@@ -808,7 +808,8 @@ def test_welcome_tour_creation_and_connection_tasks(
         assert not tour.widget.next_btn.isEnabled()
         assert tour._target is viewer.input_node.input_widget.graphicsProxyWidget()
         assert viewer.input_node.input_widget.isEnabled()
-        assert viewer.input_node.input_widget.tab_widget.widget(0).view.isEnabled()
+        selector = viewer.input_node.input_widget.tab_widget.widget(0)
+        assert selector.recording_list.view.isEnabled()
         ct.input_selection_changed(["sub-01_task-test_eeg.fif"], "eeg")
         qtbot.waitUntil(lambda: tour.index == 3)
         assert completed == [2]
