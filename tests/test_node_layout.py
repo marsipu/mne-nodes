@@ -153,13 +153,23 @@ def test_snap_dropped_nodes(viewer):
     assert (target.pos().x() % grid, target.pos().y() % grid) == (0, 0)
 
 
-def _drag(viewer, node, dx, dy, modifiers=Qt.KeyboardModifier.NoModifier):
-    """Drag a node with the mouse, holding *modifiers* only at the release."""
+def _drag(
+    viewer,
+    node,
+    dx,
+    dy,
+    modifiers=Qt.KeyboardModifier.NoModifier,
+    grip=(60, 12),
+    press=QEvent.Type.MouseButtonPress,
+):
+    """Drag a node at *grip*, holding *modifiers* only at the release."""
     left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
-    start = QPointF(viewer.mapFromScene(node.scenePos() + QPointF(60, 12)))
-    end = QPointF(viewer.mapFromScene(node.scenePos() + QPointF(60 + dx, 12 + dy)))
+    grip = node.scenePos() + QPointF(*grip)
+    start = QPointF(viewer.mapFromScene(grip))
+    end = QPointF(viewer.mapFromScene(grip + QPointF(dx, dy)))
     for event_type, pos, button, buttons, modifier in (
-        (QEvent.Type.MouseButtonPress, start, left, left, None),
+        (QEvent.Type.MouseMove, start, none, none, None),
+        (press, start, left, left, None),
         (QEvent.Type.MouseMove, (start + end) / 2, none, left, None),
         (QEvent.Type.MouseMove, end, none, left, None),
         (QEvent.Type.MouseButtonRelease, end, left, none, modifiers),
@@ -194,6 +204,19 @@ def test_drag_nodes(viewer):
     viewer.clear_selection()
     _drag(viewer, second, 2, 0)
     assert second.pos() == QPointF(500, 100)
+    # Nodes also follow the mouse from the label of a port, and after a quick
+    # second press.
+    label = second.input(port_name="raw").text
+    grip = second.mapFromItem(label, label.boundingRect().center())
+    _drag(viewer, second, 0, 200, grip=(grip.x(), grip.y()))
+    assert second.y() == pytest.approx(300, abs=2)
+    _drag(viewer, second, 0, 100, press=QEvent.Type.MouseButtonDblClick)
+    assert second.y() == pytest.approx(400, abs=2)
+    # Resizing the canvas back and forth doesn't zoom in.
+    zoom = viewer.transform().m11()
+    for height in (780, 800):
+        viewer.resize(1200, height)
+    assert viewer.transform().m11() == pytest.approx(zoom)
 
 
 def test_resize_node(viewer):

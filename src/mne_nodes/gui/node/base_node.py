@@ -717,19 +717,19 @@ class BaseNode(QGraphicsItem):
         """Draw between the input and output labels, see _lane_width."""
 
     def mousePressEvent(self, event):
-        """Re-implemented to ignore the event when the left mouse button
-        is over the port collision area.
+        """Re-implemented to ignore the event if it started a connection.
+
+        Hovered ports don't tell this, since their labels count as hovered too.
 
         Parameters
         ----------
         event : QtWidgets.QGraphicsSceneMouseEvent
             Mouse event.
         """
-        if event.button() == Qt.MouseButton.LeftButton:
-            for p in self.inputs + self.outputs:
-                if p.hovered:
-                    event.ignore()
-                    return
+        viewer = self.viewer
+        if viewer is not None and viewer.connecting:
+            event.ignore()
+            return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):

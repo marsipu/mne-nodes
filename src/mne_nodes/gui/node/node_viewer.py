@@ -2255,8 +2255,9 @@ class NodeViewer(QGraphicsView):
         w, h = self.size().width(), self.size().height()
         if 0 in [w, h]:
             self.resize(self._last_size)
-        delta = max(w / self._last_size.width(), h / self._last_size.height())
-        self._set_viewer_zoom(delta)
+        # Fit the same part of the scene. Zooming in addition would add up, since
+        # the canvas is also resized when the status bar changes its height.
+        self._update_scene()
         self._last_size = self.size()
         super().resizeEvent(event)
 
@@ -2390,6 +2391,13 @@ class NodeViewer(QGraphicsView):
         self.RMB_state = False
         event.accept()
 
+    def mouseDoubleClickEvent(self, event):
+        """Also start a drag with the second of two quick presses."""
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.LMB_state = True
+            self._reset_drag(self.mapToScene(event.pos()))
+        super().mouseDoubleClickEvent(event)
+
     def _reset_drag(self, scene_pos: QPointF) -> None:
         """Start a new drag, also if the end of the last one was missed.
 
@@ -2404,9 +2412,14 @@ class NodeViewer(QGraphicsView):
         self._press_scene_pos = scene_pos
         self._press_node_positions = {n: n.pos() for n in self.nodes.values()}
 
+    @property
+    def connecting(self) -> bool:
+        """Whether a connection is being drawn from a port."""
+        return self._LIVE_PIPE.isVisible()
+
     def drag_nodes(self, node: BaseNode, scene_pos: QPointF) -> None:
         """Move *node* and the selected nodes with the mouse, but not over others."""
-        if node not in self._press_node_positions or self._LIVE_PIPE.isVisible():
+        if node not in self._press_node_positions or self.connecting:
             return
         if not self._nodes_moving:
             # A click with a slightly moving mouse is no drag.

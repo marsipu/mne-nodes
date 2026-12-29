@@ -109,9 +109,12 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
-* A clicked node no longer jumps to a place far away on the canvas, e.g. after the
-  previous drag ended with the Alt key pressed or was interrupted by another window.
-  Clicking a node with a slightly moving mouse no longer moves it.
+* A clicked node no longer jumps to a place far away on the canvas, e.g. after another
+  node was dragged at its upper or left edge or with the Alt key pressed. Clicking a node
+  with a slightly moving mouse no longer moves it.
+* Nodes can also be dragged at the labels of their ports. Before, they didn't follow the
+  mouse from there.
+* The canvas no longer slowly zooms in when it is resized, e.g. by the status bar.
 * Connections routed around nodes no longer run across nodes if some of them are close
   to each other, and are spread apart right after connecting nodes.
 * A node which changes its size, e.g. when a pipeline is opened, no longer re-arranges
