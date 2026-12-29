@@ -1,0 +1,47 @@
+# Rules for dialogs and Qt objects
+
+Follow these rules when you change the GUI. They also apply to AI assistants, whose
+general instructions are in `AGENTS.md` in the repository root. See
+[Widgets, references, and lifetime](widgets.md) for the shared widgets and styling.
+
+## Dialogs
+
+- Do not open dialogs with a parent inside the node graph, where they would be
+  drawn into the canvas. Use `dialog_parent(widget)`, `SimpleDialog` or the
+  helpers in `gui/dialogs/user_interaction.py`, which choose a suitable parent.
+- Open dialogs with `open()` if they must be finished before continuing, e.g.
+  settings, imports and errors, and with `show()` if the main window stays
+  usable next to them, e.g. the parameters of a compact node. Use `exec()` only
+  if the code needs the answer right away.
+- Derive new dialogs from `BaseDialog` (`gui/base_dialog.py`) or
+  `SimpleDialog`, not from `QDialog`. It adds a **Close** button below the contents
+  on macOS, where dialogs opened with `open()` have no title bar, and none elsewhere.
+  Call `add_close_button(layout)` to place it elsewhere. Set `close_button = False`
+  only if the dialog has a **Cancel** button. Never create Close buttons in another
+  way than with `add_close_button`. Only dialogs of running work (`run_dialogs.py`)
+  turn their **Cancel** button into **Close** on all platforms.
+
+## Buttons and sizes
+
+- Do not stretch buttons over the width of a widget. Keep their natural size with an
+  alignment or a stretch in their row: actions of a dialog at the right, buttons
+  belonging to a field or list at the left.
+- Size docks and dialogs to their contents with `fit_to_window` from
+  `gui/gui_utils.py`. It caps them, so on small displays they never open, or
+  have a minimum, larger than their share of the main window or screen. Declare
+  preferred sizes through `sizeHint` instead of fixed or screen-based minimums.
+
+## Lifetime of Qt objects
+
+Keep Qt object lifetimes explicit. Mistakes crash with a segmentation fault, often
+much later and in an unrelated test.
+
+- Give each widget a Qt parent, or keep a Python reference for as long as Qt
+  uses it. Never let a parent be referenced only by a Python attribute of its
+  own child: deleting the child then deletes the parent, which deletes the
+  child again.
+- Delete Qt objects with `deleteLater()`, not from within their own signal
+  handlers or destructors.
+- Stop threads and workers before their signal objects are deleted, and
+  timers that start work when their window closes; they must not emit or
+  start work afterwards.

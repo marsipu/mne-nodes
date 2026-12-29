@@ -33,7 +33,8 @@ MNE-Python.
 
 ## Safety
 
-- Do not run dangerous commands that could harm the git history.
+- Do not run commands that could harm the git history: never force-push, rebase
+  or amend pushed commits, or delete branches, unless the user asks for it.
 - Do not make uncoordinated changes to the code or the development environment.
 - Other sessions may be working in this checkout. Never stash, reset, check out
   or restore changes you did not make. To compare with the committed state, use
@@ -45,7 +46,8 @@ MNE-Python.
 ## Commits
 
 The user reviews changes first, then asks the assistant to commit them (e.g.
-"please commit your changes"). Never commit before being asked.
+"please commit your changes"). Never commit before being asked. A request to open
+or update a pull request also covers committing and pushing the changes for it.
 
 Exception: when you run unattended in GitHub Actions on an issue or pull request
 (e.g. triggered by an `@claude` comment), that request covers the whole task.
@@ -62,9 +64,9 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   reviewed behavior.
 - Write a short, imperative subject line, matching the existing history.
 - End the message with a co-author trailer naming the assistant, e.g.
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or
+  `Co-Authored-By: Claude <model> <noreply@anthropic.com>` or
   `Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>`.
-- Do not push or open a pull request unless asked.
+- Do not push or open a pull request unless asked (see above).
 - If you open a pull request, add a short "AI assistance disclosure" to the description, indicating which parts of the changes were generated or assisted by AI.
 - When asked to address review comments on a pull request, list its unresolved
   review threads first (e.g. with `gh api graphql`). After pushing the fixes,
@@ -129,7 +131,8 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 - Use double-quoted strings, type hints, f-strings, and `pathlib` for paths.
 - Keep lines within 88 characters and avoid wildcard imports.
 - Do not use `except Exception` without re-raising, except when displaying a
-  captured exception to the user.
+  captured exception to the user or for a deliberate fallback. Give the reason
+  for a fallback in a comment.
 - Do not raise exceptions for expected situations, such as invalid user input,
   the environment or missing optional files. Check beforehand and tell the user
   with a warning (e.g. `raise_user_attention`). Keep exceptions and error
@@ -159,37 +162,10 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   area (the default). Use its dialog options (`dialog`, `console`, `cancelable`,
   `keep_open`) for work the user starts and waits for. Keep this separate from
   code generation, pipeline subprocesses and their console progress.
-- Do not open dialogs with a parent inside the node graph, where they would be
-  drawn into the canvas. Use `dialog_parent(widget)`, `SimpleDialog` or the
-  helpers in `gui/dialogs/user_interaction.py`, which choose a suitable parent.
-- Open dialogs with `open()` if they must be finished before continuing, e.g.
-  settings, imports and errors, and with `show()` if the main window stays
-  usable next to them, e.g. the parameters of a compact node. Use `exec()` only
-  if the code needs the answer right away.
-- Derive new dialogs from `BaseDialog` (`gui/base_dialog.py`) or
-  `SimpleDialog`, not from `QDialog`. It adds a **Close** button on macOS, where
-  dialogs opened with `open()` have no title bar, and none elsewhere. Set
-  `close_button = False` only if the dialog has a **Cancel** button. Never create
-  Close buttons in another way than with `add_close_button`. Only dialogs of running
-  work (`run_dialogs.py`) turn their **Cancel** button into **Close** on all platforms.
-- Do not stretch buttons over the width of a widget. Keep their natural size with an
-  alignment or a stretch in their row: actions of a dialog at the right, buttons
-  belonging to a field or list at the left.
-- Size docks and dialogs to their contents with `fit_to_window` from
-  `gui/gui_utils.py`. It caps them, so on small displays they never open, or
-  have a minimum, larger than their share of the main window or screen. Declare
-  preferred sizes through `sizeHint` instead of fixed or screen-based minimums.
-- Keep Qt object lifetimes explicit; mistakes crash with a segmentation fault,
-  often much later and in an unrelated test:
-  - Give each widget a Qt parent, or keep a Python reference for as long as Qt
-    uses it. Never let a parent be referenced only by a Python attribute of its
-    own child: deleting the child then deletes the parent, which deletes the
-    child again.
-  - Delete Qt objects with `deleteLater()`, not from within their own signal
-    handlers or destructors.
-  - Stop threads and workers before their signal objects are deleted, and
-    timers that start work when their window closes; they must not emit or
-    start work afterwards.
+- Before changing dialogs, buttons, docks, or code that creates or deletes Qt
+  objects, threads or timers, read and follow
+  `docs/source/development/gui_rules.md`. Mistakes with the lifetime of Qt objects
+  crash with a segmentation fault, often much later and in an unrelated test.
 
 ## Testing
 
