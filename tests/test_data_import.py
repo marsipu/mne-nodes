@@ -407,12 +407,14 @@ def test_remove_recordings_leaves_no_remnants(tiny_copy):
     }
     assert broken.read_text(encoding="utf-8") == "{IntendedFor"
 
-    # An invalid table doesn't stop the removal halfway.
+    # Invalid tables don't stop the removal halfway.
     invalid = root / "sub-03" / "sub-03_sessions.tsv"
     third = second.copy().update(subject="03")
     third.directory.mkdir(parents=True)
     shutil.copyfile(second.fpath, third.fpath)
     invalid.write_text("session_id\tpathology\nses-meg\n")
+    scans = third.directory.parent / "sub-03_ses-meg_scans.tsv"
+    scans.write_text(f"filename\tacq_time\nmeg/{third.fpath.name}\n")
     # Neither does a write-protected sidecar.
     reference = {"AssociatedEmptyRoom": f"sub-03/{third.fpath.name}"}
     sidecar.write_text(json.dumps(reference), encoding="utf-8")

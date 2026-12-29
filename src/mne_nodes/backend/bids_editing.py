@@ -102,17 +102,23 @@ def _scans_path(recording: BIDSPath) -> Path:
     ).fpath
 
 
-def _drop_rows(path: Path, key: str, values: set[str]) -> bool:
-    """Drop rows from a TSV file and delete it if empty; return if it is empty."""
+def _drop_rows(path: Path, key: str, values: set[str]) -> None:
+    """Drop the rows of removed files from a TSV file and delete it if empty.
+
+    The files are deleted already, so a table that is invalid or can't be written,
+    e.g. while it is open in Excel, is kept with a warning.
+    """
     if not path.is_file():
-        return True
-    columns, rows = _read_tsv(path.read_bytes(), path)
-    kept = [row for row in rows if row.get(key) not in values]
-    if not kept:
-        path.unlink()
-    elif len(kept) != len(rows):
-        path.write_bytes(_tsv_bytes(columns, kept))
-    return not kept
+        return
+    try:
+        columns, rows = _read_tsv(path.read_bytes(), path)
+        kept = [row for row in rows if row.get(key) not in values]
+        if not kept:
+            path.unlink()
+        elif len(kept) != len(rows):
+            path.write_bytes(_tsv_bytes(columns, kept))
+    except (OSError, ValueError) as error:
+        logger.warning(f"The table {path} was not updated: {error}")
 
 
 def _copy_row(source: Path, source_id: str, target: Path, target_id: str, key: str):
@@ -494,7 +500,10 @@ def _remove_without_data(directory: Path) -> bool:
     if directory.is_dir():
         files = [path for path in directory.rglob("*") if not path.is_dir()]
         if all(path.name.endswith(_TABLES) for path in files):
-            shutil.rmtree(directory)
+            try:
+                shutil.rmtree(directory)
+            except OSError as error:
+                logger.warning(f"The folder {directory} was not removed: {error}")
     return not directory.exists()
 
 
@@ -505,19 +514,10 @@ def _remove_participant_rows(recording: BIDSPath) -> None:
     directory = root / subject
     if recording.session:
         session = f"ses-{recording.session}"
-        table = directory / f"{subject}_sessions.tsv"
-        # The recording is removed already, so finish without the tables if they
-        # are invalid or can't be written, e.g. while they are open in Excel.
-        try:
-            if _remove_without_data(directory / session):
-                _drop_rows(table, "session_id", {session})
-        except (OSError, ValueError) as error:
-            logger.warning(f"The sessions table was not updated: {error}")
-    try:
-        if _remove_without_data(directory):
-            _drop_rows(root / "participants.tsv", "participant_id", {subject})
-    except (OSError, ValueError) as error:
-        logger.warning(f"The participants table was not updated: {error}")
+        if _remove_without_data(directory / session):
+            _drop_rows(directory / f"{subject}_sessions.tsv", "session_id", {session})
+    if _remove_without_data(directory):
+        _drop_rows(root / "participants.tsv", "participant_id", {subject})
 
 
 def _remove_references(root: Path, names: set[str]) -> None:

@@ -156,6 +156,9 @@ authors. Versions up to 0.1.1 are described on the
   removed recordings in other files of the dataset, e.g. to an empty-room recording, are
   removed too, and the calibration and crosstalk files of a session with its last MEG
   recording.
+* Removing or relabelling recordings no longer stops halfway if a table of the dataset
+  can't be updated, e.g. while it is open in Excel. The table is kept and a warning is
+  logged.
 * Relabelling the participant or session of recordings keeps their row in the sessions
   table and the MEG calibration and crosstalk files, and no longer leaves the previous
   participant in the dataset. See
