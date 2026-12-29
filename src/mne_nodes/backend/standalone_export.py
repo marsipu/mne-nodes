@@ -22,6 +22,7 @@ from functools import cached_property
 from importlib import import_module
 from pathlib import Path
 
+from mne_nodes.backend.array_plot import ARRAY_VIEW, array_plot_code
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, _Statement
 from mne_nodes.backend.conditions import ALL_TRIALS, Condition, condition_parameter
 from mne_nodes.backend.coregistration import find_trans
@@ -314,6 +315,8 @@ class StandaloneCodeGenerator(CodeGenerator):
         self._from_imports: dict[tuple[str, str], str] = {}
         self._import_roots: dict[str, None] = {}
         self._callables: dict[str, str] = {}
+        # Code of functions written into the script
+        self._embedded: list[str] = []
         self._tables: dict[str, dict] = {key: {} for key in TABLES}
         self._lookups: set[str] = set()
         self._renamed_events: dict[str, dict] = {}
@@ -372,6 +375,13 @@ class StandaloneCodeGenerator(CodeGenerator):
                     )
                 elif meta.get("plot_node") and "callable_name" not in meta:
                     self._problems.append(f"Choose a view for the node '{name}'.")
+                elif meta.get("callable_name") == ARRAY_VIEW:
+                    # Its function is part of mne-nodes.
+                    function = f"draw_{node_identifier(name)}"
+                    self._callables[name] = function
+                    parameters = self.ct.func_parameters(name)
+                    x = "x" if node["inputs"].get("x") else None
+                    self._embedded.append(array_plot_code(function, parameters, "y", x))
                 elif receiver_input(meta) is None:
                     self._callables[name] = self._function_reference(name, meta)
         code = super().generate_code()
@@ -438,6 +448,7 @@ class StandaloneCodeGenerator(CodeGenerator):
             "re",
             "sys",
             "json",
+            "np",
             "plt",
             "get_bids_path_from_fname",
             "read_raw_bids",
@@ -923,6 +934,9 @@ class StandaloneCodeGenerator(CodeGenerator):
     def _parameters(self, name: str, meta: dict, selecting) -> dict[str, str]:
         """Return the code of the parameters that differ from their default."""
         attribute = meta.get("callable_name", self.base_func_name(name))
+        if attribute == ARRAY_VIEW:
+            # They are written into its function.
+            return {}
         plugin = self.ct.plugins.get(meta.get("plugin"))
         function = resolve_function_object(meta, attribute, plugin)
         try:
@@ -994,10 +1008,12 @@ class StandaloneCodeGenerator(CodeGenerator):
         ]
         lines += [f"{line}\n" for line, used in standard if used]
         lines.append("\n")
-        if self._plots():
+        if self._plots() or self._embedded:
             lines.append("import matplotlib.pyplot as plt\n")
         if "mne" in self._modules or {"read_event_id", "read_events"} & set(helpers):
             lines.append("import mne\n")
+        if any("np." in code for code in self._embedded):
+            lines.append("import numpy as np\n")
         bids = [
             name
             for name, helper in (
@@ -1031,8 +1047,9 @@ class StandaloneCodeGenerator(CodeGenerator):
             lines.append("\n# Show figures without stopping the script.\nplt.ion()\n")
         for helper in helpers:
             lines.append("\n" + HELPERS[helper])
+        lines += [f"\n\n{code}" for code in self._embedded]
         # Two blank lines follow functions.
-        return "".join(lines) + ("\n" if helpers else "")
+        return "".join(lines) + ("\n" if helpers or self._embedded else "")
 
     def _ordered_helpers(self) -> list[str]:
         """Return the helpers used, each after those it uses."""

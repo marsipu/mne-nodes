@@ -23,6 +23,11 @@ def make_epochs(raw, events, event_id, tmin=-0.2, tmax=0.5):
     )
 
 
+def get_array(evoked):
+    """Return the data of evoked responses."""
+    return evoked.data
+
+
 def compute_evoked(epochs, condition=None):
     """Average the trials of a condition."""
     evoked = condition.select(epochs).average()
@@ -58,6 +63,10 @@ CONFIG = {
             "condition": {"default": None, "gui": "ConditionGui", "none_select": True}
         },
         "outputs": {"evoked": {"write": "write_evokeds"}},
+    },
+    "get_array": {
+        "inputs": {"evoked": {"read": "read_evokeds"}},
+        "outputs": {"array": {}},
     },
     "grand_average_evoked": {
         "inputs": {"evoked": {"read": "read_evokeds", "read_kwargs": {"condition": 0}}},
@@ -103,6 +112,9 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
     ct.set_view("plot", "Evoked.plot_joint")
     ct.set_parameter("title", "Joint plot", "plot")
     ct.set_view("plot-1", "plot_compare_evokeds")
+    ct.set_view("plot-2", "plot_array")
+    ct.set_parameter("title", "Array", "plot-2")
+    ct.set_parameter("tstep", 0.1, "plot-2")
 
     def node(name, inputs, outputs, checked=False, dataset=()):
         return {
@@ -140,6 +152,14 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
                 {"evoked": ["grand_average_evoked"]},
                 checked=True,
             ),
+            node(
+                "get_array",
+                {"evoked": (["compute_evoked"], ["evoked"])},
+                {"array": ["plot-2"]},
+            )
+            | {"condition_inputs": ["evoked"]},
+            node("plot-2", {"data": (["get_array"], ["array"])}, {})
+            | {"condition_inputs": ["data"], "output_ports": {}},
             # Views calling a method of the data and a function
             *(
                 node(name, {"data": (["compute_evoked"], ["evoked"])}, {})
@@ -168,6 +188,8 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
     assert "mne_nodes" not in code
     assert '.plot_joint(title="Joint plot")' in code
     assert "mne.viz.plot_compare_evokeds(" in code
+    # The plot of arrays is written into the script.
+    assert 'def draw_plot_2(y, title="Array", tstep=0.1):' in code
     script = tmp_path / "standalone_pipeline.py"
     script.write_text(code, encoding="utf-8")
     # The script runs with mne-nodes not importable.

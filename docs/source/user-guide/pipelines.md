@@ -72,6 +72,33 @@ The views cover the plot functions of MNE-Python, and
 Functions the **plot** node covers are no longer listed when you add nodes, but keep
 working in existing pipelines.
 
+#### Plot arrays
+
+Connect a NumPy array, e.g. label time courses, to plot it with Matplotlib. An array with
+two dimensions becomes one line per row. Turn on `transpose` below the button for more
+parameters if the lines are the columns.
+
+There are two ways to set the x-axis:
+
+- Connect another array to the input **x**, e.g. times or frequencies.
+- Set it with `tmin`, `tmax` and `tstep`. `tmin` and `tstep` or `tmin` and `tmax` are
+  enough. If you set all three, the node checks that they match the number of values, and
+  the error tells you how many each side has. Without `tmax` and `tstep`, the x-axis
+  counts the values.
+
+`title`, `xlabel`, `ylabel` and `labels`, the names of the lines in the legend, describe the
+plot. Colors, line styles, markers, limits, a grid and logarithmic scales are among the
+further parameters.
+
+The button next to the view saves the configured plot as a custom node. It writes a
+function using Matplotlib with your settings as default values, and opens it in the
+[function importer](function_importer.md), where you can change it before you save it as a
+plugin.
+
+The node offers this view for outputs it knows no other type for. An array named like a
+result of MNE-Python, e.g. `power` or `evoked`, gets the views of this type, so give outputs
+of your own functions other names.
+
 ### Compare analysis routes
 
 Connect several outputs of the same data type to one input to compare

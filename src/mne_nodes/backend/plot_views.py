@@ -15,6 +15,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from mne_nodes.backend.array_plot import ARRAY, ARRAY_META, ARRAY_VIEW
 from mne_nodes.backend.function_meta import expand_function_meta, expand_plugin_config
 from mne_nodes.backend.io import type_json_hook
 from mne_nodes.backend.io_registry import resolve_function_object
@@ -26,6 +27,15 @@ DATA = "data"
 # The parameter with the view of a node. The other parameters are stored per view.
 VIEW = "view"
 
+# Names and types of outputs which are no arrays of numbers. All other outputs of an
+# unknown type may be, as functions of plugins often don't declare it.
+_NO_ARRAYS = {
+    *("fig", "figs", "figure", "figures", "figure3d", "axes", "report"),
+    *("dict", "dataframe", "metadata", "str", "string", "bool", "none", "path"),
+    *("path-like", "event_id", "anat", "annot", "annotations", "bads", "ch_names"),
+    *("label", "labels"),
+}
+
 _FIGURE = {"accepted_ports": ["fig", "figs", "figure", "figure3d", "brain", "list"]}
 
 
@@ -33,6 +43,12 @@ _FIGURE = {"accepted_ports": ["fig", "figs", "figure", "figure3d", "brain", "lis
 def _registry() -> dict[str, Any]:
     text = REGISTRY_PATH.read_text(encoding="utf-8")
     registry = json.loads(text, object_hook=type_json_hook)
+    registry["types"][ARRAY] = {
+        "label": "arrays",
+        "ports": [ARRAY, "ndarray"],
+        "views": [ARRAY_VIEW],
+    }
+    registry["views"][ARRAY_VIEW] = deepcopy(ARRAY_META)
     expand_plugin_config(registry["views"])
     return registry
 
@@ -44,6 +60,8 @@ def _port_types() -> dict[str, str]:
         port: kind
         for kind, meta in _registry()["types"].items()
         for port in meta["ports"]
+        # Also a further name of ports with a type of their own
+        if kind != ARRAY
     }
 
 
@@ -106,7 +124,9 @@ def data_type(names: list[str], functions: dict[str, dict]) -> str | None:
         if name.lower() in _other_classes():
             # The following names are arguments also taking this class.
             return None
-    return None
+    is_unknown = _NO_ARRAYS.isdisjoint(name.lower() for name in names)
+    is_instance = bool(names) and names[0].startswith("inst")
+    return ARRAY if is_unknown and not is_instance else None
 
 
 @cache

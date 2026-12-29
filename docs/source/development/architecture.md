@@ -177,7 +177,8 @@ view for the node, so runs, exports and the GUI need no special handling. The ot
 parameters are stored per view, in `parameters[node][view]`. The views and types of data
 are in `resources/mne_plots.json`, see
 [implementation notes](internals.md#mne-port-aliases), and those of plugins in their
-configuration. The pipeline calls `plot_views.draw`, which calls the function, or the method
+configuration. The view for arrays is `backend.array_plot`, which also writes its code
+for custom nodes and standalone scripts. The pipeline calls `plot_views.draw`, which calls the function, or the method
 of the data. `gui.node.plot_node.PlotNode` updates its ports and parameters when the
 view or the type of the connected data changes.
 

@@ -42,6 +42,10 @@ authors. Versions up to 0.1.1 are described on the
   **Plot**. The views cover the plot functions of MNE-Python. The separate nodes for them
   are no longer listed, but keep working in existing pipelines. See
   [Plot data](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#plot-data).
+* Plot NumPy arrays with the `plot` node, with several lines for arrays with two
+  dimensions. The x-axis is another array or set by `tmin`, `tmax` and `tstep`. Save the
+  configured plot as a custom node with its Matplotlib code. See
+  [Plot arrays](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#plot-arrays).
 * Plugins can add views to the `plot` node with `"plot_for"` in the configuration of a
   function, and hide rarely needed parameters behind a button with `"advanced"`. See
   [Views of the plot node](https://marsipu.github.io/mne-nodes/development/plugin_format.html#views-of-the-plot-node).

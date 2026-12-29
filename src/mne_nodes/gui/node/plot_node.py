@@ -1,11 +1,25 @@
 """The node showing data of any type with one of the views for it."""
 
+import keyword
+
 from qtpy.QtCore import QSizeF, Qt
 from qtpy.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from mne_nodes.backend.array_plot import (
+    ARRAY_VIEW,
+    argument_name,
+    array_plot_module,
+    custom_node_config,
+    used_parameters,
+)
+from mne_nodes.backend.function_meta import expand_function_meta
 from mne_nodes.backend.plot_views import DATA, VIEW, type_label
+from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
+from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.node.base_node import NodeProxyWidget
 from mne_nodes.gui.node.function_node import FunctionNode
+from mne_nodes.gui.parameter.param import icon_button
+from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.misc_widgets import ComboBox
 
 _KEEP_VIEW = object()
@@ -56,6 +70,12 @@ class PlotNode(FunctionNode):
         row.setContentsMargins(6, 2, 2, 2)
         row.addWidget(QLabel("View"))
         row.addWidget(self.view_combo, 1)
+        self.export_button = icon_button(
+            "export_python",
+            "Save this plot as a custom node with code of its own...",
+            self.export_custom_node,
+        )
+        row.addWidget(self.export_button)
         panel = QWidget()
         panel.setObjectName("parameterPanel")
         layout = QVBoxLayout(panel)
@@ -77,6 +97,7 @@ class PlotNode(FunctionNode):
                 )
         self._update_inputs()
         self._update_view_combo()
+        self._update_replaced()
 
     @property
     def view(self) -> str | None:
@@ -113,7 +134,10 @@ class PlotNode(FunctionNode):
     def accepts(self, input_port, output_port) -> bool | None:
         """Accept all data with a view."""
         if input_port.name != DATA:
-            return None
+            kind = self.function_inputs().get(input_port.name, {}).get("data_type")
+            if kind is None:
+                return None
+            return self.type_of(output_port) == kind
         # The type of "inst" is not known before its node is connected.
         is_instance = output_port.name.startswith("inst")
         return is_instance or self.type_of(output_port) is not None
@@ -136,7 +160,9 @@ class PlotNode(FunctionNode):
                 self.set_view(next(iter(views)))
                 return
             self._update_view_combo()
-        elif input_port.name not in self.function_inputs():
+            return
+        self._update_replaced()
+        if input_port.name not in self.function_inputs():
             self._update_inputs()
             if self.scene() is not None:
                 self.draw_node()
@@ -160,6 +186,7 @@ class PlotNode(FunctionNode):
         combo.setPlaceholderText("Select a view" if views else "Connect data")
         tip = f"How to show {type_label(kind)}" if kind else "Connect the data to plot"
         combo.setToolTip(tip)
+        self.export_button.setVisible(self.view == ARRAY_VIEW)
         self.view_proxy.resize(QSizeF(self.view_proxy.widget().sizeHint()))
 
     def _view_chosen(self, index: int) -> None:
@@ -183,10 +210,64 @@ class PlotNode(FunctionNode):
             self.replace_parameters()
         finally:
             self._drawing = False
+        self._update_replaced()
         self.parameter_frames[VIEW] = self._view_frame
         self.setToolTip(self.ct.get_description(self.name))
         if self.scene() is not None:
             self.draw_node()
+
+    def _update_replaced(self) -> None:
+        """Disable the parameters replaced by a connected input."""
+        parameters = self.ct.get_function_meta(self.name)["parameters"]
+        connected = {port.name for port in self.inputs if port.connected_ports}
+        for name, frame in self.parameter_frames.items():
+            replaced_by = parameters.get(name, {}).get("replaced_by")
+            if replaced_by is not None:
+                frame.setEnabled(replaced_by not in connected)
+
+    def export_custom_node(self) -> None:
+        """Open the code of the configured plot to save it as a custom node."""
+        parent = dialog_parent()
+        name = get_user_input(
+            "Name of the function for the new node:", text="plot_lines", parent=parent
+        )
+        if not name:
+            return
+        if not name.isidentifier() or keyword.iskeyword(name):
+            raise_user_attention(f"'{name}' is no valid name of a function.")
+            return
+        if name in self.ct.function_meta:
+            raise_user_attention(f"There is already a function '{name}'.")
+            return
+        code, config = self.custom_node(name)
+        importer = FunctionImporter(
+            parent=parent,
+            plugin_name=f"{name}_plugin",
+            on_saved=self.ct.load_plugin_path,
+        )
+        importer.func_config = {name: config}
+        importer.analyze_code(code)
+        importer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        importer.open()
+
+    def custom_node(self, name: str) -> tuple[str, dict]:
+        """Return the code and configuration of the plot as a function."""
+        sources = {
+            port.name: port.connected_ports[0].name
+            for port in self.inputs
+            if port.name in self.function_inputs() and port.connected_ports
+        }
+        y = argument_name(sources.get(DATA, "values"))
+        x = argument_name(sources["x"], (y,)) if "x" in sources else None
+        parameters = self.ct.func_parameters(self.name)
+        code = array_plot_module(name, parameters, y, x)
+        config = custom_node_config(
+            used_parameters(parameters, x is not None), [y, x] if x else [y]
+        )
+        config = expand_function_meta(config)
+        config["category"] = f"{name}_plugin"
+        config["plot"] = True
+        return code, config
 
     def _update_inputs(self) -> None:
         """Add the inputs of the view, and hide those it doesn't use.
@@ -200,6 +281,8 @@ class PlotNode(FunctionNode):
             port.setVisible(not unused or bool(port.connected_ports))
             port.setOpacity(0.45 if unused else 1.0)
             port.setToolTip("Not used by this view" if unused else "")
+            # The name of the data in the view, e.g. "y"
+            port.text.setPlainText(used.get(port.name, {}).get("label", port.name))
             if unused:
                 port.optional = True
         order = list(used)

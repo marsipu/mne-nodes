@@ -127,6 +127,8 @@ def create_parameter_panel(
             # Chosen at the top of the node
             continue
         param_kwargs = deepcopy(param_kwargs)
+        # An input can replace the parameter, see PlotNode.
+        param_kwargs.pop("replaced_by", None)
         if param_kwargs.pop("advanced", False):
             value = ct.parameter(param_name, node_name)
             if repr(value) == repr(ct.get_default(param_name, node_name)):

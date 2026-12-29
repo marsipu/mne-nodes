@@ -3,11 +3,21 @@
 import json
 
 import mne
+import numpy as np
 import pytest
 
+from mne_nodes.backend.array_plot import array_plot_module, plot_array
 from mne_nodes.backend.plot_views import DATA, data_type, draw, type_views, view_meta
 
 PLUGIN = '''
+import numpy as np
+
+
+def make_array(raw):
+    """Return two time courses and their times."""
+    return raw.get_data()[:2, :50], raw.times[:50]
+
+
 def make_spikes(raw):
     """Find spikes."""
     return [1, 2, 3]
@@ -21,6 +31,7 @@ def plot_spikes(spikes, raw=None, color="red"):
 drawn = []
 '''
 CONFIG = {
+    "make_array": {"inputs": {"raw": {}}, "outputs": {"envelope": {}, "times": {}}},
     "make_spikes": {"inputs": {"raw": {}}, "outputs": {"spikes": {}}},
     "plot_spikes": {
         "inputs": {"spikes": {}, "raw": {"optional": True}},
@@ -51,6 +62,8 @@ def test_view_types():
         (["stc", "sourceestimate", "src"], "stc"),
         (["inv", "inverseoperator", "src"], None),
         (["df", "dataframe"], None),
+        (["inst"], None),
+        (["time_courses"], "array"),
     ):
         assert data_type(names, {}) == expected
     views = type_views("evoked", {})
@@ -164,3 +177,95 @@ def test_plot_node_in_pipeline(ct, nodeviewer, monkeypatch, agg_backend):
     assert len(list(plots.rglob("*.png"))) == 2
     parameters = [json.loads(p.read_text("utf-8")) for p in plots.rglob("*.json")]
     assert "20.0" in json.dumps(parameters)
+
+
+@pytest.mark.parametrize(
+    ("axis", "expected"),
+    (
+        ({}, [0, 1, 2, 3, 4]),
+        ({"tmin": -1.0, "tstep": 0.5}, [-1, -0.5, 0, 0.5, 1]),
+        ({"tmin": 1.0, "tmax": 2.0}, [1, 1.25, 1.5, 1.75, 2]),
+        # The end can be the last value or behind it.
+        ({"tmax": 0.4, "tstep": 0.1}, [0, 0.1, 0.2, 0.3, 0.4]),
+        ({"tmin": 1.0, "tmax": 1.5, "tstep": 0.1}, [1, 1.1, 1.2, 1.3, 1.4]),
+        ({"tmax": 1.0, "tstep": 0.1}, None),
+        ({"x": [1, 2, 4, 8, 16]}, [1, 2, 4, 8, 16]),
+        ({"x": [1, 2]}, None),
+    ),
+)
+@pytest.mark.parametrize("transpose", (False, True))
+def test_plot_array(agg_backend, axis, expected, transpose):
+    """The generated function draws the same lines as the view, with the same checks."""
+    y = np.arange(15.0).reshape(3, 5)
+    parameters = {
+        **{key: value for key, value in axis.items() if key != "x"},
+        "title": "Title",
+        "labels": ["a", "b", "c"],
+        "transpose": transpose,
+        "ylim": (0.0, 20.0),
+        "color": "#ff0000",
+        "grid": True,
+        "marker": None,
+    }
+    namespace = {}
+    x = {"x": axis["x"]} if "x" in axis else {}
+    code = array_plot_module("plot_lines", parameters, "values", "x" if x else None)
+    exec(code, namespace)  # noqa: S102
+    data = y.T if transpose else y
+    if expected is None:
+        with pytest.raises(ValueError):
+            plot_array(data, **x, **parameters)
+        with pytest.raises(ValueError):
+            namespace["plot_lines"](data, **x)
+        return
+    figures = (plot_array(data, **x, **parameters), namespace["plot_lines"](data, **x))
+    for figure in figures:
+        ax = figure.axes[0]
+        assert len(ax.lines) == 3
+        for line, row in zip(ax.lines, y, strict=True):
+            np.testing.assert_allclose(line.get_xdata(), expected)
+            np.testing.assert_allclose(line.get_ydata(), row)
+            assert line.get_color() == "#ff0000"
+        assert ax.get_title() == "Title" and ax.get_ylim() == (0, 20)
+        assert [text.get_text() for text in ax.get_legend().texts] == ["a", "b", "c"]
+    # A single line, and data which has to be reduced first
+    assert len(plot_array(y[0], **x).axes[0].lines) == 1
+    with pytest.raises(ValueError, match="dimensions"):
+        plot_array(y[None])
+
+
+def test_export_array_plot(ct, nodeviewer, spikes_plugin, tmp_path, agg_backend):
+    """The configured plot of an array becomes a node of its own."""
+    from mne_nodes.gui.function_widgets import FunctionImporter
+
+    arrays = nodeviewer.add_function_node("make_array")
+    envelope, times = (arrays.output(port_name=name) for name in ("envelope", "times"))
+    node = nodeviewer.add_function_node("plot", connected={"p": {"port_to": envelope}})
+    assert node.view == "plot_array"
+    ct.set_parameter("tstep", 0.1, "plot")
+    ct.set_parameter("ylabel", "Power", "plot")
+    ct.set_parameter("linestyle", "--", "plot")
+    ct.set_parameter("labels", ["a", "b"], "plot")
+    assert node.parameter_frames["tstep"].isEnabled()
+    node.input(port_name="x").connect_to(times)
+    assert not node.parameter_frames["tstep"].isEnabled()
+
+    code, config = node.custom_node("plot_power")
+    importer = FunctionImporter(
+        plugin_name="power_plots",
+        destination_dir=tmp_path,
+        on_saved=ct.load_plugin_path,
+    )
+    nodeviewer.window().destroyed.connect(importer.deleteLater)
+    importer.func_config = {"plot_power": config}
+    importer.analyze_code(code)
+    assert importer.save()
+    meta = ct.get_function_meta("plot_power")
+    assert list(meta["inputs"]) == ["envelope", "times"]
+    parameters = ct.func_parameters("plot_power")
+    labels = {"labels": ("a", "b")}
+    assert parameters == {"ylabel": "Power", **labels, "linestyle": "--"}
+    assert nodeviewer.add_function_node("plot_power").parameter_guis["labels"].value
+    figure = ct.plugins["power_plots"].plot_power(np.ones((2, 5)), np.arange(5))
+    assert len(figure.axes[0].lines) == 2
+    importer.close()
