@@ -3440,6 +3440,11 @@
      "none_select": true,
      "advanced": true
     },
+    "mask_cmap": {
+     "gui": "StringGui",
+     "default": "Greys",
+     "advanced": true
+    },
     "mask_alpha": {
      "gui": "FloatGui",
      "default": 0.25,
@@ -5583,6 +5588,11 @@
      ],
      "default": null,
      "none_select": true,
+     "advanced": true
+    },
+    "mask_cmap": {
+     "gui": "StringGui",
+     "default": "Greys",
      "advanced": true
     },
     "mask_alpha": {
@@ -10673,7 +10683,6 @@
   "mne.time_frequency:SpectrumArray.plot_topo",
   "mne.time_frequency:SpectrumArray.plot_topomap",
   "mne.viz.eyetracking:plot_gaze",
-  "mne.viz:plot_alignment",
   "mne.viz:plot_bem",
   "mne.viz:plot_bridged_electrodes",
   "mne.viz:plot_ch_adjacency",
@@ -10681,18 +10690,14 @@
   "mne.viz:plot_compare_evokeds",
   "mne.viz:plot_cov",
   "mne.viz:plot_csd",
-  "mne.viz:plot_dipole_amplitudes",
-  "mne.viz:plot_dipole_locations",
   "mne.viz:plot_drop_log",
   "mne.viz:plot_epochs",
   "mne.viz:plot_epochs_image",
   "mne.viz:plot_epochs_psd_topomap",
   "mne.viz:plot_events",
   "mne.viz:plot_evoked",
-  "mne.viz:plot_evoked_field",
   "mne.viz:plot_evoked_image",
   "mne.viz:plot_evoked_joint",
-  "mne.viz:plot_evoked_topo",
   "mne.viz:plot_evoked_topomap",
   "mne.viz:plot_evoked_white",
   "mne.viz:plot_filter",
@@ -10707,20 +10712,14 @@
   "mne.viz:plot_projs_joint",
   "mne.viz:plot_projs_topomap",
   "mne.viz:plot_raw",
-  "mne.viz:plot_raw_psd",
   "mne.viz:plot_regression_weights",
-  "mne.viz:plot_sensors",
   "mne.viz:plot_snr_estimate",
-  "mne.viz:plot_source_estimates",
   "mne.viz:plot_sparse_source_estimates",
   "mne.viz:plot_tfr_topomap",
   "mne.viz:plot_topo_image_epochs",
-  "mne.viz:plot_vector_source_estimates",
-  "mne.viz:plot_volume_source_estimates",
   "mne:Covariance.plot",
   "mne:Covariance.plot_topomap",
   "mne:Dipole.plot_amplitudes",
-  "mne:Dipole.plot_locations",
   "mne:DipoleFixed.plot",
   "mne:Epochs.plot",
   "mne:Epochs.plot_drop_log",
@@ -10732,7 +10731,6 @@
   "mne:Epochs.plot_sensors",
   "mne:Epochs.plot_topo_image",
   "mne:Evoked.plot",
-  "mne:Evoked.plot_field",
   "mne:Evoked.plot_image",
   "mne:Evoked.plot_joint",
   "mne:Evoked.plot_projs_topomap",
@@ -10744,15 +10742,6 @@
   "mne:Evoked.plot_topomap",
   "mne:Evoked.plot_white",
   "mne:Info.plot_sensors",
-  "mne:MixedSourceEstimate.plot",
-  "mne:MixedVectorSourceEstimate.plot",
-  "mne:Projection.plot_topomap",
-  "mne:SourceEstimate.plot",
-  "mne:SourceSpaces.plot",
-  "mne:VectorSourceEstimate.plot",
-  "mne:VolSourceEstimate.plot",
-  "mne:VolSourceEstimate.plot_3d",
-  "mne:VolVectorSourceEstimate.plot",
-  "mne:VolVectorSourceEstimate.plot_3d"
+  "mne:Projection.plot_topomap"
  ]
 }

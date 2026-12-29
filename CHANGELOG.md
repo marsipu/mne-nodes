@@ -39,8 +39,9 @@ authors. Versions up to 0.1.1 are described on the
 * Plot any data with the new node `plot`. It recognizes the type of the connected data,
   offers the views for it and shows their inputs and parameters, so you no longer need to
   find the plot function for each type. Right-click an output and choose a view under
-  **Plot**. The views cover the plot functions of MNE-Python. The separate nodes for them
-  are no longer listed, but keep working in existing pipelines. See
+  **Plot**. The views cover the plot functions of MNE-Python. The separate nodes fully
+  covered by them are no longer listed and are removed from the next version of
+  mne-functions. Existing pipelines with these nodes work until you update it. See
   [Plot data](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#plot-data).
 * Plot NumPy arrays with the `plot` node, with several lines for arrays with two
   dimensions. The x-axis is another array or set by `tmin`, `tmax` and `tstep`. Save the

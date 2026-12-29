@@ -69,8 +69,9 @@ same data in two views, add a second **plot** node.
 
 The views cover the plot functions of MNE-Python, and
 [plugins can add their own](../development/plugin_format.md#views-of-the-plot-node).
-Functions the **plot** node covers are no longer listed when you add nodes, but keep
-working in existing pipelines.
+Functions the **plot** node covers completely are no longer listed when you add nodes.
+Others are still nodes of their own, e.g. to draw dipoles into the 3D figure of another
+plot with `Dipole.plot_locations`, or several evoked data with `plot_evoked_topo`.
 
 #### Plot arrays
 

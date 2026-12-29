@@ -257,6 +257,35 @@ _NO_VIEWS = {
 # Classes of data without views, whose methods are no nodes
 _OTHER_CLASSES = {"inverseoperator"}
 
+# Functions with a view which can't do everything they do, so they stay nodes
+_PARTLY_COVERED = {
+    # Draw into the 3D figure of another plot
+    "Dipole.plot_locations",
+    "Evoked.plot_field",
+    "MixedSourceEstimate.plot",
+    "MixedVectorSourceEstimate.plot",
+    "SourceEstimate.plot",
+    "SourceSpaces.plot",
+    "VectorSourceEstimate.plot",
+    "VolSourceEstimate.plot_3d",
+    "VolVectorSourceEstimate.plot_3d",
+    "plot_alignment",
+    "plot_evoked_field",
+    "plot_source_estimates",
+    "plot_vector_source_estimates",
+    # Take another image as background
+    "VolSourceEstimate.plot",
+    "VolVectorSourceEstimate.plot",
+    "plot_volume_source_estimates",
+    # Show several evoked data or dipoles in one plot
+    "plot_dipole_amplitudes",
+    "plot_dipole_locations",
+    "plot_evoked_topo",
+    # Have more parameters
+    "plot_raw_psd",
+    "plot_sensors",
+}
+
 # Set by mne-nodes, or only useful in code
 _REMOVED = {
     "show",
@@ -271,7 +300,6 @@ _REMOVED = {
     "fig_number",
     "subjects_dir",
     "cnorm",
-    "mask_cmap",
     "epoch_colors",
     "bg_img",
 }
@@ -280,6 +308,7 @@ _REMOVED = {
 _VALUES = {
     "cmap": {"gui": "StringGui"},
     "colormap": {"gui": "StringGui"},
+    "mask_cmap": {"gui": "StringGui"},
     "contours": {"types": ["int", "array"], "gui": "MultiTypeGui"},
     "sphere": {"types": ["float", "array", "str"], "gui": "MultiTypeGui"},
     "estimate": {"gui": "ComboGui", "options": ["power", "amplitude"]},
@@ -422,7 +451,7 @@ def plot_registry(config: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
 
     ``config`` has the generated nodes. The registry has the types of data with
     their views (``types``), the names of classes without views (``other``), the
-    metadata of the views (``views``) and the nodes replaced by views (``covered``)
+    metadata of the views (``views``) and the nodes fully replaced by views (``covered``)
     as ``module:name``.
     """
     plots = {
@@ -476,7 +505,8 @@ def plot_registry(config: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
             "views": ids,
         }
     shown = {view["callable_name"] for view in views.values()}
-    covered = [name for name in plots if name in shown or replaced.get(name) in shown]
+    with_view = {name for name in plots if name in shown or replaced.get(name) in shown}
+    covered = with_view - _PARTLY_COVERED
     # Classes are nodes themselves, or have methods as nodes.
     names = {meta["class_name"] or name for name, meta in config.items()}
     classes = {name.lower() for name in names if name[:1].isupper()}
@@ -488,4 +518,4 @@ def plot_registry(config: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         "views": compact_plugin_config(views, versioned=False),
         "covered": sorted(f"{plots[name]['module_name']}:{name}" for name in covered),
     }
-    return registry, sorted(set(plots) - set(covered))
+    return registry, sorted(set(plots) - with_view)
