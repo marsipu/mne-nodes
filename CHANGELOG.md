@@ -149,6 +149,15 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* Removing the last recording of a session or participant also removes it from the
+  sessions and participants tables if the dataset has a sessions table. References to
+  removed recordings in other files of the dataset, e.g. to an empty-room recording, are
+  removed too, and the calibration and crosstalk files of a session with its last MEG
+  recording.
+* Relabelling the participant or session of recordings keeps their row in the sessions
+  table and the MEG calibration and crosstalk files, and no longer leaves the previous
+  participant in the dataset. See
+  [Relabel or remove recordings](https://marsipu.github.io/mne-nodes/user-guide/data.html#relabel-or-remove-recordings).
 * Saved results are updated when you assign another FreeSurfer subject or change the
   head-to-MRI transformation. Before, e.g. forward solutions of the previous brain
   still counted as up to date.

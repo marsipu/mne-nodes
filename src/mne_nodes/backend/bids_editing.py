@@ -30,10 +30,17 @@ from mne_nodes.backend.bids_conversion import (
     dataset_lock,
 )
 from mne_nodes.backend.bids_mapping import validate_bids_label
+from mne_nodes.logger import logger
 
 RAW_DATATYPES = ("meg", "eeg", "ieeg")
 # Session files of the recordings, which are removed with the last recording.
 _SHARED_SIDECARS = ("_coordsystem.json", "_electrodes.tsv", "_electrodes.json")
+# MEG system files of a session, which are removed with its last MEG recording.
+_CALIBRATION = ("_acq-calibration_meg.", "_acq-crosstalk_meg.")
+# Tables of a participant or session, which are removed with its last data.
+_TABLES = ("_scans.tsv", "_scans.json", "_sessions.tsv", "_sessions.json")
+# Fields of sidecars naming other files of the dataset
+_REFERENCES = ("IntendedFor", "AssociatedEmptyRoom")
 
 
 def _entities(name: str, *ignored: str) -> dict[str, str | None]:
@@ -100,7 +107,7 @@ def _drop_rows(path: Path, key: str, values: set[str]) -> bool:
     if not path.is_file():
         return True
     columns, rows = _read_tsv(path.read_bytes(), path)
-    kept = [row for row in rows if row[key] not in values]
+    kept = [row for row in rows if row.get(key) not in values]
     if not kept:
         path.unlink()
     elif len(kept) != len(rows):
@@ -306,6 +313,74 @@ def _stage(change: RecordingLabels, stage: Path) -> None:
         )
 
 
+def _carry_file(source: Path, target: Path) -> bool:
+    """Copy a file unless it exists; return if the target has its content."""
+    if not source.is_file():
+        return True
+    if not target.exists():
+        shutil.copyfile(source, target)
+        return True
+    return source.read_bytes() == target.read_bytes()
+
+
+def _carry_session_row(old: BIDSPath, new: BIDSPath) -> bool:
+    """Copy the row of a session; return if the new table has all its values."""
+    tables = [
+        Path(path.root) / f"sub-{path.subject}" / f"sub-{path.subject}_sessions.tsv"
+        for path in (old, new)
+    ]
+    source, target = tables
+    if not old.session or not source.is_file():
+        return True
+    columns, rows = _read_tsv(source.read_bytes(), source)
+    session = f"ses-{old.session}"
+    row = next((row for row in rows if row.get("session_id") == session), None)
+    if row is None:
+        return "session_id" in columns
+    if not new.session:
+        return False
+    row = {**row, "session_id": f"ses-{new.session}"}
+    target_rows = []
+    if target.is_file():
+        target_columns, target_rows = _read_tsv(target.read_bytes(), target)
+        if "session_id" not in target_columns:
+            return False
+        columns = target_columns + [c for c in columns if c not in target_columns]
+    for existing in target_rows:
+        if existing["session_id"] == row["session_id"]:
+            return all(
+                value in ("", "n/a", existing.get(column))
+                for column, value in row.items()
+            )
+    target.write_bytes(_tsv_bytes(columns, [*target_rows, row]))
+    return _carry_file(source.with_suffix(".json"), target.with_suffix(".json"))
+
+
+def _carry_session_files(change: RecordingLabels) -> bool:
+    """Copy what a recording shares with its session to its new session.
+
+    Existing files and rows of the new session are kept. Returns whether nothing
+    would be lost with the previous ones.
+    """
+    old, new = change.recording, change.target
+    if (old.subject, old.session) == (new.subject, new.session):
+        return True
+    labels = {"subject": new.subject, "session": new.session}
+    carried = [
+        _carry_session_row(old, new),
+        _carry_file(
+            _scans_path(old).with_suffix(".json"), _scans_path(new).with_suffix(".json")
+        ),
+    ]
+    if old.datatype == "meg":
+        carried += [
+            _carry_file(path, new.directory / _renamed(path.name, labels))
+            for path in old.directory.iterdir()
+            if any(part in path.name for part in _CALIBRATION)
+        ]
+    return all(carried)
+
+
 def relabel_recordings(
     root: Path,
     changes: list[RecordingLabels],
@@ -315,8 +390,10 @@ def relabel_recordings(
 ) -> dict[str, str]:
     """Change the participant, session, task or run of recordings.
 
-    Their pipeline results in ``deriv_root`` are renamed accordingly. Returns
-    the new file name of each renamed recording file.
+    Their pipeline results in ``deriv_root`` are renamed accordingly. The row in
+    the sessions table and the MEG system files are copied to a new session, and
+    sessions and participants without any data left are removed. Returns the new
+    file name of each renamed recording file.
     """
     root = Path(root).expanduser().resolve(strict=True)
     for change in changes:
@@ -366,8 +443,12 @@ def relabel_recordings(
             worker_signals.pgbar_text.emit("Removing the previous files")
             worker_signals.pgbar_n.emit(len(changes))
         for change in changes:
+            carried = _carry_session_files(change)
             for name in _remove_source(change.recording):
                 renamed[name] = _renamed(name, change.labels)
+            if carried:
+                _remove_calibration(change.recording)
+                _remove_participant_rows(change.recording)
         renames = [(change.recording, change.target) for change in changes]
         if any(old.subject == "emptyroom" or old.task == "noise" for old, _ in renames):
             _rewrite_references(root.glob("sub-*/**/*_meg.json"), renames)
@@ -384,6 +465,87 @@ def relabel_recordings(
     return renamed
 
 
+def _remove_calibration(recording: BIDSPath) -> None:
+    """Remove the MEG system files of a session without MEG recordings."""
+    directory = recording.directory
+    if recording.datatype != "meg" or not directory.is_dir():
+        return
+    paths = list(directory.iterdir())
+    calibration = [p for p in paths if any(part in p.name for part in _CALIBRATION)]
+    if any(
+        _is_data(path) and path.name.rsplit("_", 1)[-1].startswith("meg")
+        for path in paths
+        if path not in calibration
+    ):
+        return
+    for path in paths:
+        if path in calibration or path.name.endswith(_SHARED_SIDECARS):
+            path.unlink()
+    _remove_empty_directories(directory, Path(recording.root))
+
+
+def _remove_without_data(directory: Path) -> bool:
+    """Remove a folder containing nothing but tables; return if it is gone."""
+    if directory.is_dir():
+        files = [path for path in directory.rglob("*") if not path.is_dir()]
+        if all(path.name.endswith(_TABLES) for path in files):
+            shutil.rmtree(directory)
+    return not directory.exists()
+
+
+def _remove_participant_rows(recording: BIDSPath) -> None:
+    """Remove a session and participant from the tables if they have no data left."""
+    root = Path(recording.root)
+    subject = f"sub-{recording.subject}"
+    directory = root / subject
+    if recording.session:
+        session = f"ses-{recording.session}"
+        if _remove_without_data(directory / session):
+            _drop_rows(directory / f"{subject}_sessions.tsv", "session_id", {session})
+    if _remove_without_data(directory):
+        _drop_rows(root / "participants.tsv", "participant_id", {subject})
+
+
+def _remove_references(root: Path, names: set[str]) -> None:
+    """Remove references to deleted files from the sidecars of the dataset."""
+
+    def is_removed(reference) -> bool:
+        # A URI like bids:raw:sub-01/... belongs to another dataset.
+        return (
+            isinstance(reference, str)
+            and (reference.startswith("bids::") or not reference.startswith("bids:"))
+            and reference.rsplit("/", 1)[-1] in names
+        )
+
+    for path in [*root.glob("*.json"), *root.glob("sub-*/**/*.json")]:
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+            if not any(field in text for field in _REFERENCES):
+                continue
+            data = json.loads(text)
+        except (OSError, ValueError) as error:
+            logger.warning(f"Could not check the references in {path}: {error}")
+            continue
+        if not isinstance(data, dict):
+            continue
+        changed = False
+        for field in _REFERENCES:
+            value = data.get(field)
+            references = value if isinstance(value, list) else [value]
+            kept = [item for item in references if not is_removed(item)]
+            if len(kept) == len(references):
+                continue
+            changed = True
+            if kept:
+                data[field] = kept
+            else:
+                del data[field]
+        if changed:
+            path.write_text(
+                json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8"
+            )
+
+
 def remove_recordings(
     root: Path,
     recordings: list[BIDSPath],
@@ -392,6 +554,9 @@ def remove_recordings(
     worker_signals=None,
 ) -> list[str]:
     """Delete recordings from a dataset and, with ``deriv_root``, their results.
+
+    Sessions and participants without any data left are removed from the tables,
+    and references to the recordings from the sidecars of other files.
 
     Returns the names of the deleted recording files.
     """
@@ -405,6 +570,8 @@ def remove_recordings(
             if worker_signals is not None:
                 worker_signals.pgbar_text.emit(f"Removing {recording.fpath.name}")
             removed += _remove_source(recording)
+            _remove_calibration(recording)
+            _remove_participant_rows(recording)
             if deriv_root is not None:
                 derivative = recording.copy().update(root=deriv_root)
                 for path in _own_files(derivative, derivative.directory, "description"):
@@ -412,4 +579,5 @@ def remove_recordings(
                 _remove_empty_directories(derivative.directory, deriv_root)
             if worker_signals is not None:
                 worker_signals.pgbar_n.emit(index + 1)
+        _remove_references(root, set(removed))
     return removed

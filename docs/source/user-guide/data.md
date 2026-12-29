@@ -70,9 +70,18 @@ FreeSurfer-subject assignments follow the new name. Relabelling stops if a
 recording with the new labels already exists; to swap two recordings' labels,
 first give one of them a temporary label.
 
-Removing deletes the recording's files and its rows in the scans and, for the
-last recording of a participant, participants tables. You can delete its
-saved results as well. Removal cannot be undone.
+With a new participant or session label, the row of the session in the sessions table and
+its MEG calibration and crosstalk files are copied to the new session. Once the previous
+session or participant has no data left, it is removed from the dataset. It is kept if
+information would be lost, i.e. if the new session already has different values or files,
+or if you removed the session label of a session listed in the sessions table.
+
+Removing deletes the recording's files and its row in the scans table. References to it
+in other files of the dataset, e.g. to a removed empty-room recording, are removed too.
+The calibration and crosstalk files of a session are removed with its last MEG recording.
+Once a session or participant has no data left, its folder and its row in the sessions or
+participants table are removed as well. Participants with other data, e.g. an MRI, are
+kept. You can delete the saved results of the recording as well. Removal cannot be undone.
 
 ## Example datasets
 

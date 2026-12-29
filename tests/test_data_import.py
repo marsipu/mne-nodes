@@ -1,7 +1,9 @@
 """Sample BIDS imports expose anatomy, segmentation and head-to-MRI transforms."""
 
 import json
+import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -13,6 +15,12 @@ from mne_bids import BIDSPath, read_raw_bids
 
 from mne_nodes.backend import bids_conversion, data_import
 from mne_nodes.backend.bids_conversion import RecordingImport, convert_recordings
+from mne_nodes.backend.bids_editing import (
+    RecordingLabels,
+    dataset_recordings,
+    relabel_recordings,
+    remove_recordings,
+)
 from mne_nodes.backend.bids_mapping import (
     BIDSRecording,
     convert_run_labels,
@@ -304,6 +312,108 @@ def test_relabel_and_remove_recordings(main_window, tmp_path, monkeypatch):
         second.basename
     ]
     assert second.fpath.is_file()
+
+
+@pytest.fixture
+def tiny_copy(tmp_path):
+    """Copy the sources of the small dataset, which has sessions and MEG files."""
+    return shutil.copytree(
+        Path(__file__).parent / "tiny_bids",
+        tmp_path / "bids",
+        ignore=shutil.ignore_patterns("derivatives"),
+    )
+
+
+def test_relabel_recordings_moves_session_files(tiny_copy):
+    """Relabelling leaves no remnants, unless information would be lost."""
+    root = tiny_copy
+
+    def relabel(subject, new_subject, session):
+        recording = next(r for r in dataset_recordings(root) if r.subject == subject)
+        labels = RecordingLabels(
+            recording, new_subject, recording.task, session, recording.run or ""
+        )
+        relabel_recordings(root, [labels])
+        return (root / "participants.tsv").read_text(encoding="utf-8")
+
+    def sessions(subject):
+        return root / f"sub-{subject}" / f"sub-{subject}_sessions.tsv"
+
+    description = sessions("01").with_suffix(".json").read_bytes()
+    participants = relabel("01", "03", "a")
+    assert not (root / "sub-01").exists()
+    assert "sub-01" not in participants and "sub-03\t29\tF" in participants
+    text = sessions("03").read_text(encoding="utf-8")
+    assert "ses-a\t2000" in text and "Parkinson" in text and "ses-eeg" not in text
+    assert sessions("03").with_suffix(".json").read_bytes() == description
+
+    meg = root / "sub-02" / "ses-meg" / "meg"
+    calibration = {p.name: p.read_bytes() for p in meg.glob("*_acq-c*")}
+    assert len(calibration) == 2
+    assert "sub-02" not in relabel("02", "04", "b")
+    assert not (root / "sub-02").exists()
+    assert {p.name: p.read_bytes() for p in root.glob("sub-04/ses-b/meg/*_acq-c*")} == {
+        name.replace("sub-02_ses-meg", "sub-04_ses-b"): content
+        for name, content in calibration.items()
+    }
+
+    # The table of a removed session label has no other place.
+    relabel("03", "05", "")
+    assert "Parkinson" in sessions("03").read_text(encoding="utf-8")
+    # Different values of an existing session are kept, too.
+    sessions("05").write_text("session_id\tpathology\nses-b\tnone\n")
+    sessions("04").write_text("session_id\tpathology\nses-b\tother\n")
+    relabel("04", "05", "b")
+    assert "none" in sessions("05").read_text(encoding="utf-8")
+    assert "other" in sessions("04").read_text(encoding="utf-8")
+
+
+def test_remove_recordings_leaves_no_remnants(tiny_copy):
+    """Tables and sidecars forget removed recordings, but keep everything else."""
+    root = tiny_copy
+    recordings = {path.subject: path for path in dataset_recordings(root)}
+    first, second = recordings["01"], recordings["02"]
+    name = first.fpath.name
+    other = f"bids:raw:sub-01/{name}"
+    sidecar = second.copy().update(extension=".json").fpath
+    content = json.loads(sidecar.read_text(encoding="utf-8"))
+    references = {"AssociatedEmptyRoom": f"sub-01/{name}"}
+    references["IntendedFor"] = [f"bids::sub-01/{name}", other]
+    sidecar.write_text(json.dumps(content | references), encoding="utf-8")
+    broken = root / "sub-02" / "broken.json"
+    broken.write_text("{IntendedFor", encoding="utf-8")
+    # A second session with an MRI keeps the participant.
+    image = root / "sub-01" / "ses-mri" / "anat" / "sub-01_ses-mri_T1w.nii.gz"
+    image.parent.mkdir(parents=True)
+    image.touch()
+    sessions = root / "sub-01" / "sub-01_sessions.tsv"
+    with sessions.open("a", encoding="utf-8", newline="") as file:
+        file.write("ses-mri\tn/a\tn/a\n")
+    participants = root / "participants.tsv"
+
+    remove_recordings(root, [first])
+    assert not first.directory.parent.exists() and image.is_file()
+    text = sessions.read_text(encoding="utf-8")
+    assert "ses-eeg" not in text and "ses-mri" in text
+    assert "sub-01" in participants.read_text(encoding="utf-8")
+    assert json.loads(sidecar.read_text(encoding="utf-8")) == content | {
+        "IntendedFor": [other]
+    }
+    assert broken.read_text(encoding="utf-8") == "{IntendedFor"
+
+    # The calibration files are kept until the last MEG recording is removed. Without
+    # other data, the participant is removed with its tables.
+    broken.unlink()
+    calibration = list(second.directory.glob("*_acq-c*"))
+    assert len(calibration) == 2
+    last = second.copy().update(run="2")
+    shutil.copyfile(second.fpath, last.fpath)
+    remove_recordings(root, [second])
+    assert all(path.is_file() for path in calibration)
+    remove_recordings(root, [last])
+    assert not (root / "sub-02").exists()
+    text = participants.read_text(encoding="utf-8")
+    assert "sub-02" not in text and "sub-01" in text
 
 
 def test_convert_distinct_digitizations(tmp_path):
