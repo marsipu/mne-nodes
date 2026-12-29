@@ -11,7 +11,8 @@ import pytest
 from qtpy.QtCore import QTimer
 from qtpy.QtWidgets import QMainWindow, QWidget
 
-from mne_nodes.backend import plot_collection
+from mne_nodes.backend import plot_collection, plot_windows
+from mne_nodes.backend.html_report import _parts
 from mne_nodes.backend.pipeline_utils import (
     init_plotting,
     open_plot_windows,
@@ -66,7 +67,7 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     from matplotlib.backends.backend_qt import FigureManagerQT
     from matplotlib.widgets import Slider
 
-    from mne_nodes.gui.plot_manager import PlotManager
+    from mne_nodes.gui.plot_manager import PlotManager, _is_closed
 
     monkeypatch.setattr(FigureManagerQT, "show", FigureManagerQT.show)
     monkeypatch.setattr(plot_collection, "_collection", None)
@@ -137,11 +138,21 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     manager.compare_combo.activated.emit(1)
     assert shown() == [("audvis", "left"), ("rest", "left")]
     assert manager.plots[1].figure.axes[0].get_ylim() == limits[1]
+    # Figures are only drawn again if they change, as this is slow for many.
+    redrawn = []
+    canvas = manager.plots[0].figure.canvas
+    monkeypatch.setattr(canvas, "draw_idle", lambda: redrawn.append(True))
+    manager.update_view()
+    assert not redrawn
 
     windows = [plot_window(condition) for condition in ("left", "right")]
     assert [plot.window for plot in manager.plots[-2:]] == windows
     # Figures opened while a function waited for the user are only added once.
     with plot_labels(Node="waited"):
+        # The number of a closed figure is used again.
+        closed = plt.figure()
+        closed.show()
+        plt.close(closed)
         plt.figure().show()
         plot_collection.show_held_back()
     assert [plot.labels["Node"] for plot in manager.plots].count("waited") == 1
@@ -151,10 +162,33 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     qtbot.waitUntil(lambda: len(manager.plots) == n_plots - 1)
     assert windows[1] in [plot.window for plot in manager.plots]
 
+    # The app asks to close the plots while a node runs, whose own plots are kept.
+    plots = RunPlots()
+    monkeypatch.setenv(FOLDER_ENV, str(plots.folder))
+    monkeypatch.setattr(plot_windows, "_process", None)
+    plot_windows.sync_plot_windows()
+    with plot_labels(Node="running"):
+        plots.close_windows()
+        plt.figure().show()
+    assert _is_closed(windows[1])
+    manager = PlotManager.instance()
+    assert [plot.labels["Node"] for plot in manager.plots] == ["running"]
+    plot_windows._process._timer.stop()
+    plots.cleanup()
+
     manager.close()
     assert plt.get_fignums() == []
-    assert windows[1].isHidden()
     plt.switch_backend(backend)
+
+
+def test_report_parts_of_group():
+    """Lists of a recording are not mistaken for the recordings of the group."""
+    members = ["sub-01", "sub-02"]
+    data = [["left 1", "right 1"], ["left 2", "right 2"]]
+    assert _parts("evokeds", data, members) == [
+        ("evokeds: sub-01", data[0]),
+        ("evokeds: sub-02", data[1]),
+    ]
 
 
 PLOT_PLUGIN_CODE = '''

@@ -1157,7 +1157,12 @@ class PipelineItem:
             origin = self.registry.get(data)
             if origin is not None and origin.dataset:
                 title = f"Dataset: {origin.port}"
-            sections.append(ReportSection(title, data))
+            # Results of group nodes belong to the group, not to its recordings.
+            per_recording = not any(
+                not known.dataset and self.ct.function_target(known.node) == "group"
+                for known in self._origins(data)
+            )
+            sections.append(ReportSection(title, data, per_recording))
         name_shown = Path(self.name).stem
         if self.target == "group":
             name_shown = f"{self.selection_type.capitalize()} {self.name}"

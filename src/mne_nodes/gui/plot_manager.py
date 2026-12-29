@@ -38,6 +38,8 @@ class _Plot:
     title: QLabel
     # The y-limits it was drawn with, while a common scale is used
     limits: dict = field(default_factory=dict)
+    # The y-limits of all axes when it was redrawn last
+    drawn: list = field(default_factory=list)
 
 
 def _is_closed(window: QWidget) -> bool:
@@ -293,7 +295,11 @@ class PlotManager(QWidget):
                         self._share_limits(plots, same)
         for plots in self._rows:
             for plot in plots:
-                plot.figure.canvas.draw_idle()
+                # Drawing is slow and shrinks some figures of MNE a bit each time.
+                limits = [axis.get_ylim() for axis in plot.figure.axes]
+                if limits != plot.drawn:
+                    plot.drawn = limits
+                    plot.figure.canvas.draw_idle()
 
     @staticmethod
     def _share_limits(plots: list[_Plot], axes: tuple) -> None:

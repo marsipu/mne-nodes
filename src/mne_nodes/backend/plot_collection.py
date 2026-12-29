@@ -18,6 +18,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from mne_nodes.backend.pipeline_utils import open_plot_windows
+from mne_nodes.backend.plot_windows import sync_plot_windows
 from mne_nodes.backend.report_figures import capture_labels
 
 # Gets a figure or window with its labels
@@ -60,8 +61,16 @@ class PlotCollection:
 
     def show_now(self) -> None:
         """Open figures held back, as the function waits for the user."""
-        for manager in self._pending:
+        for manager in self._still_open(self._pending):
             self._show(manager)
+
+    @staticmethod
+    def _still_open(managers: list) -> list:
+        """Leave out figures closed by the function or the user."""
+        from matplotlib._pylab_helpers import Gcf
+
+        # The number of a closed figure can be used again by another one.
+        return [m for m in managers if Gcf.figs.get(m.num) is m]
 
     @contextmanager
     def labels(self, **labels: str | None):
@@ -77,11 +86,11 @@ class PlotCollection:
             self._collect(merged)
 
     def _collect(self, labels: dict[str, str]) -> None:
-        import matplotlib.pyplot as plt
-
+        # A request to close the plots does not include those of this function, which
+        # the user has not seen yet.
+        sync_plot_windows()
         pending, self._pending = self._pending, []
-        # The user may have closed some while the function waited.
-        opened = [manager for manager in pending if plt.fignum_exists(manager.num)]
+        opened = self._still_open(pending)
         # Receiving a figure can open the window for comparing them.
         shown = [manager.window for manager in opened]
         windows = [w for w in self._new_windows() if w not in shown]

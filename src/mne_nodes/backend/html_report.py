@@ -86,6 +86,8 @@ class ReportSection:
 
     title: str
     data: Any
+    # Whether data of a group comes in a list with the data of each recording
+    per_recording: bool = True
 
 
 @dataclass
@@ -137,7 +139,8 @@ def _light_theme():
 
 def _add_sections(report, sections: list[ReportSection], context) -> None:
     for section in sections:
-        for name, data in _parts(section.title, section.data, context.members):
+        members = context.members if section.per_recording else []
+        for name, data in _parts(section.title, section.data, members):
             if isinstance(data, FailedResult):
                 _add_text(report, f"Not available, because {data.cause}.", name)
                 continue
@@ -157,6 +160,8 @@ def _parts(title: str, data, members: list[str]) -> list[tuple[str, Any]]:
         parts = data.items()
     elif isinstance(data, list) and members and len(data) == len(members):
         parts = zip(members, data, strict=True)
+        # Lists inside belong to a single recording, e.g. its evoked data.
+        members = []
     else:
         return [(title, data)]
     # Recordings of a group come first, conditions of each inside.
