@@ -56,7 +56,7 @@ from mne_nodes.backend.parallel_run import (
 from mne_nodes.backend.performance import RunPerformance, stop_process
 from mne_nodes.backend.plot_collection import plot_labels, start_collection
 from mne_nodes.backend.plot_images import PLOT_SUFFIX, PLOTS_FOLDER, remove_plots
-from mne_nodes.backend.plot_windows import sync_plot_windows
+from mne_nodes.backend.plot_windows import count_saved_plots, sync_plot_windows
 from mne_nodes.backend.provenance import (
     adopt_legacy_result,
     condition_paths,
@@ -357,6 +357,7 @@ class Pipeline:
                 process_log.note(f"{measure.decision['reason']}.")
                 measure.begin(decision=measure.decision)
                 measure.set_workers(1)
+                measure.show_estimate("file", sources, start=False)
                 yield from self._items(
                     selection_type, items[:1], sources[:1], estimate=False
                 )
@@ -1140,6 +1141,7 @@ class PipelineItem:
             origin = self._figures_origin(name, inputs)
         if images:
             self._save_plots(origin, images)
+            sync_plot_windows()
         if not figures:
             return result
         n_outputs = len(meta["outputs"])
@@ -1188,6 +1190,7 @@ class PipelineItem:
                     path = first.with_name(f"{first.stem}{counter}.{extension}")
                     process_log.save("plot", path)
                     path.write_bytes(image)
+                    count_saved_plots()
                     self.provenance.write_sidecar(
                         origin.name,
                         path,

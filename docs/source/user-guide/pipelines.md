@@ -247,7 +247,7 @@ the [settings](settings.md).
 ### When plots open
 
 Plots open when the run is finished, because they do not respond while nodes are
-running. Until then, the number of plots that are ready is shown below the output. Some
+running. Until then, the number of plots generated, and of those saved, is shown below the output. Some
 functions wait until you close their plot, e.g. to mark bad channels with
 `raw.plot(block=True)`. These plots open right away.
 
@@ -332,7 +332,8 @@ bar; scripts write lines with their progress to the output instead.
 mne-nodes measures the time and memory of each node on your device and uses them
 to estimate how long the next runs take. The [status bar](#follow-the-progress) shows
 the time left, and the output the memory used by each recording. The estimate needs
-one earlier run of each node.
+one earlier run of each node. Until then, it shows the time the other nodes take, e.g.
+"at least 5 min left". Point at it to see which nodes are missing.
 
 A first estimate assumes that twice the data takes twice the time. With recordings
 of different length and number of channels, or source spaces of different size,

@@ -16,7 +16,13 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.run_errors import count_text
-from mne_nodes.backend.run_status import parallel_text, row_texts, short_name, summary
+from mne_nodes.backend.run_status import (
+    parallel_text,
+    row_texts,
+    short_name,
+    summary,
+    time_left_details,
+)
 from mne_nodes.gui.dialogs.run_decision_dialog import RunDecisionDialog
 from mne_nodes.gui.dialogs.run_errors_dialog import RunErrorsDialog
 from mne_nodes.gui.gui_theme import theme_color
@@ -85,13 +91,9 @@ class RunStatusBar(QWidget):
         self.errors_button.clicked.connect(self.show_errors)
         self.errors_button.hide()
         summary_layout.addWidget(self.errors_button)
-        self.held_label = QLabel()
-        self.held_label.setToolTip(
-            "The plots open when the run is finished. Change this with Show plots "
-            "when the run is finished in the settings."
-        )
-        self.held_label.hide()
-        summary_layout.addWidget(self.held_label)
+        self.generated_label = QLabel()
+        self.generated_label.hide()
+        summary_layout.addWidget(self.generated_label)
         self.plots_button = QPushButton(icon("close"), "Close plots")
         self.plots_button.setToolTip(
             "Close the plot windows of this run. If a node is running, they are "
@@ -154,13 +156,35 @@ class RunStatusBar(QWidget):
         if self._errors_dialog is not None:
             self._errors_dialog.errors.set_entries(self.errors)
 
-    def set_plots(self, count: int, held: int) -> None:
+    def set_plots(self, count: int, held: int, saved: int) -> None:
         """Offer to close the open plot windows of the run, if there are any.
 
-        ``held`` is the number of plots that open when the run is finished.
+        ``held`` is the number of plots that open when the run is finished and
+        ``saved`` the number of images saved.
         """
-        self.held_label.setText(f"{held} plot{'s' if held != 1 else ''} ready")
-        self.held_label.setVisible(held > 0)
+        texts, tips = [], []
+        for number, text, tip in (
+            (
+                held,
+                "generated",
+                (
+                    "Generated plots open when the run is finished, as they do not "
+                    "respond before. Change this with Show plots when the run is "
+                    "finished in the settings."
+                ),
+            ),
+            (
+                saved,
+                "saved",
+                "Saved plots are images in the folder 'plots' of the results.",
+            ),
+        ):
+            if number:
+                texts.append(f"{number} plot{'s' if number != 1 else ''} {text}")
+                tips.append(tip)
+        self.generated_label.setText(" · ".join(texts))
+        self.generated_label.setToolTip("\n".join(tips))
+        self.generated_label.setVisible(bool(texts))
         self.plots_button.setText(f"Close plots ({count})")
         self.plots_button.setVisible(count > 0)
 
@@ -203,6 +227,7 @@ class RunStatusBar(QWidget):
             if names:
                 text += f", while processing {', '.join(map(short_name, names))}"
         self.label.setText(text)
+        self.label.setToolTip("" if ended else time_left_details(status))
         parallel = parallel_text(status)
         self.decision_button.setText(parallel[0].upper() + parallel[1:])
         self.decision_button.setToolTip(

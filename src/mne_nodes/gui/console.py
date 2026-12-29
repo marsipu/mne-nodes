@@ -495,7 +495,7 @@ class RunView(QWidget):
         self.report: Path | None = None
         self.plots = RunPlots()
         self.n_plots = 0
-        self._n_held = 0
+        self._n_hidden = (0, 0)
         self._plots_timer = QTimer(self)
         self._plots_timer.setInterval(PLOTS_INTERVAL)
         self._plots_timer.timeout.connect(self._update_plots)
@@ -534,10 +534,10 @@ class RunView(QWidget):
     def _update_plots(self) -> None:
         self._set_n_plots(*self.plots.count())
 
-    def _set_n_plots(self, count: int, held: int) -> None:
-        if (count, held) != (self.n_plots, self._n_held):
-            self.n_plots, self._n_held = count, held
-            self.status_bar.set_plots(count, held)
+    def _set_n_plots(self, count: int, held: int, saved: int) -> None:
+        if (count, held, saved) != (self.n_plots, *self._n_hidden):
+            self.n_plots, self._n_hidden = count, (held, saved)
+            self.status_bar.set_plots(count, held, saved)
             self.plots_changed.emit(count)
 
     @property
@@ -617,7 +617,7 @@ class RunView(QWidget):
     def _process_finished(self) -> None:
         self._exited = True
         self._plots_timer.stop()
-        self._set_n_plots(0, 0)
+        self._set_n_plots(0, 0, 0)
         self.plots.cleanup()
         self.status_bar.stop(by_user=self._stopped_by_user)
 

@@ -33,20 +33,23 @@ class RunPlots:
         )
         self.folder = Path(self._temporary.name)
 
-    def count(self) -> tuple[int, int]:
+    def count(self) -> tuple[int, int, int]:
         """Return the number of open plot windows of all processes of the run.
 
-        The second number are the plots that are shown when it is finished.
+        The second number are the plots that are shown when it is finished, the third
+        those saved as images.
         """
-        opened = held = 0
+        opened = held = saved = 0
         for path in self.folder.glob("windows-*"):
-            # Processes may be stopped with open windows.
-            if psutil.pid_exists(int(path.name.removeprefix("windows-"))):
-                with suppress(OSError, ValueError, IndexError):
-                    numbers = path.read_text(encoding="utf-8").split()
-                    opened += int(numbers[0])
-                    held += int(numbers[1])
-        return opened, held
+            with suppress(OSError, ValueError):
+                numbers = [int(n) for n in path.read_text(encoding="utf-8").split()]
+                n_opened, n_held, n_saved = numbers
+                saved += n_saved
+                # Processes may be stopped with open windows.
+                if psutil.pid_exists(int(path.name.removeprefix("windows-"))):
+                    opened += n_opened
+                    held += n_held
+        return opened, held, saved
 
     def close_windows(self) -> None:
         """Ask the processes to close the windows that are open now.
@@ -66,7 +69,7 @@ class _ProcessPlots:
     def __init__(self, folder: Path):
         self.folder = folder
         self._known: list = []
-        self._count = (0, 0)
+        self._count = (0, 0, 0)
         self._request = self._read_request()
         self._timer = None
 
@@ -84,11 +87,11 @@ class _ProcessPlots:
             # The user has not seen newer ones when asking to close them.
             _close([plot for plot in _open_plots() if plot in self._known])
         self._known = _open_plots()
-        count = (len(self._known), count_held())
+        count = (len(self._known), count_held(), _n_saved)
         if count != self._count:
             with suppress(OSError):
                 path = self.folder / f"windows-{os.getpid()}"
-                _write(path, f"{count[0]} {count[1]}")
+                _write(path, " ".join(map(str, count)))
                 self._count = count
         self._start_timer()
 
@@ -107,6 +110,14 @@ class _ProcessPlots:
 
 
 _process: _ProcessPlots | None = None
+# The number of plots this process saved as images
+_n_saved = 0
+
+
+def count_saved_plots(number: int = 1) -> None:
+    """Count plots saved as images, which the app shows with the next sync."""
+    global _n_saved
+    _n_saved += number
 
 
 def sync_plot_windows() -> bool:

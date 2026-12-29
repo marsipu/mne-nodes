@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -406,6 +407,14 @@ def test_performance_model(tmp_path):
     )
     missing = RunPerformance._unmeasured(run, None)
     assert missing == ["filter", "loading and saving"]
+    # The time left is shown without them, also if only a later loop has them.
+    status = {"finished": None, "failed": [], "done": 1, "total": 2, "unit": "groups"}
+    status["end"] = time.time() + 300
+    assert run_status.summary(status, details=False).endswith("about 5 min left")
+    status["missing"] = missing
+    assert run_status.summary(status, details=False).endswith("at least 5 min left")
+    status["end"] = time.time()
+    assert run_status.summary(status, details=False).endswith("not known yet")
 
     # The memory of a whole recording with the same nodes counts more than that of
     # single nodes, which includes data of other pipelines, and skipped nodes don't.

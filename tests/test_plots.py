@@ -606,10 +606,11 @@ def test_pipeline_plots_stay_open(
             time.sleep(3)
             assert process.poll() is None, "Plots were closed with the process."
             # The app can close them, after which the run ends normally.
-            assert plots.count() == (1, 0)
+            n_open, n_held, n_saved = plots.count()
+            assert (n_open, n_held) == (1, 0) and n_saved > 1
             plots.close_windows()
             assert process.wait(timeout=30) == 0, "".join(output)
-            assert plots.count() == (0, 0)
+            assert plots.count() == (0, 0, n_saved)
         else:
             assert process.wait(timeout=60) == 0, "".join(output)
             while not queue.empty():

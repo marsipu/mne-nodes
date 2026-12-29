@@ -39,6 +39,8 @@ MAX_FILE_SIZE = 5_000_000
 SAMPLE_INTERVAL = 0.5
 # Loading, saving and everything else of a recording that is not in a node
 OTHER = "(other)"
+# What users read for it
+_LOADING = "loading and saving"
 # Starting a process for parallel recordings, and its seconds if never measured
 START = "(start)"
 _ASSUMED_START = 5.0
@@ -538,11 +540,13 @@ class _RunEstimates:
         *,
         partial: bool = False,
         shared: set | None = None,
+        missing: set | None = None,
     ) -> float | None:
         """Estimate the time for recordings or groups of the loop not finished yet.
 
         Returns None if one of their nodes was never measured, unless ``partial``.
-        ``shared`` collects the nodes that run once per subject.
+        ``shared`` collects the nodes that run once per subject and ``missing`` those
+        left out with ``partial``, as they were never measured.
         """
         if not partial and not self._loop_nodes():
             return None
@@ -562,6 +566,8 @@ class _RunEstimates:
                 seconds = self.measurements.predict("seconds", entry)
                 if seconds is None:
                     if partial:
+                        if missing is not None:
+                            missing.add(_LOADING if name == OTHER else name)
                         continue
                     return None
                 if records and records[-1].get("once"):
@@ -900,7 +906,7 @@ class RunPerformance(_RunEstimates):
         """Return the nodes a recording runs that were never measured."""
         names = [*self._loop_nodes(), OTHER]
         return [
-            "loading and saving" if name == OTHER else name
+            _LOADING if name == OTHER else name
             for name, target in zip(names, self._targets("file", source), strict=True)
             if (name == OTHER or not self._is_skipped(name, source))
             and self.measurements.predict("seconds", target) is None
@@ -1009,8 +1015,11 @@ class RunPerformance(_RunEstimates):
         kept = max(0, used_memory() - self._baseline)
         return max(0, self.needed_memory(source) - kept)
 
-    def _later_time(self, shared: set) -> float | None:
-        """Estimate the time for the loops that did not start yet, None if unknown."""
+    def _later_time(self, shared: set, missing: set) -> float:
+        """Estimate the time for the loops that did not start yet.
+
+        ``missing`` collects the nodes left out, as their time is not known.
+        """
         current = self._loop, self.workers, self.cores
         total = 0.0
         try:
@@ -1019,14 +1028,14 @@ class RunPerformance(_RunEstimates):
                 self._loop = index
                 sources = self._later_sources(loop)
                 if len(sources) < len(self._later_items(loop)):
-                    return None
+                    missing.update(self._loop_nodes())
+                    continue
                 if loop.kind == "groups":
                     self.set_workers(1)
                 target = "group" if loop.kind == "groups" else "file"
-                seconds = self.remaining_time(target, sources, shared=shared)
-                if seconds is None:
-                    return None
-                total += seconds
+                total += self.remaining_time(
+                    target, sources, partial=True, shared=shared, missing=missing
+                )
         finally:
             self._loop, self.workers, self.cores = current
         return total
@@ -1034,21 +1043,26 @@ class RunPerformance(_RunEstimates):
     def show_estimate(self, target: str, sources: list, *, start: bool) -> None:
         """Show the estimated time until the run ends.
 
-        ``sources`` are the remaining recordings or groups of the current loop.
+        ``sources`` are the remaining recordings or groups of the current loop. Nodes
+        that were never measured are left out, so it takes at least this time then.
         """
-        if not sources:
+        if not sources or not self._loop_nodes():
             return
+        self.measurements.load()
         shared: set = set()
-        seconds = self.remaining_time(target, sources, shared=shared)
-        if seconds is not None:
-            later = self._later_time(shared)
-            seconds = None if later is None else seconds + later
-        self.status.estimate(seconds)
-        if seconds is not None:
+        missing: set = set()
+        seconds = self.remaining_time(
+            target, sources, partial=True, shared=shared, missing=missing
+        )
+        seconds += self._later_time(shared, missing)
+        self.status.estimate(seconds, sorted(missing))
+        if not missing:
             process_log.estimate(seconds, start=start and self.is_first_loop)
-        elif start and self._loop_nodes():
+        elif start:
+            least = f"at least {process_log.rough_duration(seconds)}"
             process_log.note(
-                "No time estimate yet: not all nodes have been measured on this device."
+                f"Estimated time: {least if seconds >= 1 else 'not known yet'}. "
+                f"Not measured on this device yet: {_listed(sorted(missing))}."
             )
 
 
