@@ -444,11 +444,17 @@ class Port(QGraphicsItem):
     def execution_connected_ports(self):
         """Return the connected ports, outputs converging on an input in route order.
 
-        See ``route_order``.
+        See ``route_order``. Outputs a report doesn't use now are left out, see
+        ``FunctionNode.used_sources``.
         """
-        if self.port_type == "in" and len(self.connected_ports) > 1:
-            return route_order(self.connected_ports)
-        return self.connected_ports
+        if self.port_type == "out":
+            return [
+                port
+                for port in self.connected_ports
+                if self in port.node.used_sources(port.connected_ports)
+            ]
+        sources = self.node.used_sources(self.connected_ports)
+        return route_order(sources) if len(sources) > 1 else sources
 
     def disconnect_from(self, target_port=None):
         """Disconnect from the specified port.

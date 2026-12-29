@@ -106,6 +106,9 @@ class BaseNode(QGraphicsItem):
         If True, the node can be deleted. Default is True.
     """
 
+    # Why Run doesn't include the node, see ``FunctionNode.set_idle_reason``
+    idle_reason: str | None = None
+
     def __init__(
         self, ct, name=None, ports=None, old_id=None, startable=False, deletable=True
     ):
@@ -539,6 +542,10 @@ class BaseNode(QGraphicsItem):
             for p in self.outputs
         }
 
+    def used_sources(self, ports: list) -> list:
+        """Return the outputs connected to an input which the node uses."""
+        return ports
+
     def get_description(self):
         """Returns node description."""
         description = {
@@ -689,11 +696,12 @@ class BaseNode(QGraphicsItem):
         header = QPainterPath()
         header.addRect(header_rect)
         header = header.intersected(body)
-        painter.fillPath(header, theme_color("node_header"))
+        if not self.idle_reason:
+            painter.fillPath(header, theme_color("node_header"))
         if any(port.missing_connection for port in self.inputs):
             painter.fillPath(header, theme_color("danger", 0.18))
         accent = self.accent_color()
-        if accent is not None:
+        if accent is not None and not self.idle_reason:
             accent_path = QPainterPath()
             accent_path.addRect(
                 QRectF(
@@ -715,6 +723,8 @@ class BaseNode(QGraphicsItem):
             pen = QPen(theme_color("warning"), 2.0)
         else:
             pen = QPen(theme_color("node_border"), 1.0)
+        if self.idle_reason:
+            pen.setStyle(Qt.PenStyle.DashLine)
         pen.setCosmetic(True)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(pen)

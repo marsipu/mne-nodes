@@ -210,8 +210,6 @@ class FunctionNode(BaseNode):
         self.route_badge = QLabel()
         self.route_badge.setVisible(False)
         self.header_bar.layout().addWidget(self.route_badge)
-        # Why Run doesn't include the node, see set_idle_reason
-        self.idle_reason = None
         # Set Tooltip
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
@@ -573,15 +571,53 @@ class FunctionNode(BaseNode):
             self.draw_node()
 
     def set_idle_reason(self, reason: str | None) -> None:
-        """Dim the node if Run doesn't include it, with the reason as tooltip."""
+        """Mark the node if Run doesn't include it, with the reason as tooltip.
+
+        Its title and ports are dimmed. The widgets are not, as their popups, e.g. of
+        combo boxes, would be transparent, too.
+        """
         if reason == self.idle_reason:
             return
         self.idle_reason = reason
-        self.setOpacity(0.45 if reason else 1.0)
+        for item in (self._title_item, *self.ports):
+            item.setOpacity(0.45 if reason else 1.0)
+        self.update()
         description = self.ct.get_description(self.name)
         if reason:
             description = f"Doesn't run: {reason}\n\n{description}".strip()
         self.setToolTip(description)
+
+    def runs_for_groups(self) -> bool:
+        """Whether the node or one it depends on runs for groups."""
+        return self.ct.function_target(self.name) == "group" or any(
+            port.node.runs_for_groups()
+            for connected in self.inputs
+            for port in connected.connected_ports
+            if isinstance(port.node, FunctionNode)
+        )
+
+    def used_sources(self, ports: list) -> list:
+        """Leave out results of groups in a report per recording without groups.
+
+        If no group is selected, the report shows its other contents.
+        """
+        if (
+            len(ports) < 2
+            or not self.ct.get_function_meta(self.name).get("report")
+            or self.ct.function_target(self.name) == "group"
+            or any(
+                names
+                for scope, names in self.ct.get("selected_inputs").items()
+                if scope in self.ct.scopes
+            )
+        ):
+            return ports
+        used = [
+            port
+            for port in ports
+            if not (isinstance(port.node, FunctionNode) and port.node.runs_for_groups())
+        ]
+        return used or ports
 
     def condition_inputs(self, memo=None) -> list[str]:
         """Return the inputs connected to results per condition.

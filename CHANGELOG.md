@@ -369,7 +369,7 @@ authors. Versions up to 0.1.1 are described on the
   members having them, and doesn't run if a member has none of them. Members of
   custom groups without these conditions are marked, see
   [Conditions of groups](https://marsipu.github.io/mne-nodes/user-guide/conditions.html#conditions-of-groups).
-* Nodes that **Run** doesn't include are dimmed, with the reason in their
+* Nodes that **Run** doesn't include have a dashed border, with the reason in their
   tooltip, e.g. a node of groups while no group is checked, see
   [Run](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#5-run).
 * The run summary lists the outputs to update, new and skipped, per recording

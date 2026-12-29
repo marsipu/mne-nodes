@@ -126,7 +126,7 @@ saved outputs, reusing readable upstream results rather than computing them agai
 Dependencies that cannot be loaded are rerun as needed. Each recording has its
 own plan: a stale result for one recording does not rerun other current recordings.
 
-Nodes that **Run** doesn't include are dimmed. Point at one to see why: it
+Nodes that **Run** doesn't include have a dashed border and a dimmed title. Point at one to see why: it
 isn't connected to the input node, no recordings are selected, or it runs for
 groups and no group is checked in the **Groups** tab. Nodes after a node of
 groups run for groups, too.
@@ -274,6 +274,10 @@ results of all its recordings, e.g. to compare the plots of all subjects. Add a 
 report node to get both. A report per group loads what the recordings saved, so turn on
 [Save](derivatives.md) for the outputs connected to it. Figures are saved automatically
 if a plot node is connected to a report.
+
+Results of nodes that run for groups, e.g. a grand average, need a selected group. If none
+is selected, a report per recording leaves them out and shows its other contents. If a
+group is selected, a report with such results is created per group.
 
 When the run is finished, its report opens in the default browser of your system. If it
 created several, an overview with links to all of them opens instead. **Open report**
