@@ -1,6 +1,5 @@
 """Dialog editing the event IDs and conditions of condition sets."""
 
-import re
 from copy import deepcopy
 
 import pandas as pd
@@ -15,7 +14,6 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -280,6 +278,10 @@ class ConditionsDialog(QDialog):
             return
         self._loaded = True
         self.recordings = [recording for recording, _, _ in result]
+        # Earlier versions could store rules instead of recordings.
+        for condition_set in self.sets:
+            selection = RecordingSelection.from_dict(condition_set.get("recordings"))
+            condition_set["recordings"] = selection.resolve(self.recordings)
         self.dataset_event_ids = {
             recording.basename: event_id for recording, event_id, _ in result
         }
@@ -309,7 +311,7 @@ class ConditionsDialog(QDialog):
         self.sets.append(
             {
                 "name": f"Condition set {number}",
-                "recordings": {"mode": "entities"},
+                "recordings": {"mode": "recordings", "recordings": []},
                 "event_id": {},
                 "conditions": {},
             }
@@ -348,7 +350,7 @@ class ConditionsDialog(QDialog):
         recordings_box = QGroupBox("Recordings")
         recordings_layout = QVBoxLayout(recordings_box)
         selection_widget = RecordingSelectionWidget(
-            self.recordings, self.current_set["recordings"]
+            self.recordings, self.current_set["recordings"]["recordings"]
         )
         recordings_layout.addWidget(selection_widget)
         layout.addWidget(recordings_box)
@@ -444,11 +446,7 @@ class ConditionsDialog(QDialog):
 
     def _matching_recordings(self):
         selection = RecordingSelection.from_dict(self.current_set["recordings"])
-        try:
-            return selection.filter(self.recordings)
-        except re.error:
-            # The selection widget shows the invalid expression.
-            return []
+        return selection.filter(self.recordings)
 
     def _update_dataset_ids(self, *_args):
         """Show the event IDs of the selected recordings with their changes."""
@@ -645,12 +643,6 @@ class ConditionsDialog(QDialog):
         return renamed
 
     def accept(self):
-        try:
-            for condition_set in self.sets:
-                RecordingSelection.from_dict(condition_set.get("recordings")).validate()
-        except re.error as error:
-            QMessageBox.warning(self, "Invalid recording selection", str(error))
-            return
         for condition_set in self.sets:
             condition_set["event_id"] = _valid_event_id(condition_set["event_id"])
         self.ct.set_conditions(self.sets, self._renamed_entries())

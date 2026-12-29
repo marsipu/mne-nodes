@@ -13,7 +13,7 @@ names when you hover over them.
 ![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings.png#only-light)
 ![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings-dark.png#only-dark)
 
-No data at hand? **BIDS > Add Example Dataset...** offers
+No data at hand? The **Example datasets** tab of **BIDS > Recordings...** offers
 [example datasets](data.md#example-datasets).
 See [Datasets and recordings](data.md) for details.
 
@@ -132,7 +132,9 @@ groups and no group is checked in the **Groups** tab. Nodes after a node of
 groups run for groups, too.
 
 The line above **Run** counts the saved outputs **to update** (orange arrows),
-**new** (green plus) and **skipped** (gray check). Counts
+**new** (green plus) and **skipped** (gray check). Next to **Run**, you see the
+number of selected recordings and, if all nodes to run were measured on your device
+in earlier runs, how long the run is expected to take. Counts
 are per recording and saved output. **Details** lists them per recording, with
 the node, output and file of each, nested like the
 [recordings of the input node](data.md#select-recordings). Group

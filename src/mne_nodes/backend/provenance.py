@@ -215,6 +215,8 @@ def parameter_conflicts(
         "Recordings": "Recordings",
         "EventIDs": "Event IDs",
         "EventIDChanges": "Event ID changes",
+        "Subjects": "FreeSurfer subject",
+        "Transformations": "Transformation",
     }
     for report in reports:
         if report.state == "current":

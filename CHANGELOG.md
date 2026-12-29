@@ -8,6 +8,11 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Compatibility
 
+* Saved results of nodes that use the FreeSurfer subject or the head-to-MRI
+  transformation, and of the nodes after them, are computed again once, unless you
+  allow mixed parameters. Results of earlier versions don't tell which brain and
+  transformation they used. If you open the dataset with an earlier version of mne-nodes,
+  it computes these results again too.
 * The parameter `overwrite` of nodes only writing files of a FreeSurfer subject,
   e.g. `watershed_bem`, is replaced by the **Overwrite files** button. Pipelines
   with this parameter turned on open with the button turned on. Older versions of
@@ -16,9 +21,19 @@ authors. Versions up to 0.1.1 are described on the
   current `mne-functions` plugin provides `make_watershed_bem`. Pipelines keep their
   nodes and results. The plugin still works, remove it in **Plugins > Manage Plugins**.
   Older versions of mne-nodes need the plugin for the `recon-all` node.
+* Condition sets store the recordings they apply to instead of a rule for BIDS entities
+  or file names. Saved rules keep working until you open **BIDS > Events and
+  conditions...** and confirm it with **OK**. They then become the recordings they select,
+  so check recordings you add to the dataset later in the condition set. Older versions
+  of mne-nodes read these condition sets, too.
 
 ### Added
 
+* Check recordings by a regular expression for their file names with a button below lists
+  of recordings. See
+  [Select recordings](https://marsipu.github.io/mne-nodes/user-guide/data.html#select-recordings).
+* The input node shows how many recordings are selected and how long the run is expected
+  to take, if its nodes were measured on your device before.
 * Runs continue after errors. Only nodes that need the result of a failed node are
   skipped, all others run, also for the other recordings and groups. A button below
   the console opens an overview of all errors and skipped nodes. Scripts print it at
@@ -26,7 +41,9 @@ authors. Versions up to 0.1.1 are described on the
   settings to stop at the first error as before. See
   [When a node fails](https://marsipu.github.io/mne-nodes/user-guide/errors.html#when-a-node-fails).
 * Plugins can list the files a FreeSurfer node writes in `subject_files`. If they
-  exist, but were not made by mne-nodes, the node is skipped instead of failing. See
+  exist, but were not made by mne-nodes, the node is skipped instead of failing. If any
+  is missing, or `recon-all` ran later, it runs and replaces them, even if **Overwrite
+  files** is off. See
   [Files of a subject](https://marsipu.github.io/mne-nodes/development/freesurfer.html#files-of-a-subject).
 * Nodes that only write files of a FreeSurfer subject, e.g. `watershed_bem` or
   `recon-all`, are skipped if their files exist and no parameter of them or a
@@ -58,38 +75,61 @@ authors. Versions up to 0.1.1 are described on the
   [Time and memory of a run](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#time-and-memory-of-a-run).
 * Runs stop or postpone recordings before the memory is used up, which can freeze
   the system. Disable **Watch memory** in the settings to turn this off.
+* Trees, e.g. of recordings and groups, have buttons to expand and collapse all
+  branches.
 * Choose the dataset for the welcome tour: the MNE sample data, a small EEG
   dataset of three participants (about 25 MB) or the tiny BIDS dataset, which
   comes with mne-nodes and needs no download. The dialog shows which datasets
   are already on your computer. See
   [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
+* Assign fsaverage or another brain to participants with **Assign template
+  brain...** in the **Coregistration** tab, e.g. if they have no MRI, but also instead
+  of their own reconstruction. fsaverage is downloaded if necessary. See
+  [Participants without an MRI](https://marsipu.github.io/mne-nodes/user-guide/coregistration.html#participants-without-an-mri).
 * **Add from events...** in **BIDS > Events and conditions** turns events into
   conditions of the same name, so that you don't have to define each. See
   [Define conditions](https://marsipu.github.io/mne-nodes/user-guide/conditions.html#define-conditions).
 * `recon-all` is a built-in node, so FreeSurfer reconstructions need no plugin. It is
   skipped for subjects that already have a finished reconstruction. See
   [Run FreeSurfer](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
-* **BIDS > Open subject in FreeView...** shows the T1 image and surfaces of a
-  FreeSurfer subject.
+* Delete FreeSurfer subjects with **Delete selected...** in the **Reconstructions**
+  tab of **BIDS > FreeSurfer and coregistration...**. See
+  [Use existing reconstructions](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#use-existing-reconstructions).
+* **Open in FreeView** in **BIDS > FreeSurfer and coregistration...** shows the T1
+  image and surfaces of a FreeSurfer subject.
 * Functions of MNE-Python that need FreeSurfer, e.g. `make_scalp_surfaces`, are
   detected by **Add Package API...** and run in the FreeSurfer environment.
 
 ### Changed
 
+* Recordings are selected in the same tree everywhere, also for condition sets and custom
+  groups, instead of by BIDS entities in a separate view. Use **Group by** and check a
+  branch, e.g. a session. If no recordings are selected, this is highlighted. A new
+  condition set applies to no recordings until you check some.
+* While the input node checks a changed selection, e.g. of many recordings, its lists are
+  grayed out with a spinning wheel.
+* The **BIDS** menu is shorter. **Set BIDS root**, **Derivative storage**, **Code
+  storage** and **FreeSurfer subjects directory** are now in **BIDS > Dataset
+  folders...**, which shows all folders of the dataset. **Import recordings**,
+  **Manage recordings**, **Data overview** and the example datasets are tabs of
+  **BIDS > Recordings...**. **Import FreeSurfer subjects** and **Coregistration** are
+  in **BIDS > FreeSurfer and coregistration...**.
+* The FreeSurfer setup is in **Settings > FreeSurfer**, since it belongs to your
+  computer and not to a dataset. **Check FreeSurfer** also runs a short FreeSurfer
+  command and tells you if the license is missing. The installation instructions can be
+  collapsed, and the found FreeSurfer and Python are shown in separate fields. See
+  [Run FreeSurfer from mne-nodes](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
 * A new run reuses the tab of a finished run and replaces its output. Another
   tab opens only while a run is still in progress. The tabs are named **Run 1**,
   **Run 2** and so on instead of **Process 0**.
 * The console has a close button. Show it again with **View > Console** or `C`.
-* **BIDS > Add Example Dataset...** replaces **Add Sample BIDS Data** and offers
+* The **Example datasets** tab replaces **Add Sample BIDS Data** and offers
   the same datasets. It only writes to an empty folder or an earlier copy of the
   dataset, so files of another dataset are not replaced.
-* The coregistration dialog lists the recordings of the selected group next to
+* The coregistration view lists the recordings of the selected group next to
   the groups, with a check mark for each that has a transformation, and shows the
   path of the transformation in a field of its own. Both were part of a long text
   before.
-* The FreeSurfer setup dialog shows short installation steps and the found
-  FreeSurfer and Python in separate fields. Details are in the
-  [documentation](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
 * Unavailable outputs of the input node are always shown dimmed, with the reason in
   their tooltip, instead of being hidden or folded behind **+N**. See
   [Associated data](https://marsipu.github.io/mne-nodes/user-guide/data.html#associated-data).
@@ -105,9 +145,27 @@ authors. Versions up to 0.1.1 are described on the
 * Buttons keep their size instead of filling the width of dialogs and panels.
 * The Python console opens right away and tells what it is waiting for and which data
   it loads.
+* The coregistration view opens faster for datasets with many FIF recordings. It, the
+  import of recordings and **Events and conditions** also read several files at the
+  same time, which saves time on slow drives, e.g. network drives.
 
 ### Fixed
 
+* Removing the last recording of a session or participant also removes it from the
+  sessions and participants tables if the dataset has a sessions table. References to
+  removed recordings in other files of the dataset, e.g. to an empty-room recording, are
+  removed too, and the calibration and crosstalk files of a session with its last MEG
+  recording.
+* Removing or relabelling recordings no longer stops halfway if a table of the dataset
+  can't be updated, e.g. while it is open in Excel. The table is kept and a warning is
+  logged.
+* Relabelling the participant or session of recordings keeps their row in the sessions
+  table and the MEG calibration and crosstalk files, and no longer leaves the previous
+  participant in the dataset. See
+  [Relabel or remove recordings](https://marsipu.github.io/mne-nodes/user-guide/data.html#relabel-or-remove-recordings).
+* Saved results are updated when you assign another FreeSurfer subject or change the
+  head-to-MRI transformation. Before, e.g. forward solutions of the previous brain
+  still counted as up to date.
 * Dialogs for installing, updating or uninstalling packages have a **Close** button
   once they are done, instead of a disabled **Cancel** button.
 * mne-nodes no longer crashes in rare cases when work in the background ends, e.g.
@@ -115,8 +173,8 @@ authors. Versions up to 0.1.1 are described on the
 * Errors of FreeSurfer functions show only the traceback of the function, with the
   error in the last line, instead of a second one with the internals of mne-nodes.
 * Nodes no longer show the parameter `subjects_dir`, which had no effect. They use
-  the directory set with **BIDS > FreeSurfer subjects directory...**, also for similar
-  names like `fs_subjects_dir`.
+  the directory set with **BIDS > Dataset folders...**, also for similar names like
+  `fs_subjects_dir`.
 * Parameters named like a folder, e.g. `output_dir`, ask for a folder instead of a
   file, and canceling the dialog keeps the path.
 * A detached console can be dragged back into the main window, to its left, right
@@ -124,7 +182,7 @@ authors. Versions up to 0.1.1 are described on the
 * Long texts are wrapped instead of making dialogs wider than the screen, e.g.
   after **Add Package API...** in the function importer, when editing the code of
   a plugin or when loading a plugin from a long path.
-* The coregistration dialog reads the digitization of recordings that are not FIF
+* The coregistration view reads the digitization of recordings that are not FIF
   files, e.g. BrainVision. It showed an error for them before.
 * Adding a node no longer fails if one of its parameters has no default value,
   e.g. an argument without a default that you turned into a parameter in the

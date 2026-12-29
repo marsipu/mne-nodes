@@ -352,12 +352,11 @@ def _file_extension(func_name, func_config):
 # Files of the FreeSurfer subject by the functions writing them, see "Files of a
 # subject" in docs/source/development/freesurfer.md
 SUBJECT_FILES = {
+    # Only those needed by make_bem_model
     "make_watershed_bem": [
-        *(
-            f"bem/watershed/{{subject}}_{surface}_surface"
-            for surface in ("brain", "inner_skull", "outer_skull", "outer_skin")
-        ),
-        "bem/{subject}-head.fif",
+        "bem/inner_skull.surf",
+        "bem/outer_skull.surf",
+        "bem/outer_skin.surf",
     ]
 }
 
