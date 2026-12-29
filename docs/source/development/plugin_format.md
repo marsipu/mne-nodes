@@ -51,6 +51,32 @@ its node [hides such outputs](../user-guide/derivatives.md#figure-outputs) until
 needed. If you remove it from an existing plugin,
 pipelines lose the connections to it.
 
+### Views of the plot node
+
+Instead of adding a plot node of its own, a plot function should become a view of the
+[**plot** node](../user-guide/pipelines.md#plot-data), so users find it with their data:
+
+```json
+"plot_spikes": {
+    "inputs": {"evoked": {}, "spikes": {"optional": true}},
+    "parameters": {"color": {"gui": "StringGui", "default": "red"}},
+    "plot_for": "evoked",
+    "view": "Spikes"
+}
+```
+
+`plot_for` is the name of a port, or a list of names, whose data the view shows. This can
+be data of MNE-Python, e.g. `evoked` or `stc`, or the name of an output of the plugin,
+which the **plot** node then accepts as a new type of data. The data is passed to the
+input with this name, or to the first input if none has it. `view` is the title of the
+view, by default the name of the function.
+
+Parameters with `"advanced": true` are behind a button in the node until they are
+changed. This works for all nodes.
+
+A function with `plot_for` is not listed as a node of its own. Existing pipelines with its
+node keep working. Leave out `plot_for` if you need a separate node.
+
 ## Names and ports
 
 Names must resolve to callables exposed by the plugin. Widget names refer to

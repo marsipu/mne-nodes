@@ -43,6 +43,7 @@ from mne_nodes.backend.exception_handling import (
     gui_error,
 )
 from mne_nodes.backend.function_meta import FIGURES, figure_outputs
+from mne_nodes.backend.plot_views import DATA, PLOT_NODE, is_view
 from mne_nodes.backend.provenance import (
     ParameterConflict,
     SavedParameterHistory,
@@ -80,6 +81,7 @@ from mne_nodes.gui.node.layout import (
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.node_scene import NodeScene
 from mne_nodes.gui.node.pipes import LivePipeItem, Pipe, SlicerPipeItem
+from mne_nodes.gui.node.plot_node import PlotNode
 from mne_nodes.gui.node.ports import Port, route_key, route_order
 from mne_nodes.gui.node.routing import separate_overlaps
 from mne_nodes.gui.parameter.condition_gui import ConditionGui
@@ -519,12 +521,7 @@ class NodeViewer(QGraphicsView):
         connections: list[tuple[Port, Port]] = []
         for port_config in (connected or {}).values():
             target_port = port_config["port_to"]
-            port_from = node.port(
-                port_type=port_config["type"],
-                port_name=target_port.name,
-                include_accepted=True,
-                accepted_ports=target_port.accepted_ports,
-            )
+            port_from = node.matching_port(target_port)
             if port_from is not None:
                 connections.append((port_from, target_port))
         if pos is None:
@@ -620,18 +617,18 @@ class NodeViewer(QGraphicsView):
         """
         if node is None:
             if function_name in self.function_nodes:
-                # Get function node index (0-based with 0 not showing)
-                func_idx = len(self.get_node_by_function(function_name))
-                # Add function node index to name
-                function_name = f"{function_name}-{func_idx}"
+                # Add the first unused index to the name
+                index = 1
+                while f"{function_name}-{index}" in self.function_nodes:
+                    index += 1
+                function_name = f"{function_name}-{index}"
                 logger.info(
                     f"Function node '{function_name}' already exists. Creating another instance called {function_name}."
                 )
-            node_class = (
-                CommandNode
-                if "command" in self.ct.get_function_meta(function_name)
-                else FunctionNode
-            )
+            node_class = self._node_class(self.ct.get_function_meta(function_name))
+            if node_class is PlotNode:
+                # Not the view of an earlier node with this name
+                kwargs.setdefault("view", None)
             node = node_class(self.ct, name=function_name, **kwargs or {})
         else:
             function_name = node.name
@@ -645,6 +642,13 @@ class NodeViewer(QGraphicsView):
             node.files_button.toggled.connect(self._update_run_controls)
 
         return node
+
+    @staticmethod
+    def _node_class(meta: dict) -> type[FunctionNode]:
+        """Return the class of the nodes of a function."""
+        if meta.get("plot_node"):
+            return PlotNode
+        return CommandNode if "command" in meta else FunctionNode
 
     def open_data_console(self, output=None) -> None:
         """Open the Python console and load the data of an output into it.
@@ -928,7 +932,7 @@ class NodeViewer(QGraphicsView):
         func_nodes = [
             self.function_nodes[fn]
             for fn in self.function_nodes
-            if re.match(rf"{name}[-\d]*", fn)
+            if re.fullmatch(rf"{re.escape(name)}(-\d+)?", fn)
         ]
         if len(func_nodes) == 0:
             raise KeyError(f"Function '{name}' not found in project.")
@@ -947,7 +951,14 @@ class NodeViewer(QGraphicsView):
             Function metadata before the reload, keyed by function name.
         """
         updated = False
+        changed_views = {
+            *old_functions,
+            *(self._renamed_functions.get(name) for name in old_functions),
+        }
         for name, node in list(self.function_nodes.items()):
+            if isinstance(node, PlotNode) and node.view in changed_views:
+                node.reload_view()
+                updated = True
             base_name = name
             if base_name not in old_functions:
                 match = re.fullmatch(r"(.+)-\d+", name)
@@ -963,8 +974,7 @@ class NodeViewer(QGraphicsView):
             if new_meta is None:
                 self.remove_node(node, force=True, refresh=False)
                 continue
-            node_class = CommandNode if "command" in new_meta else FunctionNode
-            new_node = node_class(
+            new_node = self._node_class(new_meta)(
                 self.ct,
                 name=new_name,
                 save_outputs=node.save_settings(),
@@ -1082,6 +1092,7 @@ class NodeViewer(QGraphicsView):
             "InputNode": InputNode,
             "FunctionNode": FunctionNode,
             "CommandNode": CommandNode,
+            "PlotNode": PlotNode,
         }
         # A node that cannot be loaded is reported and removed with its connections.
         for node_id, node_info in viewer_dict["nodes"].items():
@@ -1365,6 +1376,8 @@ class NodeViewer(QGraphicsView):
             if name in function_names or (match and match.group(1) in function_names):
                 self.remove_node(node, force=True, refresh=False)
                 removed = True
+            elif isinstance(node, PlotNode) and node.view in function_names:
+                node.reload_view()
         if removed:
             self._update_run_controls()
 
@@ -1414,6 +1427,9 @@ class NodeViewer(QGraphicsView):
             meta = self.ct.get_function_meta(node.name)["inputs"]
             found = None
             for port in node.inputs:
+                if port.name not in meta:
+                    # Not used by the view of a plot node
+                    continue
                 sources = route_order(inputs.get(port, []))
                 if not sources:
                     continue
@@ -2012,7 +2028,7 @@ class NodeViewer(QGraphicsView):
             source.name
             for node in nodes
             for port in node.inputs
-            for source in port.connected_ports
+            for source in port.execution_connected_ports
             if source.node is self._input_node
             and source.name in ASSOCIATED_DATA
             and not source.isEnabled()
@@ -2030,7 +2046,7 @@ class NodeViewer(QGraphicsView):
             f"{node.name}: {port.name} ({missing[source.name]})"
             for node in nodes
             for port in node.inputs
-            for source in port.connected_ports
+            for source in port.execution_connected_ports
             if source.node is self._input_node and source.name in missing
         ]
 
@@ -2336,6 +2352,22 @@ class NodeViewer(QGraphicsView):
                 return port
         return None
 
+    def _add_plot_menu(self, menu: QMenu, port: Port, connected: dict) -> None:
+        """Add the views for the data of an output to its context menu."""
+        views = self.ct.type_views(self.ct.data_type(port.name, port.accepted_ports))
+        if not views or not self.ct.is_plot_node(PLOT_NODE):
+            return
+        plot_menu = menu.addMenu(icon("show_plots"), "Plot")
+        for view, title in views.items():
+            action = QAction(title, plot_menu)
+            action.triggered.connect(
+                lambda checked=False, view=view: self.add_function_node(
+                    PLOT_NODE, connected=connected, view=view
+                )
+            )
+            plot_menu.addAction(action)
+        menu.addSeparator()
+
     def _show_port_context_menu(self, port: Port, event) -> None:
         """Show context menu with actions specific to a single port."""
         if not port.isEnabled():
@@ -2367,8 +2399,13 @@ class NodeViewer(QGraphicsView):
             if port.port_type == "out"
             else {port.name: {"type": "out", "port_to": port}}
         )
+        if port.port_type == "out":
+            funcs.discard(PLOT_NODE)
+            self._add_plot_menu(menu, port, connected)
         # Sort funcs alphabetically
-        funcs = sorted(funcs)
+        funcs = sorted(
+            name for name in funcs if not is_view(name, self.ct.function_meta[name])
+        )
         for func_name in funcs:
             func_meta = self.ct.get_function_meta(func_name)
             cls_name = func_meta.get("class_name")
@@ -3075,7 +3112,12 @@ class NodeViewer(QGraphicsView):
                     sources.remove(output_port)
         if output_port not in inputs[input_port]:
             inputs[input_port].append(output_port)
-        datatypes = {self._datatype(port) for port in inputs[input_port]}
+        if isinstance(target, PlotNode) and input_port.name == DATA:
+            datatypes = {
+                target.type_of(port) or port.name for port in inputs[input_port]
+            }
+        else:
+            datatypes = {self._datatype(port) for port in inputs[input_port]}
         message = None
         if self._closes_cycle(inputs, output_port.node, input_port.node):
             message = (

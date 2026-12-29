@@ -107,6 +107,18 @@ from mne_nodes.backend.package_utils import (
 )
 from mne_nodes.backend.pipeline_utils import delete_closed_windows, wait_for_plots
 from mne_nodes.backend.plot_images import close_kept_plots
+from mne_nodes.backend.plot_views import (
+    DATA,
+    PLOT_NODE,
+    VIEW,
+    data_type,
+    is_plot_node_name,
+    is_view,
+    plot_nodes,
+    type_views,
+    view_meta,
+    view_types,
+)
 from mne_nodes.backend.plugin_package import (
     FunctionSource,
     check_plugin_import_name,
@@ -129,6 +141,13 @@ from mne_nodes.logger import logger
 # Raise it, with a migration on loading, when older pipeline files need one.
 # Version 2 stores the settings of the dataset with it, see dataset_profile.py.
 PIPELINE_FORMAT_VERSION = 2
+
+
+def builtin_nodes() -> dict[str, dict[str, Any]]:
+    """Return the configuration of the nodes which are part of mne-nodes."""
+    return {**freesurfer_nodes(), **report_nodes(), **plot_nodes()}
+
+
 # Settings stored in the dataset profile instead of the pipeline file
 profile_defaults = {
     "selected_inputs": {},  # BIDS entity values as keys for lists
@@ -274,7 +293,9 @@ class Controller:
         # Source files of installed plugins, found again in each session
         self.package_plugin_paths: dict[str, dict[str, Any]] = {}
         # Functions of plugins, which replace built-in nodes of the same name
-        self.function_meta = {**freesurfer_nodes(), **report_nodes()}
+        self.function_meta = builtin_nodes()
+        # Metadata of plot nodes by view, with the plugin function it was made from
+        self._plot_metas: dict[str, tuple] = {}
         # Built-in read/write functions, which are not shown as nodes
         self.io_meta = io_functions()
         self.installed_plugins: dict[str, dict[str, Any]] = {}
@@ -1116,6 +1137,7 @@ class Controller:
         snapshot._profile = deepcopy(self.dataset_profile())
         snapshot._profile_dirty = False
         snapshot.function_meta = deepcopy(self.function_meta)
+        snapshot._plot_metas = {}
         snapshot._config_path = None
         # Workers must not notify the GUI.
         snapshot.signals = ControllerSignals()
@@ -1235,6 +1257,9 @@ class Controller:
         """
         conditions = {}
         for node, values in config.get("parameters", {}).items():
+            if self.is_plot_node(node):
+                # Their metadata depends on the pipeline, which is not loaded yet.
+                continue
             try:
                 parameter = condition_parameter(self.get_function_meta(node))
             except KeyError:
@@ -2360,21 +2385,23 @@ class Controller:
 
     def parameter(self, parameter_name: str, function_name: str) -> Any:
         """Get a specific parameter from the project parameters."""
-        parameters = self.get("parameters")
         if is_subjects_dir(parameter_name):
             # Set for the dataset, not for single nodes
             return self.subjects_dir
-        elif parameter_name == self._condition_parameter(function_name):
+        if parameter_name == self._condition_parameter(function_name):
             # Conditions are stored with the dataset defining them.
             choices = self._condition_choices().get(function_name, {})
             if parameter_name in choices:
                 return choices[parameter_name]
             # Not yet moved from a pipeline file of an earlier version
-            legacy = parameters.get(function_name, {})
+            legacy = self.get("parameters").get(function_name, {})
             if parameter_name in legacy:
                 return legacy[parameter_name]
             return self.get_default(parameter_name, function_name)
-        elif parameter_name not in parameters.get(function_name, {}):
+
+        parameters = self.get("parameters")
+        values = self._parameter_values(parameters, function_name, parameter_name)
+        if parameter_name not in values:
             # logger.debug(
             #     f"Parameter '{parameter_name}' not found in project for function '{function_name}'. Setting default value."
             # )
@@ -2382,7 +2409,26 @@ class Controller:
             self.set_parameter(parameter_name, value, function_name)
             return value
 
-        return parameters[function_name][parameter_name]
+        return values[parameter_name]
+
+    def has_parameter(self, parameter_name: str, function_name: str) -> bool:
+        """Whether a value of a parameter is stored."""
+        parameters = self.get("parameters")
+        values = self._parameter_values(parameters, function_name, parameter_name)
+        return parameter_name in values
+
+    def _parameter_values(
+        self, parameters: dict, function_name: str, parameter_name: str
+    ) -> dict:
+        """Return the stored parameters of a node, which can be changed in place.
+
+        A plot node keeps those of each view, so that they are back after trying
+        another view.
+        """
+        values = parameters.setdefault(function_name, {})
+        if parameter_name == VIEW or not self.is_plot_node(function_name):
+            return values
+        return values.setdefault(values.get(VIEW) or DATA, {})
 
     def set_parameter(
         self, parameter_name: str, value: Any, function_name: str
@@ -2398,9 +2444,8 @@ class Controller:
             self._delayed_flush()
             return
         parameters = self.get("parameters")
-        if function_name not in parameters:
-            parameters[function_name] = {}
-        parameters[function_name][parameter_name] = value
+        values = self._parameter_values(parameters, function_name, parameter_name)
+        values[parameter_name] = value
         self.set("parameters", parameters)
 
     def _condition_parameter(self, function_name: str) -> str | None:
@@ -3451,8 +3496,7 @@ class Controller:
             if pm.get("plugin") == plugin_name and not pm.get("builtin")
         }
         # Built-in nodes are available again without the plugin replacing them.
-        nodes = {**freesurfer_nodes(), **report_nodes()}
-        builtin = {fn: pm for fn, pm in nodes.items() if fn in removed}
+        builtin = {fn: pm for fn, pm in builtin_nodes().items() if fn in removed}
         self.function_meta.update(builtin)
         functions_to_remove = [fn for fn in removed if fn not in builtin]
 
@@ -3607,6 +3651,12 @@ class Controller:
             return nodes[base] + index if base in nodes else name
 
         parameters = self.get("parameters")
+        for name, values in parameters.items():
+            if self.is_plot_node(name) and (view := values.get(VIEW)) in nodes:
+                values[VIEW] = nodes[view]
+            if self.is_plot_node(name):
+                for old in nodes.keys() & values.keys():
+                    values[nodes[old]] = values.pop(old)
         self.set("parameters", {renamed(name): v for name, v in parameters.items()})
         choices = self._condition_choices()
         if any(renamed(name) != name for name in choices):
@@ -3616,7 +3666,7 @@ class Controller:
             self._profile_dirty = True
         node_config = deepcopy(self.get("node_config"))
         for node in node_config.get("nodes", {}).values():
-            if node.get("class") in ("FunctionNode", "CommandNode"):
+            if node.get("class") in ("FunctionNode", "CommandNode", "PlotNode"):
                 node["name"] = renamed(node["name"])
         self.set("node_config", node_config)
         if nodes:
@@ -3628,8 +3678,51 @@ class Controller:
         for name in (function_name, match and match.group(1)):
             for metadata in (self.function_meta, self.io_meta):
                 if name in metadata:
-                    return metadata[name]
+                    meta = metadata[name]
+                    if meta.get("plot_node"):
+                        return self._plot_meta(function_name, meta)
+                    return meta
         raise KeyError(f"Function '{function_name}' not found in function meta.")
+
+    def is_plot_node(self, function_name: str) -> bool:
+        """Whether a node is a plot node, whose view defines its metadata."""
+        if not is_plot_node_name(function_name):
+            return False
+        # A plugin function with this name replaces the plot node.
+        return bool(self.function_meta.get(PLOT_NODE, {}).get("plot_node"))
+
+    def _plot_meta(self, function_name: str, meta: dict[str, Any]) -> dict[str, Any]:
+        """Return the metadata of a plot node with its view."""
+        view = self.get("parameters").get(function_name, {}).get(VIEW)
+        if view is None:
+            return meta
+        # The function of a plugin's view, which changes when it is reloaded
+        source = self.function_meta.get(view)
+        cached = self._plot_metas.get(view)
+        if cached is None or cached[0] is not source:
+            cached = source, view_meta(view, self.function_meta)
+            self._plot_metas[view] = cached
+        # E.g. of a plugin which is not installed. The node keeps its settings.
+        return cached[1] or {**meta, "missing_view": view}
+
+    def set_view(self, function_name: str, view: str | None) -> None:
+        """Choose the view of a plot node."""
+        self.set_parameter(VIEW, view, function_name)
+
+    def data_type(self, output: str, accepted_ports: list[str]) -> str | None:
+        """Return the type of data of an output for plot nodes, if it has one."""
+        if output in self.raw_types:
+            return "raw"
+        return data_type([output, *accepted_ports], self.function_meta)
+
+    def view_type(self, view: str | None) -> str | None:
+        """Return a type of data that a view of plot nodes shows, if it is known."""
+        kinds = view_types(view, self.function_meta) if view else []
+        return next(iter(kinds), None)
+
+    def type_views(self, kind: str | None) -> dict[str, str]:
+        """Return the titles of the views of a plot node for a type of data."""
+        return type_views(kind, self.function_meta)
 
     def get_description(
         self, function_name: str, parameter_name: str | None = None
@@ -3694,12 +3787,13 @@ class Controller:
     def get_functions_categorized(self) -> dict[str, list[str]]:
         """Get the functions categorized by their category and subcategory.
 
-        Functions loading or saving the data of ports are not offered as nodes.
+        Functions loading or saving the data of ports and those which are views of
+        the plot node are not offered as nodes.
         """
         categorized = {}
         io_functions = self.io_override_functions()
         for func_name, func_meta in self.function_meta.items():
-            if func_name in io_functions:
+            if func_name in io_functions or is_view(func_name, func_meta):
                 continue
             category = func_meta.get("category", "Uncategorized")
             subcategory = func_meta.get("sub_category", None)
@@ -3768,7 +3862,8 @@ class Controller:
         metadata = self.get_function_meta(function_name)
         if "command" in metadata:
             raise TypeError("This node runs a command, not a Python function.")
-        if metadata.get("report"):
+        is_own = metadata.get("report") or metadata.get("plot_node")
+        if is_own and metadata.get("builtin"):
             raise TypeError("This node is part of mne-nodes.")
         plugin_name = self.get_plugin_from_function(function_name)
         name = metadata.get(

@@ -28,6 +28,7 @@ from mne_nodes.backend.coregistration import find_trans
 from mne_nodes.backend.function_meta import FIGURES, offers_figures
 from mne_nodes.backend.io_registry import resolve_function_object
 from mne_nodes.backend.pipeline_script import DATASET, node_identifier
+from mne_nodes.backend.plot_views import DATA, VIEW, receiver_input
 from mne_nodes.backend.routes import member_names, route_names
 
 # Code lines wrap at this length.
@@ -369,7 +370,9 @@ class StandaloneCodeGenerator(CodeGenerator):
                         f"The node '{name}' runs FreeSurfer or a command, which the "
                         "standalone export doesn't support yet."
                     )
-                elif meta.get("class_name") is None:
+                elif meta.get("plot_node") and "callable_name" not in meta:
+                    self._problems.append(f"Choose a view for the node '{name}'.")
+                elif receiver_input(meta) is None:
                     self._callables[name] = self._function_reference(name, meta)
         code = super().generate_code()
         if self._problems:
@@ -710,7 +713,7 @@ class StandaloneCodeGenerator(CodeGenerator):
     ):
         name = n["name"]
         meta = self.ct.get_function_meta(name)
-        receiver = meta["class_name"].lower() if meta.get("class_name") else None
+        receiver = receiver_input(meta)
         if name not in self._callables and receiver not in arguments:
             if receiver is not None:
                 self._problems.append(
@@ -770,6 +773,8 @@ class StandaloneCodeGenerator(CodeGenerator):
                 parameter: value["leaf"](route, key, last_route)
                 for parameter, value in inputs.items()
             }
+            if meta.get("plot_node") and receiver is None and DATA in values:
+                values = {meta["argument"]: values.pop(DATA), **values}
             if selecting is not None:
                 values[selecting] = "condition"
             if receiver is not None:
@@ -926,7 +931,7 @@ class StandaloneCodeGenerator(CodeGenerator):
             signature = {}
         code = {}
         for key, value in self.ct.func_parameters(name).items():
-            if key == selecting:
+            if key == selecting or (key == VIEW and meta.get("plot_node")):
                 continue
             default = getattr(signature.get(key), "default", inspect.Parameter.empty)
             try:

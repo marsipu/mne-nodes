@@ -330,6 +330,16 @@ class Port(QGraphicsItem):
             return True
         return port.name in self.accepted_ports
 
+    def _matches(self, port) -> bool:
+        """Whether the node of the input or one of the ports accepts the other."""
+        input_port, output_port = (self, port)
+        if self.port_type == "out":
+            input_port, output_port = (port, self)
+        accepted = input_port.node.accepts(input_port, output_port)
+        if accepted is None:
+            return self._accepts(port) or port._accepts(self)
+        return accepted
+
     def compatible(self, port, verbose=True):
         """Check whether the specified port is compatible with this port.
 
@@ -361,8 +371,8 @@ class Port(QGraphicsItem):
         elif self.connected(port):
             if verbose:
                 logger.debug("Ports are already connected.")
-        # check if the ports are compatible (either side accepting the other's name).
-        elif not self._accepts(port) and not port._accepts(self):
+        # check if the ports are compatible.
+        elif not self._matches(port):
             if verbose:
                 logger.debug("Ports are not compatible.")
         else:
@@ -429,6 +439,7 @@ class Port(QGraphicsItem):
                 f"Scene not found, could not draw pipe from "
                 f"{self.name} to {target_port.name}."
             )
+        input_port.node.connection_changed(input_port)
 
         # Emit Signal
         self.node.viewer.PortConnected.emit(input_port, output_port)
@@ -452,9 +463,9 @@ class Port(QGraphicsItem):
             return [
                 port
                 for port in self.connected_ports
-                if self in port.node.used_sources(port.connected_ports)
+                if self in port.node.used_sources(port.connected_ports, port)
             ]
-        sources = self.node.used_sources(self.connected_ports)
+        sources = self.node.used_sources(self.connected_ports, self)
         return route_order(sources) if len(sources) > 1 else sources
 
     def disconnect_from(self, target_port=None):
@@ -482,6 +493,8 @@ class Port(QGraphicsItem):
         if rm_pipe is not None:
             rm_pipe.delete()
         (self if self.port_type == "out" else target_port).node.update_hidden_outputs()
+        input_port = self if self.port_type == "in" else target_port
+        input_port.node.connection_changed(input_port)
 
         # emit signal
         if self.port_type == "in":

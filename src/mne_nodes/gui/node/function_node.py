@@ -22,6 +22,7 @@ from mne_nodes.backend.function_meta import (
     offers_figures,
 )
 from mne_nodes.backend.package_utils import unload_source_modules
+from mne_nodes.backend.plot_views import VIEW
 from mne_nodes.backend.plugin_package import get_plugin_source
 from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.dialogs import ErrorDialog
@@ -50,11 +51,30 @@ from mne_nodes.gui.widget_registry import dialog_parent
 # Nodes with more parameters scroll them, at most this high.
 _SCROLL_PARAMETERS = 8
 _MAX_PANEL_HEIGHT = 320
+# Name of the button showing rarely needed parameters
+MORE_PARAMETERS = "moreParameters"
 
 
 def _set_changed(frame: QFrame, changed: bool) -> None:
     """Mark a parameter row as changed since its node last ran."""
     set_style_property(frame, "changed", changed)
+
+
+def _more_button(frames: list[QFrame]) -> QToolButton:
+    """Return a button to show the rows of rarely needed parameters."""
+    button = QToolButton()
+    button.setObjectName(MORE_PARAMETERS)
+    button.setCheckable(True)
+    button.setText(f"{len(frames)} more parameters")
+    button.setToolTip("Show or hide the parameters which are rarely needed")
+
+    def show_frames(visible):
+        for frame in frames:
+            frame.setVisible(visible)
+
+    button.toggled.connect(show_frames)
+    show_frames(False)
+    return button
 
 
 def create_parameter_panel(
@@ -94,6 +114,8 @@ def create_parameter_panel(
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(2)
     guis, frames = {}, {}
+    # Rarely needed parameters, shown with a button unless they are changed
+    hidden = []
     for param_name, param_kwargs in func_meta["parameters"].items():
         if is_subjects_dir(param_name):
             # Set for the dataset in the BIDS menu
@@ -101,7 +123,14 @@ def create_parameter_panel(
         if param_name == "overwrite" and ct.writes_subject_files(node_name):
             # Replaced by the overwrite button of the node
             continue
+        if param_name == VIEW and func_meta.get("plot_node"):
+            # Chosen at the top of the node
+            continue
         param_kwargs = deepcopy(param_kwargs)
+        if param_kwargs.pop("advanced", False):
+            value = ct.parameter(param_name, node_name)
+            if repr(value) == repr(ct.get_default(param_name, node_name)):
+                hidden.append(param_name)
         param_kwargs["groupbox_layout"] = False
         param_kwargs["description"] = ct.get_description(node_name, param_name)
         gui = getattr(parameter, param_kwargs.pop("gui"))
@@ -124,6 +153,11 @@ def create_parameter_panel(
             lambda _value, name=param_name: on_changed(name)
         )
     parameter.align_titles(guis.values())
+    if hidden:
+        layout.addWidget(
+            _more_button([frames[name] for name in hidden]),
+            alignment=Qt.AlignmentFlag.AlignLeft,
+        )
     if not scroll or len(guis) <= _SCROLL_PARAMETERS:
         return content, guis, frames
     panel = QScrollArea()
@@ -223,21 +257,7 @@ class FunctionNode(BaseNode):
         # Set Tooltip
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
-        for input_name, input_kwargs in func_meta["inputs"].items():
-            accepted_ports = [input_name, *input_kwargs.get("accepted_ports", [])]
-            if input_name == "raw":
-                accepted_ports += [*ct.raw_datatypes]
-            if input_kwargs.get("accepts_any"):
-                accepted_ports = []
-            optional = input_kwargs.get("optional", False)
-            port = self.add_input(
-                input_name,
-                multi_connection=True,
-                accepted_ports=accepted_ports,
-                optional=optional,
-                old_id=old_ids.get(("in", input_name)),
-            )
-            port.optional = optional
+        self.create_inputs(func_meta["inputs"], old_ids)
         for output_name, output_kwargs in func_meta["outputs"].items():
             accepted_ports = [output_name, *output_kwargs.get("accepted_ports", [])]
             if output_name == "raw":
@@ -297,20 +317,8 @@ class FunctionNode(BaseNode):
         if save_outputs is not None:
             self.set_saved_outputs(save_outputs)
         # Initialize the parameters
-        self.param_box, self.parameter_guis, self.parameter_frames = (
-            create_parameter_panel(
-                ct,
-                self.name,
-                self._parameter_changed,
-                available_conditions=self.available_conditions,
-            )
-        )
         self._parameter_dialog = None
-        self.param_proxy = self.add_widget(self.param_box)
-        self._fit_parameters()
-        for gui in self.parameter_guis.values():
-            if isinstance(gui, MultiTypeGui):
-                gui.typeChanging.connect(self._parameter_type_changing)
+        self._create_parameters()
         # In compact nodes, this button in the upper-right corner replaces the
         # parameters in the node and opens them in a window.
         self.parameter_button = QToolButton()
@@ -321,6 +329,50 @@ class FunctionNode(BaseNode):
         self.header_bar.layout().addWidget(self.parameter_button)
         settings = getattr(ct, "settings", None)
         self.set_compact(bool(settings and settings.get("compact_nodes")))
+
+    def create_inputs(self, inputs: dict, old_ids: dict | None = None) -> None:
+        """Add the ports of the inputs, or update those which exist."""
+        old_ids = old_ids or {}
+        for input_name, input_kwargs in inputs.items():
+            accepted_ports = [input_name, *input_kwargs.get("accepted_ports", [])]
+            if input_name == "raw":
+                accepted_ports += [*self.ct.raw_datatypes]
+            if input_kwargs.get("accepts_any"):
+                accepted_ports = []
+            port = self.add_input(
+                input_name,
+                multi_connection=True,
+                accepted_ports=accepted_ports,
+                old_id=old_ids.get(("in", input_name)),
+            )
+            port.accepted_ports = accepted_ports
+            port.optional = input_kwargs.get("optional", False)
+
+    def _create_parameters(self) -> None:
+        """Show the parameters in the node."""
+        self.param_box, self.parameter_guis, self.parameter_frames = (
+            create_parameter_panel(
+                self.ct,
+                self.name,
+                self._parameter_changed,
+                available_conditions=self.available_conditions,
+            )
+        )
+        self.param_proxy = self.add_widget(self.param_box)
+        self._fit_parameters()
+        for gui in self.parameter_guis.values():
+            if isinstance(gui, MultiTypeGui):
+                gui.typeChanging.connect(self._parameter_type_changing)
+        more = self.param_box.findChild(QToolButton, MORE_PARAMETERS)
+        if more is not None:
+            more.toggled.connect(lambda: self._parameter_type_changing(False))
+
+    def replace_parameters(self) -> None:
+        """Show the parameters of the current metadata instead of the previous ones."""
+        self.widgets.remove(self.param_proxy)
+        self.remove_proxy(self.param_proxy)
+        self._create_parameters()
+        self.set_compact(self._compact)
 
     def _add_files_button(self, checked: bool) -> None:
         """Add a button to run a node again whose files are up to date."""
@@ -576,6 +628,7 @@ class FunctionNode(BaseNode):
 
     def set_compact(self, compact: bool) -> None:
         """Hide the parameters in the node and edit them in a window instead."""
+        self._compact = compact
         has_parameters = bool(self.parameter_guis)
         self.param_proxy.setVisible(has_parameters and not compact)
         self.parameter_button.setVisible(has_parameters and compact)
@@ -677,7 +730,7 @@ class FunctionNode(BaseNode):
             if isinstance(port.node, FunctionNode)
         )
 
-    def used_sources(self, ports: list) -> list:
+    def used_sources(self, ports: list, input_port) -> list:
         """Leave out results of groups in a report per recording without groups.
 
         If no group is selected, the report shows its other contents.
@@ -828,8 +881,9 @@ class FunctionNode(BaseNode):
         if frame is None:
             return
         _set_changed(frame, dirty)
-        if self._parameter_dialog is not None:
-            _set_changed(self._parameter_dialog.frames[parameter_name], dirty)
+        frames = getattr(self._parameter_dialog, "frames", {})
+        if parameter_name in frames:
+            _set_changed(frames[parameter_name], dirty)
 
     def mouseDoubleClickEvent(self, event):
         """Open the function in its plugin, editable for local plugin sources."""

@@ -75,13 +75,19 @@ jobs:
           python - << 'EOF' >> "$GITHUB_OUTPUT"
           import json
           import subprocess
-          path = "src/mne_nodes/resources/mne_io.json"
-          old = json.loads(subprocess.check_output(["git", "show", f"HEAD:{path}"]))
-          with open(path, encoding="utf-8") as file:
-              new = json.load(file)
-          old.pop("mne_version")
-          new.pop("mne_version")
-          print(f"changed={str(old != new).lower()}")
+          changed = False
+          # The views of the plot node are written next to the I/O registry.
+          for name in ("mne_io.json", "mne_plots.json"):
+              path = f"src/mne_nodes/resources/{name}"
+              old = json.loads(
+                  subprocess.check_output(["git", "show", f"HEAD:{path}"])
+              )
+              with open(path, encoding="utf-8") as file:
+                  new = json.load(file)
+              old.pop("mne_version", None)
+              new.pop("mne_version", None)
+              changed |= old != new
+          print(f"changed={str(changed).lower()}")
           EOF
       - name: Open a pull request
         if: steps.compare.outputs.changed == 'true'

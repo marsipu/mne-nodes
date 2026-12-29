@@ -542,9 +542,25 @@ class BaseNode(QGraphicsItem):
             for p in self.outputs
         }
 
-    def used_sources(self, ports: list) -> list:
+    def used_sources(self, ports: list, input_port) -> list:
         """Return the outputs connected to an input which the node uses."""
         return ports
+
+    def accepts(self, input_port, output_port) -> bool | None:
+        """Whether an input of this node takes an output, None to compare their names."""
+        return None
+
+    def connection_changed(self, input_port) -> None:
+        """React to an output connected to or disconnected from an input."""
+
+    def matching_port(self, target_port):
+        """Return the port of a new node to connect to *target_port*, if any."""
+        return self.port(
+            port_type="in" if target_port.port_type == "out" else "out",
+            port_name=target_port.name,
+            include_accepted=True,
+            accepted_ports=target_port.accepted_ports,
+        )
 
     def update_hidden_outputs(self, dragged_input=None) -> None:
         """Show or hide outputs which are only shown when needed."""
@@ -609,6 +625,19 @@ class BaseNode(QGraphicsItem):
         if viewer is not None:
             viewer.auto_layout_nodes(nodes=list(viewer.nodes.values()))
 
+    @staticmethod
+    def remove_proxy(proxy) -> None:
+        """Remove an embedded widget from the scene and delete it."""
+        widget = proxy.widget()
+        if widget is not None:
+            # Detached, it would be a visible window until it is deleted.
+            widget.hide()
+            proxy.setWidget(None)
+            widget.deleteLater()
+        proxy.setParentItem(None)
+        if proxy.scene() is not None:
+            proxy.scene().removeItem(proxy)
+
     def delete(self):
         """Remove node and owned graphics/widget objects from the scene."""
         # Remove ports and any connected pipes first.
@@ -618,17 +647,8 @@ class BaseNode(QGraphicsItem):
         # lingering QWidget ownership chains during Qt teardown.
         proxy_widgets = [*self.widgets, *self.output_bars.values(), self.header_proxy]
         for proxy in proxy_widgets:
-            if proxy is None:
-                continue
-            widget = proxy.widget()
-            if widget is not None:
-                # Detached, it would be a visible window until it is deleted.
-                widget.hide()
-                proxy.setWidget(None)
-                widget.deleteLater()
-            proxy.setParentItem(None)
-            if proxy.scene() is not None:
-                proxy.scene().removeItem(proxy)
+            if proxy is not None:
+                self.remove_proxy(proxy)
 
         self.widgets.clear()
         self.output_bars.clear()

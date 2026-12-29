@@ -54,6 +54,24 @@ Branches keep independent data: a node changes its own copy of the data it
 gets. To process the same data in several steps, connect the nodes one after
 another.
 
+### Plot data
+
+To plot any result, right-click its output and choose a view under **Plot**, or add the
+node **plot** and connect the data. The node recognizes the type of the data and offers
+the views for it, e.g. **Time courses with topomaps** or **Topomaps** for evoked data. It has
+the inputs and parameters of the chosen view. Rarely needed parameters are behind a button
+below the others.
+
+Choose another view at the top of the node at any time. The parameters are kept for each
+view. If you connect data of another type, the node changes to the first view for it.
+Inputs which only another view uses stay connected, but are faded and ignored. To show the
+same data in two views, add a second **plot** node.
+
+The views cover the plot functions of MNE-Python, and
+[plugins can add their own](../development/plugin_format.md#views-of-the-plot-node).
+Functions the **plot** node covers are no longer listed when you add nodes, but keep
+working in existing pipelines.
+
 ### Compare analysis routes
 
 Connect several outputs of the same data type to one input to compare

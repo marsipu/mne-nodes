@@ -23,6 +23,8 @@ authors. Versions up to 0.1.1 are described on the
   Older versions of mne-nodes need the plugin for the `recon-all` node.
 * Older versions of mne-nodes do not know the report node and the **figures** output of
   plot nodes. Remove report nodes before you open a pipeline there.
+* Older versions of mne-nodes do not know the **plot** node and open pipelines without it.
+  Saving the pipeline there removes it.
 * Older versions of mne-nodes ignore the **Save** and **Show** buttons of plot nodes. The
   pipeline options `save_plots` and `show_plots` had no effect and are removed when a
   pipeline is saved.
@@ -34,6 +36,15 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Added
 
+* Plot any data with the new node `plot`. It recognizes the type of the connected data,
+  offers the views for it and shows their inputs and parameters, so you no longer need to
+  find the plot function for each type. Right-click an output and choose a view under
+  **Plot**. The views cover the plot functions of MNE-Python. The separate nodes for them
+  are no longer listed, but keep working in existing pipelines. See
+  [Plot data](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#plot-data).
+* Plugins can add views to the `plot` node with `"plot_for"` in the configuration of a
+  function, and hide rarely needed parameters behind a button with `"advanced"`. See
+  [Views of the plot node](https://marsipu.github.io/mne-nodes/development/plugin_format.html#views-of-the-plot-node).
 * Check recordings by a regular expression for their file names with a button below lists
   of recordings. See
   [Select recordings](https://marsipu.github.io/mne-nodes/user-guide/data.html#select-recordings).

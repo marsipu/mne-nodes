@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 
+import matplotlib.pyplot as plt
 import mne
 import numpy as np
 
@@ -74,6 +75,9 @@ def test_standalone_export(ct, tmp_path, monkeypatch):
     from tests._test_utils import run_generated
 
     monkeypatch.setattr(ct, "wait_for_plots", lambda: None)
+    # Showing plots doesn't wait, also in the standalone script.
+    monkeypatch.setenv("MPLBACKEND", "agg")
+    plt.switch_backend("agg")
     plugin = tmp_path / "standalone_steps"
     plugin.mkdir()
     (plugin / "standalone_steps.py").write_text(PLUGIN, encoding="utf-8")
@@ -99,6 +103,10 @@ def test_standalone_export(ct, tmp_path, monkeypatch):
     ct.set_parameter("h_freq", 20.0, "filter_raw-1")
     ct.set_parameter("tmax", 0.4, "make_epochs")
     ct.set_parameter("condition", ["auditory", "visual"], "compute_evoked")
+
+    ct.set_view("plot", "Evoked.plot_joint")
+    ct.set_parameter("title", "Joint plot", "plot")
+    ct.set_view("plot-1", "plot_compare_evokeds")
 
     def node(name, inputs, outputs, checked=False, dataset=()):
         return {
@@ -136,6 +144,12 @@ def test_standalone_export(ct, tmp_path, monkeypatch):
                 {"evoked": ["grand_average_evoked"]},
                 checked=True,
             ),
+            # Views calling a method of the data and a function
+            *(
+                node(name, {"data": (["compute_evoked"], ["evoked"])}, {})
+                | {"condition_inputs": ["data"], "output_ports": {}}
+                for name in ("plot", "plot-1")
+            ),
         ],
         "group": [
             node(
@@ -156,6 +170,8 @@ def test_standalone_export(ct, tmp_path, monkeypatch):
     results = tmp_path / "standalone"
     code = StandaloneCodeGenerator(ct, sequence, results_root=results).code
     assert "mne_nodes" not in code
+    assert '.plot_joint(title="Joint plot")' in code
+    assert "mne.viz.plot_compare_evokeds(" in code
     script = tmp_path / "standalone_pipeline.py"
     script.write_text(code, encoding="utf-8")
     # The script runs with mne-nodes not importable.

@@ -61,6 +61,7 @@ from mne_nodes.backend.plot_collection import (
     start_plot_node,
 )
 from mne_nodes.backend.plot_images import PLOT_SUFFIX, PLOTS_FOLDER, remove_plots
+from mne_nodes.backend.plot_views import draw, view_function
 from mne_nodes.backend.plot_windows import count_saved_plots, sync_plot_windows
 from mne_nodes.backend.provenance import (
     adopt_legacy_result,
@@ -549,6 +550,9 @@ class Pipeline:
                 return name.split(".")[-1]
             return getattr(importlib.import_module(meta["module_name"]), name)
         meta = ct.get_function_meta(name)
+        if meta.get("plot_node"):
+            plugin = ct.plugins.get(meta.get("plugin"))
+            return partial(draw, meta, view_function(meta, plugin))
         callable_name = meta.get("callable_name", re.sub(r"-\d+$", "", name))
         if meta.get("class_name") is not None:
             # Called on the instance passed for the class, e.g. "raw".

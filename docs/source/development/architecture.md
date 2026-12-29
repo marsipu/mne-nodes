@@ -169,6 +169,18 @@ is connected. The generated script then calls them with `capture_figures=True` a
 and groups. Paths of reports are sent like the status, from workers to the run and from
 there to the app, which opens them. Standalone scripts leave out reports.
 
+### Plot node
+
+`backend.plot_views` defines the built-in node `plot`. Its parameter `view` is the name of a
+function, and `Controller.get_function_meta` returns the inputs and parameters of this
+view for the node, so runs, exports and the GUI need no special handling. The other
+parameters are stored per view, in `parameters[node][view]`. The views and types of data
+are in `resources/mne_plots.json`, see
+[implementation notes](internals.md#mne-port-aliases), and those of plugins in their
+configuration. The pipeline calls `plot_views.draw`, which calls the function, or the method
+of the data. `gui.node.plot_node.PlotNode` updates its ports and parameters when the
+view or the type of the connected data changes.
+
 ### Python console
 
 `gui.data_console.DataConsole` shows the data of outputs in a console
