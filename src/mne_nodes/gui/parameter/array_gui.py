@@ -5,20 +5,22 @@ from typing import Any
 import numpy as np
 from qtpy.QtCore import QAbstractTableModel, Qt
 from qtpy.QtWidgets import (
-    QComboBox,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QSpinBox,
-    QStackedLayout,
     QTableView,
     QVBoxLayout,
     QWidget,
 )
 
-from .param import Param
+from mne_nodes.gui.gui_theme import set_style_property
+
+from .param import LineEdit, Param, icon_button
 from .utils import eval_param
+
+# Larger arrays are only shown in the table.
+_MAX_SHOWN = 20
+_TABLE_HEIGHT = 180
 
 
 class _ArraySliceModel(QAbstractTableModel):
@@ -93,20 +95,12 @@ class _ArraySliceModel(QAbstractTableModel):
 class ArrayGui(Param):
     """Parameter GUI for numpy arrays of up to 10 dimensions.
 
-    Provides two input modes, switchable via a combo-box:
-
-    **table**
-        An editable :class:`~qtpy.QtWidgets.QTableView` that always shows the
-        2-D slice selected by the dimension :class:`~qtpy.QtWidgets.QSpinBox`
-        widgets (one per extra dimension beyond the last two).  Only the
-        currently-visible cells are queried by Qt, so even arrays like
-        300×20 000×5 000 remain responsive.  An empty array can be
-        initialised when no value is present.
-
-    **expr**
-        A :class:`~qtpy.QtWidgets.QLineEdit` in which the user types any
-        NumPy expression (``np`` is available in the evaluation namespace).
-        The result is displayed next to the input field.
+    The field takes any NumPy expression (``np`` is available in the evaluation
+    namespace) or a list of numbers. A button shows an editable
+    :class:`~qtpy.QtWidgets.QTableView` below it with the 2-D slice selected by the
+    :class:`~qtpy.QtWidgets.QSpinBox` widgets, one per extra dimension beyond the
+    last two. Only the currently-visible cells are queried by Qt, so even arrays like
+    300×20 000×5 000 remain responsive.
 
     Parameters
     ----------
@@ -123,17 +117,21 @@ class ArrayGui(Param):
     def __init__(self, dtype: Any = None, **kwargs: Any):
         # Param.__init__ loads persisted data, including the expression cache.
         self._param_exp: str | None = None
+        # Whether the assigned value is the result of the expression
+        self._keep_expression = False
         self.dtype = np.dtype(dtype) if dtype is not None else None
         super().__init__(**kwargs)
 
-        # ── mode selector ──────────────────────────────────────────────────
-        self._mode_cmbx = QComboBox()
-        self._mode_cmbx.addItems(["table", "expr"])
-        self._mode_cmbx.activated.connect(self._on_mode_changed)
+        # ── expression ─────────────────────────────────────────────────────
+        self._expr_edit = LineEdit()
+        self._expr_edit.editingFinished.connect(self._on_expr_changed)
+        # The text for the current value, to tell when the user changed it
+        self._shown_text = ""
+        self._table_button = icon_button("table", "Show or hide the table")
+        self._table_button.setCheckable(True)
+        self._table_button.toggled.connect(self._show_table)
 
-        self._stack = QStackedLayout()
-
-        # ── TABLE mode ─────────────────────────────────────────────────────
+        # ── table ──────────────────────────────────────────────────────────
         self._table_widget = QWidget()
         table_outer = QVBoxLayout()
         table_outer.setContentsMargins(0, 0, 0, 0)
@@ -153,39 +151,21 @@ class ArrayGui(Param):
         self._table_view.setModel(self._table_model)
         table_outer.addWidget(self._table_view)
         self._table_widget.setLayout(table_outer)
-        self._stack.addWidget(self._table_widget)
-
-        # ── EXPR mode ──────────────────────────────────────────────────────
-        self._expr_widget = QWidget()
-        expr_grid = QGridLayout()
-        expr_grid.setContentsMargins(0, 0, 0, 0)
-        expr_grid.addWidget(QLabel("NumPy expression"), 0, 0)
-        expr_grid.addWidget(QLabel("Result"), 0, 1)
-        self._expr_edit = QLineEdit()
-        self._expr_edit.setToolTip(
-            "Enter a NumPy expression (np is available). Example: np.zeros((3, 4))"
-        )
-        self._expr_edit.editingFinished.connect(self._on_expr_changed)
-        self._expr_display = QLabel()
-        expr_grid.addWidget(self._expr_edit, 1, 0)
-        expr_grid.addWidget(self._expr_display, 1, 1)
-        self._expr_widget.setLayout(expr_grid)
-        self._stack.addWidget(self._expr_widget)
+        self._table_view.setMaximumHeight(_TABLE_HEIGHT)
+        self._table_widget.hide()
 
         # ── parameter expression cache ───────────────────────────────────
         self._display_arr: np.ndarray | None = None
 
         # ── overall layout ─────────────────────────────────────────────────
         outer = QVBoxLayout()
-        mode_row = QHBoxLayout()
-        mode_row.addWidget(QLabel("Input mode:"))
-        mode_row.addWidget(self._mode_cmbx)
-        mode_row.addStretch()
-        outer.addLayout(mode_row)
-        outer.addLayout(self._stack)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        row.addWidget(self._expr_edit)
+        row.addWidget(self._table_button)
+        outer.addLayout(row)
+        outer.addWidget(self._table_widget)
         self.init_ui(outer)
-
-    # ── mode switching ─────────────────────────────────────────────────────
 
     @staticmethod
     def _validate_dimensions(value: np.ndarray) -> np.ndarray:
@@ -201,28 +181,42 @@ class ArrayGui(Param):
         """Convert *value* to the configured NumPy dtype."""
         return self._validate_dimensions(np.asarray(value, dtype=self.dtype))
 
-    def _on_mode_changed(self, index: int):
-        self._stack.setCurrentIndex(index)
-        if index == 0 and self._display_arr is not None:
-            self._refresh_table(self._display_arr)
-        elif index == 1:
-            exp = self._param_exp if self._param_exp is not None else ""
-            self._expr_edit.setText(exp)
+    def _show_table(self, visible: bool) -> None:
+        """Show or hide the table below the field."""
+        self.sizeChanging.emit(True)
+        self._table_widget.setVisible(visible)
+        self.sizeChanging.emit(False)
 
-    # ── expr mode ──────────────────────────────────────────────────────────
+    # ── expression ─────────────────────────────────────────────────────────
 
     def _on_expr_changed(self):
-        text = self._expr_edit.text()
-        result = eval_param(text)
-        if isinstance(result, np.ndarray):
-            try:
-                self.value = self._convert_array(result)
-            except (TypeError, ValueError):
-                self._expr_display.setText("Invalid expression")
-            else:
-                self._param_exp = text
-        else:
-            self._expr_display.setText("Invalid expression")
+        text = self._expr_edit.text().strip()
+        if text == self._shown_text:
+            return
+        result = eval_param(
+            text if "," not in text or text[0] in "[(n" else f"[{text}]"
+        )
+        try:
+            if result is None:
+                raise ValueError(text)
+            array = self._convert_array(np.atleast_1d(result))
+            if array.dtype == object:
+                raise TypeError(text)
+        except (TypeError, ValueError):
+            set_style_property(self._expr_edit, "invalid", True)
+            return
+        self._param_exp = text
+        self._keep_expression = True
+        try:
+            self.value = array
+        finally:
+            self._keep_expression = False
+
+    def _value_text(self, arr: np.ndarray) -> str:
+        """Return the text for a value, empty for large arrays."""
+        if self._param_exp is not None:
+            return self._param_exp
+        return str(arr.tolist()) if arr.size <= _MAX_SHOWN else ""
 
     # ── table mode helpers ─────────────────────────────────────────────────
 
@@ -296,10 +290,16 @@ class ArrayGui(Param):
         self._display_arr = arr
         # Update table
         self._refresh_table(arr)
-        # Update expr display
-        exp = self._param_exp if self._param_exp is not None else repr(arr)
-        self._expr_edit.setText(exp)
-        self._expr_display.setText(str(arr.shape))
+        # Update the expression
+        self._shown_text = self._value_text(arr)
+        self._expr_edit.setText(self._shown_text)
+        self._expr_edit.setCursorPosition(0)
+        self._expr_edit.setPlaceholderText(f"array {arr.shape}")
+        self._expr_edit.setToolTip(
+            f"Shape: {arr.shape}\nEnter numbers like 0.1, 0.2 or a NumPy expression "
+            "like np.arange(0, 1, 0.1)."
+        )
+        set_style_property(self._expr_edit, "invalid", False)
 
     def _get_widget_value(self):
         return self._value
@@ -317,6 +317,8 @@ class ArrayGui(Param):
             new_value = eval_param(new_value)
             if not isinstance(new_value, np.ndarray):
                 new_value = None
+        elif new_value is not self._value and not self._keep_expression:
+            self._param_exp = None
         if new_value is not None:
             new_value = self._convert_array(new_value)
         if new_value is None and not self.none_select:

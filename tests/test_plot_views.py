@@ -8,7 +8,15 @@ import pytest
 from qtpy.QtWidgets import QApplication
 
 from mne_nodes.backend.array_plot import array_plot_module, plot_array
-from mne_nodes.backend.plot_views import DATA, data_type, draw, type_views, view_meta
+from mne_nodes.backend.function_meta import api_url
+from mne_nodes.backend.plot_views import (
+    DATA,
+    VIEW,
+    data_type,
+    draw,
+    type_views,
+    view_meta,
+)
 
 PLUGIN = '''
 import mne
@@ -81,6 +89,10 @@ def test_view_types():
     views = type_views("evoked", {})
     assert next(iter(views)) == "Evoked.plot_joint"
     assert {"Evoked.plot_topomap", "plot_compare_evokeds"} <= views.keys()
+    # They are named like their functions.
+    assert views["Evoked.plot_topomap"] == "plot_topomap"
+    page = "https://mne.tools/stable/generated/mne.Evoked.html#mne.Evoked.plot_topomap"
+    assert api_url("plot", view_meta("Evoked.plot_topomap", {})) == page
     # The data is an input of all views, others keep their name.
     meta = view_meta("Evoked.plot_white", {})
     assert list(meta["inputs"]) == [DATA, "noise_cov"]
@@ -107,6 +119,7 @@ def test_plot_node(ct, nodeviewer, spikes_plugin):
     evoked = evokeds.output(port_name="evokeds")
     data.connect_to(evoked)
     assert node.view == "Evoked.plot_joint"
+    assert node._title_item.toPlainText() == "plot_evoked" and node.name == "plot"
     assert not node.input(port_name="events").isVisible()
     # The row of the view fits the views of the data.
     nodeviewer.show()
@@ -121,6 +134,21 @@ def test_plot_node(ct, nodeviewer, spikes_plugin):
     data.connect_to(evoked)
     assert node.view == "Evoked.plot_topomap"
     assert ct.parameter("ch_type", node.name) is None
+
+    # The first and changed parameters are shown, the others with a button.
+    def shown():
+        frames = node.parameter_frames.items()
+        return [name for name, frame in frames if name != VIEW and not frame.isHidden()]
+
+    assert len(shown()) == 6
+    node.parameter_guis["cmap"].value = "Reds"
+    ct.settings.set("shown_parameters", "3")
+    nodeviewer.update_shown_parameters()
+    assert len(shown()) == 4 and "cmap" in shown()
+    node._more_button().click()
+    assert len(shown()) == len(node.parameter_guis)
+    node._more_button().click()
+    assert len(shown()) == 4
 
     # Inputs of other views keep their connection, but are not used.
     node.set_view("Evoked.plot_topo")

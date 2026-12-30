@@ -2,7 +2,8 @@
 
 import keyword
 
-from qtpy.QtCore import QSizeF, Qt
+from qtpy.QtCore import QSize, QSizeF, Qt
+from qtpy.QtGui import QStandardItemModel
 from qtpy.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from mne_nodes.backend.array_plot import (
@@ -16,6 +17,7 @@ from mne_nodes.backend.data_types import known_types
 from mne_nodes.backend.function_meta import expand_function_meta
 from mne_nodes.backend.plot_views import (
     DATA,
+    PLOT_NODE,
     VIEW,
     figure_input,
     is_figure,
@@ -33,15 +35,30 @@ from mne_nodes.gui.widgets.misc_widgets import ComboBox
 _KEEP_VIEW = object()
 
 
+class _ViewModel(QStandardItemModel):
+    """List of views, whose tooltips are made on demand from the docstrings."""
+
+    def __init__(self, tooltip, parent=None):
+        super().__init__(parent)
+        self._tooltip = tooltip
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        """Return the documentation of the view as tooltip."""
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return self._tooltip(super().data(index, Qt.ItemDataRole.UserRole))
+        return super().data(index, role)
+
+
 class ViewCombo(ComboBox):
     """Combo box looking up the views again before it opens.
 
     Views change when plugins are loaded.
     """
 
-    def __init__(self, update_views):
+    def __init__(self, update_views, tooltip):
         super().__init__(scrollable=False)
         self._update_views = update_views
+        self.setModel(_ViewModel(tooltip, self))
         self.setSizeAdjustPolicy(self.SizeAdjustPolicy.AdjustToContents)
 
     def showPopup(self):
@@ -71,7 +88,7 @@ class PlotNode(FunctionNode):
             saved_ports = saved_ports.values()
         self._deleting = False
         super().__init__(ct, **kwargs)
-        self.view_combo = ViewCombo(self._update_view_combo)
+        self.view_combo = ViewCombo(self._update_view_combo, ct.view_tooltip)
         self.view_combo.activated.connect(self._view_chosen)
         self._view_frame = QFrame()
         self._view_frame.setObjectName("parameterRow")
@@ -110,6 +127,7 @@ class PlotNode(FunctionNode):
         self._update_inputs()
         self._update_view_combo()
         self._update_replaced()
+        self._parameters_resizing(False)
 
     @property
     def view(self) -> str | None:
@@ -154,16 +172,14 @@ class PlotNode(FunctionNode):
                 self.ct.set_parameter(name, options[0], self.name)
 
     def _available_views(self, kind: str | None) -> dict[str, str]:
-        """Return the titles of the views, with a figure only those drawing into it."""
+        """Return the names of the views, with a figure only those drawing into it."""
         views = self.ct.type_views(kind)
         return self._figure_views(views) if self.has_figure() else views
 
     def _figure_views(self, views: dict[str, str]) -> dict[str, str]:
         """Return the views which can draw into the figure of another plot."""
         metas = {view: view_meta(view, self.ct.function_meta) for view in views}
-        return {
-            view: title for view, title in views.items() if figure_input(metas[view])
-        }
+        return {view: name for view, name in views.items() if figure_input(metas[view])}
 
     # Type of the data ###########################################################
     def type_of(self, output, _visited=()) -> str | None:
@@ -232,7 +248,6 @@ class PlotNode(FunctionNode):
             if self.has_figure():
                 self._set_figure_parameters()
                 self.replace_parameters()
-                self.parameter_frames[VIEW] = self._view_frame
             self._update_view_combo()
             return
         self._update_replaced()
@@ -250,7 +265,8 @@ class PlotNode(FunctionNode):
             panel = self.view_proxy.widget()
             invalidate_layouts(panel)
             self.view_proxy.updateGeometry()
-            self.view_proxy.resize(QSizeF(panel.sizeHint()))
+            width = QSize(panel.minimumWidth(), 0)
+            self.view_proxy.resize(QSizeF(panel.sizeHint().expandedTo(width)))
         finally:
             self._drawing = drawing
         if not drawing and self.scene() is not None:
@@ -264,15 +280,17 @@ class PlotNode(FunctionNode):
         if self.view is not None and self.view not in views:
             # E.g. of a plugin which is not installed
             views = {**views, self.view: f"{self.view} (not available)"}
-        for view, title in views.items():
-            combo.addItem(title, view)
-            combo.setItemData(
-                combo.count() - 1, view.partition(":")[0], Qt.ItemDataRole.ToolTipRole
-            )
+        for view, name in views.items():
+            combo.addItem(name, view)
         combo.setCurrentIndex(combo.findData(self.view))
         combo.setPlaceholderText("Select a view" if views else "Connect data")
         tip = f"How to show {type_label(kind)}" if kind else "Connect the data to plot"
         combo.setToolTip(tip)
+        # Only shown, as the name identifies the node in pipeline files and results
+        title = self.name
+        if kind is not None:
+            title = title.replace(PLOT_NODE, f"{PLOT_NODE}_{kind}", 1)
+        self._title_item.setPlainText(title)
         self.export_button.setVisible(self.view == ARRAY_VIEW)
 
     def _view_chosen(self, index: int) -> None:
@@ -297,11 +315,31 @@ class PlotNode(FunctionNode):
             self.replace_parameters()
         finally:
             self._drawing = False
-        self._update_replaced()
-        self.parameter_frames[VIEW] = self._view_frame
         self.setToolTip(self.ct.get_description(self.name))
         if self.scene() is not None:
             self.draw_node()
+
+    def _fit_parameters(self) -> None:
+        """Make the row of the view as wide as the parameters below it."""
+        super()._fit_parameters()
+        if hasattr(self, "view_proxy"):
+            shown = bool(self.parameter_guis) and not self._compact
+            width = self.param_box.sizeHint().width() if shown else 0
+            panel = self.view_proxy.widget()
+            panel.setMinimumWidth(width)
+            self.view_proxy.updateGeometry()
+            self.view_proxy.resize(QSizeF(panel.sizeHint().expandedTo(QSize(width, 0))))
+
+    def set_compact(self, compact: bool) -> None:
+        """Hide the parameters, but not the view."""
+        super().set_compact(compact)
+        self._parameters_resizing(False)
+
+    def replace_parameters(self) -> None:
+        """Show the parameters of the current view."""
+        super().replace_parameters()
+        self.parameter_frames[VIEW] = self._view_frame
+        self._update_replaced()
 
     def _update_replaced(self) -> None:
         """Disable the parameters replaced by a connected input."""

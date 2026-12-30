@@ -424,6 +424,14 @@ class NodeViewer(QGraphicsView):
         if nodes:
             self.auto_layout_nodes()
 
+    def update_shown_parameters(self) -> None:
+        """Show as many parameters in the function nodes as the settings define."""
+        nodes = [n for n in self.nodes.values() if isinstance(n, FunctionNode)]
+        for node in nodes:
+            node.update_shown_parameters()
+        if nodes:
+            self.auto_layout_nodes()
+
     def redraw_pipes(self):
         """Redraw completed connections, excluding the cursor-driven live pipe.
 
@@ -2451,8 +2459,11 @@ class NodeViewer(QGraphicsView):
         if not views or not self.ct.is_plot_node(PLOT_NODE):
             return
         plot_menu = menu.addMenu(icon("show_plots"), "Plot")
-        for view, title in views.items():
-            action = QAction(title, plot_menu)
+        plot_menu.setToolTipsVisible(True)
+        for view, name in views.items():
+            title = self.ct.view_title(view)
+            action = QAction(name, plot_menu)
+            action.setToolTip(title)
             action.triggered.connect(
                 lambda checked=False, view=view: self.add_function_node(
                     PLOT_NODE, connected=connected, view=view

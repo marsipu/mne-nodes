@@ -5,13 +5,14 @@ from pathlib import Path
 from types import NoneType
 from typing import Any, get_args
 
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import QSize, Qt, Signal
 from qtpy.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QSizePolicy,
     QToolButton,
     QWidget,
@@ -32,13 +33,65 @@ _NEIGHBORING_TYPES: dict[type, type] = {
 }
 
 
-def value_preview() -> QLabel:
+def field_width(widget: QWidget, characters: int = 14) -> int:
+    """Return the preferred width of a field, which keeps nodes narrow."""
+    return widget.fontMetrics().averageCharWidth() * characters + 14
+
+
+class LineEdit(QLineEdit):
+    """Line edit with a preferred width of only some characters."""
+
+    def __init__(self, characters: int = 14, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._characters = characters
+
+    def sizeHint(self) -> QSize:
+        """Return a narrower size than that of Qt."""
+        return QSize(field_width(self, self._characters), super().sizeHint().height())
+
+
+class ValuePreview(QLabel):
+    """Read-only field with a value edited elsewhere, shortened to its width."""
+
+    def __init__(self):
+        super().__init__()
+        self._full_text = ""
+        self._tooltip = None
+        self.setObjectName("valuePreview")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+
+    def show_text(self, text: str, tooltip: str | None = None) -> None:
+        """Show *text*, which is also the default tooltip if it is too long."""
+        self._full_text = text
+        self._tooltip = tooltip
+        self._elide()
+
+    def sizeHint(self) -> QSize:
+        """Return the same size for all values, so that nodes don't jump."""
+        return QSize(field_width(self), super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:
+        """Leave space for some characters."""
+        return QSize(field_width(self, 6), super().minimumSizeHint().height())
+
+    def resizeEvent(self, event) -> None:
+        """Shorten the text to the new width."""
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        text = self.fontMetrics().elidedText(
+            self._full_text, Qt.TextElideMode.ElideRight, self.contentsRect().width()
+        )
+        self.setText(text)
+        shortened = text != self._full_text
+        self.setToolTip(self._tooltip or (self._full_text if shortened else ""))
+
+
+def value_preview() -> ValuePreview:
     """Return a read-only field showing a value that is edited elsewhere."""
-    label = QLabel()
-    label.setObjectName("valuePreview")
-    label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    label.setMinimumWidth(60)
-    return label
+    return ValuePreview()
 
 
 def icon_button(icon: str, tooltip: str, slot=None) -> QToolButton:
@@ -59,9 +112,11 @@ def mark_none(widget: QWidget, none: bool) -> None:
     widget.style().polish(widget)
 
 
-def show_preview(label: QLabel, text: str | None) -> None:
+def show_preview(
+    label: ValuePreview, text: str | None, tooltip: str | None = None
+) -> None:
     """Show *text* in a value preview, or a muted "None" for ``None``."""
-    label.setText("None" if text is None else text)
+    label.show_text("None" if text is None else text, tooltip)
     mark_none(label, text is None)
 
 
@@ -125,6 +180,9 @@ class Param(QWidget):
     #: return ``None`` from :meth:`_get_widget_value` for an empty field.
     inline_none = False
     paramChanged = Signal(object)
+    #: Emitted with True before and False after the widget changes its size, e.g.
+    #: when it shows an editor, so that nodes can adapt.
+    sizeChanging = Signal(bool)
 
     @classmethod
     def accepts(cls, value: Any) -> bool:

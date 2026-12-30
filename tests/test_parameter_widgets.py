@@ -6,6 +6,14 @@ import mne
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose
+from qtpy.QtCore import Qt
+from qtpy.QtWidgets import (
+    QApplication,
+    QGraphicsScene,
+    QGraphicsView,
+    QLineEdit,
+    QToolButton,
+)
 
 from mne_nodes.gui import parameter
 from mne_nodes.gui.parameter import Param
@@ -176,6 +184,31 @@ def test_multitype_switch_neighboring_types(qtbot, types, loaded, expected):
     assert type(gui.value) is type(expected)
     assert data["value"] == expected
     assert type(data["value"]) is type(expected)
+
+
+def test_multitype_other_values(qtbot):
+    """Clearing a value in a node and values of another type don't fail."""
+    data = {"value": (1.0, 2.0)}
+    gui = parameter.MultiTypeGui(
+        data=data, name="value", types=["tuple", "dict"], none_select=True
+    )
+    view = QGraphicsView()
+    qtbot.addWidget(view)
+    scene = QGraphicsScene(view)
+    view.setScene(scene)
+    proxy = scene.addWidget(gui)
+    view.show()
+    QApplication.processEvents()
+    # Qt crashed when its clear button was removed by its own click in a graphics view.
+    clear = gui.param_widget.findChild(QLineEdit).findChild(QToolButton)
+    center = clear.mapTo(gui, clear.rect().center())
+    position = view.mapFromScene(proxy.mapToScene(center))
+    qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    assert data["value"] == (None, 2.0)
+    gui.value = None
+    gui.change_type(1)
+    gui.value = (3.0, 4.0)
+    assert gui.param_type == "tuple" and data["value"] == (3.0, 4.0)
 
 
 def _check_param(gui, gui_name, value):

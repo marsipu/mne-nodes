@@ -2,13 +2,13 @@ import ast
 from typing import Any
 
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QLabel, QVBoxLayout
+from qtpy.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.code_editor import CodeEditor
 
-from .param import Param
+from .param import Param, icon_button, show_preview, value_preview
 
 
 def check_function_code(code: str) -> tuple[str | None, int | None]:
@@ -88,9 +88,7 @@ class CallableGui(Param):
     def __init__(self, **kwargs: Any):
         super().__init__(**kwargs)
 
-        self.warning_label = QLabel(
-            "\u26a0 Executed as Python \u2013 don't paste untrusted code!"
-        )
+        self.warning_label = QLabel("\u26a0 Don't paste untrusted code!")
         self.warning_label.setWordWrap(False)
         self.warning_label.setToolTip(
             "Code entered here is executed as Python when the value is applied. "
@@ -112,24 +110,47 @@ class CallableGui(Param):
         self.problem_label.setObjectName("errorLabel")
         self.problem_label.hide()
 
+        # The editor is only shown on demand, as it needs much space.
+        self.value_label = value_preview()
+        self.editor_button = icon_button("plugin_import", "Show or hide the code")
+        self.editor_button.setCheckable(True)
+        self.editor_button.toggled.connect(self._show_editor)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        row.addWidget(self.value_label)
+        row.addWidget(self.editor_button)
         code_layout = QVBoxLayout()
-        code_layout.addWidget(self.warning_label)
-        code_layout.addWidget(self.editor)
+        code_layout.addLayout(row)
+        self._editor_widgets = [self.warning_label, self.editor]
+        for widget in self._editor_widgets:
+            widget.hide()
+            code_layout.addWidget(widget)
         code_layout.addWidget(self.problem_label)
         self.init_ui(code_layout)
 
         self.editor.setPlainText(self._code)
         self._check_code()
 
+    def _show_editor(self, visible: bool) -> None:
+        """Show or hide the editor below the preview of the code."""
+        self.sizeChanging.emit(True)
+        for widget in self._editor_widgets:
+            widget.setVisible(visible)
+        self.problem_label.setVisible(visible and bool(self.problem_label.text()))
+        self.sizeChanging.emit(False)
+
     def _check_code(self):
         code = self.editor.toPlainText()
+        first_line = next(filter(None, map(str.strip, code.splitlines())), "")
+        show_preview(self.value_label, first_line, tooltip=code)
         error, lineno = check_function_code(code)
         if error:
             self.editor.set_problem(lineno or 1, error)
             self.problem_label.setText(f"\u26a0 {error}")
-            self.problem_label.show()
+            self.problem_label.setVisible(self.editor_button.isChecked())
         else:
             self.editor.clear_problem()
+            self.problem_label.clear()
             self.problem_label.hide()
 
     def _set_widget_value(self, value):
@@ -166,6 +187,7 @@ class CallableGui(Param):
         # evaluation, even though None-select normally disables the whole widget.
         if self._error:
             self.editor.setEnabled(True)
+            self.editor_button.setEnabled(True)
 
     def _get_widget_value(self):
         code = self.editor.toPlainText()

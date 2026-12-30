@@ -336,48 +336,6 @@ _LABELS = {"Epochs.plot_drop_log": {"subject"}}
 # Data shown together in one plot
 _COMBINED = {"plot_compare_evokeds": ("all_conditions", "all_routes")}
 
-# Parameters shown at once, others belong to "More parameters"
-_MAIN = {
-    "average",
-    "band",
-    "bands",
-    "baseline",
-    "ch_type",
-    "clim",
-    "colormap",
-    "combine",
-    "dB",
-    "duration",
-    "exclude",
-    "fmax",
-    "fmin",
-    "gfp",
-    "hemi",
-    "initial_time",
-    "kind",
-    "method",
-    "mode",
-    "n_channels",
-    "n_epochs",
-    "orientation",
-    "picks",
-    "scalings",
-    "sigma",
-    "spatial_colors",
-    "start",
-    "stop",
-    "surface",
-    "surfaces",
-    "time",
-    "times",
-    "tmax",
-    "tmin",
-    "views",
-    "vlim",
-}
-# Views with fewer parameters show all of them.
-_FEW_PARAMETERS = 6
-
 
 def _title(name: str) -> str:
     """Return the title of a view, for new functions from their name."""
@@ -436,10 +394,6 @@ def _view(name: str, meta: dict[str, Any], argument: str) -> dict[str, Any]:
             parameters[parameter] = deepcopy(parameter_meta)
     # In the order of the function
     parameters = {key: parameters[key] for key in signature if key in parameters}
-    if len(parameters) > _FEW_PARAMETERS and not _MAIN.isdisjoint(parameters):
-        for parameter, parameter_meta in parameters.items():
-            if parameter not in _MAIN:
-                parameter_meta["advanced"] = True
     for parameter_meta in parameters.values():
         if "callable" in parameter_meta.get("types", []):
             # The first type is shown for None, writing code is rarely needed.

@@ -2,9 +2,9 @@ from ast import literal_eval
 from typing import Any
 
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QSlider
+from qtpy.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QSlider
 
-from .param import Param
+from .param import LineEdit, Param
 
 
 class SliderGui(Param):
@@ -45,7 +45,7 @@ class SliderGui(Param):
         )
         self.param_widget.valueChanged.connect(self._on_widget_changed)
 
-        self.display_widget = QLineEdit()
+        self.display_widget = LineEdit(characters=6)
         self.display_widget.setSizePolicy(
             QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum
         )
