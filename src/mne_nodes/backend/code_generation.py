@@ -282,7 +282,9 @@ class CodeGenerator:
         literal = (
             f'r"{path}"' if '"' not in path and not path.endswith("\\") else repr(path)
         )
-        return f"pipeline = Pipeline({literal})\n"
+        key = self.ct.dataset_key
+        dataset = "" if key is None else f", dataset={json.dumps(key)}"
+        return f"pipeline = Pipeline({literal}{dataset})\n"
 
     def _execution_batches(self):
         """Group items sharing one smart plan, so skipped values are loaded safely."""
@@ -920,6 +922,12 @@ def export_project(
     archive_path = Path(archive_path)
     project_config = deepcopy(controller._config)
     project_config["node_config"] = node_config
+    # A project has the dataset of the exported run only.
+    project_config.pop("datasets", None)
+    nodes = project_config.pop("dataset_nodes", {}).get(controller.dataset_key or "")
+    if nodes:
+        project_config["dataset_nodes"] = {"": nodes}
+    project_config["bids_dataset_name"] = controller.get("bids_dataset_name")
     requirements = {"mne-nodes"}
     plugin_files = []
 

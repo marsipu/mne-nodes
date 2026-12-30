@@ -740,7 +740,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     process = Process()
     sequences = []
 
-    def start(sequence):
+    def start(sequence, _input_node=None):
         compile(CodeGenerator(ct, sequence).code, "<update>", "exec")
         sequences.append(sequence)
         return process

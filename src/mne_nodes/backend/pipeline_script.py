@@ -199,9 +199,11 @@ class Pipeline:
     project_root : str | Path | None
         The folder of an exported project, which keeps its own settings, data
         and outputs.
+    dataset : str | None
+        The key of the dataset to process, None for the first of the pipeline.
     """
 
-    def __init__(self, config, *, project_root=None):
+    def __init__(self, config, *, project_root=None, dataset=None):
         from mne_nodes.backend import controller as controller_module
         from mne_nodes.backend.pipeline_utils import init_plotting, theme_plot_windows
 
@@ -229,6 +231,10 @@ class Pipeline:
             )
             if project_root is not None:
                 self._project_paths(Path(project_root), settings)
+            if dataset is not None:
+                self.ct = self.ct.dataset(dataset)
+                # For functions reading it from the environment
+                controller_module.Controller._update_subjects_dir_env(self.ct)
             # Only scripts can be run by several processes, not e.g. notebooks.
             caller = sys._getframe(1).f_globals
             is_script = caller.get("__name__") == "__main__"

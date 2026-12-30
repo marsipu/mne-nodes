@@ -751,7 +751,7 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     processes = []
     notebook_mode = False
 
-    def execute(sequence):
+    def execute(sequence, _input_node=None):
         run_generated(ct, CodeGenerator(ct, sequence), notebook=notebook_mode)
         process = Process()
         processes.append(process)
@@ -1121,7 +1121,7 @@ def test_changed_anatomy_updates_results(ct, qtbot, monkeypatch):
     monkeypatch.setattr(
         viewer,
         "run_sequence",
-        lambda sequence: run_generated(ct, CodeGenerator(ct, sequence)),
+        lambda sequence, _input_node: run_generated(ct, CodeGenerator(ct, sequence)),
     )
 
     def run_and_check(brain):
@@ -3159,7 +3159,7 @@ def test_codegen_pipeline(qtbot, tmp_path, monkeypatch, settings, storage):
     env = os.environ.copy()
     env["MPLBACKEND"] = "Agg"
 
-    def run_pipeline(sequence=node_sequence):
+    def run_pipeline(sequence=node_sequence, _input_node=None):
         generated_code = CodeGenerator(ct, sequence).code
         # Load the test plugin instead of the plugins of this device.
         generated_code = (

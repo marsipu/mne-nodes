@@ -133,7 +133,8 @@ class BaseNode(QGraphicsItem):
         self._width = defaults["nodes"]["width"]
         self._height = defaults["nodes"]["height"]
         self._header_height = 0.0
-        self._dirty = False
+        # The keys of the datasets to rerun this node for, None for the first one
+        self._dirty: set[str | None] = set()
         # Ignore resizes of embedded widgets caused by drawing the node.
         self._drawing = False
 
@@ -210,13 +211,34 @@ class BaseNode(QGraphicsItem):
         self._height = height
 
     @property
+    def ct(self):
+        """The controller, of several datasets that of the one viewed or shown."""
+        return self._ct if self._dataset_view is None else self._dataset_view.ct
+
+    @ct.setter
+    def ct(self, ct) -> None:
+        self._ct = ct
+
+    @property
+    def _dataset_view(self):
+        """The input node of the dataset the viewer looks at, if any."""
+        return getattr(self.viewer, "dataset_view", None)
+
+    @property
     def dirty(self):
-        """Whether this node needs to be rerun."""
-        return self._dirty
+        """Whether this node needs to be rerun, for the viewed dataset or any."""
+        if self._dataset_view is None:
+            return bool(self._dirty)
+        return self.ct.dataset_key in self._dirty
 
     @dirty.setter
     def dirty(self, dirty):
-        self._dirty = bool(dirty)
+        if dirty:
+            self._dirty.add(getattr(self.ct, "dataset_key", None))
+        elif self._dataset_view is None:
+            self._dirty.clear()
+        else:
+            self._dirty.discard(self.ct.dataset_key)
         self.update()
 
     @property

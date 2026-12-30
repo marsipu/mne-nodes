@@ -73,9 +73,11 @@ class ParameterHistoryDialog(QDialog):
 class ApplyParametersDialog(QDialog):
     """Choose recordings with the shared selector, then apply and run explicitly."""
 
-    def __init__(self, viewer) -> None:
+    def __init__(self, viewer, input_node=None) -> None:
         super().__init__(dialog_parent(viewer))
         self.viewer = viewer
+        self.input_node = input_node
+        ct = viewer.ct if input_node is None else input_node.ct
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("Apply current parameters")
         self.resize(700, 600)
@@ -87,8 +89,8 @@ class ApplyParametersDialog(QDialog):
         )
         description.setWordWrap(True)
         layout.addWidget(description)
-        checked = [recording.basename for recording in viewer.ct.selected_recordings()]
-        controller = viewer.ct.analysis_copy()
+        checked = [recording.basename for recording in ct.selected_recordings()]
+        controller = ct.analysis_copy()
         available_recordings = BackgroundTask.run(
             viewer,
             controller.available_recordings,
@@ -109,5 +111,5 @@ class ApplyParametersDialog(QDialog):
 
     def _apply(self) -> None:
         with gui_error():
-            self.viewer.apply_parameters(self.selector.selected())
+            self.viewer.apply_parameters(self.selector.selected(), self.input_node)
             self.accept()

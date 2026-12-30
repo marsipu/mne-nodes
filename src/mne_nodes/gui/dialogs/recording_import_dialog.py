@@ -415,6 +415,8 @@ class RecordingImportWidget(QWidget):
             self.ct.set("selected_inputs", selected)
             viewer = get_widget("viewer")
             if viewer is not None and viewer.input_node is not None:
-                viewer.input_node.input_widget.update_widgets()
+                for input_node in viewer.input_nodes:
+                    if input_node.ct is self.ct:
+                        input_node.input_widget.update_widgets()
                 self.ct.refresh_input_outputs()
             self.imported.emit()

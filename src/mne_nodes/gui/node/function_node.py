@@ -14,6 +14,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter, split_entry
+from mne_nodes.backend.controller import OWN, SAME, SKIP
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.function_meta import (
     FIGURES,
@@ -41,6 +42,7 @@ from mne_nodes.gui.node.base_node import (
     invalidate_layouts,
     title_font,
 )
+from mne_nodes.gui.node.dataset_switch import DatasetSwitch
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.parameter.condition_gui import ConditionGui
 from mne_nodes.gui.parameter.multitype_gui import MultiTypeGui
@@ -195,7 +197,7 @@ class ParameterDialog(QDialog):
             node.name,
             self._parameter_changed,
             scroll=False,
-            available_conditions=node.available_conditions,
+            available_conditions=node.shown_conditions,
         )
         for name, frame in self.frames.items():
             _set_changed(frame, bool(node.parameter_frames[name].property("changed")))
@@ -234,6 +236,9 @@ HIDDEN_FIGURES = "hidden_figures"
 
 class FunctionNode(BaseNode):
     """Node for functions with inputs, outputs and parameters."""
+
+    # Whether parameters can differ between datasets
+    own_parameters = True
 
     def __init__(self, ct, **kwargs):
         func_meta = ct.get_function_meta(kwargs["name"])
@@ -313,6 +318,9 @@ class FunctionNode(BaseNode):
             button.setChecked(name in overwrite_outputs)
         if save_outputs is not None:
             self.set_saved_outputs(save_outputs)
+        # Shown if several datasets reach the node, see update_dataset_switch
+        self.dataset_switch: DatasetSwitch | None = None
+        self.switch_proxy = None
         # Initialize the parameters
         self._parameter_dialog = None
         self._create_parameters()
@@ -395,7 +403,7 @@ class FunctionNode(BaseNode):
                 self.ct,
                 self.name,
                 self._parameter_changed,
-                available_conditions=self.available_conditions,
+                available_conditions=self.shown_conditions,
             )
         )
         self.param_proxy = self.add_widget(self.param_box)
@@ -409,11 +417,71 @@ class FunctionNode(BaseNode):
         if more is not None:
             more.toggled.connect(lambda: self._parameter_type_changing(False))
 
+    def set_dataset(self, ct) -> None:
+        """Show the parameters for another dataset, given by its controller."""
+        self.ct = ct
+        if self._parameter_dialog is not None:
+            self._parameter_dialog.close()
+        self.replace_parameters()
+
+    def shows(self, input_node) -> bool:
+        """Whether the parameters shown are for the dataset of an input node."""
+        return input_node is None or self._ct is input_node.ct
+
+    def update_dataset_switch(self, datasets: list[tuple]) -> None:
+        """Let the user choose how the node processes each of several datasets.
+
+        ``datasets`` are the names and controllers of those reaching the node. The
+        switch is hidden for a single one, unless the node skips it.
+        """
+        shown = len(datasets) > 1 or any(
+            ct.dataset_mode(self.name) != SAME for _, ct in datasets
+        )
+        if shown and self.dataset_switch is None:
+            self.dataset_switch = DatasetSwitch(own=self.own_parameters)
+            self.dataset_switch.dataset_chosen.connect(self.set_dataset)
+            self.dataset_switch.mode_chosen.connect(self._set_dataset_mode)
+            self.switch_proxy = self.add_widget(self.dataset_switch)
+            self.widgets.remove(self.switch_proxy)
+            self.widgets.insert(0, self.switch_proxy)
+        elif not shown and self.dataset_switch is not None:
+            self.widgets.remove(self.switch_proxy)
+            self.remove_proxy(self.switch_proxy)
+            self.dataset_switch = self.switch_proxy = None
+        elif not shown:
+            return
+        if shown:
+            self.dataset_switch.show_datasets(datasets, self._ct, self.name)
+        self._enable_parameters()
+        if self.scene() is not None:
+            self.draw_node()
+
+    def _set_dataset_mode(self, mode: str) -> None:
+        """Choose how the node processes the shown dataset."""
+        self._ct.set_dataset_mode(self.name, mode)
+        self.replace_parameters()
+        if self.viewer is not None:
+            self.viewer.dataset_mode_changed(self)
+
+    def _enable_parameters(self) -> None:
+        self.param_box.setEnabled(
+            self.dataset_switch is None or self._ct.dataset_mode(self.name) != SKIP
+        )
+
+    def passed_input(self, output):
+        """Return the input an output passes on if the node is skipped, if any.
+
+        It is the input of the same kind of data, e.g. ``raw`` of a filter.
+        """
+        names = (output.same_as, output.name)
+        return next((port for port in self.inputs if port.name in names), None)
+
     def replace_parameters(self) -> None:
         """Show the parameters of the current metadata instead of the previous ones."""
         self.widgets.remove(self.param_proxy)
         self.remove_proxy(self.param_proxy)
         self._create_parameters()
+        self._enable_parameters()
         self.set_compact(self._compact)
 
     def _add_files_button(self, checked: bool) -> None:
@@ -849,6 +917,13 @@ class FunctionNode(BaseNode):
                     names = [*(names or []), *conditions]
         return None if names is None else list(dict.fromkeys(names))
 
+    def shown_conditions(self) -> list[str] | None:
+        """Return the conditions of the inputs for the shown dataset."""
+        if self.viewer is None:
+            return self.available_conditions()
+        with self.viewer.view_dataset(self.viewer.input_node_with(self._ct)):
+            return self.available_conditions()
+
     def output_conditions(self, memo=None) -> list[str] | None:
         """Return the conditions of the results, None if they aren't per condition.
 
@@ -935,7 +1010,13 @@ class FunctionNode(BaseNode):
                 self.update()
         self.set_parameter_dirty(parameter_name, True)
         if self.viewer is not None:
-            self.viewer.mark_dirty(self)
+            # The values may only apply to the shown dataset.
+            only = self._ct.dataset_mode(
+                self.name
+            ) == OWN or parameter_name == condition_parameter(
+                self._ct.get_function_meta(self.name)
+            )
+            self.viewer.mark_dirty(self, self._ct if only else None)
             if isinstance(self.parameter_guis.get(parameter_name), ConditionGui):
                 self.viewer.narrow_conditions(self)
             elif parameter_name == "report_per":

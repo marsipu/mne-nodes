@@ -229,7 +229,9 @@ def test_empty_room_output_connects_as_raw(nodeviewer, meg_associations, monkeyp
     raw_input.clear_connections()
     output.connect_to(raw_input)
     started = []
-    monkeypatch.setattr(nodeviewer, "run_sequence", started.append)
+    monkeypatch.setattr(
+        nodeviewer, "run_sequence", lambda sequence, _node: started.append(sequence)
+    )
     first.copy().update(extension=".json").fpath.unlink()
     ct.input_selection_changed([first.basename, second.basename], "meg")
     assert not output.isEnabled()

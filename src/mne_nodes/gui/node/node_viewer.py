@@ -2,6 +2,7 @@ import math
 import re
 import sys
 from collections import OrderedDict
+from contextlib import contextmanager
 from enum import Enum
 from functools import partial
 from itertools import pairwise
@@ -37,6 +38,7 @@ from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.conditions import split_entry
 from mne_nodes.backend.console_data import plan_console_data, saved_outputs
+from mne_nodes.backend.controller import SAME, SKIP
 from mne_nodes.backend.data_types import ANY
 from mne_nodes.backend.exception_handling import (
     ExceptionTuple,
@@ -66,14 +68,14 @@ from mne_nodes.backend.selection_analysis import (
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.data_console import DataConsole
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
-from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
+from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
 from mne_nodes.gui.gui_theme import font_points, theme_color
 from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.node.code_node_widget import CodeNode
 from mne_nodes.gui.node.function_node import CommandNode, FunctionNode
-from mne_nodes.gui.node.input_node import InputNode
+from mne_nodes.gui.node.input_node import DatasetNode, InputNode
 from mne_nodes.gui.node.layout import (
     LayoutEdge,
     LayoutNode,
@@ -153,6 +155,12 @@ class NodeViewer(QGraphicsView):
     def __init__(self, ct, parent=None):
         super().__init__(parent)
         self._ct = None
+        # The input nodes of further datasets with their connected signals
+        self._dataset_nodes: dict[DatasetNode, list[tuple]] = {}
+        # The input node of the dataset looked at, see view_dataset
+        self.dataset_view: InputNode | None = None
+        # Whether nodes run for the dataset looked at
+        self._view_runs: dict[BaseNode, bool] = {}
         self.ct = ct
 
         self.default_x_distance = 120
@@ -163,7 +171,8 @@ class NodeViewer(QGraphicsView):
         # attributes
         self._nodes: OrderedDict[object, BaseNode] = OrderedDict()
         self._input_node: InputNode | None = None
-        self.data_console: DataConsole | None = None
+        # The Python console of each dataset by its key, None for the first
+        self._data_consoles: dict[str | None, DataConsole] = {}
         self._function_nodes: dict[str, FunctionNode] = {}
         # New names of functions whose plugin is about to be reloaded
         self._renamed_functions: dict[str, str] = {}
@@ -299,6 +308,8 @@ class NodeViewer(QGraphicsView):
         self.MovedNodes.connect(self._update_run_controls)
         # Routes are ordered by the position of their nodes.
         self.MovedNodes.connect(self.update_route_badges)
+        self.PortConnected.connect(self._update_datasets)
+        self.PortDisconnected.connect(self._update_datasets)
         self.PortConnected.connect(self._queue_run_controls_refresh)
         self.PortDisconnected.connect(self._queue_run_controls_refresh)
         # Routed pipes share their channels with the other pipes.
@@ -321,7 +332,7 @@ class NodeViewer(QGraphicsView):
 
     @property
     def input_node(self):
-        """Return the (only) input node in the node graph. Ensures it exists.
+        """Return the input node of the first dataset. Ensures it exists.
 
         Returns
         -------
@@ -344,6 +355,164 @@ class NodeViewer(QGraphicsView):
             logger.info("Replacing existing input node.")
             self.remove_node(self._input_node, force=True)
         self._input_node = input_node
+
+    @property
+    def input_nodes(self) -> list[InputNode]:
+        """Return the input nodes of all datasets, that of the first one first."""
+        first = [] if self._input_node is None else [self._input_node]
+        return [*first, *self._dataset_nodes]
+
+    @property
+    def uses_datasets(self) -> bool:
+        """Whether nodes can process several datasets, or skip the only one."""
+        return bool(self._dataset_nodes) or bool(self.ct.get("dataset_nodes", {}))
+
+    def input_node_with(self, ct) -> InputNode | None:
+        """Return the input node of the dataset of a controller."""
+        return next((n for n in self.input_nodes if n.ct is ct), self._input_node)
+
+    @staticmethod
+    def _connected_nodes(node: BaseNode, direction: str) -> dict[BaseNode, None]:
+        """Return a node and those before ("in") or after it ("out"), as drawn."""
+        found, pending = {}, [node]
+        while pending:
+            current = pending.pop()
+            if current not in found:
+                found[current] = None
+                ports = current.inputs if direction == "in" else current.outputs
+                pending += [p.node for port in ports for p in port.connected_ports]
+        return found
+
+    def input_nodes_of(self, node: BaseNode) -> list[InputNode]:
+        """Return the input nodes of the datasets a node processes.
+
+        Nodes without inputs, e.g. with code, process those of the nodes after
+        them. Nodes which aren't connected belong to the first dataset.
+        """
+        if not self._dataset_nodes:
+            return self.input_nodes
+        found = self._connected_nodes(node, "in")
+        if not any(isinstance(n, InputNode) for n in found):
+            after = self._connected_nodes(node, "out")
+            found = {n for a in after for n in self._connected_nodes(a, "in")}
+        return [n for n in self.input_nodes if n in found] or self.input_nodes[:1]
+
+    def nodes_of(self, input_node: InputNode | None) -> list[BaseNode]:
+        """Return the nodes processing the dataset of an input node."""
+        if not self._dataset_nodes:
+            return list(self.nodes.values())
+        return [n for n in self.nodes.values() if input_node in self.input_nodes_of(n)]
+
+    def selected_input_node(self) -> InputNode | None:
+        """Return the input node of the selected nodes, if they share only one."""
+        selected = {
+            n for node in self.selected_nodes() for n in self.input_nodes_of(node)
+        }
+        return selected.pop() if len(selected) == 1 else None
+
+    @contextmanager
+    def view_dataset(self, input_node: InputNode | None):
+        """Look at the nodes as a run of one dataset does.
+
+        Meanwhile, their controller is that of the dataset, and the ports return
+        only the connections used for it. Don't open dialogs or start background
+        tasks inside, since events processed there would see this dataset, too.
+        """
+        previous = self.dataset_view, self._view_runs
+        self.dataset_view = input_node if self.uses_datasets else None
+        self._view_runs = {}
+        try:
+            yield
+        finally:
+            self.dataset_view, self._view_runs = previous
+
+    def runs_in_view(self, node: BaseNode) -> bool:
+        """Whether a node runs for the dataset looked at.
+
+        It doesn't if it is skipped, or if a connected input has no data of the
+        dataset, e.g. since a node before it is skipped.
+        """
+        if self.dataset_view is None or not isinstance(node, FunctionNode):
+            return True
+        if node not in self._view_runs:
+            # Guards against cycles while the node is evaluated.
+            self._view_runs[node] = False
+            self._view_runs[node] = node.ct.dataset_mode(node.name) != SKIP and all(
+                port.optional or not port.connected_ports or self.dataset_sources(port)
+                for port in node.inputs
+            )
+        return self._view_runs[node]
+
+    def dataset_sources(self, port: Port) -> list[Port]:
+        """Return the outputs an input gets data of the dataset looked at from.
+
+        Those of a skipped node are replaced by its own source, if it passes on
+        the same kind of data. Without a dataset looked at, inputs connected to
+        several datasets show the connections of the first one.
+        """
+        view = self.dataset_view
+        sources: dict[Port, None] = {}
+        for source in port.connected_ports:
+            node = source.node
+            if isinstance(node, InputNode):
+                if view in (None, node):
+                    sources[source] = None
+            elif view is None or self.runs_in_view(node):
+                sources[source] = None
+            elif node.ct.dataset_mode(node.name) == SKIP:
+                passed = node.passed_input(source)
+                if passed is not None:
+                    sources.update(dict.fromkeys(self.dataset_sources(passed)))
+        return list(sources) if view is not None else self._one_dataset(list(sources))
+
+    def _one_dataset(self, sources: list[Port]) -> list[Port]:
+        """Leave out the outputs of all input nodes but the first one."""
+        inputs = [s.node for s in sources if isinstance(s.node, InputNode)]
+        first = next((n for n in self.input_nodes if n in inputs), None)
+        return [
+            s for s in sources if not isinstance(s.node, InputNode) or s.node is first
+        ]
+
+    def dataset_targets(self, port: Port) -> list[Port]:
+        """Return the inputs an output can pass data of the dataset looked at to."""
+        targets: dict[Port, None] = {}
+        for target in port.connected_ports:
+            node = target.node
+            if self.dataset_view is None or self.runs_in_view(node):
+                targets[target] = None
+            elif node.ct.dataset_mode(node.name) == SKIP:
+                for output in node.outputs:
+                    if node.passed_input(output) is target:
+                        targets.update(dict.fromkeys(self.dataset_targets(output)))
+        return list(targets)
+
+    def _update_datasets(self, *_args) -> None:
+        """Let function nodes offer the datasets they are connected to."""
+        for node in self.function_nodes.values():
+            input_nodes = self.input_nodes_of(node)
+            controllers = [n.ct for n in input_nodes]
+            if controllers and node.ct not in controllers:
+                node.set_dataset(controllers[0])
+            node.update_dataset_switch([(n.name, n.ct) for n in input_nodes])
+            if self._dataset_nodes:
+                node.enable_start(any(n.run_enabled for n in input_nodes))
+
+    def dataset_mode_changed(self, node: FunctionNode) -> None:
+        """Rerun a node and those after it for the dataset with another mode."""
+        self._update_datasets()
+        for current in self._connected_nodes(node, "out"):
+            if isinstance(current, FunctionNode):
+                self._set_dirty(current, self.input_node_with(node.ct))
+        self._queue_run_controls_refresh()
+
+    @property
+    def data_console(self) -> DataConsole | None:
+        """The open Python console of the first dataset."""
+        return self._data_consoles.get(None)
+
+    @data_console.setter
+    def data_console(self, console: DataConsole) -> None:
+        self._data_consoles[None] = console
 
     @property
     def function_nodes(self):
@@ -570,7 +739,9 @@ class NodeViewer(QGraphicsView):
         return node
 
     def add_input_node(self, node=None, pos=None, connected=None, **kwargs):
-        """Add a input node to the project. Currently only one is allowed.
+        """Add the input node of the first dataset, replacing an existing one.
+
+        See :meth:`add_dataset_node` for further datasets.
 
         Parameters
         ----------
@@ -601,6 +772,49 @@ class NodeViewer(QGraphicsView):
         self.ct.check_selection_enable()
 
         return node
+
+    def add_dataset(self, bids_root=None, pos=None) -> DatasetNode | None:
+        """Add an input node for a further dataset, asking for its folder if None.
+
+        Returns None if it is canceled or the pipeline has the dataset already.
+        """
+        if bids_root is None:
+            bids_root = get_user_input(
+                "Select the BIDS root directory of the further dataset",
+                "folder",
+                cancel_allowed=True,
+            )
+            if bids_root is None:
+                return None
+        ct = self.ct.add_dataset(bids_root)
+        if ct is None:
+            return None
+        return self.add_dataset_node(DatasetNode(ct), pos)
+
+    def add_dataset_node(self, node: DatasetNode, pos=None) -> DatasetNode:
+        """Add the input node of a further dataset to the node graph."""
+        slots = {
+            "dataset_changed": self._dataset_changed,
+            "conditions_changed": self._reload_conditions,
+            "selection_replaced": self._selection_replaced,
+            "selection_changed": self.enable_start_buttons,
+            "outputs_changed": self._outputs_changed,
+        }
+        connections = []
+        for name, slot in slots.items():
+            signal = getattr(node.ct.signals, name)
+            slot = partial(slot, input_node=node)
+            signal.connect(slot)
+            connections.append((signal, slot))
+        self._dataset_nodes[node] = connections
+        self.add_node(node, pos=pos)
+        self._update_datasets()
+        node.ct.check_selection_enable()
+        return node
+
+    def _keep_datasets(self) -> None:
+        """Remove datasets without an input node from the pipeline."""
+        self.ct.keep_datasets({node.ct.dataset_key for node in self._dataset_nodes})
 
     def add_function_node(
         self, function_name=None, node=None, pos=None, connected=None, **kwargs
@@ -637,6 +851,7 @@ class NodeViewer(QGraphicsView):
                 logger.info(
                     f"Function node '{function_name}' already exists. Creating another instance called {function_name}."
                 )
+            self.ct.forget_dataset_node(function_name)
             node_class = self._node_class(self.ct.get_function_meta(function_name))
             if node_class is PlotNode:
                 # Not the view of an earlier node with this name
@@ -674,48 +889,73 @@ class NodeViewer(QGraphicsView):
             return CodeNode
         return CommandNode if "command" in meta else FunctionNode
 
-    def open_data_console(self, output=None) -> None:
+    def open_data_console(self, output=None, input_node=None) -> None:
         """Open the Python console and load the data of an output into it.
 
         The first time, one recording of the run is chosen, or one group if the
-        output is computed for groups.
+        output is computed for groups. Each dataset has its own console, that of
+        ``input_node`` is opened if there is no output.
         """
         with gui_error():
-            new = self.data_console is None
-            if new:
+            if output is not None:
+                input_node = self._shown_input(output.node)
+            input_node = input_node or self._input_node
+            ct = self.ct if input_node is None else input_node.ct
+            key = ct.dataset_key
+            if key not in self._data_consoles:
                 # Its process starts while the data to load is planned.
-                self.data_console = DataConsole(self.ct, dialog_parent())
-                self.data_console.destroyed.connect(self._data_console_closed)
-                self.data_console.sidebar.load_button.clicked.connect(
-                    lambda: self.load_console_data()
+                console = self._data_consoles[key] = DataConsole(ct, dialog_parent())
+                if key is not None:
+                    console.setWindowTitle(f"Python Console - {input_node.name}")
+                console.destroyed.connect(partial(self._data_console_closed, key))
+                console.sidebar.load_button.clicked.connect(
+                    lambda: self.load_console_data(input_node=input_node)
                 )
-                self.data_console.sidebar.selectionChanged.connect(
-                    self.find_saved_outputs
+                console.sidebar.selectionChanged.connect(
+                    lambda: self.find_saved_outputs(input_node)
                 )
-                self._update_data_console()
+                self._update_data_console(input_node)
+            console = self._data_consoles[key]
             # Before the data is planned, which can take a while
-            self.data_console.show()
-            self.data_console.raise_()
-            self.data_console.activateWindow()
+            console.show()
+            console.raise_()
+            console.activateWindow()
             if output is not None:
                 self._preselect_console_data(output)
-                sidebar = self.data_console.sidebar
+                sidebar = console.sidebar
                 dataset = isinstance(output.node, InputNode)
                 self.load_console_data(
-                    [sidebar.add_output(output.node.name, output.name, dataset)]
+                    [sidebar.add_output(output.node.name, output.name, dataset)],
+                    input_node,
                 )
 
-    def _data_console_closed(self) -> None:
-        self.data_console = None
+    def _shown_input(self, node: BaseNode) -> InputNode | None:
+        """Return the input node of the dataset a node shows."""
+        return node if isinstance(node, InputNode) else self.input_node_with(node.ct)
+
+    def _data_console_closed(self, key: str | None, *_args) -> None:
+        self._data_consoles.pop(key, None)
+
+    def _console(self, input_node: InputNode | None) -> DataConsole | None:
+        """Return the open Python console of the dataset of an input node."""
+        key = None if input_node is None else input_node.ct.dataset_key
+        return self._data_consoles.get(key)
 
     def close_data_console(self) -> None:
-        """Close the Python console and end its process."""
-        if self.data_console is not None:
-            self.data_console.close()
+        """Close the Python consoles and end their processes."""
+        for console in list(self._data_consoles.values()):
+            console.close()
+
+    def close_console_plots(self) -> None:
+        """Close the plot windows of the Python consoles."""
+        for console in self._data_consoles.values():
+            console.close_plots()
 
     def _preselect_console_data(self, output) -> None:
         """Choose a recording or, for outputs of groups, a group if there is none."""
-        sidebar = self.data_console.sidebar
+        input_node = self._shown_input(output.node) or self.input_node
+        ct = input_node.ct
+        sidebar = self._console(input_node).sidebar
         for_groups = (
             isinstance(output.node, FunctionNode)
             and output.node.get_description()[1] == "group"
@@ -723,131 +963,153 @@ class NodeViewer(QGraphicsView):
         if sidebar.selection() and (sidebar.scope is not None or not for_groups):
             return
         if not for_groups:
-            recordings = [r.basename for r in self.ct.selected_recordings()]
-            recordings = recordings or self.input_node.input_widget.recordings
+            recordings = [r.basename for r in ct.selected_recordings()]
+            recordings = recordings or input_node.input_widget.recordings
             sidebar.select(None, recordings[:1])
             return
         selected = {
             scope: names
-            for scope, names in self.ct.get("selected_inputs").items()
-            if scope in self.ct.scopes and names
+            for scope, names in ct.get("selected_inputs").items()
+            if scope in ct.scopes and names
         }
         scope, names = next(iter(selected.items()), ("subject", None))
-        names = names or list(self.ct.get_group_by(scope))
+        names = names or list(ct.get_group_by(scope))
         sidebar.select(scope, names[:1])
 
-    def _update_data_console(self) -> None:
+    def _update_data_console(self, input_node: InputNode | None = None) -> None:
         """Show the recordings and groups of the dataset in the Python console."""
-        if self.data_console is not None and self._input_node is not None:
-            self.data_console.sidebar.set_recordings(
-                self._input_node.input_widget.recordings
-            )
+        input_node = input_node or self._input_node
+        console = self._console(input_node)
+        if console is not None and input_node is not None:
+            console.sidebar.set_recordings(input_node.input_widget.recordings)
 
-    def load_console_data(self, variables: list[str] | None = None) -> None:
+    def load_console_data(
+        self, variables: list[str] | None = None, input_node: InputNode | None = None
+    ) -> None:
         """Load variables of the Python console, all checked ones by default.
 
         If they can't be loaded, the reason is shown.
         """
-        sidebar = self.data_console.sidebar
-        nodes = {name: (n, sidebar.outputs[name]) for name, n in self._console_nodes()}
+        input_node = input_node or self.input_node
+        ct = input_node.ct
+        console = self._console(input_node)
+        sidebar = console.sidebar
+        nodes = {
+            name: (n, sidebar.outputs[name])
+            for name, n in self._console_nodes(input_node)
+        }
         sidebar.remove_outputs([name for name in sidebar.outputs if name not in nodes])
         if variables is None:
             variables = list(sidebar.variables)
         selection = sidebar.selection()
         outputs = []
         memo: dict = {}
-        for name in variables:
-            node, output = nodes[name]
-            output.per_condition = isinstance(node, FunctionNode) and bool(
-                node.produces_conditions(memo)
-            )
-            outputs.append(output)
-        upstream = [
-            n
-            for n in self.upstream_nodes(
-                [nodes[name][0] for name in variables], include_start=True
-            )
-            if isinstance(n, FunctionNode)
-        ]
-        message = None
-        if not variables:
-            message = "Check a variable to load, or add one from the menu of an output."
-        elif not selection:
-            message = "Check a recording or group to load first."
-        elif missing := [
-            n.name for n in upstream if any(p.missing_connection for p in n.inputs)
-        ]:
-            message = f"Connect the required inputs of {', '.join(missing)} first."
-        else:
-            connected = set(self.downstream_nodes(self.run_starts(), True))
-            if idle := [n.name for n in upstream if n not in connected]:
-                message = f"Connect {', '.join(idle)} to the input node first."
-            elif conflicts := set(upstream) & set(self.node_routes()[1]):
-                names = ", ".join(sorted(n.name for n in conflicts))
-                message = f"The inputs of {names} come from different routes."
+        with self.view_dataset(input_node):
+            for name in variables:
+                node, output = nodes[name]
+                output.per_condition = isinstance(node, FunctionNode) and bool(
+                    node.produces_conditions(memo)
+                )
+                outputs.append(output)
+            upstream = [
+                n
+                for n in self.upstream_nodes(
+                    [nodes[name][0] for name in variables], include_start=True
+                )
+                if isinstance(n, FunctionNode)
+            ]
+            message = None
+            if not variables:
+                message = (
+                    "Check a variable to load, or add one from the menu of an output."
+                )
+            elif not selection:
+                message = "Check a recording or group to load first."
+            elif missing := [
+                n.name for n in upstream if any(p.missing_connection for p in n.inputs)
+            ]:
+                message = f"Connect the required inputs of {', '.join(missing)} first."
+            else:
+                connected = set(
+                    self.downstream_nodes(self.run_starts(input_node), True)
+                )
+                if idle := [n.name for n in upstream if n not in connected]:
+                    message = f"Connect {', '.join(idle)} to the input node first."
+                elif conflicts := set(upstream) & set(self.node_routes()[1]):
+                    names = ", ".join(sorted(n.name for n in conflicts))
+                    message = f"The inputs of {names} come from different routes."
         if message is None:
-            if self.ct.prepare_process() is None:
+            if ct.prepare_process() is None:
                 return
             plan = BackgroundTask.run(
                 self,
                 plan_console_data,
                 title="Planning the data to load",
-                controller=self.ct.analysis_copy(),
-                nodes=self._history_nodes(upstream),
+                controller=ct.analysis_copy(),
+                nodes=self._history_nodes(upstream, input_node),
                 outputs=outputs,
                 selection=selection,
-                config_path=self.ct.config_path,
+                config_path=ct.config_path,
             )
             if plan["saved"] or plan["computed"]:
-                self.data_console.load_data(plan)
+                console.load_data(plan)
                 return
             message = "\n".join(dict.fromkeys(plan["problems"].values()))
         raise_user_attention(message, message_type="warning", parent=self)
 
-    def find_saved_outputs(self) -> None:
+    def find_saved_outputs(self, input_node: InputNode | None = None) -> None:
         """Offer the outputs saved for the checked recordings in the console."""
-        if self.data_console is None or self._input_node is None:
+        input_node = input_node or self._input_node
+        console = self._console(input_node)
+        if console is None or input_node is None:
             return
-        selection = self.data_console.sidebar.selection()
-        if not selection or self.ct.bids_root is None:
-            self._show_saved_outputs(selection, [])
+        selection = console.sidebar.selection()
+        if not selection or input_node.ct.bids_root is None:
+            self._show_saved_outputs(input_node, selection, [])
             return
         task = BackgroundTask(
             self,
             saved_outputs,
             title="Finding saved results",
             guard_input=False,
-            controller=self.ct.analysis_copy(),
-            nodes=self._history_nodes(),
+            controller=input_node.ct.analysis_copy(),
+            nodes=self._history_nodes(input_node=input_node),
             selection=selection,
         )
-        task.finished.connect(partial(self._show_saved_outputs, selection))
+        task.finished.connect(partial(self._show_saved_outputs, input_node, selection))
 
-    def _show_saved_outputs(self, selection: dict, saved) -> None:
+    def _show_saved_outputs(
+        self, input_node: InputNode, selection: dict, saved
+    ) -> None:
         if isinstance(saved, ExceptionTuple):
             ErrorDialog(saved, self)
             return
         # The console may be closed or show other recordings by now.
-        if self.data_console is None or self._input_node is None:
+        console = self._console(input_node)
+        if console is None or input_node not in self.input_nodes:
             return
-        sidebar = self.data_console.sidebar
+        sidebar = console.sidebar
         if sidebar.selection() != selection:
             return
         outputs = [(node, port, False) for node, port in saved]
         # The raw data, if it is the same output for all recordings
-        datatypes = [name for name in selection if name in self.ct.raw_types]
+        datatypes = [name for name in selection if name in input_node.ct.raw_types]
         if len(datatypes) == 1:
-            outputs.insert(0, (self._input_node.name, datatypes[0], True))
+            outputs.insert(0, (input_node.name, datatypes[0], True))
         sidebar.set_saved(outputs)
 
-    def _console_nodes(self):
+    def _console_nodes(self, input_node: InputNode):
         """Yield the variables of the Python console with the nodes they are from."""
-        for name, output in self.data_console.sidebar.outputs.items():
+        for name, output in self._console(input_node).sidebar.outputs.items():
             if output.dataset:
-                node = self._input_node
+                node = input_node
             else:
                 node = self.function_nodes.get(output.node)
-            if node is not None and any(p.name == output.port for p in node.outputs):
+            if (
+                node is not None
+                and input_node in self.input_nodes_of(node)
+                and any(p.name == output.port for p in node.outputs)
+            ):
                 yield name, node
 
     def remove_node(self, node=None, force=False, refresh=True, **kwargs):
@@ -891,6 +1153,15 @@ class NodeViewer(QGraphicsView):
             if function_name in self.function_nodes:
                 del self.function_nodes[function_name]
             self._dirty_revisions.pop(node, None)
+        elif isinstance(node, DatasetNode):
+            for signal, slot in self._dataset_nodes.pop(node):
+                signal.disconnect(slot)
+            console = self._console(node)
+            if console is not None:
+                console.close()
+            if self.graph_loaded:
+                self._keep_datasets()
+            self._update_datasets()
         elif isinstance(node, InputNode):
             self._input_node = None
         # Ensure all node internals are explicitly torn down.
@@ -1037,17 +1308,21 @@ class NodeViewer(QGraphicsView):
         """Remember new function names until their plugin is reloaded."""
         self._renamed_functions.update(renames)
 
-    def enable_start_buttons(self, enable=True):
-        """Enable or disable the start buttons of all nodes in the node graph.
+    def enable_start_buttons(self, enable=True, input_node=None):
+        """Enable or disable the start buttons of the nodes of a dataset.
 
         Parameters
         ----------
         enable : bool, optional
             If True, enable the start buttons. If False, disable them.
             Default is True.
+        input_node : InputNode, optional
+            The input node of the dataset, by default that of the first one.
         """
-        for node in self.nodes.values():
-            node.enable_start(enable=enable)
+        for node in self.nodes_of(input_node or self._input_node):
+            others = [n.run_enabled for n in self.input_nodes_of(node)]
+            single = isinstance(node, InputNode) or len(others) < 2
+            node.enable_start(enable=enable if single else any(others))
 
     def port(self, **kwargs):
         """Get a port from the node graph based on its properties.
@@ -1078,26 +1353,37 @@ class NodeViewer(QGraphicsView):
             logger.warning(f"Found {len(ports)} ports with the provided parameters.")
             return ports
 
-    def to_dict(self):
+    def to_dict(self, input_node=None):
         """Serialize the node viewer to a dictionary.
+
+        Parameters
+        ----------
+        input_node : InputNode, optional
+            Only include the nodes of its dataset, as the first of a pipeline.
 
         Returns
         -------
         dict
             Dictionary containing nodes and connections data.
         """
+        nodes = self.nodes.values() if input_node is None else self.nodes_of(input_node)
         viewer_dict = {}
-        viewer_dict["nodes"] = {
-            node_id: node.to_dict() for node_id, node in self.nodes.items()
-        }
+        viewer_dict["nodes"] = {node.id: node.to_dict() for node in nodes}
+        if input_node is not None:
+            input_dict = viewer_dict["nodes"][input_node.id]
+            input_dict["class"] = "InputNode"
+            input_dict.pop("dataset", None)
 
         # Save connections
         connections = viewer_dict["connections"] = {}
-        for node in self.nodes.values():
+        ids = viewer_dict["nodes"].keys()
+        for node in nodes:
             connections[node.id] = {}
             for port in node.ports:
                 connections[node.id][port.id] = {}
                 for connected_port in port.connected_ports:
+                    if connected_port.node.id not in ids:
+                        continue
                     connections[node.id][port.id][connected_port.node.id] = (
                         connected_port.id
                     )
@@ -1117,6 +1403,7 @@ class NodeViewer(QGraphicsView):
         self._removed_nodes = []
         node_classes = {
             "InputNode": InputNode,
+            "DatasetNode": DatasetNode,
             "FunctionNode": FunctionNode,
             "CommandNode": CommandNode,
             "PlotNode": PlotNode,
@@ -1135,6 +1422,8 @@ class NodeViewer(QGraphicsView):
             if node is None:
                 name = node_info.get("name") if isinstance(node_info, dict) else None
                 self._removed_nodes.append(str(name or node_id))
+            elif isinstance(node, DatasetNode):
+                self.add_dataset_node(node, pos=node.pos())
             elif isinstance(node, InputNode):
                 self.add_input_node(node=node, pos=node.pos())
             else:
@@ -1173,6 +1462,7 @@ class NodeViewer(QGraphicsView):
             )
         if viewer_dict.get("converging") != "routes":
             self._migrate_implicit_chains()
+        self._update_datasets()
         self.update_route_badges()
 
         # Check if an input node exists
@@ -1287,6 +1577,7 @@ class NodeViewer(QGraphicsView):
         """Write the shown graph into the pipeline's config, if it belongs to it."""
         if self.graph_loaded:
             self.ct.set("node_config", self.to_dict())
+            self._keep_datasets()
 
     def clear(self):
         """Clear the node graph.
@@ -1309,16 +1600,20 @@ class NodeViewer(QGraphicsView):
         # The shown graph belongs to the previous pipeline until the new one loads.
         self._set_graph_state(GraphState.WAITING)
 
-    def _dataset_changed(self) -> None:
-        if self._input_node is not None:
-            self._input_node.update_widgets()
-        self._update_data_console()
+    def _dataset_changed(self, input_node: InputNode | None = None) -> None:
+        input_node = input_node or self._input_node
+        if input_node is not None:
+            input_node.update_widgets()
+            # Its name may have changed.
+            self._update_datasets()
+        self._update_data_console(input_node)
         # The conditions nodes select are stored with each dataset.
-        self._reload_conditions()
+        self._reload_conditions(input_node)
 
-    def _reload_conditions(self) -> None:
-        for node in self.function_nodes.values():
-            node.reload_conditions()
+    def _reload_conditions(self, input_node: InputNode | None = None) -> None:
+        for node in self.nodes_of(input_node or self._input_node):
+            if isinstance(node, FunctionNode):
+                node.reload_conditions()
         self._queue_run_controls_refresh()
 
     def group_conditions(self, nodes=None) -> dict[FunctionNode, list[str]]:
@@ -1338,74 +1633,114 @@ class NodeViewer(QGraphicsView):
         return conditions
 
     def update_idle_nodes(self) -> None:
-        """Dim the function nodes Run doesn't include, with the reason."""
-        if self._input_node is None:
-            return
-        connected = set(self.downstream_nodes(self.run_starts(), True))
-        selected = self.ct.get("selected_inputs")
-        groups = any(
-            names for scope, names in selected.items() if scope in self.ct.scopes
-        )
+        """Dim the function nodes Run doesn't include, with the reason.
+
+        Nodes processing several datasets are dimmed if none of them is run.
+        """
+        reasons: dict[FunctionNode, list[str | None]] = {}
+        for input_node in self.input_nodes:
+            with self.view_dataset(input_node):
+                for node, reason in self._idle_reasons(input_node).items():
+                    reasons.setdefault(node, []).append(reason)
+        for node, found in reasons.items():
+            node.set_idle_reason(None if None in found else found[0])
+
+    def _idle_reasons(self, input_node: InputNode) -> dict[FunctionNode, str | None]:
+        """Return why nodes don't run for the dataset looked at, None if they do."""
+        ct = input_node.ct
+        connected = set(self.downstream_nodes(self.run_starts(input_node), True))
+        selected = ct.get("selected_inputs")
+        groups = any(names for scope, names in selected.items() if scope in ct.scopes)
         # Members of selected groups run per recording, too.
         recordings = groups or any(
-            names
-            for datatype, names in selected.items()
-            if datatype in self.ct.raw_types
+            names for datatype, names in selected.items() if datatype in ct.raw_types
         )
-        for node in self.function_nodes.values():
-            reason = None
-            if node not in connected:
-                reason = "it isn't connected to the input node."
+        reasons: dict[FunctionNode, str | None] = {}
+        for node in self.nodes_of(input_node):
+            if not isinstance(node, FunctionNode):
+                continue
+            reasons[node] = None
+            if ct.dataset_mode(node.name) == SKIP:
+                reasons[node] = "it is skipped."
+            elif not self.runs_in_view(node):
+                reasons[node] = (
+                    "an input has no data, since a node before it is skipped or its "
+                    "inputs come from different datasets, which isn't possible yet."
+                )
+            elif node not in connected:
+                reasons[node] = "it isn't connected to the input node."
             elif self._node_target(node) == "group" and not groups:
-                reason = (
+                reasons[node] = (
                     "it runs for groups, but no group is checked in the Groups "
                     "tab of the input node."
                 )
             elif not recordings:
-                reason = "no recordings are selected in the input node."
-            node.set_idle_reason(reason)
+                reasons[node] = "no recordings are selected in the input node."
+        return reasons
 
     def update_group_marks(self) -> None:
         """Mark recordings of custom groups without the conditions of group nodes."""
-        if self._input_node is None or self._input_node.input_widget is None:
-            return
-        names = {name for names in self.group_conditions().values() for name in names}
-        self._input_node.input_widget.mark_without_conditions(sorted(names))
+        for input_node in self.input_nodes:
+            if input_node.input_widget is None:
+                continue
+            with self.view_dataset(input_node):
+                nodes = [
+                    node
+                    for node in self.nodes_of(input_node)
+                    if isinstance(node, FunctionNode) and self.runs_in_view(node)
+                ]
+                conditions = self.group_conditions(nodes)
+            names = {name for names in conditions.values() for name in names}
+            input_node.input_widget.mark_without_conditions(sorted(names))
 
     def narrow_conditions(self, node) -> None:
         """Drop the conditions of later nodes that ``node`` no longer passes on."""
         self._queue_run_controls_refresh()
-        set_names = {s.name for s in self.ct.condition_sets()}
-        for current in self.downstream_nodes([node]):
-            if not isinstance(current, FunctionNode):
-                continue
-            available = current.available_conditions()
-            if available is None:
-                continue
-            for name, gui in current.parameter_guis.items():
-                if not isinstance(gui, ConditionGui) or not gui.value:
+        input_node = self.input_node_with(node.ct)
+        set_names = {s.name for s in node.ct.condition_sets()}
+        with self.view_dataset(input_node):
+            for current in self.downstream_nodes([node]):
+                if not isinstance(current, FunctionNode):
                     continue
-                narrowed = [
-                    entry
-                    for entry in gui.value
-                    if split_entry(entry, set_names)[1] in available
-                ]
-                if narrowed != gui.value:
-                    self.ct.set_parameter(name, narrowed, current.name)
-                    current.reload_conditions()
-                    # Also narrows the nodes after it.
-                    current._parameter_changed(name)
+                available = current.available_conditions()
+                if available is None:
+                    continue
+                for name, gui in current.parameter_guis.items():
+                    if not isinstance(gui, ConditionGui):
+                        continue
+                    shown = current.shows(input_node)
+                    # The node may show the conditions of another dataset.
+                    value = (
+                        gui.value if shown else current.ct.parameter(name, current.name)
+                    )
+                    if not value:
+                        continue
+                    narrowed = [
+                        entry
+                        for entry in value
+                        if split_entry(entry, set_names)[1] in available
+                    ]
+                    if narrowed != value:
+                        current.ct.set_parameter(name, narrowed, current.name)
+                        if shown:
+                            current.reload_conditions()
+                            # Also narrows the nodes after it.
+                            current._parameter_changed(name)
 
-    def _selection_replaced(self) -> None:
-        if self._input_node is not None:
-            self._input_node.input_widget.update_widgets()
+    def _selection_replaced(self, input_node: InputNode | None = None) -> None:
+        input_node = input_node or self._input_node
+        if input_node is not None:
+            input_node.input_widget.update_widgets()
 
-    def _outputs_changed(self, selection_only: bool) -> None:
-        if self._input_node is not None:
-            self._input_node.update_output_availability(selection_only=selection_only)
+    def _outputs_changed(
+        self, selection_only: bool, input_node: InputNode | None = None
+    ) -> None:
+        input_node = input_node or self._input_node
+        if input_node is not None:
+            input_node.update_output_availability(selection_only=selection_only)
         if not selection_only:
             # Also after changes of the custom groups
-            self._update_data_console()
+            self._update_data_console(input_node)
             # Another brain or transformation outdates saved results.
             self._queue_run_controls_refresh()
 
@@ -1422,15 +1757,18 @@ class NodeViewer(QGraphicsView):
         if removed:
             self._update_run_controls()
 
-    def run_sequence(self, node_sequence):
+    def run_sequence(self, node_sequence, input_node=None):
         """Generate the pipeline code and run it in the main window's console."""
-        arguments = self.ct.prepare_run(node_sequence)
+        ct = (input_node or self.input_node).ct
+        arguments = ct.prepare_run(node_sequence)
         if arguments is None:
             return None
         main_window = get_widget("main_window")
         if main_window is None:
             raise RuntimeError("Pipelines run in the console of the main window.")
-        return main_window.console_dock.start_process(sys.executable, arguments)
+        return main_window.console_dock.start_process(
+            sys.executable, arguments, ct.deriv_root
+        )
 
     def _connected_inputs(self) -> dict[Port, list[Port]]:
         """Return the outputs connected to each input port, as drawn."""
@@ -1456,7 +1794,17 @@ class NodeViewer(QGraphicsView):
         inputs come from different routes, which cannot run, and the routes each
         node gets at once through inputs marked ``all_routes``.
         """
-        inputs = self._connected_inputs() if inputs is None else inputs
+        if self.uses_datasets and inputs is None:
+            inputs = {
+                port: self.dataset_sources(port)
+                for node in self.nodes.values()
+                for port in node.inputs
+            }
+        elif self.uses_datasets:
+            # Outputs of several datasets are no routes, each has its own run.
+            inputs = {port: self._one_dataset(p) for port, p in inputs.items()}
+        elif inputs is None:
+            inputs = self._connected_inputs()
         routes: dict[BaseNode, list[str] | None] = {}
         conflicts = []
         combined: dict[BaseNode, list[str]] = {}
@@ -1599,14 +1947,20 @@ class NodeViewer(QGraphicsView):
                 collected.pop(node, None)
         return list(collected)
 
-    def run_starts(self) -> list[BaseNode]:
-        """Return the nodes a run starts from: the input node and code nodes without inputs."""
+    def run_starts(self, input_node: InputNode | None = None) -> list[BaseNode]:
+        """Return the nodes a run of a dataset starts from.
+
+        These are its input node and code nodes without inputs.
+        """
+        input_node = input_node or self.input_node
         code_nodes = [
             n
             for n in self.function_nodes.values()
-            if isinstance(n, CodeNode) and not n.inputs
+            if isinstance(n, CodeNode)
+            and not n.inputs
+            and input_node in self.input_nodes_of(n)
         ]
-        return [self.input_node, *code_nodes]
+        return [input_node, *code_nodes]
 
     def upstream_nodes(self, nodes, include_start=False):
         """Return all nodes upstream of ``nodes`` in depth-first discovery order."""
@@ -1702,7 +2056,7 @@ class NodeViewer(QGraphicsView):
 
         return list(order)
 
-    def get_node_sequence(self, nodes, *, execution_nodes=None):
+    def get_node_sequence(self, nodes, *, execution_nodes=None, input_node=None):
         """Create the execution sequence when starting from ``nodes``.
 
         See :meth:`resolve_execution_order` for which nodes are executed in
@@ -1715,11 +2069,14 @@ class NodeViewer(QGraphicsView):
         activated/deactivated nodes should be done in Controller.
         If ``execution_nodes`` is supplied, only those nodes are emitted, while
         execution order and inherited group targets are resolved for the graph.
+        ``input_node`` is that of the dataset to run, by default of the first one.
         """
         if isinstance(nodes, BaseNode):
             nodes = [nodes]
-        execution_order = self.resolve_execution_order(nodes)
-        return self._get_node_sequence(execution_order, execution_nodes=execution_nodes)
+        with self.view_dataset(input_node or self._input_node):
+            return self._get_node_sequence(
+                self.resolve_execution_order(nodes), execution_nodes=execution_nodes
+            )
 
     def _get_node_sequence(self, execution_order, *, execution_nodes=None):
         missing = [
@@ -1757,20 +2114,37 @@ class NodeViewer(QGraphicsView):
             nodes = self.selected_nodes()
         return self.get_node_sequence(nodes)
 
-    def mark_dirty(self, node, *, refresh=True):
-        """Mark a node and all of its downstream function nodes for rerun."""
-        for current in self.downstream_nodes([node], include_start=True):
-            if isinstance(current, FunctionNode):
-                current.dirty = True
-                self._dirty_revisions[current] = (
-                    self._dirty_revisions.get(current, 0) + 1
-                )
+    def mark_dirty(self, node, ct=None, *, refresh=True):
+        """Mark a node and all of its downstream function nodes for rerun.
+
+        With the controller of a dataset, they are only marked for this dataset.
+        """
+        input_nodes = self.input_nodes_of(node)
+        if ct is not None:
+            input_nodes = [self.input_node_with(ct)]
+        elif len(input_nodes) > 1:
+            # Those with own parameters don't use the changed ones.
+            input_nodes = [
+                n for n in input_nodes if n.ct.dataset_mode(node.name) == SAME
+            ]
+        for input_node in input_nodes or [None]:
+            with self.view_dataset(input_node):
+                nodes = self.downstream_nodes([node], include_start=True)
+            for current in nodes:
+                if isinstance(current, FunctionNode):
+                    self._set_dirty(current, input_node)
         if refresh:
             self._update_run_controls()
 
+    def _set_dirty(self, node: FunctionNode, input_node: InputNode | None) -> None:
+        """Mark one node for rerun with the dataset of an input node."""
+        with self.view_dataset(input_node):
+            node.dirty = True
+        self._dirty_revisions[node] = self._dirty_revisions.get(node, 0) + 1
+
     def _update_run_controls(self) -> None:
-        if self._input_node is not None:
-            self._input_node.update_run_controls()
+        for input_node in self.input_nodes:
+            input_node.update_run_controls()
 
     def _queue_run_controls_refresh(self, *_args) -> None:
         self._execution_refresh_timer.start()
@@ -1779,26 +2153,30 @@ class NodeViewer(QGraphicsView):
         """Drop a queued run-control refresh, e.g. before the window closes."""
         self._execution_refresh_timer.stop()
 
-    def changed_nodes(self) -> list[FunctionNode]:
+    def changed_nodes(self, input_node: InputNode | None = None) -> list[FunctionNode]:
         """Return connected function nodes affected by pending parameter changes."""
-        if self._input_node is None:
+        input_node = input_node or self._input_node
+        if input_node is None:
             return []
-        changed = [
-            node
-            for node in self.downstream_nodes(self.run_starts(), True)
-            if isinstance(node, FunctionNode) and node.dirty
-        ]
+        reports = []
         if not self.ct.get("allow_mixed_parameters"):
-            changed.extend(
+            reports = self.parameter_history(input_node=input_node)
+        with self.view_dataset(input_node):
+            changed = [
+                node
+                for node in self.downstream_nodes(self.run_starts(input_node), True)
+                if isinstance(node, FunctionNode) and node.dirty
+            ]
+            changed += [
                 self.function_nodes[report.node]
-                for report in self.parameter_history()
+                for report in reports
                 if report.state != "current"
-            )
-        return [
-            node
-            for node in self.downstream_nodes(changed, include_start=True)
-            if isinstance(node, FunctionNode)
-        ]
+            ]
+            return [
+                node
+                for node in self.downstream_nodes(changed, include_start=True)
+                if isinstance(node, FunctionNode)
+            ]
 
     def _node_target(self, node: FunctionNode) -> str:
         target = node.get_description()[1]
@@ -1810,74 +2188,88 @@ class NodeViewer(QGraphicsView):
         return target
 
     def parameter_history(
-        self, recordings: list[BIDSPath] | None = None
+        self,
+        recordings: list[BIDSPath] | None = None,
+        input_node: InputNode | None = None,
     ) -> list[SavedParameterHistory]:
         """Inspect selected inputs, or explicit recordings without selected groups."""
-        if self._input_node is None:
+        input_node = input_node or self._input_node
+        if input_node is None:
             return []
-        nodes = self._history_nodes()
+        nodes = self._history_nodes(input_node=input_node)
         if not any(node.inspect_output for node in nodes):
             return []
         return BackgroundTask.run(
             self,
             inspect_selection_history,
             title="Checking saved parameters",
-            controller=self.ct.analysis_copy(),
+            controller=input_node.ct.analysis_copy(),
             nodes=nodes,
             recordings=recordings,
         )
 
-    def _history_nodes(self, only=None) -> list[HistoryNode]:
+    def _history_nodes(
+        self, only=None, input_node: InputNode | None = None
+    ) -> list[HistoryNode]:
         """Describe the function nodes in execution order, or ``only`` some."""
-        nodes = []
-        starts = self.run_starts()
-        connected = self.downstream_nodes(starts, True)
-        routes = self.node_routes()[0]
-        for node in self.resolve_execution_order(starts):
-            if not isinstance(node, FunctionNode) or (
-                only is not None and node not in only
-            ):
-                continue
-            description, _ = node.get_description()
-            description["dirty"] = node.dirty
-            nodes.append(
-                HistoryNode(
-                    node.name,
-                    description,
-                    self._node_target(node),
-                    [
-                        ancestor.name
-                        for ancestor in self.upstream_nodes([node], include_start=True)
-                        if isinstance(ancestor, FunctionNode)
-                    ],
-                    node.saved_outputs(),
-                    # Results per route are saved to one file per route, too.
-                    node.produces_conditions() or routes.get(node) is not None,
-                    node in connected and node.isChecked(),
-                    node in connected,
+        with self.view_dataset(input_node):
+            nodes = []
+            starts = self.run_starts(input_node)
+            connected = self.downstream_nodes(starts, True)
+            routes = self.node_routes()[0]
+            for node in self.resolve_execution_order(starts):
+                if not isinstance(node, FunctionNode) or (
+                    only is not None and node not in only
+                ):
+                    continue
+                description, _ = node.get_description()
+                description["dirty"] = node.dirty
+                nodes.append(
+                    HistoryNode(
+                        node.name,
+                        description,
+                        self._node_target(node),
+                        [
+                            ancestor.name
+                            for ancestor in self.upstream_nodes(
+                                [node], include_start=True
+                            )
+                            if isinstance(ancestor, FunctionNode)
+                        ],
+                        node.saved_outputs(),
+                        # Results per route are saved to one file per route, too.
+                        node.produces_conditions() or routes.get(node) is not None,
+                        node in connected and node.isChecked(),
+                        node in connected,
+                    )
                 )
-            )
-        return nodes
+            return nodes
 
-    def run_plan(self) -> RunPlan:
+    def run_plan(self, input_node: InputNode | None = None) -> RunPlan:
         """Preview saved derivative changes and the exact per-recording run scope."""
-        if self._input_node is None or not any(self.ct.get("selected_inputs").values()):
+        input_node = input_node or self._input_node
+        if input_node is None or not any(input_node.ct.get("selected_inputs").values()):
             return RunPlan()
         return BackgroundTask.run(
             self,
             plan_run,
             title="Planning derivative updates",
-            controller=self.ct.analysis_copy(),
-            nodes=self._history_nodes(),
+            controller=input_node.ct.analysis_copy(),
+            nodes=self._history_nodes(input_node=input_node),
             estimate=True,
         )
 
-    def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list] | None:
+    def run_pipeline(
+        self, input_node: InputNode | None = None, *, recording_only: bool = False
+    ) -> dict[str, list] | None:
         """Create missing derivatives and update changed results, reusing the rest."""
-        sequence = self._runnable_sequence(self.run_starts())
+        input_node = input_node or self.input_node
+        sequence = self._runnable_sequence(
+            self.run_starts(input_node), input_node=input_node
+        )
         if sequence is None:
             return None
-        plan = self.run_plan()
+        plan = self.run_plan(input_node)
         # Results saved before desc-<node> get their new names, also when reused.
         for output in plan.outputs:
             if output.legacy is not None:
@@ -1898,59 +2290,80 @@ class NodeViewer(QGraphicsView):
         if not any(sequence.values()):
             logger.info("All selected derivatives are unchanged; nothing to run.")
             return sequence
-        return self._start_sequence(sequence)
+        return self._start_sequence(sequence, input_node)
 
-    def parameter_conflicts(self) -> list[ParameterConflict]:
+    def parameter_conflicts(
+        self, input_node: InputNode | None = None
+    ) -> list[ParameterConflict]:
         """Show conflicting settings and all affected downstream processing steps."""
-        conflicts = summarize_parameter_conflicts(self.parameter_history())
-        for conflict in conflicts:
-            node = self.function_nodes.get(conflict.node)
-            if node is not None:
-                conflict.affected_nodes = list(
-                    dict.fromkeys(
-                        [
-                            current.name
-                            for current in self.downstream_nodes(
-                                [node], include_start=True
-                            )
-                            if isinstance(current, FunctionNode)
-                        ]
-                        + conflict.affected_nodes
+        input_node = input_node or self._input_node
+        conflicts = summarize_parameter_conflicts(
+            self.parameter_history(input_node=input_node)
+        )
+        with self.view_dataset(input_node):
+            for conflict in conflicts:
+                node = self.function_nodes.get(conflict.node)
+                if node is not None:
+                    conflict.affected_nodes = list(
+                        dict.fromkeys(
+                            [
+                                current.name
+                                for current in self.downstream_nodes(
+                                    [node], include_start=True
+                                )
+                                if isinstance(current, FunctionNode)
+                            ]
+                            + conflict.affected_nodes
+                        )
                     )
-                )
         return conflicts
 
-    def recordings_needing_update(self) -> list[BIDSPath]:
+    def recordings_needing_update(
+        self, input_node: InputNode | None = None
+    ) -> list[BIDSPath]:
         """Find stale or unverifiable recordings across the whole dataset."""
+        input_node = input_node or self.input_node
+        with self.view_dataset(input_node):
+            dirty = {
+                node.name
+                for node in self.downstream_nodes(self.run_starts(input_node), True)
+                if isinstance(node, FunctionNode) and node.dirty
+            }
         return BackgroundTask.run(
             self,
             stale_recordings,
             title="Finding recordings to update",
-            controller=self.ct.analysis_copy(),
-            nodes=self._history_nodes(),
-            dirty={
-                node.name
-                for node in self.downstream_nodes(self.run_starts(), True)
-                if isinstance(node, FunctionNode) and node.dirty
-            },
+            controller=input_node.ct.analysis_copy(),
+            nodes=self._history_nodes(input_node=input_node),
+            dirty=dirty,
         )
 
     def set_parameter_policy(self, allow_mixed: bool) -> None:
-        """Switch policy; enabling enforcement selects stale recordings, not a run."""
+        """Switch the policy of all datasets.
+
+        Enabling enforcement selects stale recordings, but doesn't start a run.
+        """
         self.ct.set("allow_mixed_parameters", allow_mixed)
-        if not allow_mixed:
-            self.ct.set_selected_recordings(self.recordings_needing_update())
+        for input_node in self.input_nodes:
+            input_node.input_widget.show_parameter_policy()
+            if not allow_mixed and not input_node.missing_dataset:
+                input_node.ct.set_selected_recordings(
+                    self.recordings_needing_update(input_node)
+                )
         self.ct.flush()
         self._update_run_controls()
 
-    def apply_parameters(self, recordings: list[BIDSPath]) -> dict[str, list] | None:
+    def apply_parameters(
+        self, recordings: list[BIDSPath], input_node: InputNode | None = None
+    ) -> dict[str, list] | None:
         """Apply current parameters to exactly the chosen recording-level results."""
         if self.ct.get("allow_mixed_parameters"):
             raise ValueError("Enable parameter enforcement before applying parameters.")
         if not recordings:
             raise ValueError("Select at least one recording to apply parameters.")
-        self.ct.set_selected_recordings(recordings)
-        return self.run_pipeline(recording_only=True)
+        input_node = input_node or self.input_node
+        input_node.ct.set_selected_recordings(recordings)
+        return self.run_pipeline(input_node, recording_only=True)
 
     def _can_load_upstream(
         self,
@@ -1981,7 +2394,7 @@ class NodeViewer(QGraphicsView):
             )
             != 1
             or upstream.dirty
-            or self.ct.deriv_root is None
+            or node.ct.deriv_root is None
             or not any(
                 cp.node is upstream and cp.name in upstream.saved_outputs()
                 for cp in port.execution_connected_ports
@@ -1994,15 +2407,15 @@ class NodeViewer(QGraphicsView):
         ):
             return False
         match, fields, _ = CodeGenerator.resolve_read(
-            self.ct, node.name, port.name, description
+            node.ct, node.name, port.name, description
         )
         if match is None or fields is None or not recordings:
             return False
-        fields = CodeGenerator.saved_fields(self.ct, fields, upstream.name, outputs[0])
+        fields = CodeGenerator.saved_fields(node.ct, fields, upstream.name, outputs[0])
         for recording in recordings:
             path = (
                 recording.copy()
-                .update(**fields, root=self.ct.deriv_root, check=False)
+                .update(**fields, root=node.ct.deriv_root, check=False)
                 .fpath
             )
             report = next(
@@ -2021,55 +2434,90 @@ class NodeViewer(QGraphicsView):
                 or report.state == "missing"
             ):
                 return False
-            if not self.ct.get("allow_mixed_parameters") and report.state != "current":
+            if not node.ct.get("allow_mixed_parameters") and report.state != "current":
                 return False
         return True
 
     def _include_required_dependencies(
-        self, selected: set[FunctionNode]
+        self, selected: set[FunctionNode], input_node: InputNode | None = None
     ) -> list[FunctionNode]:
-        recordings = self.ct.selected_recordings()
-        history_reports = self.parameter_history(recordings) if recordings else []
-        pending = list(selected)
-        added = []
-        while pending:
-            node = pending.pop()
-            for port in node.inputs:
-                for connected in port.execution_connected_ports:
-                    upstream = connected.node
-                    if (
-                        isinstance(upstream, FunctionNode)
-                        and upstream not in selected
-                        and not self._can_load_upstream(
-                            node, port, upstream, recordings, history_reports
-                        )
-                    ):
-                        selected.add(upstream)
-                        added.append(upstream)
-                        pending.append(upstream)
+        input_node = input_node or self.input_node
+        recordings = input_node.ct.selected_recordings()
+        history_reports = (
+            self.parameter_history(recordings, input_node) if recordings else []
+        )
+        with self.view_dataset(input_node):
+            pending = list(selected)
+            added = []
+            while pending:
+                node = pending.pop()
+                for port in node.inputs:
+                    for connected in port.execution_connected_ports:
+                        upstream = connected.node
+                        if (
+                            isinstance(upstream, FunctionNode)
+                            and upstream not in selected
+                            and not self._can_load_upstream(
+                                node, port, upstream, recordings, history_reports
+                            )
+                        ):
+                            selected.add(upstream)
+                            added.append(upstream)
+                            pending.append(upstream)
         return added
 
-    def update_changed_nodes(self) -> dict[str, list] | None:
+    def update_changed_nodes(
+        self, input_node: InputNode | None = None
+    ) -> dict[str, list] | None:
         """Update selected inputs according to their parameter-history policy."""
-        changed = self.changed_nodes()
+        input_node = input_node or self.input_node
+        changed = self.changed_nodes(input_node)
         if not changed:
             logger.info("No parameter changes pending; no update started.")
             return {"file": [], "group": []}
         selected = set(changed)
-        self._include_required_dependencies(selected)
-        return self.start_nodes(self.run_starts(), execution_nodes=selected)
+        self._include_required_dependencies(selected, input_node)
+        return self._start_nodes(self.run_starts(input_node), input_node, selected)
 
-    def _runnable_sequence(self, nodes, execution_nodes=None):
+    def _runnable_sequence(self, nodes, execution_nodes=None, input_node=None):
         """Return the node sequence, or warn about missing inputs and return None."""
         try:
-            return self.get_node_sequence(nodes, execution_nodes=execution_nodes)
+            return self.get_node_sequence(
+                nodes, execution_nodes=execution_nodes, input_node=input_node
+            )
         except MissingInputError as error:
             raise_user_attention(str(error), message_type="warning", parent=self)
             return None
 
     def start_nodes(self, nodes, *, execution_nodes=None):
-        """Run the selected nodes and their downstream nodes."""
-        node_sequence = self._runnable_sequence(nodes, execution_nodes)
+        """Run the selected nodes and their downstream nodes, each dataset by itself."""
+        by_dataset: dict[InputNode, list[BaseNode]] = {}
+        for input_node in self.input_nodes or [self.input_node]:
+            with self.view_dataset(input_node):
+                by_dataset[input_node] = [
+                    node
+                    for node in nodes
+                    if input_node in self.input_nodes_of(node)
+                    and self.runs_in_view(node)
+                ]
+        if len(by_dataset) > 1:
+            by_dataset = {
+                n: found for n, found in by_dataset.items() if found and n.run_enabled
+            }
+        sequences = [
+            self._start_nodes(found, input_node, execution_nodes)
+            for input_node, found in by_dataset.items()
+        ]
+        if len(sequences) == 1:
+            return sequences[0]
+        started = [sequence for sequence in sequences if sequence is not None]
+        return {
+            target: [node for sequence in started for node in sequence[target]]
+            for target in ("file", "group")
+        }
+
+    def _start_nodes(self, nodes, input_node, execution_nodes=None):
+        node_sequence = self._runnable_sequence(nodes, execution_nodes, input_node)
         if node_sequence is None:
             return None
         if not self.ct.get("allow_mixed_parameters"):
@@ -2078,48 +2526,54 @@ class NodeViewer(QGraphicsView):
                 for descriptions in node_sequence.values()
                 for description in descriptions
             }
-            added = self._include_required_dependencies(selected)
+            added = self._include_required_dependencies(selected, input_node)
             if added:
-                node_sequence = self._runnable_sequence([*nodes, *added], selected)
+                node_sequence = self._runnable_sequence(
+                    [*nodes, *added], selected, input_node
+                )
                 if node_sequence is None:
                     return None
-        return self._start_sequence(node_sequence)
+        return self._start_sequence(node_sequence, input_node)
 
-    def _unavailable_inputs(self, nodes) -> list[str]:
+    def _unavailable_inputs(self, nodes, input_node) -> list[str]:
         """Describe inputs of nodes whose data no selected recording has."""
-        connected = {
-            source.name
-            for node in nodes
-            for port in node.inputs
-            for source in port.execution_connected_ports
-            if source.node is self._input_node
-            and source.name in ASSOCIATED_DATA
-            and not source.isEnabled()
-        }
+        with self.view_dataset(input_node):
+            connected = {
+                source.name
+                for node in nodes
+                for port in node.inputs
+                for source in port.execution_connected_ports
+                if source.node is input_node
+                and source.name in ASSOCIATED_DATA
+                and not source.isEnabled()
+            }
         if not connected:
             return []
         missing = BackgroundTask.run(
             self,
             missing_associated_data,
             title="Checking connected inputs",
-            controller=self.ct.analysis_copy(),
+            controller=input_node.ct.analysis_copy(),
             datatypes=list(connected),
         )
-        return [
-            f"{node.name}: {port.name} ({missing[source.name]})"
-            for node in nodes
-            for port in node.inputs
-            for source in port.execution_connected_ports
-            if source.node is self._input_node and source.name in missing
-        ]
+        with self.view_dataset(input_node):
+            return [
+                f"{node.name}: {port.name} ({missing[source.name]})"
+                for node in nodes
+                for port in node.inputs
+                for source in port.execution_connected_ports
+                if source.node is input_node and source.name in missing
+            ]
 
-    def _start_sequence(self, node_sequence):
+    def _start_sequence(self, node_sequence, input_node=None):
+        input_node = input_node or self.input_node
+        ct = input_node.ct
         executed_nodes = {
             self.function_nodes[description["name"]]
             for descriptions in node_sequence.values()
             for description in descriptions
         }
-        unavailable = self._unavailable_inputs(executed_nodes)
+        unavailable = self._unavailable_inputs(executed_nodes, input_node)
         if unavailable:
             raise_user_attention(
                 "These inputs are connected to data that none of the selected "
@@ -2132,7 +2586,9 @@ class NodeViewer(QGraphicsView):
         node_revisions = {
             node: self._dirty_revisions.get(node, 0) for node in executed_nodes
         }
-        conflicts = executed_nodes & set(self.node_routes()[1])
+        with self.view_dataset(input_node):
+            conflicts = executed_nodes & set(self.node_routes()[1])
+            conditions = self.group_conditions(executed_nodes)
         if conflicts:
             raise_user_attention(
                 f"The inputs of {', '.join(sorted(n.name for n in conflicts))} come "
@@ -2142,12 +2598,10 @@ class NodeViewer(QGraphicsView):
                 parent=self,
             )
             return node_sequence
-        groups = self.ct.selected_groups()
-        for node, names in self.group_conditions(executed_nodes).items():
+        groups = ct.selected_groups()
+        for node, names in conditions.items():
             for group, members in groups.items():
-                lacking = [
-                    r.basename for r in self.ct.without_conditions(names, members)
-                ]
+                lacking = [r.basename for r in ct.without_conditions(names, members)]
                 if not lacking:
                     continue
                 shown = ", ".join(lacking[:3])
@@ -2163,18 +2617,18 @@ class NodeViewer(QGraphicsView):
                     parent=self,
                 )
                 return node_sequence
-        process = self.run_sequence(node_sequence)
+        process = self.run_sequence(node_sequence, input_node)
         if process is not None and hasattr(process, "allFinished"):
             process.allFinished.connect(
                 lambda exit_code, exit_status: (
-                    self._mark_sequence_clean(node_revisions)
+                    self._mark_sequence_clean(node_revisions, input_node)
                     if exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit
                     else None
                 )
             )
         return node_sequence
 
-    def _mark_sequence_clean(self, node_revisions):
+    def _mark_sequence_clean(self, node_revisions, input_node=None):
         """Clear rerun indicators for nodes that completed successfully."""
         for node, revision in node_revisions.items():
             if (
@@ -2182,8 +2636,10 @@ class NodeViewer(QGraphicsView):
                 or self._dirty_revisions.get(node, 0) != revision
             ):
                 continue
-            node.dirty = False
-            if isinstance(node, FunctionNode):
+            with self.view_dataset(input_node):
+                node.dirty = False
+            # It can still have to run for another dataset.
+            if isinstance(node, FunctionNode) and not node.dirty:
                 for parameter_name in node.parameter_frames:
                     node.set_parameter_dirty(parameter_name, False)
         self._update_run_controls()
@@ -2363,9 +2819,9 @@ class NodeViewer(QGraphicsView):
             start_action = QAction(icon("start"), "Start selected nodes", menu)
             start_action.setEnabled(
                 any(
-                    values
-                    for datatype, values in self.ct.get("selected_inputs").items()
-                    if datatype not in self.ct.non_selectable_datatypes
+                    input_node.run_enabled
+                    for node in self.selected_nodes()
+                    for input_node in self.input_nodes_of(node)
                 )
             )
             start_action.triggered.connect(
@@ -2373,8 +2829,16 @@ class NodeViewer(QGraphicsView):
             )
             menu.addAction(start_action)
         console_action = QAction(icon("console"), "Open Python console", menu)
-        console_action.triggered.connect(lambda: self.open_data_console())
+        console_action.triggered.connect(
+            lambda: self.open_data_console(input_node=self.selected_input_node())
+        )
         menu.addAction(console_action)
+        dataset_action = QAction(icon("bids_root"), "Add dataset...", menu)
+        dataset_action.setEnabled(self.graph_loaded)
+        dataset_action.triggered.connect(
+            lambda: self.add_dataset(pos=self.mapToScene(event.pos()))
+        )
+        menu.addAction(dataset_action)
         menu.addSeparator()
         for category, cat_dict in self.ct.get_functions_categorized().items():
             category_menu = menu.addMenu(category)

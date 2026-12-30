@@ -28,6 +28,7 @@ default_device_settings = {
     "bids_root": None,  # BIDS root directory
     "deriv_root": None,  # BIDS derivatives root directory
     "code_root": None,  # Folder of dataset settings and code, if not in the dataset
+    "datasets": {},  # Folders of further datasets of pipelines, keyed by dataset
     "subjects_dirs": {},  # FreeSurfer directory overrides keyed by BIDS root
     "wsl_distribution": None,  # None uses the default WSL distribution
     "use_qthread": 1,  # Kept for backwards compatibility

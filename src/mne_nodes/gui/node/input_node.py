@@ -63,6 +63,9 @@ class InputWidget(QWidget):
     def __init__(self, ct, **kwargs):
         super().__init__(**kwargs)
         self.ct = ct
+        # Its input node, None if it is shown on its own
+        self.node: InputNode | None = None
+        self.recordings: list[str] = []
         self.selected_inputs = self.ct.get("selected_inputs")
         layout = QVBoxLayout()
         self.setLayout(layout)
@@ -89,6 +92,13 @@ class InputWidget(QWidget):
         for button in (self.root_bt, self.import_bt, self.manage_bt, self.overview_bt):
             hbox.addWidget(button)
         hbox.addStretch()
+
+        self.missing_label = QLabel(
+            "The dataset was not found on this device. Choose its folder above."
+        )
+        self.missing_label.setWordWrap(True)
+        self.missing_label.hide()
+        layout.addWidget(self.missing_label)
 
         # Datatype Tab Widget
         self.tab_widget = QTabWidget()
@@ -263,7 +273,7 @@ class InputWidget(QWidget):
         if viewer is not None:
             with gui_error():
                 dialog = ParameterHistoryDialog(
-                    viewer.parameter_conflicts(),
+                    viewer.parameter_conflicts(self.node),
                     allow_mixed=self.ct.get("allow_mixed_parameters"),
                     parent=viewer,
                 )
@@ -274,13 +284,30 @@ class InputWidget(QWidget):
         viewer = get_widget("viewer")
         if viewer is not None:
             with gui_error():
-                dialog = ApplyParametersDialog(viewer)
+                dialog = ApplyParametersDialog(viewer, self.node)
                 dialog.open()
 
-    def update_widgets(self):
+    def show_parameter_policy(self) -> None:
+        """Show whether mixed parameters are allowed, which all datasets share."""
         self.allow_mixed_checkbox.blockSignals(True)
         self.allow_mixed_checkbox.setChecked(self.ct.get("allow_mixed_parameters"))
         self.allow_mixed_checkbox.blockSignals(False)
+
+    def _show_missing(self, missing: bool) -> None:
+        """Show that the dataset is missing instead of its recordings."""
+        self.missing_label.setVisible(missing)
+        self.tab_widget.setVisible(not missing)
+        for button in (self.import_bt, self.manage_bt, self.overview_bt):
+            button.setEnabled(not missing)
+
+    def update_widgets(self):
+        self.show_parameter_policy()
+        missing = self.ct.dataset_key is not None and self.ct.bids_root is None
+        self._show_missing(missing)
+        if missing:
+            self.recordings = []
+            self.ct.check_selection_enable()
+            return
         self.ct.discard_legacy_segmentation_checks()
         self.selected_inputs = self.ct.get("selected_inputs")
         inventory = self.ct.get_all_datatype_items()
@@ -352,10 +379,9 @@ class InputWidget(QWidget):
         if new_root is None:
             return
         self.ct.bids_root = new_root
-        # The controller refreshes only the viewer's input node.
+        # The controller refreshes only the viewer's input nodes.
         viewer = get_widget("viewer")
-        input_node = getattr(viewer, "input_node", None)
-        if getattr(input_node, "input_widget", None) is not self:
+        if viewer is None or self.node not in viewer.input_nodes:
             self.update_widgets()
 
     def cmbx_changed(self, group_by):
@@ -435,11 +461,14 @@ class InputWidget(QWidget):
 class InputNode(BaseNode):
     # Function nodes take the data of inputs connected to it from the dataset.
     provides_dataset = True
+    # It has one dataset, also while the viewer looks at another one.
+    _dataset_view = None
 
-    def __init__(self, **kwargs):
-        super().__init__(startable=False, deletable=False, **kwargs)
+    def __init__(self, ct, *, deletable=False, **kwargs):
+        super().__init__(ct, startable=False, deletable=deletable, **kwargs)
         self.input_widget = None
-        self._run_enabled = False
+        # Whether any recording is selected
+        self.run_enabled = False
         self._empty_rooms: list[str] | None = None
         self.update_widgets()
 
@@ -463,14 +492,18 @@ class InputNode(BaseNode):
         # Add input widget
         if self.input_widget is None:
             self.input_widget = InputWidget(self.ct)
+            self.input_widget.node = self
             self.start_button = self.input_widget.run_button
             self.input_widget.runRequested.connect(self.start_clicked)
             self.add_widget(self.input_widget)
         else:
             self.input_widget.update_widgets()
 
-        # Add data-types as outputs
-        data_types = self.ct.get_datatypes()
+        # Add data-types as outputs, or keep the saved ones without the dataset
+        if self.missing_dataset:
+            data_types = [port.name for port in self.outputs]
+        else:
+            data_types = self.ct.get_datatypes()
         for port in list(self.outputs):
             if port.name not in data_types:
                 self.remove_port(port)
@@ -503,6 +536,14 @@ class InputNode(BaseNode):
         if self.scene() is not None:
             self.draw_node()
 
+    @property
+    def missing_dataset(self) -> bool:
+        """Whether the folder of a further dataset is unknown on this device.
+
+        That of the first dataset is asked for before the graph is loaded.
+        """
+        return self.ct.dataset_key is not None and self.ct.bids_root is None
+
     def apply_font(self):
         """Take over a changed application font."""
         self.input_widget.apply_font()
@@ -514,7 +555,7 @@ class InputNode(BaseNode):
 
     def enable_start(self, enable: bool = True) -> None:
         """Enable the dedicated run controls when inputs are selected."""
-        self._run_enabled = enable
+        self.run_enabled = enable
         self.update_run_controls()
 
     def update_run_controls(self) -> None:
@@ -523,16 +564,20 @@ class InputNode(BaseNode):
             viewer = self.viewer
             if viewer is not None:
                 viewer.update_idle_nodes()
-            plan = viewer.run_plan() if viewer is not None else RunPlan()
-            self.input_widget.update_run_controls(self._run_enabled, plan)
+            plan = viewer.run_plan(self) if viewer is not None else RunPlan()
+            self.input_widget.update_run_controls(self.run_enabled, plan)
 
     def start_clicked(self) -> None:
         """Run the current incremental plan for the selected inputs."""
         if self.viewer is not None:
-            self.viewer.run_pipeline()
+            self.viewer.run_pipeline(self)
 
     def update_output_availability(self, *, selection_only: bool = False) -> None:
         """Dim and disable unavailable outputs, which keep their connections."""
+        if self.missing_dataset:
+            for port in self.outputs:
+                self._show_availability(port, "The dataset was not found.")
+            return
         unavailable, subjects, empty_rooms = BackgroundTask.run(
             self.viewer,
             inspect_input_availability,
@@ -547,6 +592,34 @@ class InputNode(BaseNode):
             reason = unavailable.get(port.name, "")
             if not associated.get(port.name, True):
                 reason = f"No {port.name} data in this dataset."
-            port.setEnabled(not reason)
-            port.setOpacity(0.35 if reason else 1.0)
-            port.setToolTip(reason)
+            self._show_availability(port, reason)
+
+    @staticmethod
+    def _show_availability(port, reason: str) -> None:
+        """Disable an output if there is a reason it is unavailable."""
+        port.setEnabled(not reason)
+        port.setOpacity(0.35 if reason else 1.0)
+        port.setToolTip(reason)
+
+
+class DatasetNode(InputNode):
+    """The input node of a further dataset of the pipeline.
+
+    Its ``ct`` is the controller of that dataset, see ``Controller.dataset``.
+    The class is saved by name, so that versions of mne-nodes with a single
+    dataset leave these nodes out and keep the first dataset.
+    """
+
+    def __init__(self, ct, **kwargs):
+        super().__init__(ct, deletable=True, **kwargs)
+
+    def to_dict(self):
+        """Save the key of the dataset with the node."""
+        return {**super().to_dict(), "dataset": self.ct.dataset_key}
+
+    @classmethod
+    def from_dict(cls, ct, node_dict):
+        """Restore the node with the controller of its dataset."""
+        node_dict = dict(node_dict)
+        dataset = node_dict.pop("dataset")
+        return super().from_dict(ct.dataset_main.dataset(dataset), node_dict)

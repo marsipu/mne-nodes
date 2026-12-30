@@ -218,6 +218,11 @@ class PlotNode(FunctionNode):
             return data
         return super().matching_port(target_port)
 
+    def set_dataset(self, ct) -> None:
+        """Process another dataset of the pipeline, with its controller."""
+        super().set_dataset(ct)
+        self.parameter_frames[VIEW] = self._view_frame
+
     def connection_changed(self, input_port) -> None:
         """Choose a view for data of another type, and hide unused inputs."""
         if self._deleting:

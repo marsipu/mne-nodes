@@ -331,6 +331,7 @@ def plan_console_data(
     dirty = {node.name for node in nodes if node.description.get("dirty")}
     plan = {
         "config_path": str(config_path),
+        "dataset": controller.dataset_key,
         "function_meta": meta,
         "outputs": [asdict(source) for source in outputs],
         "saved": [],
@@ -464,7 +465,7 @@ def _load(plan: dict, names: list[str]) -> dict:
     outdated = set()
     # Only show what is of interest here, not the messages of a run.
     with process_log.quiet(), mne.use_log_level("warning"):
-        pipeline = Pipeline(plan["config_path"])
+        pipeline = Pipeline(plan["config_path"], dataset=plan["dataset"])
         _register(pipeline.ct, plan["function_meta"])
         saved = [entry for entry in plan["saved"] if entry["variable"] in data]
         for index, entry in enumerate(saved, 1):
