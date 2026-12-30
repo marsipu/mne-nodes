@@ -155,6 +155,9 @@ authors. Versions up to 0.1.1 are described on the
   comes with mne-nodes and needs no download. The dialog shows which datasets
   are already on your computer. See
   [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
+* Select text in the console with the mouse and copy it with `Ctrl+C`. A button in
+  its upper-right corner copies the last lines of the output, 1000 unless you
+  change **Lines to copy** in the settings.
 * Assign fsaverage or another brain to participants with **Assign template
   brain...** in the **Coregistration** tab, e.g. if they have no MRI, but also instead
   of their own reconstruction. fsaverage is downloaded if necessary. See
@@ -195,6 +198,8 @@ authors. Versions up to 0.1.1 are described on the
 * A new run reuses the tab of a finished run and replaces its output. Another
   tab opens only while a run is still in progress. The tabs are named **Run 1**,
   **Run 2** and so on instead of **Process 0**.
+* The console stays where it is when you scroll up during a run, instead of
+  jumping to each new line. Scroll to the end to follow the output again.
 * The console has a close button. Show it again with **View > Console** or `C`.
 * The **Example datasets** tab replaces **Add Sample BIDS Data** and offers
   the same datasets. It only writes to an empty folder or an earlier copy of the
