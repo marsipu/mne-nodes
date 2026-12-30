@@ -835,7 +835,8 @@ class Controller:
     def forget_dataset_node(self, function_name: str) -> None:
         """Let a new node process all datasets, unlike an earlier one of its name."""
         nodes = self.get("dataset_nodes", {})
-        if any(settings.pop(function_name, None) for settings in nodes.values()):
+        removed = [settings.pop(function_name, None) for settings in nodes.values()]
+        if any(removed):
             self.set("dataset_nodes", nodes)
 
     def _check_unused_root(self, root: Path) -> bool:

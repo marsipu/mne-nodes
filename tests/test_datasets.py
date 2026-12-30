@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from mne_nodes.backend.code_generation import CodeGenerator
-from mne_nodes.backend.controller import OWN, SKIP
+from mne_nodes.backend.controller import OWN, SAME, SKIP
 from mne_nodes.backend.run_levels import LEVELS
 from mne_nodes.gui.node.input_node import DatasetNode
 from tests.conftest import copy_tiny_bids
@@ -102,6 +102,12 @@ def test_datasets_share_nodes(ct, nodeviewer, second, monkeypatch):
         nodeviewer.run_starts(second), input_node=second
     )
     assert not _names(sequence)
+
+    # A new node with the name of a removed one processes all datasets.
+    ct.set_dataset_mode("test_epochs", SKIP)
+    nodeviewer.remove_node(epochs)
+    nodeviewer.add_function_node("test_epochs")
+    assert {c.dataset_mode("test_epochs") for c in (ct, second.ct)} == {SAME}
 
 
 def test_save_and_load_datasets(ct, nodeviewer, second, monkeypatch, tmp_path):
