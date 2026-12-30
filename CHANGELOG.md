@@ -324,6 +324,9 @@ authors. Versions up to 0.1.1 are described on the
   stays removed from the pipeline instead of being added again at the next start. Add
   it again with **Add** in the plugin manager. See
   [Manage plugins](https://marsipu.github.io/mne-nodes/user-guide/plugins.html#manage-plugins).
+* The derivative updates are planned once when a pipeline opens or several things change
+  at once, instead of several times and partly at the same time. Moving nodes no longer
+  plans them again, unless it changes the order of routes.
 
 ## 0.2.2 (2026-12-23)
 

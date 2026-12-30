@@ -290,15 +290,19 @@ class NodeViewer(QGraphicsView):
         if debug_mode():
             self._update_coord_axes()
             self._set_grid_visible(True)
+        self._planning = False
+        # Whether the pipeline changed while its run was planned
+        self._plan_outdated = False
+        self._planned_order: dict[int, list[int]] = {}
         self._execution_refresh_timer = QTimer(self)
         self._execution_refresh_timer.setSingleShot(True)
         self._execution_refresh_timer.setInterval(150)
         self._execution_refresh_timer.timeout.connect(self._update_run_controls)
         self._execution_refresh_timer.timeout.connect(self.update_route_badges)
         self._execution_refresh_timer.timeout.connect(self.update_group_marks)
-        self.MovedNodes.connect(self._update_run_controls)
         # Routes are ordered by the position of their nodes.
         self.MovedNodes.connect(self.update_route_badges)
+        self.MovedNodes.connect(self._nodes_moved)
         self.PortConnected.connect(self._queue_run_controls_refresh)
         self.PortDisconnected.connect(self._queue_run_controls_refresh)
         # Routed pipes share their channels with the other pipes.
@@ -655,7 +659,7 @@ class NodeViewer(QGraphicsView):
         self.add_node(node, pos=pos, connected=connected)
         self.watch_save_buttons(node, node.save_buttons)
         if node.files_button is not None:
-            node.files_button.toggled.connect(self._update_run_controls)
+            node.files_button.toggled.connect(self._queue_run_controls_refresh)
 
         return node
 
@@ -663,7 +667,7 @@ class NodeViewer(QGraphicsView):
         """Update the run controls when saving of the given outputs is changed."""
         for name in outputs:
             for button in (node.save_buttons[name], node.overwrite_buttons[name]):
-                button.toggled.connect(self._update_run_controls)
+                button.toggled.connect(self._queue_run_controls_refresh)
 
     @staticmethod
     def _node_class(meta: dict) -> type[FunctionNode]:
@@ -896,7 +900,7 @@ class NodeViewer(QGraphicsView):
         # Ensure all node internals are explicitly torn down.
         node.delete()
         if refresh:
-            self._update_run_controls()
+            self._queue_run_controls_refresh()
 
     def node(self, node_idx=None, node_name=None, node_id=None, old_id=None):
         """Get a node from the node graph based on either its index, name, or
@@ -1031,7 +1035,7 @@ class NodeViewer(QGraphicsView):
         for name in old_functions:
             self._renamed_functions.pop(name, None)
         if updated:
-            self._update_run_controls()
+            self._queue_run_controls_refresh()
 
     def _functions_renamed(self, renames: dict[str, str]) -> None:
         """Remember new function names until their plugin is reloaded."""
@@ -1303,7 +1307,7 @@ class NodeViewer(QGraphicsView):
         for node in nodes:
             self.remove_node(node, force=True, refresh=False)
         if nodes:
-            self._update_run_controls()
+            self._queue_run_controls_refresh()
 
     def _pipeline_switched(self) -> None:
         # The shown graph belongs to the previous pipeline until the new one loads.
@@ -1420,7 +1424,7 @@ class NodeViewer(QGraphicsView):
             elif isinstance(node, PlotNode) and node.view in function_names:
                 node.reload_view()
         if removed:
-            self._update_run_controls()
+            self._queue_run_controls_refresh()
 
     def run_sequence(self, node_sequence):
         """Generate the pipeline code and run it in the main window's console."""
@@ -1766,14 +1770,32 @@ class NodeViewer(QGraphicsView):
                     self._dirty_revisions.get(current, 0) + 1
                 )
         if refresh:
-            self._update_run_controls()
+            self._queue_run_controls_refresh()
 
     def _update_run_controls(self) -> None:
-        if self._input_node is not None:
+        """Plan the run again, or after the current planning if one is running."""
+        if self._planning:
+            self._plan_outdated = True
+        elif self._input_node is not None:
             self._input_node.update_run_controls()
 
     def _queue_run_controls_refresh(self, *_args) -> None:
+        """Plan the run again soon, once for several changes in a row."""
         self._execution_refresh_timer.start()
+
+    def _converging_order(self) -> dict[int, list[int]]:
+        """Return the order in which outputs converging on an input are run."""
+        return {
+            port.id: [source.id for source in port.execution_connected_ports]
+            for node in self.nodes.values()
+            for port in node.inputs
+            if len(port.connected_ports) > 1
+        }
+
+    def _nodes_moved(self, _moved) -> None:
+        """Plan the run again only if the move changed the order of routes."""
+        if self._converging_order() != self._planned_order:
+            self._queue_run_controls_refresh()
 
     def cancel_pending_refresh(self) -> None:
         """Drop a queued run-control refresh, e.g. before the window closes."""
@@ -1861,16 +1883,24 @@ class NodeViewer(QGraphicsView):
 
     def run_plan(self) -> RunPlan:
         """Preview saved derivative changes and the exact per-recording run scope."""
+        self._planned_order = self._converging_order()
         if self._input_node is None or not any(self.ct.get("selected_inputs").values()):
             return RunPlan()
-        return BackgroundTask.run(
-            self,
-            plan_run,
-            title="Planning derivative updates",
-            controller=self.ct.analysis_copy(),
-            nodes=self._history_nodes(),
-            estimate=True,
-        )
+        self._planning = True
+        try:
+            return BackgroundTask.run(
+                self,
+                plan_run,
+                title="Planning derivative updates",
+                controller=self.ct.analysis_copy(),
+                nodes=self._history_nodes(),
+                estimate=True,
+            )
+        finally:
+            self._planning = False
+            if self._plan_outdated:
+                self._plan_outdated = False
+                self._queue_run_controls_refresh()
 
     def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list] | None:
         """Create missing derivatives and update changed results, reusing the rest."""
@@ -1941,7 +1971,7 @@ class NodeViewer(QGraphicsView):
         if not allow_mixed:
             self.ct.set_selected_recordings(self.recordings_needing_update())
         self.ct.flush()
-        self._update_run_controls()
+        self._queue_run_controls_refresh()
 
     def apply_parameters(self, recordings: list[BIDSPath]) -> dict[str, list] | None:
         """Apply current parameters to exactly the chosen recording-level results."""
@@ -2186,7 +2216,7 @@ class NodeViewer(QGraphicsView):
             if isinstance(node, FunctionNode):
                 for parameter_name in node.parameter_frames:
                     node.set_parameter_dirty(parameter_name, False)
-        self._update_run_controls()
+        self._queue_run_controls_refresh()
 
     ####################################################################################
     # Frontend
@@ -2877,7 +2907,7 @@ class NodeViewer(QGraphicsView):
             # delete selected nodes and pipes
             for node in self.selected_nodes():
                 self.remove_node(node, refresh=False)
-            self._update_run_controls()
+            self._queue_run_controls_refresh()
             for pipe in self.selected_pipes():
                 if pipe.input_port is not None and pipe.output_port is not None:
                     pipe.input_port.disconnect_from(pipe.output_port)
