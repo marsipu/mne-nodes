@@ -134,6 +134,9 @@ dataset/
   Its selections and groups are those stored with it. No files are moved or
   deleted.
 
+To analyze another dataset together with this one, add it as a second input node, see
+[Several datasets](pipelines.md#several-datasets).
+
 ## Select recordings
 
 Choose the recordings to process in the tab of their datatype. The same list

@@ -240,6 +240,31 @@ parameters below. A line leads from an input to the output it changes, like raw
 data to filtered raw data. A spark marks an output of a new kind, like epochs
 made from raw data, with dotted lines from the inputs it is made from.
 
+### Several datasets
+
+To process several datasets, e.g. two studies, with the same pipeline, right-click the
+canvas and choose **Add dataset...**. Select the folder of a BIDS dataset and connect the
+new input node to the nodes that should process it, next to the first input node.
+
+Each dataset runs by itself with the **Run** button of its input node. Its selection,
+groups, [conditions](conditions.md) and FreeSurfer subjects are its own, and its results
+are saved in its own [derivatives](derivatives.md).
+
+Nodes connected to several datasets show a tab for each of them. Choose the tab of a
+dataset, and below it how the node processes the dataset:
+
+| Choice | Effect |
+| --- | --- |
+| **Same parameters** | The dataset uses the parameters shared by the datasets. This is the default. |
+| **Own parameters** | The parameters below only apply to this dataset. They start with the shared values. |
+| **Skip** | The node doesn't run for this dataset. The next nodes get its input, if it is the same kind of data, e.g. raw data around a filter. Otherwise, they don't run for this dataset either. |
+
+Conditions chosen in a node always belong to the dataset of the tab. Nodes with code and
+the view of a plot node are the same for all datasets. A node can't use data of several
+datasets at once yet.
+
+Remove a dataset by deleting its input node. Its files stay where they are.
+
 ## 5. Run
 
 Use the **Run pipeline** area at the bottom of the input node:

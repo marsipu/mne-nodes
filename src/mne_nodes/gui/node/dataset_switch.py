@@ -17,6 +17,9 @@ MODES = {
     ),
 }
 
+# Longer names of datasets are shortened, as they would widen the node.
+_MAX_NAME = 16
+
 
 class DatasetSwitch(QWidget):
     """Choose the shown dataset with a tab, and how the node processes it below.
@@ -43,7 +46,8 @@ class DatasetSwitch(QWidget):
         self.tabs = QTabBar()
         self.tabs.setDrawBase(False)
         self.tabs.setExpanding(False)
-        self.tabs.setElideMode(Qt.TextElideMode.ElideMiddle)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
+        self.tabs.setUsesScrollButtons(False)
         self.tabs.currentChanged.connect(self._dataset_changed)
         layout.addWidget(self.tabs)
         self.mode = QComboBox()
@@ -63,7 +67,8 @@ class DatasetSwitch(QWidget):
             while self.tabs.count():
                 self.tabs.removeTab(0)
             for name, _ in datasets:
-                self.tabs.setTabToolTip(self.tabs.addTab(name), name)
+                short = name if len(name) <= _MAX_NAME else f"{name[: _MAX_NAME - 1]}…"
+                self.tabs.setTabToolTip(self.tabs.addTab(short), name)
             if shown in self._controllers:
                 self.tabs.setCurrentIndex(self._controllers.index(shown))
         self._show_mode()

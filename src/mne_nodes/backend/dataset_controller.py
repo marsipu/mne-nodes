@@ -185,6 +185,13 @@ class DatasetController(Controller):
         """
         return {} if self.bids_root is None else super().dataset_profile()
 
+    def _save_profile(self) -> None:
+        """Save the settings, unless they were never read, e.g. without the folder."""
+        if self._profile is None:
+            self._profile_dirty = False
+            return
+        super()._save_profile()
+
     def analysis_copy(self) -> "DatasetController":
         """Snapshot backend state for workers without config reloads or writes."""
         snapshot = copy(self)
