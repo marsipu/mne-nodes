@@ -1,9 +1,10 @@
 import math
+import time
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
-from qtpy.QtCore import QPointF, Qt
+from qtpy.QtCore import QPointF, Qt, QTimer
 
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.function_meta import expand_function_meta
@@ -84,8 +85,10 @@ def test_input_outputs_require_selection(nodeviewer):
     for function_node in (file_node, group_node):
         node.output(port_name="eeg").connect_to(function_node.input(port_name="raw"))
     ct.input_selection_changed([], "eeg")
+    nodeviewer.update_idle_nodes()
     assert file_node.idle_reason and group_node.idle_reason
     ct.input_selection_changed([eeg.basename], "eeg")
+    nodeviewer.update_idle_nodes()
     assert file_node.idle_reason is None
     assert group_node.idle_reason
     # Without groups, a report per recording leaves out their results.
@@ -108,6 +111,7 @@ def test_input_outputs_require_selection(nodeviewer):
     assert mean_port.execution_connected_ports == []
     assert nodeviewer._node_target(report) == "file"
     ct.input_selection_changed([eeg.subject], "subject")
+    nodeviewer.update_idle_nodes()
     assert group_node.idle_reason is None and report.idle_reason is None
     assert mean_port in contents.execution_connected_ports
     assert nodeviewer._node_target(report) == "group"
@@ -247,11 +251,9 @@ def test_input_output_availability_tracks_all_selected_recordings(nodeviewer):
     assert not node.output(port_name="info").isEnabled()
 
 
-def test_selection_analysis_keeps_gui_responsive(nodeviewer, monkeypatch):
+def test_selection_analysis_keeps_gui_responsive(nodeviewer, qtbot, monkeypatch):
     """Selection analysis runs off-thread on isolated state while Qt stays live."""
     from threading import Event, get_ident
-
-    from qtpy.QtCore import QTimer
 
     import mne_nodes
     from mne_nodes.backend.controller import Controller
@@ -294,11 +296,77 @@ def test_selection_analysis_keeps_gui_responsive(nodeviewer, monkeypatch):
     timer.start(5)
     try:
         ct.input_selection_changed([recording], "eeg")
+        qtbot.waitUntil(lambda: "history" in calls and not nodeviewer._planning)
     finally:
         timer.stop()
     assert calls == {"history", "availability"}
     assert ct.get("analysis_test") is None
     assert nodeviewer.input_node.output(port_name="eeg").isEnabled()
+
+
+def test_run_is_planned_once_per_change(nodeviewer, qtbot, monkeypatch):
+    """Loading plans the run once, and moving nodes only if routes are reordered."""
+    import mne_nodes
+    from mne_nodes.backend.selection_analysis import RunPlan
+
+    ct = nodeviewer.ct
+    ct.function_meta["idle_file"] = {
+        "inputs": {"raw": {"accepted_ports": ["raw"]}},
+        "outputs": {},
+        "parameters": {},
+        "class_name": None,
+        "plugin": "idle_plugin",
+        "target": "file",
+    }
+    sink = nodeviewer.add_function_node("idle_file").input(port_name="raw")
+    nodeviewer.input_node.output(port_name="eeg").connect_to(sink)
+    nodeviewer.node(node_name="test_filter").output(port_name="raw").connect_to(sink)
+    ct.set("selected_inputs", {"eeg": ct.get_datatype_items("eeg")[:1]})
+    ct.set("node_config", nodeviewer.to_dict())
+    running, plans = [], []
+
+    def plan_run(controller, nodes, estimate):
+        running.append(1)
+        plans.append(len(running))
+        time.sleep(0.2)
+        running.pop()
+        return RunPlan()
+
+    def n_plans():
+        """Count the plans since the last call, once nothing is queued anymore."""
+        qtbot.waitUntil(
+            lambda: (
+                not nodeviewer._planning
+                and not nodeviewer._execution_refresh_timer.isActive()
+            )
+        )
+        assert set(plans) <= {1}, "Plans ran at the same time."
+        n = len(plans)
+        plans.clear()
+        return n
+
+    def move(node, y):
+        nodeviewer._press_node_positions = {node: node.pos()}
+        nodeviewer._nodes_moving = True
+        node.setPos(node.pos().x(), y)
+        nodeviewer._finish_node_move()
+
+    monkeypatch.setattr("mne_nodes.gui.node.node_viewer.plan_run", plan_run)
+    monkeypatch.setattr(mne_nodes, "gui_mode", True)
+    assert nodeviewer.load_active_graph()
+    assert n_plans() == 1
+    # A change during the planning is planned afterwards.
+    QTimer.singleShot(0, nodeviewer._update_run_controls)
+    nodeviewer.run_plan()
+    assert n_plans() == 2
+    filter_node = nodeviewer.node(node_name="test_filter")
+    input_y = nodeviewer.input_node.pos().y()
+    move(filter_node, input_y + 500)
+    n_plans()
+    move(filter_node, input_y + 900)
+    assert n_plans() == 0
+    move(filter_node, input_y - 900)
+    assert n_plans() == 1
 
 
 def test_subject_output_uses_recordings_without_segmentation_tab(nodeviewer):

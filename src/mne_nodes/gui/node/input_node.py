@@ -556,7 +556,12 @@ class InputNode(BaseNode):
     def enable_start(self, enable: bool = True) -> None:
         """Enable the dedicated run controls when inputs are selected."""
         self.run_enabled = enable
-        self.update_run_controls()
+        if self.viewer is None:
+            self.update_run_controls()
+            return
+        self.input_widget.run_button.setEnabled(enable)
+        self.input_widget.history_button.setEnabled(enable)
+        self.viewer._queue_run_controls_refresh()
 
     def update_run_controls(self) -> None:
         """Refresh the pending-update indicator without rebuilding the node."""
