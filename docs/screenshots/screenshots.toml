@@ -152,7 +152,7 @@ steps = [
 ]
 
 [[screenshots.highlights]]
-target = "node:input.input_widget.root_bt"
+target = "node:input.input_widget.dataset_buttons.show_dataset_folders"
 text = "1. Choose the dataset"
 position = "left"
 

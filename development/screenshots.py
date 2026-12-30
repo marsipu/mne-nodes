@@ -713,6 +713,11 @@ class Scenario:
             raise ScreenshotError(f"Capture has size {size}, not {self.shot['size']}.")
         widget.repaint()
         image = grab(widget)
+        # Errors while a painter is active would crash Qt instead of being reported.
+        highlights = [
+            (self.highlight_rect(spec, widget), spec)
+            for spec in self.shot.get("highlights", [])
+        ]
         painter = QPainter(image)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         # Menus are separate windows; draw the open ones where they appear.
@@ -721,8 +726,8 @@ class Scenario:
                 painter.end()
                 raise ScreenshotError("A menu closed before the capture.")
             painter.drawImage(widget.mapFromGlobal(popup.pos()), grab(popup))
-        for spec in self.shot.get("highlights", []):
-            draw_highlight(painter, self.highlight_rect(spec, widget), spec)
+        for rect, spec in highlights:
+            draw_highlight(painter, rect, spec)
         painter.end()
         return image
 
