@@ -2,17 +2,16 @@
 
 import pandas as pd
 from mne_bids import BIDSPath
-from qtpy.QtCore import QSize
+from qtpy.QtCore import Signal
 from qtpy.QtWidgets import (
     QAbstractItemView,
-    QDialog,
-    QDialogButtonBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from mne_nodes.backend.bids_editing import (
@@ -24,13 +23,7 @@ from mne_nodes.backend.bids_editing import (
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.user_interaction import ask_user, ask_user_custom
-from mne_nodes.gui.gui_utils import (
-    DIALOG_MAX_SCREEN_SHARE,
-    add_close_button,
-    fit_to_window,
-)
 from mne_nodes.gui.icons import icon
-from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
 
 # Table columns of the editable labels of a recording
@@ -47,14 +40,17 @@ def _labels(recording: BIDSPath) -> dict[str, str]:
     return {label: getattr(recording, label) or "" for label in _LABEL_COLUMNS}
 
 
-class RecordingEditorDialog(QDialog):
+class RecordingEditorWidget(QWidget):
     """Edit participant, task, session and run of recordings, or remove them."""
 
+    # Recordings were relabelled or removed
+    recordings_changed = Signal()
+
     def __init__(self, controller, parent=None) -> None:
-        super().__init__(dialog_parent(parent))
+        super().__init__(parent)
         self.ct = controller
         self.recordings: list[BIDSPath] = []
-        self.setWindowTitle("Manage recordings")
+        self._root = None
         layout = QVBoxLayout(self)
         help_text = QLabel(
             "Edit the labels of recordings in the BIDS dataset or remove them. "
@@ -92,27 +88,20 @@ class RecordingEditorDialog(QDialog):
         reset.clicked.connect(lambda: self.load())
         buttons.addWidget(reset)
         buttons.addStretch()
+        apply = QPushButton(icon("apply"), "Apply labels")
+        apply.clicked.connect(self._apply)
+        buttons.addWidget(apply)
         layout.addLayout(buttons)
-        footer = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply)
-        footer.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(
-            self._apply
-        )
-        add_close_button(self, footer)
-        layout.addWidget(footer)
-        self.load()
 
-    def sizeHint(self) -> QSize:
-        """Prefer a readable table without exceeding the available screen."""
-        return super().sizeHint().expandedTo(QSize(900, 480))
-
-    def showEvent(self, event) -> None:
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
-        super().showEvent(event)
+    def reload(self) -> None:
+        """Read the recordings again, keeping label edits of the same dataset."""
+        self.load(self._edited() if self._root == self.ct.bids_root else None)
 
     def load(self, pending: dict[str, dict[str, str]] | None = None) -> None:
         """Read the recordings of the dataset, keeping ``pending`` label edits."""
         with gui_error():
             root = self.ct.ensure_bids_root()
+            self._root = root
             self.recordings = BackgroundTask.run(
                 self, dataset_recordings, root=root, title="Reading dataset"
             )
@@ -167,6 +156,7 @@ class RecordingEditorDialog(QDialog):
             )
             self.ct.rename_recordings(renamed)
             self.load()
+            self.recordings_changed.emit()
 
     def _remove_selected(self) -> None:
         with gui_error():
@@ -203,13 +193,14 @@ class RecordingEditorDialog(QDialog):
             )
             self.ct.rename_recordings(dict.fromkeys(removed))
             self.load(pending)
+            self.recordings_changed.emit()
 
-    def reject(self) -> None:
-        """Close, asking before unapplied label edits are discarded."""
-        if self._edited() and not ask_user(
-            "Discard the label changes that were not applied?",
-            cancel_allowed=False,
-            parent=self,
-        ):
-            return
-        super().reject()
+    def confirm_discard(self) -> bool:
+        """Ask before label edits that were not applied are discarded."""
+        return not self._edited() or bool(
+            ask_user(
+                "Discard the label changes that were not applied?",
+                cancel_allowed=False,
+                parent=self,
+            )
+        )

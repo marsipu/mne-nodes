@@ -4,8 +4,6 @@
     "custom_groups": {},
     "bids_dataset_name": "sample-dataset",
     "parameters": {},
-    "show_plots": true,
-    "save_plots": true,
     "overwrite": false,
     "shutdown": false,
     "plugin_meta": {},

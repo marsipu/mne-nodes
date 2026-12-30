@@ -359,7 +359,7 @@ class Param(QWidget):
     def is_key(self, key):
         """Return whether *key* exists in the data source."""
         if isinstance(self.data, Controller):
-            return key in self.data.get("parameters")[self.function_name]
+            return self.data.has_parameter(key, self.function_name)
         if isinstance(self.data, dict):
             return key in self.data
         if isinstance(self.data, Settings):

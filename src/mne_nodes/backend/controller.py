@@ -5,15 +5,17 @@ import json
 import keyword
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from collections import defaultdict
 from collections.abc import Callable
+from contextlib import suppress
 from copy import copy, deepcopy
 from importlib import import_module
 from importlib.util import find_spec, module_from_spec, spec_from_file_location
 from inspect import getsourcefile, getsourcelines, unwrap
-from os.path import isdir, isfile
+from os.path import isfile
 from pathlib import Path, PureWindowsPath
 from time import perf_counter
 from types import ModuleType
@@ -64,27 +66,32 @@ from mne_nodes.backend.dataset_profile import (
     write_profile,
 )
 from mne_nodes.backend.events import changed_event_id, events_from_raw, read_event_id
+from mne_nodes.backend.exception_handling import SetupCanceled
 from mne_nodes.backend.execution import build_command
+from mne_nodes.backend.fif_header import read_recording_info
 from mne_nodes.backend.freesurfer import (
+    ExternalError,
     discover_freesurfer,
     find_freesurfer_subjects,
+    freesurfer_nodes,
     run_freesurfer_function,
     run_freesurfer_subprocess,
     stream_subprocess,
 )
 from mne_nodes.backend.function_conflicts import (
     can_ask_user,
-    can_rename_plugin_source,
-    rename_plugin_functions,
     resolve_function_conflicts,
 )
 from mne_nodes.backend.function_meta import (
     docstring_descriptions,
     docstring_summary,
     expand_function_meta,
+    is_subjects_dir,
     pop_plugin_format,
 )
 from mne_nodes.backend.function_parser import fallback_default
+from mne_nodes.backend.held_plots import show_plots
+from mne_nodes.backend.html_report import report_nodes
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
 from mne_nodes.backend.io_registry import (
     IO_KINDS,
@@ -99,7 +106,20 @@ from mne_nodes.backend.package_utils import (
     unload_plugin_modules,
     update_pip_packages,
 )
-from mne_nodes.backend.pipeline_utils import wait_for_plots
+from mne_nodes.backend.pipeline_utils import delete_closed_windows, wait_for_plots
+from mne_nodes.backend.plot_images import close_kept_plots
+from mne_nodes.backend.plot_views import (
+    DATA,
+    PLOT_NODE,
+    VIEW,
+    data_type,
+    is_plot_node_name,
+    is_view,
+    plot_nodes,
+    type_views,
+    view_meta,
+    view_types,
+)
 from mne_nodes.backend.plugin_package import (
     FunctionSource,
     check_plugin_import_name,
@@ -109,7 +129,7 @@ from mne_nodes.backend.plugin_package import (
     plugin_source_is_installed,
     plugin_version,
 )
-from mne_nodes.backend.provenance import Provenance, condition_paths
+from mne_nodes.backend.provenance import Provenance, condition_paths, fingerprint
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
@@ -122,6 +142,13 @@ from mne_nodes.logger import logger
 # Raise it, with a migration on loading, when older pipeline files need one.
 # Version 2 stores the settings of the dataset with it, see dataset_profile.py.
 PIPELINE_FORMAT_VERSION = 2
+
+
+def builtin_nodes() -> dict[str, dict[str, Any]]:
+    """Return the configuration of the nodes which are part of mne-nodes."""
+    return {**freesurfer_nodes(), **report_nodes(), **plot_nodes()}
+
+
 # Settings stored in the dataset profile instead of the pipeline file
 profile_defaults = {
     "selected_inputs": {},  # BIDS entity values as keys for lists
@@ -138,8 +165,6 @@ default_config = {
     "parameters": {},
     "allow_mixed_parameters": False,
     # Pipelined Configuration
-    "show_plots": True,
-    "save_plots": True,
     "overwrite": False,
     "shutdown": False,
     # Plugins: type, identity and version. Their paths are device settings.
@@ -268,7 +293,10 @@ class Controller:
         self.plugins = {}
         # Source files of installed plugins, found again in each session
         self.package_plugin_paths: dict[str, dict[str, Any]] = {}
-        self.function_meta = {}
+        # Functions of plugins, which replace built-in nodes of the same name
+        self.function_meta = builtin_nodes()
+        # Metadata of plot nodes by view, with the plugin function it was made from
+        self._plot_metas: dict[str, tuple] = {}
         # Built-in read/write functions, which are not shown as nodes
         self.io_meta = io_functions()
         self.installed_plugins: dict[str, dict[str, Any]] = {}
@@ -406,7 +434,6 @@ class Controller:
             if not keep_graph:
                 self.signals.pipeline_switched.emit()
             self.settings.set("deriv_root", None)
-            self.settings.set("plot_root", None)
             self._bids_root_confirmation_pending = (
                 self._paths_config_path is not None and self.bids_root is not None
             )
@@ -528,7 +555,7 @@ class Controller:
     def _choose_writable_folder(self, message: str) -> Path:
         """Ask for a folder replacing one that can't be written.
 
-        Raises ``RuntimeError`` if the user cancels.
+        Raises ``SetupCanceled`` if the user cancels.
         """
         logger.warning(message)
         while True:
@@ -536,7 +563,7 @@ class Controller:
                 get_user_input(f"{message} Select/create another folder.", "folder")
             )
             if folder is None:
-                raise RuntimeError(message)
+                raise SetupCanceled(message)
             if self._writable(folder):
                 return folder
             message = f"mne-nodes can't write to {folder} either."
@@ -759,7 +786,6 @@ class Controller:
         # Selections and groups come from the profile of the new dataset.
         self.settings.set("deriv_root", None)
         self.settings.set("code_root", None)
-        self.settings.set("plot_root", None)
         self.signals.dataset_changed.emit()
 
     @property
@@ -851,41 +877,6 @@ class Controller:
     def find_recording_trans(self, recording: BIDSPath) -> Path | None:
         """Find a recording's transformation across all derivative pipelines."""
         return find_trans(recording, self.deriv_root, self.other_derivative_roots())
-
-    @property
-    def plot_root(self) -> Path | None:
-        """Configured plot output directory, if available."""
-        return self._setting_folder("plot_root")
-
-    @plot_root.setter
-    def plot_root(self, value):
-        if value is None:
-            self.settings.set("plot_root", None)
-            self.settings.set("plot_root_is_config_specific", False)
-            return
-        self._set_setting_path(
-            key="plot_root",
-            value=value,
-            prompt="Please select/create a folder for saving plots.",
-            missing_message=(
-                "Path {path} does not exist! If you moved from another device, "
-                "please select/create the folder where plots should be saved."
-            ),
-            reprompt_on_none=True,
-        )
-        self.settings.set("plot_root_is_config_specific", False)
-
-    @property
-    def plot_path(self) -> Path:
-        """Path to the plot directory for the current project."""
-        plot_root = self.ensure_plot_root(interactive=False)
-        if self.settings.get("plot_root_is_config_specific", False):
-            return plot_root
-        name = self.ensure_name(interactive=False)
-        plot_path = plot_root / name
-        if not isdir(plot_path):
-            plot_path.mkdir(parents=True, exist_ok=True)
-        return plot_path
 
     def ensure_config_path(self, interactive: bool = True) -> Path:
         if self._config_path is not None:
@@ -979,6 +970,10 @@ class Controller:
         """
         bids_root = self.ensure_bids_root(interactive=interactive)
         configured = self._as_path(self.settings.get("deriv_root"))
+        default = bids_root / "derivatives" / "mne-nodes"
+        if configured == default:
+            # It is created again, e.g. after the dataset was emptied.
+            configured = None
         if configured is not None and not configured.is_dir():
             message = f"The derivatives root {configured} does not exist."
             if not interactive:
@@ -988,7 +983,7 @@ class Controller:
         if configured is not None:
             deriv_root = configured
         else:
-            deriv_root = bids_root / "derivatives" / "mne-nodes"
+            deriv_root = default
             if not deriv_root.resolve().is_relative_to(bids_root.resolve()):
                 raise ValueError(
                     f"Derivatives directory points outside the dataset: {deriv_root}"
@@ -1011,10 +1006,14 @@ class Controller:
             buttons=("Inside BIDS dataset", "Select folder"),
         )
         if inside is None:
-            raise RuntimeError(message)
+            raise SetupCanceled(message)
         if inside:
             return None
-        folder = self._prompt_path("Please select/create a folder.")
+        folder = self._as_path(
+            get_user_input("Please select/create a folder.", "folder")
+        )
+        if folder is None:
+            raise SetupCanceled(message)
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 
@@ -1022,8 +1021,43 @@ class Controller:
         """Return the provenance record of a pipeline item from ``sources``."""
         return Provenance(item, sources, self.bids_root, self.deriv_root)
 
-    def processing_context(self, name: str, node_info: dict, recordings) -> dict:
-        """Describe the parameters and graph that actually produce a node result."""
+    def _recording_anatomy(self, port: str, recording: BIDSPath, cache: dict):
+        """Identify the FreeSurfer subject or transformation of a recording.
+
+        The transformation is identified by its content, so that copying or saving
+        it again changes nothing. Returns None if there is none.
+        """
+        key = (port, recording.basename)
+        if key not in cache:
+            value = None
+            if port == "subject":
+                if port not in cache:
+                    cache[port] = self.get_datatype_items(port)
+                with suppress(FileNotFoundError):
+                    value = self.resolve_recording_subject(
+                        recording, available=cache[port]
+                    )
+            else:
+                if port not in cache:
+                    cache[port] = (self.deriv_root, self.other_derivative_roots())
+                # Several or unreadable transformations fail when they are loaded.
+                # MNE-Python raises an AttributeError for empty files.
+                with suppress(OSError, ValueError, AttributeError):
+                    path = find_trans(recording, *cache[port])
+                    if path is not None:
+                        matrix = mne.read_trans(path)["trans"].tolist()
+                        value = fingerprint(port, {}, [matrix])[:8]
+            cache[key] = value
+        return cache[key]
+
+    def processing_context(
+        self, name: str, node_info: dict, recordings, anatomy: dict | None = None
+    ) -> dict:
+        """Describe the parameters and graph that actually produce a node result.
+
+        Pass the same ``anatomy`` dictionary to repeated calls to look up the
+        FreeSurfer subjects and transformations only once.
+        """
         recordings = recordings if isinstance(recordings, list) else [recordings]
         meta = self.get_function_meta(name)
         inputs = node_info.get("inputs", {})
@@ -1086,6 +1120,18 @@ class Controller:
         # Only if used, so that results of earlier versions stay current.
         if any(changes):
             context["EventIDChanges"] = changes
+        anatomy = {} if anatomy is None else anatomy
+        used = {
+            source
+            for port in dataset_inputs
+            for source in node_info.get("input_ports", {}).get(port) or [port]
+        }
+        for port, key in (("subject", "Subjects"), ("trans", "Transformations")):
+            if port in used:
+                context[key] = [
+                    self._recording_anatomy(port, recording, anatomy)
+                    for recording in recordings
+                ]
         return context
 
     def analysis_copy(self) -> "Controller":
@@ -1095,20 +1141,11 @@ class Controller:
         snapshot._profile = deepcopy(self.dataset_profile())
         snapshot._profile_dirty = False
         snapshot.function_meta = deepcopy(self.function_meta)
+        snapshot._plot_metas = {}
         snapshot._config_path = None
         # Workers must not notify the GUI.
         snapshot.signals = ControllerSignals()
         return snapshot
-
-    def ensure_plot_root(self, interactive: bool = True) -> Path:
-        """Require an explicitly configured optional plot root without prompting."""
-        root = self.plot_root
-        if root is None:
-            raise RuntimeError(
-                "Optional plot output folder is not configured. "
-                "Set plot_root explicitly when plot exports are needed."
-            )
-        return root
 
     def ensure_subjects_dir(self, interactive: bool = True) -> Path:
         """Validate a chosen FreeSurfer directory or create the dataset-local default."""
@@ -1124,7 +1161,7 @@ class Controller:
             self.subjects_dir = configured
         if configured is not None:
             return Path(configured)
-        self.ensure_deriv_root(interactive=False)
+        self.ensure_deriv_root(interactive=interactive)
         subjects_dir = self.subjects_dir or bids_root / "derivatives" / "freesurfer"
         if not subjects_dir.resolve().is_relative_to(bids_root.resolve()):
             raise ValueError(
@@ -1144,6 +1181,11 @@ class Controller:
         ),
         interactive: bool = True,
     ) -> None:
+        """Set up what is required, or raise ``RuntimeError`` with what is missing.
+
+        Folders the user does not want to choose yet are not missing. They are asked
+        for again when they are needed, e.g. to run the pipeline.
+        """
         missing = []
         ensure_map = {
             "config_path": self.ensure_config_path,
@@ -1151,7 +1193,6 @@ class Controller:
             "bids_root": self.ensure_bids_root,
             "deriv_root": self.ensure_deriv_root,
             "code_root": self.ensure_code_root,
-            "plot_root": self.ensure_plot_root,
             "subjects_dir": self.ensure_subjects_dir,
         }
         for item in required:
@@ -1160,6 +1201,8 @@ class Controller:
                 raise ValueError(f"Unknown required controller state: {item}")
             try:
                 ensure_func(interactive=interactive)
+            except SetupCanceled as canceled:
+                logger.info(f"Setup of {item} postponed by the user. {canceled}")
             except (RuntimeError, ValueError, OSError) as error:
                 missing.append(f"{item} ({error})")
         if missing:
@@ -1218,6 +1261,9 @@ class Controller:
         """
         conditions = {}
         for node, values in config.get("parameters", {}).items():
+            if self.is_plot_node(node):
+                # Their metadata depends on the pipeline, which is not loaded yet.
+                continue
             try:
                 parameter = condition_parameter(self.get_function_meta(node))
             except KeyError:
@@ -1283,6 +1329,9 @@ class Controller:
                 "mne-nodes. Update mne-nodes to use all of its settings."
             )
         self._newer_config = config_path if newer else None
+        # Without effect in earlier versions, plot nodes have buttons instead.
+        config.pop("save_plots", None)
+        config.pop("show_plots", None)
 
         if not self._bids_root_confirmation_pending:
             self._migrate_legacy_config(config)
@@ -1444,7 +1493,7 @@ class Controller:
                     f"The settings of the dataset could not be saved in "
                     f"{root / PROFILE_NAME}:\n{error}\n\nThey are kept until "
                     "mne-nodes is closed, but pipelines don't run with them. "
-                    "Choose another folder with BIDS > Code storage..."
+                    "Choose another folder with BIDS > Dataset folders..."
                 )
             return
         self._unwritable_profile = None
@@ -1792,8 +1841,8 @@ class Controller:
     def rename_recordings(self, renamed: dict[str, str | None]) -> None:
         """Follow relabelled recordings, or forget removed ones (``None``).
 
-        Selections, custom groups and FreeSurfer-subject mappings refer to
-        recordings by file name.
+        Selections, custom groups, condition sets and FreeSurfer-subject mappings
+        refer to recordings by file name.
         """
 
         def rename(names: list[str]) -> list[str]:
@@ -1808,6 +1857,12 @@ class Controller:
                 for key, names in selected.items()
             },
         )
+        conditions = deepcopy(self.get("conditions"))
+        for condition_set in conditions:
+            selection = condition_set.get("recordings") or {}
+            if selection.get("mode") == "recordings":
+                selection["recordings"] = rename(selection.get("recordings", []))
+        self.set("conditions", conditions)
         groups = self.get("custom_groups")
         self.set("custom_groups", {key: rename(names) for key, names in groups.items()})
         subjects = self.get("coreg_subjects", {})
@@ -1849,6 +1904,21 @@ class Controller:
         raise FileNotFoundError(
             f"No matching FreeSurfer subject for {recording.basename}."
         )
+
+    def assign_subject(self, recordings: list[str], subject: str | None) -> None:
+        """Save the FreeSurfer subject of recordings, given by their file names.
+
+        ``None`` removes the assignment, so that the subject is found by the
+        participant's label again.
+        """
+        mapping = self.get("coreg_subjects", {}).copy()
+        for name in recordings:
+            if subject is None:
+                mapping.pop(name, None)
+            else:
+                mapping[name] = subject
+        self.set("coreg_subjects", mapping)
+        self.refresh_input_outputs()
 
     def input_output_availability(
         self, *, inventory: dict[str, list[str]] | None = None, worker_signals=None
@@ -2209,11 +2279,7 @@ class Controller:
         """
 
         def _load(bp):
-            bp = bp.copy().update(root=self.bids_root)
-            if bp.extension in (".fif", ".fif.gz"):
-                return mne.io.read_info(bp.fpath)
-            with read_raw_bids(bp, extra_params={"preload": False}) as recording:
-                return recording.info
+            return read_recording_info(bp.copy().update(root=self.bids_root))
 
         if isinstance(items, list):
             if raw is not None:
@@ -2323,20 +2389,23 @@ class Controller:
 
     def parameter(self, parameter_name: str, function_name: str) -> Any:
         """Get a specific parameter from the project parameters."""
-        parameters = self.get("parameters")
-        if parameter_name == "subjects_dir":
+        if is_subjects_dir(parameter_name):
+            # Set for the dataset, not for single nodes
             return self.subjects_dir
-        elif parameter_name == self._condition_parameter(function_name):
+        if parameter_name == self._condition_parameter(function_name):
             # Conditions are stored with the dataset defining them.
             choices = self._condition_choices().get(function_name, {})
             if parameter_name in choices:
                 return choices[parameter_name]
             # Not yet moved from a pipeline file of an earlier version
-            legacy = parameters.get(function_name, {})
+            legacy = self.get("parameters").get(function_name, {})
             if parameter_name in legacy:
                 return legacy[parameter_name]
             return self.get_default(parameter_name, function_name)
-        elif parameter_name not in parameters.get(function_name, {}):
+
+        parameters = self.get("parameters")
+        values = self._parameter_values(parameters, function_name, parameter_name)
+        if parameter_name not in values:
             # logger.debug(
             #     f"Parameter '{parameter_name}' not found in project for function '{function_name}'. Setting default value."
             # )
@@ -2344,7 +2413,26 @@ class Controller:
             self.set_parameter(parameter_name, value, function_name)
             return value
 
-        return parameters[function_name][parameter_name]
+        return values[parameter_name]
+
+    def has_parameter(self, parameter_name: str, function_name: str) -> bool:
+        """Whether a value of a parameter is stored."""
+        parameters = self.get("parameters")
+        values = self._parameter_values(parameters, function_name, parameter_name)
+        return parameter_name in values
+
+    def _parameter_values(
+        self, parameters: dict, function_name: str, parameter_name: str
+    ) -> dict:
+        """Return the stored parameters of a node, which can be changed in place.
+
+        A plot node keeps those of each view, so that they are back after trying
+        another view.
+        """
+        values = parameters.setdefault(function_name, {})
+        if parameter_name == VIEW or not self.is_plot_node(function_name):
+            return values
+        return values.setdefault(values.get(VIEW) or DATA, {})
 
     def set_parameter(
         self, parameter_name: str, value: Any, function_name: str
@@ -2360,9 +2448,8 @@ class Controller:
             self._delayed_flush()
             return
         parameters = self.get("parameters")
-        if function_name not in parameters:
-            parameters[function_name] = {}
-        parameters[function_name][parameter_name] = value
+        values = self._parameter_values(parameters, function_name, parameter_name)
+        values[parameter_name] = value
         self.set("parameters", parameters)
 
     def _condition_parameter(self, function_name: str) -> str | None:
@@ -2412,12 +2499,63 @@ class Controller:
         }
         return params
 
+    def function_target(self, function_name: str) -> str | None:
+        """Return whether a node runs per recording ("file") or per "group"."""
+        meta = self.get_function_meta(function_name)
+        if meta.get("report"):
+            per_group = self.parameter("report_per", function_name) == "group"
+            return "group" if per_group else "file"
+        return meta.get("target")
+
+    def writes_subject_files(self, function_name: str) -> bool:
+        """Whether a node only writes files of the FreeSurfer subject.
+
+        Its outputs only pass on inputs or the subject, e.g. of recon-all, so there
+        is no data to save, see ``SubjectFiles``.
+        """
+        meta = self.get_function_meta(function_name)
+        outputs = meta["outputs"]
+        return (
+            ("command" in meta or bool(meta.get("uses_freesurfer")))
+            and meta.get("target", "file") == "file"
+            and "subject" in {*meta["inputs"], *outputs}
+            and outputs.keys() <= {*meta["inputs"], "subject"}
+            and not any(
+                self.find_io(
+                    "write",
+                    [name, *output.get("accepted_ports", [])],
+                    output.get("write"),
+                )
+                for name, output in outputs.items()
+            )
+        )
+
+    def written_subject(self, function_name: str, inputs: dict[str, Any]) -> str | None:
+        """Return the FreeSurfer subject a node writes files of, if it is known."""
+        source = self.get_function_meta(function_name).get("bids_subject_from")
+        if source:
+            image = inputs.get(source)
+            label = get_bids_path_from_fname(image).subject if image else None
+            return f"sub-{label}" if label else None
+        subject = inputs.get("subject")
+        return subject if isinstance(subject, str) else None
+
     def freesurfer_runtime(self):
         """Discover the execution environment in the selected WSL distribution."""
         return discover_freesurfer(distribution=self.settings.get("wsl_distribution"))
 
     def execute_external(self, function_name: str, **kwargs: Any) -> Any:
         """Execute a command node or FreeSurfer-dependent Python function."""
+        try:
+            return self._execute_external(function_name, **kwargs)
+        except subprocess.CalledProcessError as error:
+            # Without the long command that sets up the environment
+            raise ExternalError(
+                f"{function_name} ended with exit code {error.returncode}. "
+                "Its output above usually shows the reason."
+            ) from None
+
+    def _execute_external(self, function_name: str, **kwargs: Any) -> Any:
         metadata = self.get_function_meta(function_name)
         uses_freesurfer = metadata.get("uses_freesurfer", False)
         if "command" in metadata:
@@ -2464,10 +2602,8 @@ class Controller:
             metadata.get("callable_name", CodeGenerator.base_func_name(function_name)),
         )
         subjects_dir = self.ensure_subjects_dir(interactive=False)
-        if "subjects_dir" in metadata.get("parameters", {}) or (
-            "subjects_dir" in metadata.get("inputs", {})
-        ):
-            kwargs["subjects_dir"] = subjects_dir
+        names = [*metadata.get("parameters", {}), *metadata.get("inputs", {})]
+        kwargs.update(dict.fromkeys(filter(is_subjects_dir, names), subjects_dir))
         result = run_freesurfer_function(
             function, kwargs, subjects_dir, runtime=self.freesurfer_runtime()
         )
@@ -2661,6 +2797,13 @@ class Controller:
             expand_function_meta(func_meta)
             if not isinstance(func_meta.get("uses_freesurfer", False), bool):
                 raise TypeError(f"uses_freesurfer must be boolean for '{func}'.")
+            if not isinstance(func_meta.get("plot"), bool | None):
+                raise TypeError(f"plot must be boolean for '{func}'.")
+            subject_files = func_meta.get("subject_files", [])
+            if not isinstance(subject_files, list) or not all(
+                isinstance(name, str) for name in subject_files
+            ):
+                raise TypeError(f"subject_files must be a list of paths for '{func}'.")
             if "command" in func_meta:
                 build_command(func_meta, {})
                 if func_meta.get("class_name"):
@@ -2710,11 +2853,13 @@ class Controller:
             for fn in functions
             if fn in self.function_meta
             and self.function_meta[fn].get("plugin") != plugin_name
+            and not self.function_meta[fn].get("builtin")
         ]
         old_functions = {
             fn: deepcopy(meta)
             for fn, meta in self.function_meta.items()
             if meta.get("plugin") == plugin_name
+            or (meta.get("builtin") and fn in functions)
         }
         if duplicate_functions:
             if not can_ask_user():
@@ -2724,86 +2869,25 @@ class Controller:
                     "interactive terminal first."
                 )
 
-            def origin(name, meta):
-                source = meta.get("script_path") or meta.get("module_name")
-                return f"{name}\n{source or meta.get('config_path', '')}"
-
-            def existing_origin(name):
-                meta = self.get("plugin_meta")[name]
-                return origin(name, {**meta, **self.plugin_paths(name)})
-
-            conflicts = {
-                name: (
-                    existing_origin(self.function_meta[name]["plugin"]),
-                    origin(plugin_name, plugin_meta),
-                )
-                for name in duplicate_functions
-            }
-            while True:
-                choices = resolve_function_conflicts(
-                    conflicts,
-                    set(self.function_meta) | set(functions),
-                    source_renamable={
-                        name
-                        for name in duplicate_functions
-                        if "command" not in functions[name]
-                        and not functions[name].get("class_name")
-                    }
-                    if can_rename_plugin_source(plugin_meta)
-                    else set(),
-                )
-                if choices is None:
-                    raise RuntimeError(f"Loading plugin {plugin_name!r} was cancelled.")
-                occupied = set(self.function_meta) | set(functions)
-                source_renames = {}
-                source_callables = {}
-                for name in duplicate_functions:
-                    mode, new_name = choices[name]
-                    if mode not in ("existing", "incoming", "alias", "source"):
-                        raise ValueError(f"Invalid conflict resolution: {mode!r}.")
-                    if mode in ("alias", "source"):
-                        if (
-                            not new_name.isidentifier()
-                            or keyword.iskeyword(new_name)
-                            or new_name in occupied
-                        ):
-                            raise ValueError(f"Invalid or occupied name: {new_name!r}.")
-                        occupied.add(new_name)
-                    if mode == "source":
-                        metadata = functions[name]
-                        if "command" in metadata or metadata.get("class_name"):
-                            raise ValueError(
-                                "Use a node alias for command nodes or class methods."
-                            )
-                        original_name = metadata.get("callable_name", name)
-                        source_callables[new_name] = getattr(plugin, original_name)
-                        source_renames[original_name] = new_name
-                if source_renames and not rename_plugin_functions(
-                    plugin_meta, source_renames
-                ):
-                    continue
-                break
-            for new_name, function in source_callables.items():
-                setattr(plugin, new_name, function)
+            choices = resolve_function_conflicts(
+                {
+                    name: (self.function_meta[name]["plugin"], plugin_name)
+                    for name in duplicate_functions
+                }
+            )
+            if choices is None:
+                raise RuntimeError(f"Loading plugin {plugin_name!r} was cancelled.")
+            # The version that is not used is saved with the alias None.
             for name in duplicate_functions:
-                mode, new_name = choices[name]
-                original_name = functions[name].get("callable_name", name)
-                if mode == "existing":
-                    plugin_aliases[original_name] = None
-                    functions.pop(name)
-                elif mode == "incoming":
+                if choices[name] == plugin_name:
                     existing = self.function_meta[name]
                     aliases.setdefault(existing["plugin"], {})[
                         existing.get("callable_name", name)
                     ] = None
                     old_functions[name] = deepcopy(existing)
-                elif mode in ("alias", "source"):
-                    metadata = functions.pop(name)
-                    metadata["callable_name"] = (
-                        new_name if mode == "source" else original_name
-                    )
-                    functions[new_name] = metadata
-                    plugin_aliases[original_name] = new_name
+                else:
+                    unused = functions.pop(name)
+                    plugin_aliases[unused.get("callable_name", name)] = None
             self.set("function_aliases", aliases)
             logger.info("Resolved function conflicts for plugin %s", plugin_name)
         self._unload_plugin_session(plugin_name, remove_nodes=False)
@@ -3156,6 +3240,8 @@ class Controller:
             missing = {n: r for n, r in missing.items() if n not in self.plugins}
             failed = {n: r for n, r in failed.items() if n not in self.plugins}
             self.missing_plugins = missing | failed
+            # Its nodes are now part of mne-nodes and mne-functions.
+            missing.pop("freesurfer", None)
             if missing:
                 self._report_missing_plugins(missing)
             if failed:
@@ -3407,15 +3493,19 @@ class Controller:
             Function names that were removed from ``function_meta``.
         """
         self.plugins.pop(plugin_name, None)
-        functions_to_remove = [
-            fn
-            for fn, pm in self.function_meta.items()
-            if pm.get("plugin") == plugin_name
-        ]
-        for fn in functions_to_remove:
-            self.function_meta.pop(fn, None)
+        removed = {
+            fn: self.function_meta.pop(fn)
+            for fn, pm in list(self.function_meta.items())
+            if pm.get("plugin") == plugin_name and not pm.get("builtin")
+        }
+        # Built-in nodes are available again without the plugin replacing them.
+        builtin = {fn: pm for fn, pm in builtin_nodes().items() if fn in removed}
+        self.function_meta.update(builtin)
+        functions_to_remove = [fn for fn in removed if fn not in builtin]
 
         if remove_nodes:
+            if builtin:
+                self.signals.functions_changed.emit({fn: removed[fn] for fn in builtin})
             self.signals.functions_removed.emit(functions_to_remove)
 
         return functions_to_remove
@@ -3471,7 +3561,7 @@ class Controller:
             Name of the plugin to remove.
         """
         # Unload from current session (also removes viewer nodes)
-        self._unload_plugin_session(plugin_name)
+        removed = self._unload_plugin_session(plugin_name)
 
         # Remove from config
         plugin_meta_config = self.get("plugin_meta", {})
@@ -3482,6 +3572,19 @@ class Controller:
         disabled_plugins = set(self.settings.get("disabled_plugins", []))
         disabled_plugins.discard(plugin_name)
         self.settings.set("disabled_plugins", list(disabled_plugins))
+        # Other plugins provide the functions again that this one was chosen for.
+        aliases = deepcopy(self.get("function_aliases", {}))
+        aliases.pop(plugin_name, None)
+        restored = []
+        for name, functions in aliases.items():
+            hidden = [fn for fn in removed if functions.get(fn, fn) is None]
+            for fn in hidden:
+                functions.pop(fn)
+            if hidden and name in self.plugins:
+                restored.append(name)
+        self.set("function_aliases", aliases)
+        for name in restored:
+            self.load_recent_plugins(name)
 
     def reload_plugins(self, plugin_name: str | None = None) -> None:
         """Reload all plugins in the controller.
@@ -3551,6 +3654,12 @@ class Controller:
             return nodes[base] + index if base in nodes else name
 
         parameters = self.get("parameters")
+        for name, values in parameters.items():
+            if self.is_plot_node(name) and (view := values.get(VIEW)) in nodes:
+                values[VIEW] = nodes[view]
+            if self.is_plot_node(name):
+                for old in nodes.keys() & values.keys():
+                    values[nodes[old]] = values.pop(old)
         self.set("parameters", {renamed(name): v for name, v in parameters.items()})
         choices = self._condition_choices()
         if any(renamed(name) != name for name in choices):
@@ -3560,7 +3669,7 @@ class Controller:
             self._profile_dirty = True
         node_config = deepcopy(self.get("node_config"))
         for node in node_config.get("nodes", {}).values():
-            if node.get("class") in ("FunctionNode", "CommandNode"):
+            if node.get("class") in ("FunctionNode", "CommandNode", "PlotNode"):
                 node["name"] = renamed(node["name"])
         self.set("node_config", node_config)
         if nodes:
@@ -3572,8 +3681,57 @@ class Controller:
         for name in (function_name, match and match.group(1)):
             for metadata in (self.function_meta, self.io_meta):
                 if name in metadata:
-                    return metadata[name]
+                    meta = metadata[name]
+                    if meta.get("plot_node"):
+                        return self._plot_meta(function_name, meta)
+                    return meta
         raise KeyError(f"Function '{function_name}' not found in function meta.")
+
+    def is_plot_node(self, function_name: str) -> bool:
+        """Whether a node is a plot node, whose view defines its metadata."""
+        if not is_plot_node_name(function_name):
+            return False
+        # A plugin function with this name replaces the plot node.
+        return bool(self.function_meta.get(PLOT_NODE, {}).get("plot_node"))
+
+    def _plot_meta(self, function_name: str, meta: dict[str, Any]) -> dict[str, Any]:
+        """Return the metadata of a plot node with its view."""
+        view = self.get("parameters").get(function_name, {}).get(VIEW)
+        if view is None:
+            return meta
+        # The function of a plugin's view, which changes when it is reloaded
+        source = self.function_meta.get(view)
+        cached = self._plot_metas.get(view)
+        if cached is None or cached[0] is not source:
+            cached = source, view_meta(view, self.function_meta)
+            self._plot_metas[view] = cached
+        # E.g. of a plugin which is not installed. The node keeps its settings.
+        return cached[1] or {**meta, "missing_view": view}
+
+    def set_view(self, function_name: str, view: str | None) -> None:
+        """Choose the view of a plot node."""
+        self.set_parameter(VIEW, view, function_name)
+
+    def data_type(
+        self, output: str, accepted_ports: list[str], types: list[str] | None = None
+    ) -> str | None:
+        """Return the type of data of an output for plot nodes, if it has one.
+
+        The names of the port are only used if its data ``types`` tell nothing.
+        """
+        if output in self.raw_types:
+            return "raw"
+        names = [*(types or []), output, *accepted_ports]
+        return data_type(names, self.function_meta)
+
+    def view_type(self, view: str | None) -> str | None:
+        """Return a type of data that a view of plot nodes shows, if it is known."""
+        kinds = view_types(view, self.function_meta) if view else []
+        return next(iter(kinds), None)
+
+    def type_views(self, kind: str | None) -> dict[str, str]:
+        """Return the titles of the views of a plot node for a type of data."""
+        return type_views(kind, self.function_meta)
 
     def get_description(
         self, function_name: str, parameter_name: str | None = None
@@ -3638,12 +3796,13 @@ class Controller:
     def get_functions_categorized(self) -> dict[str, list[str]]:
         """Get the functions categorized by their category and subcategory.
 
-        Functions loading or saving the data of ports are not offered as nodes.
+        Functions loading or saving the data of ports and those which are views of
+        the plot node are not offered as nodes.
         """
         categorized = {}
         io_functions = self.io_override_functions()
         for func_name, func_meta in self.function_meta.items():
-            if func_name in io_functions:
+            if func_name in io_functions or is_view(func_name, func_meta):
                 continue
             category = func_meta.get("category", "Uncategorized")
             subcategory = func_meta.get("sub_category", None)
@@ -3712,6 +3871,9 @@ class Controller:
         metadata = self.get_function_meta(function_name)
         if "command" in metadata:
             raise TypeError("This node runs a command, not a Python function.")
+        is_own = metadata.get("report") or metadata.get("plot_node")
+        if is_own and metadata.get("builtin"):
+            raise TypeError("This node is part of mne-nodes.")
         plugin_name = self.get_plugin_from_function(function_name)
         name = metadata.get(
             "callable_name", CodeGenerator.base_func_name(function_name)
@@ -3815,8 +3977,11 @@ class Controller:
 
     def wait_for_plots(self) -> None:
         """Keep plot windows open until closed, if enabled in the settings."""
+        close_kept_plots()
         if self.settings.get("keep_plots_open"):
+            show_plots()
             wait_for_plots()
+        delete_closed_windows()
 
     def prepare_process(self) -> Path | None:
         """Save what another process running this pipeline reads from its files.

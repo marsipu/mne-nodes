@@ -27,7 +27,7 @@ classifiers = [
 ]
 dependencies = [
     # MNE processing, BIDS data organization, and coregistration.
-    "mne",
+    "mne>=1.13",
     "mne-bids>=0.19",
     "pybv>=0.7.5",
     "traitlets",
@@ -48,6 +48,8 @@ dependencies = [
     "filelock",
     "ijson",
     "psutil",
+    # Parallel processing within functions (n_jobs), limited to the cores of a run.
+    "joblib",
     # Logging and GUI console rendering.
     "rich",
     "ansi2html>=1.9.5",

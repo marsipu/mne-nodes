@@ -20,6 +20,9 @@ def example_filter(raw, highpass=1, lowpass=30):
 | The docstring | The description of the node |
 
 Return plain variable names, such as `return raw` or `return epochs, evoked`.
+If a function with "plot" in its name returns only a figure (`fig`, `figs`, `figure` or
+`brain`), it gets no output for it, because plot nodes have the output **figures**. See
+[Plot functions](../development/plugin_format.md#plot-functions).
 Keep imports and helper functions in the same file.
 
 ### Use an existing package API

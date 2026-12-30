@@ -2,6 +2,9 @@ import inspect
 import multiprocessing
 import os
 import sys
+import time
+import warnings
+from collections.abc import Callable
 from pathlib import Path
 
 from mne_nodes import islin, ismac, iswin
@@ -166,6 +169,16 @@ def init_plotting() -> None:
     """Show Matplotlib figures without blocking the pipeline execution."""
     import matplotlib.pyplot as plt
 
+    # mne-qt-browser up to 0.7.5 shows this harmless warning several times for each
+    # closed data browser.
+    warnings.filterwarnings(
+        "ignore", "libpyside: Failed to disconnect", category=RuntimeWarning
+    )
+    # MNE shows it when the surface of a brain with selected labels changes. They do move
+    # with the surface, only foci don't.
+    warnings.filterwarnings(
+        "ignore", "Foci and label/annotation outlines", category=RuntimeWarning
+    )
     show = plt.show
 
     def show_nonblocking(*args, **kwargs):
@@ -175,6 +188,10 @@ def init_plotting() -> None:
     # wait_for_plots() needs the original to block at the end of the pipeline.
     show_nonblocking.original = show
     plt.show = show_nonblocking
+
+
+# Qt property of plots which are not shown, but kept for later nodes
+KEPT_PLOT = "mne_nodes_kept_plot"
 
 
 def open_plot_windows() -> list:
@@ -197,9 +214,109 @@ def open_plot_windows() -> list:
         widget
         for widget in app.topLevelWidgets()
         if widget.isVisible()
+        and not widget.property(KEPT_PLOT)
         and widget.windowType() in window_types
         and widget.graphicsProxyWidget() is None
     ]
+
+
+def non_qt_figures() -> list[int]:
+    """Return the numbers of Matplotlib figures in windows of another GUI toolkit."""
+    plt = sys.modules.get("matplotlib.pyplot")
+    if plt is None or not plt.get_fignums():
+        return []
+    toolkits = ("gtk", "macosx", "tk", "wx")
+    return plt.get_fignums() if plt.get_backend().lower().startswith(toolkits) else []
+
+
+def label_plot_windows(name: str) -> None:
+    """Add the name of a recording to the titles of its new plot windows."""
+    for window in open_plot_windows():
+        if window.property("recording") is None:
+            window.setProperty("recording", name)
+            title = window.windowTitle()
+            if name not in title:
+                window.setWindowTitle(f"{title} - {name}" if title else name)
+
+
+def theme_plot_windows() -> None:
+    """Show the plot windows of a run in the theme of mne-nodes.
+
+    The packages that plot create the application of Qt when they need it, which must
+    not happen earlier, as runs without plots work without a display.
+    """
+    from qtpy.QtWidgets import QApplication
+
+    def set_theme() -> None:
+        from mne_nodes.gui.gui_theme import set_plot_theme
+
+        set_plot_theme()
+
+    if QApplication.instance() is not None:
+        set_theme()
+        return
+    create = QApplication.__init__
+
+    def themed(app, *args, **kwargs):
+        create(app, *args, **kwargs)
+        set_theme()
+
+    QApplication.__init__ = themed
+
+
+def sleep_with_plots(seconds: float) -> None:
+    """Wait, but let the user work with open plot windows meanwhile."""
+    end = time.monotonic() + seconds
+    while open_plot_windows() and time.monotonic() < end:
+        from qtpy.QtWidgets import QApplication
+
+        QApplication.processEvents()
+        time.sleep(0.02)
+    time.sleep(max(0.0, end - time.monotonic()))
+
+
+class UserTime:
+    """Measures how long functions wait for the user to close a window.
+
+    Functions wait in an event loop of Qt, e.g. ``raw.plot(block=True)``.
+    ``on_wait`` is called with True when they start to wait and with False after.
+    """
+
+    def __init__(self, on_wait: Callable[[bool], None]):
+        from qtpy.QtCore import QEventLoop
+        from qtpy.QtWidgets import QApplication, QDialog
+
+        self.seconds = 0.0
+        self._on_wait = on_wait
+        self._waiting = False
+        for owner in (QEventLoop, QDialog):
+            owner.exec = self._measured(owner.exec)
+        QApplication.exec = staticmethod(self._measured(QApplication.exec))
+
+    def _measured(self, execute: Callable) -> Callable:
+        from mne_nodes.backend.held_plots import show_for_user
+        from mne_nodes.backend.plot_collection import show_held_back
+        from mne_nodes.backend.plot_windows import sync_plot_windows
+
+        def measured(*args, **kwargs):
+            if self._waiting:
+                return execute(*args, **kwargs)
+            self._waiting = True
+            start = time.monotonic()
+            show_for_user(waiting=True)
+            show_held_back()
+            # The app can close the window this waits for.
+            sync_plot_windows()
+            try:
+                self._on_wait(True)
+                return execute(*args, **kwargs)
+            finally:
+                self.seconds += time.monotonic() - start
+                self._waiting = False
+                show_for_user(waiting=False)
+                self._on_wait(False)
+
+        return measured
 
 
 def wait_for_plots(poll_interval: int = 200) -> None:
@@ -210,19 +327,25 @@ def wait_for_plots(poll_interval: int = 200) -> None:
     poll_interval : int
         Interval in milliseconds to check for remaining open windows.
     """
+    from mne_nodes.backend.plot_windows import sync_plot_windows
+
     plt = sys.modules.get("matplotlib.pyplot")
-    non_qt_matplotlib = (
-        plt is not None
-        and plt.get_fignums()
-        and plt.get_backend().lower().startswith(("gtk", "macosx", "tk", "wx"))
-    )
+    non_qt_matplotlib = bool(non_qt_figures())
     windows = open_plot_windows()
     if non_qt_matplotlib:
         if windows:
             plt.show(block=False)
         else:
             print("Waiting for Matplotlib figures to be closed...", flush=True)
-            getattr(plt.show, "original", plt.show)(block=True)
+            if sync_plot_windows():
+                # Also opens figures the functions did not show, like the call below.
+                plt.show(block=False)
+            # Requests of the app are handled first, as they can close all figures.
+            while sync_plot_windows() and plt.get_fignums():
+                # Unlike plt.pause(), this doesn't raise the windows each time.
+                plt.gcf().canvas.start_event_loop(0.2)
+            if plt.get_fignums():
+                getattr(plt.show, "original", plt.show)(block=True)
     windows = open_plot_windows()
     if len(windows) == 0:
         return
@@ -248,11 +371,30 @@ def wait_for_plots(poll_interval: int = 200) -> None:
             lambda: plt.pause(0.001) if plt.get_fignums() else None
         )
         matplotlib_timer.start()
+    sync_plot_windows()
     loop.exec()
     timer.stop()
     if matplotlib_timer is not None:
         matplotlib_timer.stop()
     print("All plot windows closed.", flush=True)
+
+
+def delete_closed_windows() -> None:
+    """Delete windows that are closed, but not deleted yet.
+
+    Otherwise, Python may delete them after the application of Qt when the process
+    ends, which can crash it, e.g. after using 3D plots and the data browser of MNE.
+    """
+    if "qtpy" not in sys.modules:
+        return
+    from qtpy.QtCore import QCoreApplication, QEvent
+
+    if QCoreApplication.instance() is not None:
+        # PyQt needs the event type as a number.
+        event_type = QEvent.Type.DeferredDelete
+        QCoreApplication.sendPostedEvents(
+            None, getattr(event_type, "value", event_type)
+        )
 
 
 def is_test():

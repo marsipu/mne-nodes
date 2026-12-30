@@ -76,6 +76,9 @@ def ports_match(
     typed = [(name, meta) for name, meta in ports if meta.get("types")]
     if len(typed) == 2:
         return not set(output_meta["types"]).isdisjoint(input_meta["types"])
+    if input_meta.get("accepts_any"):
+        # E.g. the contents of a report
+        return True
     if any(
         not meta.get("accepted_ports") for _, meta in ports if not meta.get("types")
     ):

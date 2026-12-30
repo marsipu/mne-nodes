@@ -181,13 +181,11 @@ class Port(QGraphicsItem):
 
     @property
     def missing_connection(self) -> bool:
-        """Whether a required input has no connection and no value entered instead."""
-        return (
-            self.port_type == "in"
-            and not self.optional
-            and not self.connected_ports
-            and not self.node.has_value(self.name)
-        )
+        """Whether a required input has no data connected and no value entered."""
+        if self.port_type != "in" or self.optional:
+            return False
+        sources = self.node.split_sources(self, self.connected_ports)[self.name]
+        return not sources and not self.node.has_value(self.name)
 
     # --------------------------------------------------------------------------------------
     # Qt methods
@@ -276,13 +274,16 @@ class Port(QGraphicsItem):
     # Logic methods
     # --------------------------------------------------------------------------------------
     def to_dict(self):
-        return {
+        port_dict = {
             "name": self.name,
             "port_type": self.port_type,
             "multi_connection": self.multi_connection,
             "accepted_ports": self.accepted_ports,
             "old_id": self.id,
         }
+        if self.types:
+            port_dict["types"] = self.types
+        return port_dict
 
     def add_accepted_ports(self, ports):
         if isinstance(ports, list):
@@ -346,6 +347,19 @@ class Port(QGraphicsItem):
         named = NAMED_TYPES.get(self.name.lower(), ())
         return list(named) if len(named) == 1 else []
 
+    @property
+    def type_open(self) -> bool:
+        """Whether the data type depends on an input which isn't connected yet."""
+        source = self._source()
+        if source is None:
+            return False
+        ports = source.connected_ports
+        return not ports or any(port.type_open for port in ports)
+
+    def plot_type(self) -> str | None:
+        """Return the type of the data for plot nodes, see ``Controller.data_type``."""
+        return self.node.ct.data_type(self.name, self.accepted_ports, self.data_types())
+
     def connected_types(self) -> list[str]:
         """Return the data types of the first output connected to an input."""
         for port in self.execution_connected_ports:
@@ -371,20 +385,27 @@ class Port(QGraphicsItem):
             and port._fits_downstream(types)
             for output in self._dependent_outputs()
             for port in output.connected_ports
+            # Plot nodes adapt to other data.
+            if port.node.accepts(port, output) is None
         )
 
     def refresh_types(self) -> None:
-        """Repaint the outputs whose data type depends on this input."""
+        """Update the outputs whose data type depends on this input."""
         for output in self._dependent_outputs():
             output.update()
             for port in output.connected_ports:
+                port.node.connection_changed(port)
                 port.refresh_types()
 
     def _fits(self, port) -> bool:
         """Whether the data types of an output and an input fit."""
         output, input_ = (self, port) if self.port_type == "out" else (port, self)
-        meta = output.port_meta()
-        if not ports_match(output.name, meta, input_.name, input_.port_meta()):
+        # Some nodes decide it themselves, e.g. plot nodes by their views.
+        fits = input_.node.accepts(input_, output)
+        if fits is None:
+            meta = output.port_meta()
+            fits = ports_match(output.name, meta, input_.name, input_.port_meta())
+        if not fits:
             return False
         types = output.data_types()
         return not types or input_._fits_downstream(types)
@@ -420,7 +441,7 @@ class Port(QGraphicsItem):
         elif self.connected(port):
             if verbose:
                 logger.debug("Ports are already connected.")
-        # check if the data types of the ports fit.
+        # check if the ports are compatible.
         elif not self._fits(port):
             if verbose:
                 logger.debug("Ports are not compatible.")
@@ -471,6 +492,7 @@ class Port(QGraphicsItem):
         else:
             input_port = target_port
             output_port = self
+        output_port.node.update_hidden_outputs()
         # Draw pipe
         if self.scene():
             pipe = Pipe(input_port, output_port)
@@ -505,11 +527,17 @@ class Port(QGraphicsItem):
     def execution_connected_ports(self):
         """Return the connected ports, outputs converging on an input in route order.
 
-        See ``route_order``.
+        See ``route_order``. Outputs a report doesn't use now are left out, see
+        ``FunctionNode.used_sources``.
         """
-        if self.port_type == "in" and len(self.connected_ports) > 1:
-            return route_order(self.connected_ports)
-        return self.connected_ports
+        if self.port_type == "out":
+            return [
+                port
+                for port in self.connected_ports
+                if self in port.node.used_sources(port.connected_ports, port)
+            ]
+        sources = self.node.used_sources(self.connected_ports, self)
+        return route_order(sources) if len(sources) > 1 else sources
 
     def disconnect_from(self, target_port=None):
         """Disconnect from the specified port.
@@ -535,6 +563,8 @@ class Port(QGraphicsItem):
         rm_pipe = self.connected_pipes.pop(target_port.id, None)
         if rm_pipe is not None:
             rm_pipe.delete()
+        (self if self.port_type == "out" else target_port).node.update_hidden_outputs()
+        input_port = self if self.port_type == "in" else target_port
 
         # emit signal
         if self.port_type == "in":

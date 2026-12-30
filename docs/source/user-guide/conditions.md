@@ -27,7 +27,9 @@ Choose **BIDS > Events and conditions...**. The events of all recordings are
 read first, which can take a moment. Then add a **condition set**, which defines
 event IDs and conditions for a selection of recordings:
 
-- **Recordings**: [Select](data.md#select-recordings)
+- **Recordings**: [Check](data.md#select-recordings) the recordings the set applies to.
+  A set without recordings applies to none. Check recordings you add to the dataset
+  later here, too.
 - **Event IDs**: **Show events...** lists the events of the selected
   recordings with their values, names and numbers. The event IDs of the trial
   types in the dataset are listed first and grayed out. For recordings without
@@ -43,6 +45,9 @@ event IDs and conditions for a selection of recordings:
   selects the trials of `auditory/left` and `auditory/right`. A metadata query,
   e.g. `response == 'left'`, further narrows down trials of epochs with
   metadata.
+
+  If a condition is just one event, click **Add from events...** instead and check
+  the events or tags. Each becomes a condition of the same name.
 
 Each condition set needs its own name. If a recording belongs to several
 condition sets, the first one defining a condition counts. So one condition name can stand for different events in

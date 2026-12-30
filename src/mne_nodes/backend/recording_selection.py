@@ -1,8 +1,8 @@
-"""Select recordings by hand, by their BIDS entities or by their file name.
+"""Select recordings by their file names and nest them by their BIDS entities.
 
-Selections by entities or file name are rules rather than lists of files, so
-they also apply to recordings added to the dataset later. A selection is stored
-as a dict, e.g. ``{"mode": "entities", "entities": {"task": ["auditory"]}}``.
+A selection is stored as a dict, e.g. ``{"mode": "recordings", "recordings":
+["sub-01_task-rest_eeg.vhdr"]}``. Condition sets of earlier versions can store a rule
+instead, i.e. the values of BIDS entities or a regular expression.
 """
 
 import re
@@ -11,13 +11,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mne_bids import BIDSPath
-
-# Ways to select recordings with their display names
-SELECTION_MODES = {
-    "recordings": "Recordings",
-    "entities": "BIDS entities",
-    "regex": "Regular expression",
-}
 
 # Entities offered for selection, in the order of BIDS file names.
 SELECTION_ENTITIES = (
@@ -39,9 +32,9 @@ class RecordingSelection:
     Parameters
     ----------
     mode : "recordings" | "entities" | "regex"
-        How recordings are selected, see ``SELECTION_MODES``.
+        How recordings are selected. New selections only use ``"recordings"``.
     recordings : list of str
-        The file names of the recordings selected by hand.
+        The file names of the selected recordings.
     entities : dict
         Accepted values per BIDS entity, e.g. ``{"session": ["01", "02"]}``.
         Entities without values are not restricted.
@@ -80,10 +73,18 @@ class RecordingSelection:
             for entity, values in self.entities.items()
         )
 
-    def validate(self) -> None:
-        """Validate the active selection rule."""
-        if self.mode == "regex":
-            re.compile(self.regex)
+    def resolve(self, recordings: Iterable[BIDSPath]) -> dict[str, Any]:
+        """Return the stored form with file names, also for rules.
+
+        An invalid regular expression selects no recordings.
+        """
+        names = self.recordings
+        if self.mode != "recordings":
+            try:
+                names = [recording.basename for recording in self.filter(recordings)]
+            except re.error:
+                names = []
+        return {"mode": "recordings", "recordings": list(names)}
 
     def filter(self, recordings: Iterable[BIDSPath]) -> list[BIDSPath]:
         """Return the recordings belonging to this selection."""
@@ -188,14 +189,3 @@ def recording_tree(
             label = recording.basename
         node[label] = recording.basename if leaf is None else leaf(recording)
     return tree
-
-
-def entity_values(recordings: Iterable[BIDSPath]) -> dict[str, list[str]]:
-    """Return the values of the selectable entities found in the recordings."""
-    values = {entity: set() for entity in SELECTION_ENTITIES}
-    for recording in recordings:
-        for entity in SELECTION_ENTITIES:
-            value = getattr(recording, entity)
-            if value is not None:
-                values[entity].add(value)
-    return {entity: sorted(found) for entity, found in values.items() if found}

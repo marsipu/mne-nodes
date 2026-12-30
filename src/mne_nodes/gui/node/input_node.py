@@ -17,16 +17,15 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.exception_handling import gui_error
+from mne_nodes.backend.process_log import rough_duration
 from mne_nodes.backend.selection_analysis import RunPlan, inspect_input_availability
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.colors import datatype_color, datatype_order
-from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewDialog
 from mne_nodes.gui.dialogs.parameter_history_dialog import (
     ApplyParametersDialog,
     ParameterHistoryDialog,
 )
-from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorDialog
-from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportDialog
+from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
 from mne_nodes.gui.dialogs.run_plan_dialog import (
     OUTPUT_STATUS,
     RunPlanDialog,
@@ -36,12 +35,10 @@ from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.gui_theme import set_style_property, theme_color
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import BaseNode
-from mne_nodes.gui.widget_registry import dialog_parent, get_widget
-from mne_nodes.gui.widgets.tree_widgets import (
-    CustomGroupTreeWidget,
-    RecordingTreeWidget,
-    ShallowTreeWidget,
-)
+from mne_nodes.gui.widget_registry import get_widget
+from mne_nodes.gui.widgets.busy_overlay import BusyOverlay
+from mne_nodes.gui.widgets.recording_selection_widget import RecordingSelectionWidget
+from mne_nodes.gui.widgets.tree_widgets import CustomGroupTreeWidget, ShallowTreeWidget
 from mne_nodes.logger import logger
 
 
@@ -77,13 +74,17 @@ class InputWidget(QWidget):
         layout.addLayout(hbox)
         self.root_bt = self._tool_button("bids_root", "Set BIDS root", self.set_root)
         self.import_bt = self._tool_button(
-            "import", "Import recordings...", self.import_recordings
+            "import", "Import recordings...", lambda: self.show_recordings("import")
         )
         self.manage_bt = self._tool_button(
-            "manage", "Manage recordings...", self.manage_recordings
+            "manage",
+            "Relabel or remove recordings...",
+            lambda: self.show_recordings("manage"),
         )
         self.overview_bt = self._tool_button(
-            "overview", "Data overview", self.show_data_overview
+            "overview",
+            "Overview of the recordings...",
+            lambda: self.show_recordings("overview"),
         )
         for button in (self.root_bt, self.import_bt, self.manage_bt, self.overview_bt):
             hbox.addWidget(button)
@@ -92,6 +93,7 @@ class InputWidget(QWidget):
         # Datatype Tab Widget
         self.tab_widget = QTabWidget()
         layout.addWidget(self.tab_widget)
+        self.busy_overlay = BusyOverlay(self.tab_widget, "Checking the selection...")
         # Group Widget
         self.group_widget = QWidget()
         self.group_tree = None
@@ -134,6 +136,7 @@ class InputWidget(QWidget):
         )
         self.apply_button.clicked.connect(self.show_apply_parameters)
         actions.addWidget(self.apply_button)
+        actions.addStretch()
         self.run_summary = QWidget()
         self.run_summary.setToolTip(
             "Planned saved outputs based on parameter and upstream history, "
@@ -178,7 +181,16 @@ class InputWidget(QWidget):
             "inputs. Reuse unchanged saved results."
         )
         self.run_button.clicked.connect(self.runRequested.emit)
-        run_layout.addWidget(self.run_button)
+        run_row = QHBoxLayout()
+        self.selected_label = QLabel()
+        self.selected_label.setToolTip(
+            "The recordings of all tabs and groups, and the time the run is expected "
+            "to take, if all of its nodes were measured on this device before."
+        )
+        run_row.addWidget(self.selected_label)
+        run_row.addStretch()
+        run_row.addWidget(self.run_button)
+        run_layout.addLayout(run_row)
         layout.addWidget(run_box)
 
         self.apply_font()
@@ -219,6 +231,14 @@ class InputWidget(QWidget):
         for status, label in self.status_labels.items():
             label.setText(str(counts[status]))
         self.details_button.setEnabled(bool(plan.outputs))
+        plural = "" if plan.n_recordings == 1 else "s"
+        text = f"{plan.n_recordings} recording{plural} selected"
+        if plan.seconds is not None:
+            text += f", about {rough_duration(plan.seconds)}"
+        if not plan.n_recordings:
+            text = "" if enabled else "No recordings selected"
+        self.selected_label.setText(text)
+        set_style_property(self.selected_label, "warning", not enabled)
         pending = plan.updated + plan.created
         set_style_property(self.run_button, "attention", bool(pending))
 
@@ -294,11 +314,15 @@ class InputWidget(QWidget):
         for dt, data in inventory.items():
             checked = self.selected_inputs.setdefault(dt, [])
             recordings = [get_bids_path_from_fname(name) for name in data]
-            dt_list = RecordingTreeWidget(recordings, checked)
-            dt_list.checkedChanged.connect(
-                lambda slct, dt=dt: self.ct.input_selection_changed(slct, data_type=dt)
+            # The warning is next to Run, since other tabs can have a selection.
+            selector = RecordingSelectionWidget(
+                recordings, checked, expand=True, warn_empty=False
             )
-            index = self.tab_widget.addTab(dt_list, dt)
+            selector.selectionChanged.connect(
+                lambda slct, dt=dt: self._selection_changed(slct, dt)
+            )
+            selector.layout().setContentsMargins(6, 6, 6, 6)
+            index = self.tab_widget.addTab(selector, dt)
             color = datatype_color(dt)
             if color is not None:
                 self.tab_widget.setTabIcon(index, color_dot(color))
@@ -312,13 +336,14 @@ class InputWidget(QWidget):
         # Update enable/disable of start button
         self.ct.check_selection_enable()
 
-    def import_recordings(self) -> None:
-        """Import original recordings into a source dataset."""
-        RecordingImportDialog(self.ct, dialog_parent(self)).exec()
+    def _selection_changed(self, selected: list[str], data_type: str) -> None:
+        """Take over a selection, which plans the run and checks its inputs."""
+        with self.busy_overlay.busy():
+            self.ct.input_selection_changed(selected, data_type)
 
-    def manage_recordings(self) -> None:
-        """Relabel or remove recordings of the current dataset."""
-        RecordingEditorDialog(self.ct, dialog_parent(self)).exec()
+    def show_recordings(self, tab: str) -> None:
+        """Open a tab of the recordings dialog outside the node graph."""
+        RecordingsDialog(self.ct, self, tab).open()
 
     def set_root(self):
         new_root = get_user_input(
@@ -367,8 +392,8 @@ class InputWidget(QWidget):
         self.group_tree.dataChanged.connect(self.ct.flush)
         self.group_tree.dataChanged.connect(self.ct.refresh_input_outputs)
         self.group_tree.checkedChanged.connect(
-            lambda checked, group_by=group_by: self.ct.input_selection_changed(
-                checked, data_type=group_by
+            lambda checked, group_by=group_by: self._selection_changed(
+                checked, group_by
             )
         )
         if group_by == "custom":
@@ -405,12 +430,6 @@ class InputWidget(QWidget):
             if names
             else {}
         )
-
-    def show_data_overview(self) -> None:
-        """Show availability in a native dialog outside the node's graphics proxy."""
-        dialog = DataOverviewDialog(self.ct, get_widget("viewer"))
-        dialog.open()
-        dialog.update_widgets()
 
 
 class InputNode(BaseNode):
@@ -513,7 +532,7 @@ class InputNode(BaseNode):
             self.viewer.run_pipeline()
 
     def update_output_availability(self, *, selection_only: bool = False) -> None:
-        """Disable unavailable outputs while retaining their existing connections."""
+        """Dim and disable unavailable outputs, which keep their connections."""
         unavailable, subjects, empty_rooms = BackgroundTask.run(
             self.viewer,
             inspect_input_availability,
@@ -524,20 +543,10 @@ class InputNode(BaseNode):
         )
         self._empty_rooms = empty_rooms
         associated = {"subject": bool(subjects), "raw_er": bool(empty_rooms)}
-        folded = []
         for port in self.outputs:
             reason = unavailable.get(port.name, "")
-            present = associated.get(port.name, True)
-            if not present:
+            if not associated.get(port.name, True):
                 reason = f"No {port.name} data in this dataset."
             port.setEnabled(not reason)
             port.setOpacity(0.35 if reason else 1.0)
             port.setToolTip(reason)
-            # Unavailable outputs go behind the "+N" marker unless connected.
-            if not present:
-                port.setVisible(False)
-            elif reason and not port.connected_ports:
-                folded.append(port)
-            else:
-                port.setVisible(True)
-        self.fold_ports(folded)

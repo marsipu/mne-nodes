@@ -1,6 +1,5 @@
 """Dialog editing the event IDs and conditions of condition sets."""
 
-import re
 from copy import deepcopy
 
 import pandas as pd
@@ -15,7 +14,6 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -31,6 +29,7 @@ from mne_nodes.backend.events import (
 from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.gui.background_task import BackgroundTask
+from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.gui_utils import add_close_button
@@ -169,6 +168,37 @@ class EventsDialog(QDialog):
             self.event_id[f"event/{value}"] = int(value)
 
 
+class EventConditionsDialog(BaseDialog):
+    """Choose events or tags that become a condition each.
+
+    Parameters
+    ----------
+    tags : list of str
+        The events and tags to choose from.
+    parent : QWidget | None
+        The parent widget.
+    """
+
+    close_button = False
+
+    def __init__(self, tags, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Add conditions from events")
+        self.checked = []
+        layout = QVBoxLayout(self)
+        label = QLabel("Each checked event or tag becomes a condition of that name.")
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        self.tag_list = CheckList(tags, self.checked, ui_button_pos="bottom")
+        layout.addWidget(self.tag_list)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
 class ConditionsDialog(QDialog):
     """Edit the event IDs and conditions of condition sets.
 
@@ -248,6 +278,10 @@ class ConditionsDialog(QDialog):
             return
         self._loaded = True
         self.recordings = [recording for recording, _, _ in result]
+        # Earlier versions could store rules instead of recordings.
+        for condition_set in self.sets:
+            selection = RecordingSelection.from_dict(condition_set.get("recordings"))
+            condition_set["recordings"] = selection.resolve(self.recordings)
         self.dataset_event_ids = {
             recording.basename: event_id for recording, event_id, _ in result
         }
@@ -277,7 +311,7 @@ class ConditionsDialog(QDialog):
         self.sets.append(
             {
                 "name": f"Condition set {number}",
-                "recordings": {"mode": "entities"},
+                "recordings": {"mode": "recordings", "recordings": []},
                 "event_id": {},
                 "conditions": {},
             }
@@ -316,7 +350,7 @@ class ConditionsDialog(QDialog):
         recordings_box = QGroupBox("Recordings")
         recordings_layout = QVBoxLayout(recordings_box)
         selection_widget = RecordingSelectionWidget(
-            self.recordings, self.current_set["recordings"]
+            self.recordings, self.current_set["recordings"]["recordings"]
         )
         recordings_layout.addWidget(selection_widget)
         layout.addWidget(recordings_box)
@@ -376,6 +410,14 @@ class ConditionsDialog(QDialog):
         self.condition_bar.rename_bt.clicked.connect(self._rename_condition)
         self.condition_bar.remove_bt.clicked.connect(self._remove_condition)
         conditions_layout.addWidget(self.condition_bar)
+        self.from_events_bt = QPushButton(icon("events"), "Add from events...")
+        self.from_events_bt.setToolTip(
+            "Use events as conditions with the same name, without further settings"
+        )
+        self.from_events_bt.clicked.connect(self._choose_event_conditions)
+        conditions_layout.addWidget(
+            self.from_events_bt, alignment=Qt.AlignmentFlag.AlignLeft
+        )
         form = QFormLayout()
         self.events_list = CheckList(self.tags, [], ui_buttons=False)
         self.events_list.setToolTip(
@@ -404,11 +446,7 @@ class ConditionsDialog(QDialog):
 
     def _matching_recordings(self):
         selection = RecordingSelection.from_dict(self.current_set["recordings"])
-        try:
-            return selection.filter(self.recordings)
-        except re.error:
-            # The selection widget shows the invalid expression.
-            return []
+        return selection.filter(self.recordings)
 
     def _update_dataset_ids(self, *_args):
         """Show the event IDs of the selected recordings with their changes."""
@@ -495,6 +533,7 @@ class ConditionsDialog(QDialog):
     def _update_tags(self, *_args):
         self.tags[:] = event_tags(_valid_event_id(self.event_ids))
         self.events_list.content_changed()
+        self._update_from_events()
 
     def _show_events(self):
         matching = self._matching_recordings()
@@ -506,6 +545,7 @@ class ConditionsDialog(QDialog):
     # Conditions of the current set
     def _fill_conditions(self, index):
         self.condition_bar.set_items([*self.current_set["conditions"]], index)
+        self._update_from_events()
         self._show_condition(self.condition_bar.combo.currentText())
 
     def _condition_name(self):
@@ -523,6 +563,27 @@ class ConditionsDialog(QDialog):
             return
         conditions[name] = {"events": [], "query": ""}
         self._fill_conditions(len(conditions) - 1)
+
+    def _unused_tags(self):
+        """Return the events and tags that no condition is named after."""
+        return [t for t in self.tags if t not in self.current_set["conditions"]]
+
+    def _update_from_events(self):
+        self.from_events_bt.setEnabled(bool(self._unused_tags()))
+
+    def _choose_event_conditions(self):
+        dialog = EventConditionsDialog(self._unused_tags(), self)
+        dialog.accepted.connect(lambda: self.add_event_conditions(dialog.checked))
+        dialog.open()
+
+    def add_event_conditions(self, tags):
+        """Add a condition selecting only this event or tag for each of ``tags``."""
+        conditions = self.current_set["conditions"]
+        new = [tag for tag in self._unused_tags() if tag in tags]
+        if not new:
+            return
+        conditions.update({tag: {"events": [tag], "query": ""} for tag in new})
+        self._fill_conditions(len(conditions) - len(new))
 
     def _rename_condition(self):
         old = self.condition_bar.combo.currentText()
@@ -582,12 +643,6 @@ class ConditionsDialog(QDialog):
         return renamed
 
     def accept(self):
-        try:
-            for condition_set in self.sets:
-                RecordingSelection.from_dict(condition_set.get("recordings")).validate()
-        except re.error as error:
-            QMessageBox.warning(self, "Invalid recording selection", str(error))
-            return
         for condition_set in self.sets:
             condition_set["event_id"] = _valid_event_id(condition_set["event_id"])
         self.ct.set_conditions(self.sets, self._renamed_entries())

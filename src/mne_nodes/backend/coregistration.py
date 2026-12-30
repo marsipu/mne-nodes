@@ -11,7 +11,9 @@ from mne_bids import BIDSPath, get_bids_path_from_fname
 from mne_bids.config import ALLOWED_DATATYPES
 
 from mne_nodes.backend.execution import WorkerSignals
+from mne_nodes.backend.fif_header import read_recording_info
 from mne_nodes.backend.provenance import write_dataset_description
+from mne_nodes.backend.threads import map_threads
 from mne_nodes.logger import logger
 
 if TYPE_CHECKING:
@@ -177,28 +179,33 @@ def discover_coreg_groups(
         for datatype in controller.raw_types
         for name in controller.get_datatype_items(datatype)
     ]
-    worker_signals.pgbar_max.emit(len(paths))
-    groups: list[CoregGroup] = []
-    for number, path in enumerate(paths, 1):
-        if worker_signals.was_canceled:
-            break
-        worker_signals.pgbar_text.emit(f"Reading digitization: {path.basename}")
+
+    def read_recording(path: BIDSPath) -> CoregRecording:
         info, error, existing, warning = None, None, None, None
         try:
             existing = find_trans(path, deriv_root, other_roots)
         except (OSError, ValueError, RuntimeError) as exc:
             warning = f"Transformation lookup failed: {exc}"
         try:
-            info = controller.load_info(path)
+            info = read_recording_info(path)
             if not info["dig"]:
                 error = "No digitization points available."
         except (OSError, ValueError, RuntimeError) as exc:
             error = str(exc)
-        if error:
-            logger.warning(f"Coregistration: {path.basename}: {error}")
-        if warning:
-            logger.warning(f"Coregistration: {path.basename}: {warning}")
-        recording = CoregRecording(path, info, error, existing, warning)
+        return CoregRecording(path, info, error, existing, warning)
+
+    recordings = map_threads(
+        read_recording,
+        paths,
+        worker_signals=worker_signals,
+        text=lambda path: f"Reading digitization: {path.basename}",
+    )
+    groups: list[CoregGroup] = []
+    for recording in recordings:
+        path, info, error = recording.bids_path, recording.info, recording.error
+        for message in (error, recording.warning):
+            if message:
+                logger.warning(f"Coregistration: {path.basename}: {message}")
         for group in groups:
             representative = group.recordings[0]
             other = representative.bids_path
@@ -214,7 +221,6 @@ def discover_coreg_groups(
                 break
         else:
             groups.append(CoregGroup([recording]))
-        worker_signals.pgbar_n.emit(number)
     if deriv_root is not None and not worker_signals.was_canceled:
         for group in groups:
             share_group_trans(group, deriv_root)

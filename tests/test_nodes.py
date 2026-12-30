@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from qtpy.QtCore import QPointF, Qt
 
+from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.function_meta import expand_function_meta
 from mne_nodes.gui.gui_utils import mouseDrag
 from mne_nodes.gui.node.ports import Port
@@ -86,9 +87,30 @@ def test_input_outputs_require_selection(nodeviewer):
     assert file_node.idle_reason and group_node.idle_reason
     ct.input_selection_changed([eeg.basename], "eeg")
     assert file_node.idle_reason is None
-    assert group_node.idle_reason and group_node.opacity() < 1
+    assert group_node.idle_reason
+    # Without groups, a report per recording leaves out their results.
+    report = nodeviewer.add_function_node("html_report")
+    contents = report.input(port_name="contents")
+    ct.function_meta["idle_group"]["outputs"] = {"evoked": {"accepted_ports": []}}
+    mean_node = nodeviewer.add_function_node("idle_group")
+    raw_port, mean_port = (
+        node.output(port_name="eeg"),
+        mean_node.output(port_name="evoked"),
+    )
+    raw_port.connect_to(mean_node.input(port_name="raw"))
+    mean_port.connect_to(contents)
+    nodeviewer.update_idle_nodes()
+    assert report.idle_reason
+    raw_port.connect_to(contents)
+    nodeviewer.update_idle_nodes()
+    assert report.idle_reason is None
+    assert contents.execution_connected_ports == [raw_port]
+    assert mean_port.execution_connected_ports == []
+    assert nodeviewer._node_target(report) == "file"
     ct.input_selection_changed([eeg.subject], "subject")
-    assert group_node.idle_reason is None and group_node.opacity() == 1
+    assert group_node.idle_reason is None and report.idle_reason is None
+    assert mean_port in contents.execution_connected_ports
+    assert nodeviewer._node_target(report) == "group"
 
 
 def test_same_root_refresh_preserves_selections_connections_and_output_settings(
@@ -154,11 +176,21 @@ def test_rebuilding_input_checklists_removes_hidden_stale_selections(
         for index in range(tabs.count())
         if tabs.tabText(index) == "eeg"
     )
-    widget.clear_all()
+    widget.recording_list.clear_all()
     assert not node.output(port_name="eeg").isEnabled()
-    widget.select_all()
+    widget.recording_list.select_all()
     assert ct.get("selected_inputs")["eeg"] == ct.get_datatype_items("eeg")
     assert node.output(port_name="eeg").isEnabled()
+    tree = widget.recording_list
+    tree.regex_edit.setText("[")
+    tree.check_matching()
+    assert ct.get("selected_inputs")["eeg"] == ct.get_datatype_items("eeg")
+    tree.regex_edit.setText("sub-absent")
+    tree.check_matching()
+    assert ct.get("selected_inputs")["eeg"] == []
+    tree.regex_edit.setText("^sub-.*_eeg")
+    tree.check_matching()
+    assert ct.get("selected_inputs")["eeg"] == ct.get_datatype_items("eeg")
 
 
 def test_input_output_availability_tracks_all_selected_recordings(nodeviewer):
@@ -402,8 +434,17 @@ def test_port_types(nodeviewer, monkeypatch):
     out.connect_to(response)
     assert not eeg.compatible(inst), "raw doesn't fit the node after it"
     out.disconnect_from(response)
+    plot, report = (
+        nodeviewer.add_function_node(name, connected={"out": {"port_to": out}})
+        for name in ("plot", "html_report")
+    )
+    assert out.connected_ports and plot.view is None
     eeg.connect_to(inst)
     assert out.data_types() == ["raw"]
+    assert plot.view == "Raw.plot"
+    description, _ = report.get_description()
+    source = CodeGenerator.source_ports(description, "contents", "apply", "out")
+    assert source["input_types"] == {"contents": ["raw"]}
     assert out.compatible(raw) and not out.compatible(response)
     out.connect_to(raw)
     description, _ = use_raw.get_description()
