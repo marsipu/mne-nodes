@@ -1011,13 +1011,18 @@ class FunctionNode(BaseNode):
                 self.update()
         self.set_parameter_dirty(parameter_name, True)
         if self.viewer is not None:
-            # The values may only apply to the shown dataset.
-            only = self._ct.dataset_mode(
-                self.name
-            ) == OWN or parameter_name == condition_parameter(
-                self._ct.get_function_meta(self.name)
-            )
-            self.viewer.mark_dirty(self, self._ct if only else None)
+            conditions = condition_parameter(self._ct.get_function_meta(self.name))
+            if parameter_name == VIEW:
+                # Shared by all datasets, also by those with own parameters
+                datasets = [n.ct for n in self.viewer.input_nodes_of(self)]
+            elif (
+                parameter_name == conditions or self._ct.dataset_mode(self.name) == OWN
+            ):
+                datasets = [self._ct]
+            else:
+                datasets = [None]
+            for ct in datasets:
+                self.viewer.mark_dirty(self, ct, refresh=ct is datasets[-1])
             if isinstance(self.parameter_guis.get(parameter_name), ConditionGui):
                 self.viewer.narrow_conditions(self)
             elif parameter_name == "report_per":

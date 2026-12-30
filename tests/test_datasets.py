@@ -8,6 +8,7 @@ import pytest
 
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.controller import OWN, SKIP
+from mne_nodes.backend.run_levels import LEVELS
 from mne_nodes.gui.node.input_node import DatasetNode
 from tests.conftest import copy_tiny_bids
 
@@ -76,6 +77,15 @@ def test_datasets_share_nodes(ct, nodeviewer, second, monkeypatch):
     shared._parameter_changed("highpass")
     assert epochs._dirty == {second.ct.dataset_key}
 
+    # Starting nodes runs them for each dataset with checked recordings.
+    ct.set("selected_inputs", {"eeg": names[:1]})
+    for node in (first, second):
+        node.run_enabled = True
+    runs.clear()
+    started = nodeviewer.start_nodes([epochs])
+    assert [run[1] for run in runs] == [first, second]
+    assert started.keys() == set(LEVELS)
+
     # A skipped filter passes its input on, a skipped epochs node has no data.
     second.ct.set_dataset_mode("test_filter", SKIP)
     sequences = {
@@ -142,7 +152,9 @@ def test_save_and_load_datasets(ct, nodeviewer, second, monkeypatch, tmp_path):
     assert [n["class"] for n in exported["nodes"].values()].count("InputNode") == 1
     assert len(exported["nodes"]) == 2
 
+    nodeviewer.mark_dirty(_filter(nodeviewer), node.ct)
     nodeviewer.remove_node(node)
+    assert not _filter(nodeviewer).dirty
     assert not ct.get("datasets", {}) and not ct.get("dataset_nodes", {})
     assert _filter(nodeviewer).dataset_switch is None
     assert nodeviewer.input_nodes == [nodeviewer.input_node]

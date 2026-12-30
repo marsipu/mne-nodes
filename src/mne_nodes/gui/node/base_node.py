@@ -241,6 +241,11 @@ class BaseNode(QGraphicsItem):
             self._dirty.discard(self.ct.dataset_key)
         self.update()
 
+    def forget_dirty(self, dataset_key: str | None) -> None:
+        """Don't mark this node to rerun for a removed dataset."""
+        self._dirty.discard(dataset_key)
+        self.update()
+
     @property
     def inputs(self):
         """Returns the input ports in a list (self._inputs is an OrderedDict

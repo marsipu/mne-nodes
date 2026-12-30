@@ -163,6 +163,8 @@ class NodeViewer(QGraphicsView):
         self.dataset_view: InputNode | None = None
         # Whether nodes run for the dataset looked at
         self._view_runs: dict[BaseNode, bool] = {}
+        # Whether saved connections are being restored, one by one
+        self._restoring = False
         self.ct = ct
 
         self.default_x_distance = 120
@@ -403,7 +405,14 @@ class NodeViewer(QGraphicsView):
         """Return the nodes processing the dataset of an input node."""
         if not self._dataset_nodes:
             return list(self.nodes.values())
-        return [n for n in self.nodes.values() if input_node in self.input_nodes_of(n)]
+        reached = {n: self._connected_nodes(n, "out") for n in self.input_nodes}
+        others = set(self.nodes.values()).difference(*reached.values())
+        return [
+            node
+            for node in self.nodes.values()
+            if node in reached.get(input_node, ())
+            or (node in others and input_node in self.input_nodes_of(node))
+        ]
 
     def selected_input_node(self) -> InputNode | None:
         """Return the input node of the selected nodes, if they share only one."""
@@ -490,8 +499,11 @@ class NodeViewer(QGraphicsView):
 
     def _update_datasets(self, *_args) -> None:
         """Let function nodes offer the datasets they are connected to."""
+        if self._restoring:
+            return
+        members = {n: set(self.nodes_of(n)) for n in self.input_nodes}
         for node in self.function_nodes.values():
-            input_nodes = self.input_nodes_of(node)
+            input_nodes = [n for n, nodes in members.items() if node in nodes]
             controllers = [n.ct for n in input_nodes]
             if controllers and node.ct not in controllers:
                 node.set_dataset(controllers[0])
@@ -501,7 +513,6 @@ class NodeViewer(QGraphicsView):
 
     def dataset_mode_changed(self, node: FunctionNode) -> None:
         """Rerun a node and those after it for the dataset with another mode."""
-        self._update_datasets()
         for current in self._connected_nodes(node, "out"):
             if isinstance(current, FunctionNode):
                 self._set_dirty(current, self.input_node_with(node.ct))
@@ -1161,6 +1172,8 @@ class NodeViewer(QGraphicsView):
             console = self._console(node)
             if console is not None:
                 console.close()
+            for function_node in self.function_nodes.values():
+                function_node.forget_dirty(node.ct.dataset_key)
             if self.graph_loaded:
                 self._keep_datasets()
             self._update_datasets()
@@ -1402,6 +1415,7 @@ class NodeViewer(QGraphicsView):
             Dictionary containing nodes and connections data.
         """
         self.clear()
+        self._restoring = True
         self._removed_nodes = []
         node_classes = {
             "InputNode": InputNode,
@@ -1464,6 +1478,7 @@ class NodeViewer(QGraphicsView):
             )
         if viewer_dict.get("converging") != "routes":
             self._migrate_implicit_chains()
+        self._restoring = False
         self._update_datasets()
         self.update_route_badges()
 
@@ -1695,12 +1710,16 @@ class NodeViewer(QGraphicsView):
             names = {name for names in conditions.values() for name in names}
             input_node.input_widget.mark_without_conditions(sorted(names))
 
-    def narrow_conditions(self, node) -> None:
-        """Drop the conditions of later nodes that ``node`` no longer passes on."""
+    def narrow_conditions(self, node, input_node: InputNode | None = None) -> None:
+        """Drop the conditions of later nodes that ``node`` no longer passes on.
+
+        This is for the dataset of ``input_node``, by default the one ``node`` shows.
+        """
         self._queue_run_controls_refresh()
-        input_node = self.input_node_with(node.ct)
-        set_names = {s.name for s in node.ct.condition_sets()}
+        input_node = input_node or self.input_node_with(node.ct)
+        changed = []
         with self.view_dataset(input_node):
+            set_names = {s.name for s in node.ct.condition_sets()}
             for current in self.downstream_nodes([node]):
                 if not isinstance(current, FunctionNode):
                     continue
@@ -1710,24 +1729,27 @@ class NodeViewer(QGraphicsView):
                 for name, gui in current.parameter_guis.items():
                     if not isinstance(gui, ConditionGui):
                         continue
-                    shown = current.shows(input_node)
                     # The node may show the conditions of another dataset.
+                    shown = current.shows(input_node)
                     value = (
                         gui.value if shown else current.ct.parameter(name, current.name)
                     )
-                    if not value:
-                        continue
                     narrowed = [
                         entry
-                        for entry in value
+                        for entry in value or []
                         if split_entry(entry, set_names)[1] in available
                     ]
-                    if narrowed != value:
+                    if value and narrowed != value:
                         current.ct.set_parameter(name, narrowed, current.name)
-                        if shown:
-                            current.reload_conditions()
-                            # Also narrows the nodes after it.
-                            current._parameter_changed(name)
+                        changed.append((current, name, shown))
+        # Both also narrow the nodes after it.
+        for current, name, shown in changed:
+            if shown:
+                current.reload_conditions()
+                current._parameter_changed(name)
+            else:
+                self.mark_dirty(current, input_node.ct, refresh=False)
+                self.narrow_conditions(current, input_node)
 
     def _selection_replaced(self, input_node: InputNode | None = None) -> None:
         input_node = input_node or self._input_node
@@ -1961,6 +1983,7 @@ class NodeViewer(QGraphicsView):
             if isinstance(n, CodeNode)
             and not n.inputs
             and input_node in self.input_nodes_of(n)
+            and input_node.ct.dataset_mode(n.name) != SKIP
         ]
         return [input_node, *code_nodes]
 
@@ -2514,8 +2537,8 @@ class NodeViewer(QGraphicsView):
             return sequences[0]
         started = [sequence for sequence in sequences if sequence is not None]
         return {
-            target: [node for sequence in started for node in sequence[target]]
-            for target in ("file", "group")
+            level: [node for sequence in started for node in sequence[level]]
+            for level in empty_sequence()
         }
 
     def _start_nodes(self, nodes, input_node, execution_nodes=None):
