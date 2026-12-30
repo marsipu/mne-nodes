@@ -193,9 +193,7 @@ class ArrayGui(Param):
         text = self._expr_edit.text().strip()
         if text == self._shown_text:
             return
-        result = eval_param(
-            text if "," not in text or text[0] in "[(n" else f"[{text}]"
-        )
+        result = eval_param(text)
         try:
             if result is None:
                 raise ValueError(text)

@@ -276,6 +276,10 @@ def test_array_gui_value_conversion(qtbot):
     gui._on_expr_changed()
     assert_allclose(gui.value, np.array([[1, 2]]))
     assert gui.value.dtype == np.dtype(int)
+    for text in ("array([1, 2])", "1, 2"):
+        gui._expr_edit.setText(text)
+        gui._on_expr_changed()
+        assert gui.value.tolist() == [1, 2]
 
     gui = parameter.ArrayGui(data=data, name="arr", none_select=True)
     qtbot.addWidget(gui)
