@@ -1,7 +1,12 @@
 """Spin boxes which can also hold None, shown as an empty field."""
 
-from qtpy.QtCore import QEvent, QSignalBlocker, Signal
-from qtpy.QtWidgets import QDoubleSpinBox, QSpinBox, QToolButton
+from qtpy.QtCore import QEvent, QSignalBlocker, QSize, Signal
+from qtpy.QtWidgets import QDoubleSpinBox, QLineEdit, QSpinBox
+
+from mne_nodes.gui.icons import icon
+
+# Space of the clear button in the field
+_CLEAR_WIDTH = 20
 
 
 class _OptionalValue:
@@ -20,12 +25,19 @@ class _OptionalValue:
         self._suffix = ""
         self._special_text = ""
         self._hints = None
+        self._clear_action = None
         self.valueChanged.connect(self._value_changed)
         self.editingFinished.connect(self._editing_finished)
         if optional:
             edit = self.lineEdit()
             edit.setPlaceholderText("None")
-            edit.setClearButtonEnabled(True)
+            # Unlike the clear button of Qt, it can be shown for values set in code.
+            self._clear_action = edit.addAction(
+                icon("clear"), QLineEdit.ActionPosition.TrailingPosition
+            )
+            self._clear_action.setToolTip("Set to None")
+            # Deleting the button during its own click crashes, so it is only hidden.
+            self._clear_action.triggered.connect(lambda: self._set_none(True))
             edit.textEdited.connect(self._text_edited)
 
     def setSuffix(self, suffix: str) -> None:
@@ -46,11 +58,13 @@ class _OptionalValue:
 
     def sizeHint(self):
         """Keep the size of a value, so that None does not shrink the field."""
-        return self._hints[0] if self._none else super().sizeHint()
+        hint = self._hints[0] if self._none else super().sizeHint()
+        return hint + QSize(_CLEAR_WIDTH * self._optional, 0)
 
     def minimumSizeHint(self):
         """Keep the minimum size of a value also for None."""
-        return self._hints[1] if self._none else super().minimumSizeHint()
+        hint = self._hints[1] if self._none else super().minimumSizeHint()
+        return hint + QSize(_CLEAR_WIDTH * self._optional, 0)
 
     def changeEvent(self, event) -> None:
         """Measure the kept size again in a new style or font."""
@@ -63,11 +77,6 @@ class _OptionalValue:
                 self._hints = (super().sizeHint(), super().minimumSizeHint())
                 self._show_none(True)
             self.updateGeometry()
-
-    def showEvent(self, event) -> None:
-        """Show the clear button also for a value set before."""
-        super().showEvent(event)
-        self._refresh_clear_button()
 
     def stepBy(self, steps: int) -> None:
         """Bring back the last value from None, otherwise step."""
@@ -106,13 +115,8 @@ class _OptionalValue:
         super().setSuffix("" if none else self._suffix)
 
     def _refresh_clear_button(self) -> None:
-        # Qt shows the clear button only after typing, not for values set in
-        # code, which update the text without signals. Adding it anew does.
-        edit = self.lineEdit()
-        button = edit.findChild(QToolButton)
-        if button is not None and button.isVisibleTo(edit) != bool(edit.text()):
-            edit.setClearButtonEnabled(False)
-            edit.setClearButtonEnabled(True)
+        if self._clear_action is not None:
+            self._clear_action.setVisible(not self._none)
 
     def _text_edited(self, text: str) -> None:
         number = text.strip()
@@ -125,6 +129,7 @@ class _OptionalValue:
             # Keep what is typed; the unit follows when editing ends.
             self._none = False
             self._typed_after_none = True
+            self._refresh_clear_button()
 
     def _editing_finished(self) -> None:
         if self._typed_after_none:
@@ -134,8 +139,6 @@ class _OptionalValue:
 
     def _value_changed(self, _value) -> None:
         if not self._none:
-            if self._optional:
-                self._refresh_clear_button()
             self.optionalValueChanged.emit()
 
 

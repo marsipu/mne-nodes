@@ -91,7 +91,9 @@ authors. Versions up to 0.1.1 are described on the
 * Plot any data with the new node `plot`. It recognizes the type of the connected data,
   offers the views for it and shows their inputs and parameters, so you no longer need to
   find the plot function for each type. Right-click an output and choose a view under
-  **Plot**. The views cover the plot functions of MNE-Python. The separate nodes fully
+  **Plot**. The views cover the plot functions of MNE-Python and have their names. Point at
+  one to see its documentation. The title of the node shows the type of the data, e.g.
+  `plot_evoked`. The separate nodes fully
   covered by them are no longer listed and are removed from the next version of
   mne-functions. Existing pipelines with these nodes work until you update it. See
   [Plot data](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#plot-data).
@@ -103,8 +105,14 @@ authors. Versions up to 0.1.1 are described on the
   figure to the `plot` node together with the data. See
   [Combine 3D plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#combine-3d-plots).
 * Plugins can add views to the `plot` node with `"plot_for"` in the configuration of a
-  function, and hide rarely needed parameters behind a button with `"advanced"`. See
+  function, and leave parameters out of the first ones shown in a node with `"advanced"`. See
   [Views of the plot node](https://marsipu.github.io/mne-nodes/development/plugin_format.html#views-of-the-plot-node).
+* Nodes show their first six parameters and those you changed. A button below them shows
+  and hides the others. Choose 3, 6 or all in **Settings > Node Editor**. Long lists of
+  parameters have a visible scrollbar.
+* Plugins can set the address of a package's online documentation with
+  `# mne-nodes-api-url:` before the placeholders of its functions. See
+  [Online documentation](https://marsipu.github.io/mne-nodes/user-guide/function_importer.html#online-documentation).
 * Check recordings by a regular expression for their file names with a button below lists
   of recordings. See
   [Select recordings](https://marsipu.github.io/mne-nodes/user-guide/data.html#select-recordings).
@@ -232,6 +240,12 @@ authors. Versions up to 0.1.1 are described on the
   **Open in console**.
 * Opening data in the Python console inserts the code and waits for `Enter` instead of
   loading right away, e.g. as many recordings take long. **Load data** still loads at once.
+* Double-click a node of an MNE-Python function to open its online documentation in the
+  browser instead of its code. See
+  [View and edit the code of a node](https://marsipu.github.io/mne-nodes/user-guide/plugins.html#view-and-edit-the-code-of-a-node).
+* Parameters in nodes are narrower. The type of parameters accepting several types is
+  chosen with the button behind the value. Arrays are entered in one row, e.g.
+  `0.1, 0.2`, and the table for them and the editor for functions open with a button.
 * The **Help** menu is now called **About**.
 * The buttons at the top of the input node open the entries of the **BIDS** menu for its
   dataset: **Folders**, **Recordings**, **FreeSurfer** and **Conditions**. Choose the
@@ -294,6 +308,11 @@ authors. Versions up to 0.1.1 are described on the
 * Opened lists in nodes are no longer covered by the parameters below them.
 * Custom groups can have names with `-`, `_` or `/`, e.g. `A_loud`. Before, nodes for such
   groups failed. The names of their files contain a short code instead of these characters.
+* mne-nodes no longer crashes when you clear a number or a pair of numbers in a node, e.g.
+  to set `vlim` to None.
+* Parameters accepting several types are no longer cut off and show all their buttons after
+  you choose another type. Values which don't fit the chosen type, e.g. after resetting
+  them, no longer cause an error.
 * A clicked node no longer jumps to a place far away on the canvas, e.g. after another
   node was dragged at its upper or left edge or with the Alt key pressed. Clicking a node
   with a slightly moving mouse no longer moves it.

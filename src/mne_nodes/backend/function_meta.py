@@ -39,6 +39,29 @@ FIGURES = "figures"
 _FIGURE_TYPES = {"fig", "figs", "figure", "brain"}
 
 
+# Folders with a page per function or class in the online documentation of packages,
+# for nodes made from their API without an ``api_url`` of their own
+API_URLS = {"mne": "https://mne.tools/stable/generated/"}
+
+
+def api_url(name: str, func_meta: dict[str, Any]) -> str | None:
+    """Return the address of a function in the documentation of its package.
+
+    Only nodes made directly from the API of a package have one. The pages are named
+    as by Sphinx autosummary, with methods on the page of their class.
+    """
+    module = func_meta.get("module_name")
+    if not module or not (func_meta.get("api_reference") or func_meta.get("plot_node")):
+        return None
+    root = func_meta.get("api_url") or API_URLS.get(module.split(".")[0])
+    if not root or not root.startswith(("https://", "http://")):
+        return None
+    name = func_meta.get("callable_name", name)
+    owner, _, method = name.partition(".")
+    anchor = f"#{module}.{name}" if method else ""
+    return f"{root.rstrip('/')}/{module}.{owner}.html{anchor}"
+
+
 def _is_figure(output: str, meta: dict[str, Any]) -> bool:
     """Whether an output is a figure by its name or an accepted port."""
     types = {
@@ -199,6 +222,31 @@ def docstring_descriptions(obj: Any) -> dict[str, Any]:
         ),
         "parameters": parameters,
     }
+
+
+@cache
+def docstring_overview(obj: Any) -> str:
+    """Return the summary, description, parameters and notes of ``obj`` as rich text."""
+    docstring = inspect.getdoc(obj)
+    if not docstring:
+        return ""
+    doc = docstring_parser.parse(docstring)
+    texts = [doc.short_description, doc.long_description]
+    names = [
+        name.strip()
+        for meta in doc.meta
+        if "param" in meta.args and meta.arg_name
+        for name in meta.arg_name.split(",")
+    ]
+    if names:
+        texts.append("**Parameters:** " + ", ".join(f"``{name}``" for name in names))
+    notes = [m.description for m in doc.meta if m.args[:1] == ["notes"]]
+    if notes and notes[0]:
+        texts.append(f"**Notes:** {notes[0]}")
+    # Cross-references like :class:`~mne.Evoked` only work in Sphinx.
+    role = re.compile(r":[\w:]+:`~?([^`<]+?)(?:\s*<[^`]*>)?`")
+    texts = [role.sub(r"``\1``", text) for text in texts if text]
+    return "".join(rst_to_qt_rich_text(text) for text in texts)
 
 
 def docstring_summary(obj: Any) -> str:

@@ -672,7 +672,8 @@ class ApiPlaceholder:
 
     ``object_name`` is a function, a class, ``Class.method``, ``*`` for all public
     functions of the module or ``Class.*`` for all public methods of a class.
-    ``category`` is set by a preceding ``# mne-nodes-category:`` directive.
+    ``category`` is set by a preceding ``# mne-nodes-category:`` directive, and
+    ``api_url``, the address of the documentation, by ``# mne-nodes-api-url:``.
     """
 
     module: str
@@ -680,6 +681,7 @@ class ApiPlaceholder:
     outputs: tuple[str, ...] | None = None
     line: int = 0
     category: str | None = None
+    api_url: str | None = None
 
     @property
     def name(self) -> str:
@@ -701,11 +703,13 @@ def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
     """Find ``# mne-nodes: module:object`` directives at the start of lines.
 
     A ``# mne-nodes-category: name`` directive sets the node category of the
-    placeholders following it.
+    placeholders following it, and ``# mne-nodes-api-url: address`` the address of
+    their documentation.
     """
     placeholders = []
     seen = set()
     category = None
+    api_url = None
     pattern = re.compile(
         r"mne-nodes:\s*([\w.]+):(\*|[\w.]+(?:\.\*)?)"
         r"(?:\s*->\s*([\w,\s]+))?\s*$"
@@ -718,6 +722,11 @@ def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
             category = comment.removeprefix("mne-nodes-category:").strip()
             if not re.fullmatch(r"\w+", category) or token.start[1]:
                 raise ValueError(f"Invalid category on line {token.start[0]}.")
+            continue
+        if comment.startswith("mne-nodes-api-url:"):
+            api_url = comment.removeprefix("mne-nodes-api-url:").strip()
+            if not re.fullmatch(r"https?://\S+", api_url) or token.start[1]:
+                raise ValueError(f"Invalid API address on line {token.start[0]}.")
             continue
         if not comment.startswith("mne-nodes:"):
             continue
@@ -745,7 +754,7 @@ def parse_api_placeholders(code: str) -> list[ApiPlaceholder]:
             ) or len(set(outputs)) != len(outputs):
                 raise ValueError(f"Invalid output names on line {token.start[0]}.")
         placeholder = ApiPlaceholder(
-            module, object_name, outputs, token.start[0], category
+            module, object_name, outputs, token.start[0], category, api_url
         )
         if placeholder.name in seen:
             raise ValueError(f"Duplicate API placeholder: {placeholder.name}.")
@@ -1276,6 +1285,8 @@ def generate_api_configs(
                 raise
             skipped[f"{placeholder.module}:{name}"] = str(error)
             continue
+        if placeholder.api_url:
+            config["api_url"] = placeholder.api_url
         if placeholder.is_wildcard:
             config["api_placeholder"] = placeholder.reference
         configs[name] = config

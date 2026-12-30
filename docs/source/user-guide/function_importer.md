@@ -62,6 +62,22 @@ the category of all placeholders below it, up to the next directive. Nodes of
 a submodule, such as `my_package.io`, are grouped in a sub-category named after
 it, methods in one named after their class.
 
+#### Online documentation
+
+A double-click on a node made from a placeholder opens the online documentation of its
+function. This works for MNE-Python. For other packages, put the address of the folder
+with the pages of the API before the placeholders:
+
+```python
+# mne-nodes-api-url: https://autoreject.github.io/stable/generated/
+# mne-nodes: autoreject:AutoReject.fit
+```
+
+The pages must be named as by Sphinx with autosummary, e.g. `autoreject.AutoReject.html`,
+with methods on the page of their class. The module in the placeholder is part of this
+name, so use the one in the documentation. The address applies to all placeholders below
+it, up to the next address. Without an address, a double-click opens the code.
+
 The importer asks before importing the selected modules, because importing
 executes package code. Only inspect packages you trust. Install the package
 in the mne-nodes environment first and add its distribution name to the

@@ -163,13 +163,30 @@ def type_labels() -> dict[str, str]:
 
 
 def type_views(kind: str | None, functions: dict[str, dict]) -> dict[str, str]:
-    """Return the titles of the views for a type of data, the default view first."""
-    views = _registry()["types"].get(kind, {}).get("views", [])
-    titles = {view: _registry()["views"][view]["title"] for view in views}
-    for name, meta in functions.items():
-        if meta.get("plot_for") and kind in _plugin_types(meta):
-            titles[name] = meta.get("view") or name
-    return titles
+    """Return the names of the views for a type of data, the default view first.
+
+    These are the names of their functions, for methods with the class only if several
+    classes have the method.
+    """
+    views = list(_registry()["types"].get(kind, {}).get("views", []))
+    views += [
+        name
+        for name, meta in functions.items()
+        if meta.get("plot_for") and kind in _plugin_types(meta)
+    ]
+    functions_shown = {view: view.partition(":")[0] for view in views}
+    methods = [name.rsplit(".", 1)[-1] for name in functions_shown.values()]
+    return {
+        view: method if methods.count(method) == 1 else name
+        for (view, name), method in zip(functions_shown.items(), methods, strict=True)
+    }
+
+
+def view_title(view: str, functions: dict[str, dict]) -> str:
+    """Return a short description of what a view shows."""
+    if view in _registry()["views"]:
+        return _registry()["views"][view]["title"]
+    return functions.get(view, {}).get("view") or view
 
 
 def view_types(view: str, functions: dict[str, dict]) -> list[str]:
@@ -245,7 +262,7 @@ def draw(meta: dict[str, Any], function, data, view=None, **arguments):
         view = meta.get("missing_view")
         reason = f"The view '{view}' is not available" if view else "No view is chosen"
         raise ValueError(f"{reason}. Choose a view for the connected data in the node.")
-    title = meta.get("title", meta["callable_name"])
+    title = meta["callable_name"]
     if (name := figure_input(meta)) in arguments:
         arguments[name] = _figure_to_draw_into(arguments[name], meta, arguments)
         arguments.update(meta.get("figure_arguments", {}))
@@ -278,7 +295,7 @@ def draw(meta: dict[str, Any], function, data, view=None, **arguments):
 
 def _figure_to_draw_into(value, meta: dict[str, Any], arguments: dict[str, Any]):
     """Return the 3D figure connected to a view, checking that it can be used."""
-    title = meta["title"]
+    title = meta["callable_name"]
     figures = list({id(scene(figure)): figure for figure in figures_in(value)}.values())
     if len(figures) != 1:
         raise ValueError(
@@ -321,7 +338,7 @@ def _known(function, arguments: dict[str, Any], meta: dict[str, Any]) -> dict[st
             unknown.append(name)
     if unknown:
         raise ValueError(
-            f"The view '{meta.get('title')}' doesn't have the parameters "
+            f"The view '{meta.get('callable_name')}' doesn't have the parameters "
             f"{', '.join(unknown)} for this data. Reset them or choose another view."
         )
     return known

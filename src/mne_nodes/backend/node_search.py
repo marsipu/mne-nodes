@@ -109,8 +109,9 @@ def view_entries(ct, kind: str | None = None) -> list[NodeEntry]:
     entries: dict[str, NodeEntry] = {}
     for key in labels if kind is None else [kind]:
         category = f"{BUILTIN_NODES[PLOT_NODE]} / {labels.get(key, key)}"
-        for view, title in ct.type_views(key).items():
-            entries.setdefault(view, NodeEntry(PLOT_NODE, title, category, view=view))
+        for view, name in ct.type_views(key).items():
+            detail = f"{category} / {ct.view_title(view)}"
+            entries.setdefault(view, NodeEntry(PLOT_NODE, name, detail, view=view))
     return list(entries.values())
 
 

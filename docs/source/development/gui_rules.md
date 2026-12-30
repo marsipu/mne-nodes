@@ -9,6 +9,9 @@ general instructions are in `AGENTS.md` in the repository root. See
 - Do not open dialogs with a parent inside the node graph, where they would be
   drawn into the canvas. Use `dialog_parent(widget)`, `SimpleDialog` or the
   helpers in `gui/dialogs/user_interaction.py`, which choose a suitable parent.
+- Open menus from widgets which can be inside a node with such a parent, too, and at
+  `screen_position(widget, position)`. `mapToGlobal` is wrong in a zoomed or scrolled
+  node graph.
 - Open dialogs with `open()` if they must be finished before continuing, e.g.
   settings, imports and errors, and with `show()` if the main window stays
   usable next to them, e.g. the parameters of a compact node. Use `exec()` only

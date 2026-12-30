@@ -618,6 +618,14 @@ class NodeViewer(QGraphicsView):
         if nodes:
             self.auto_layout_nodes()
 
+    def update_shown_parameters(self) -> None:
+        """Show as many parameters in the function nodes as the settings define."""
+        nodes = [n for n in self.nodes.values() if isinstance(n, FunctionNode)]
+        for node in nodes:
+            node.update_shown_parameters()
+        if nodes:
+            self.auto_layout_nodes()
+
     def redraw_pipes(self):
         """Redraw completed connections, excluding the cursor-driven live pipe.
 

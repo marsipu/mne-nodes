@@ -78,10 +78,16 @@ another.
 ### Plot data
 
 To plot any result, right-click its output and choose **Plot**, or type the name of a
-view, e.g. `topomaps`. You can also add the node **Plot** and connect the data. The node recognizes the type of the data and offers
-the views for it, e.g. **Time courses with topomaps** or **Topomaps** for evoked data. It has
-the inputs and parameters of the chosen view. Rarely needed parameters are behind a button
-below the others.
+view, e.g. `topomap`. You can also add the node **Plot** and connect the data. The node recognizes the type of the data and offers
+the views for it, named like the functions of MNE-Python, e.g. `plot_joint` or
+`plot_topomap` for evoked data. Point at a view in the list to see what it shows and the
+documentation of its function. The title of the node shows the type of the data, e.g.
+`plot_evoked`. Double-click the node to open the online documentation of the view.
+
+The node has the inputs and parameters of the chosen view. It shows the first of them and
+those you changed. **Show more** below them shows the others, and **Show fewer** hides
+them again. This applies to all nodes. Choose in **Settings > Node Editor** whether nodes
+show 3, 6 or all parameters at first.
 
 Choose another view at the top of the node at any time. The parameters are kept for each
 view. If you connect data of another type, the node changes to the first view for it.

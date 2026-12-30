@@ -73,11 +73,14 @@ Instead of adding a plot node of its own, a plot function should become a view o
 `plot_for` is the name of a port, or a list of names, whose data the view shows. This can
 be data of MNE-Python, e.g. `evoked` or `stc`, or the name of an output of the plugin,
 which the **plot** node then accepts as a new type of data. The data is passed to the
-input with this name, or to the first input if none has it. `view` is the title of the
-view, by default the name of the function.
+input with this name, or to the first input if none has it. The view is listed by the name
+of the function. `view` describes in a few words what it shows. Its tooltip contains this
+and the docstring of the function.
 
-Parameters with `"advanced": true` are behind a button in the node until they are
-changed. This works for all nodes.
+Nodes show the first parameters in the order of the configuration, as many as chosen in
+the [settings](../user-guide/settings.md), and those that are changed. The others are
+behind a button. Parameters with `"advanced": true` are left out of the first ones. This
+works for all nodes.
 
 A function with `plot_for` is not listed as a node of its own. Existing pipelines with its
 node keep working. Leave out `plot_for` if you need a separate node.
@@ -96,7 +99,9 @@ The script may also contain explicit package API placeholders. The importer
 resolves them and saves the resulting metadata in the JSON configuration;
 the comments themselves do not execute Python code. See
 [package API placeholders](../user-guide/function_importer.md#use-an-existing-package-api)
-for syntax, metadata inference and limitations.
+for syntax, metadata inference and limitations. Functions selected by them can have an
+`api_url`, the address of the folder with the pages of the package API. A double-click on
+the node opens the [page of the function](../user-guide/function_importer.md#online-documentation).
 
 ### Data types of ports
 

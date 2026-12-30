@@ -192,7 +192,11 @@ class NodePicker(QFrame):
             entry,
             entry.category if detail else "",
             next((color for color in colors if color is not None), None),
-            lambda: self.ct.get_summary(entry.function),
+            lambda: (
+                self.ct.view_tooltip(entry.view)
+                if entry.view is not None
+                else self.ct.get_summary(entry.function)
+            ),
         )
 
     def _choose(self, entry: NodeEntry) -> None:

@@ -98,7 +98,9 @@ Model-backed widgets put their buttons into an `ItemToolBar` below or above the
 view and pass it to `build_layout(toolbar=...)`. Parameter widgets that edit
 their value in a dialog show it with `value_preview()` and open the dialog with
 `icon_button()`. `align_titles(guis)` gives parameter widgets in one column the
-same title width.
+same title width. In nodes, they should be narrow: use `LineEdit` instead of `QLineEdit`,
+and show and hide larger editors with a button. Emit `sizeChanging(True)` before and
+`sizeChanging(False)` after such a change, so that the node adapts its size.
 
 ## Registry and Qt ownership
 

@@ -55,6 +55,15 @@ default = false
 alias = "Compact nodes"
 description = "Hide parameters in the nodes and edit them in a window opened with the gear button. Applied immediately."
 
+[shown_parameters]
+tab = "Node Editor"
+gui_type = "ComboGui"
+default = "6"
+alias = "Shown parameters"
+description = "Number of parameters a node shows at first, in the order of its function. A button below them shows the others. Changed parameters are always shown. Applied immediately."
+[shown_parameters.gui_kwargs]
+options = ["3", "6", "all"]
+
 [snap_nodes]
 tab = "Node Editor"
 gui_type = "BoolGui"
