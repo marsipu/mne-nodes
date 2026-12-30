@@ -200,28 +200,28 @@ steps = [
 [[screenshots]]
 name = "add-node"
 capture = "viewer"
-window_size = [1000, 560]
+window_size = [1000, 680]
 steps = [
     { call = "viewer.zoom_to_nodes", args = [["@node:input", "@node:example_filter"]] },
-    { menu = "viewer", offset = [40, -100], item = "documentation_processing > create_epochs" },
+    { node_picker = "viewer", offset = [40, -270] },
 ]
 
 [[screenshots]]
 name = "port-menu"
 capture = "viewer"
-window_size = [1000, 560]
+window_size = [1000, 860]
 steps = [
     { call = "viewer.zoom_to_nodes", args = [["@node:create_epochs", "@node:average_epochs"]] },
-    { menu = "output:create_epochs.epochs", item = "average_epochs" },
+    { menu = "output:create_epochs.epochs" },
 ]
 
 [[screenshots]]
 name = "console-menu"
 capture = "viewer"
-window_size = [1000, 560]
+window_size = [1000, 860]
 steps = [
     { call = "viewer.zoom_to_nodes", args = [["@node:average_epochs", "@node:estimate_sources"]] },
-    { menu = "output:average_epochs.evoked", item = "Open in console" },
+    { menu = "output:average_epochs.evoked" },
 ]
 
 [[screenshots]]
@@ -303,7 +303,7 @@ padding = -4
 [[screenshots]]
 name = "start-selected"
 capture = "viewer"
-window_size = [1000, 560]
+window_size = [1000, 760]
 steps = [
     { select = "node:create_epochs" },
     { call = "viewer.zoom_to_nodes", args = [["@node:example_filter", "@node:create_epochs"]] },

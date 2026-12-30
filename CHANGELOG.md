@@ -56,6 +56,15 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Added
 
+* Find nodes by typing: double-click the canvas, press `Tab`, right-click a port or drag
+  a connection to the empty canvas. The nodes you add often and those used often in the
+  documentation of MNE-Python come first (the latter with the next version of
+  mne-functions), and colors show which data they return. See
+  [Add nodes](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#2-add-nodes).
+* Open the data of an input in the Python console, not only of an output.
+* Plugins can set `usage` for a function, so that rarely used ones are only listed on
+  request, see
+  [Plugin format](https://marsipu.github.io/mne-nodes/development/plugin_format.html).
 * Analyze several datasets with one pipeline: right-click the canvas, choose **Add
   dataset...** and connect the new input node to the same nodes. Each dataset has its own
   selection, groups, conditions and results, and runs by itself. A switch on each node sets
@@ -69,7 +78,7 @@ authors. Versions up to 0.1.1 are described on the
 * Arguments accepting data or a setting, e.g. a transformation or `"auto"`, have
   both a port and a field in the node. The field is disabled while the port is
   connected.
-* Write Python code in the new node `python_code`, e.g. to create NumPy arrays. When you
+* Write Python code in the new node **Code**, e.g. to create NumPy arrays. When you
   press **Update ports**, each name you assign becomes an output, and each name you use
   without assigning it an input, e.g. to change epochs in between. With the next version
   of mne-functions, connect arrays to `RawArray`, `EpochsArray` or `EvokedArray` to use
@@ -225,6 +234,12 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Changed
 
+* The menus of the canvas and of ports no longer list all functions in nested menus. The
+  canvas has a short menu with **Add node...**, **Code**, **Plot**, **Report** and the
+  Python console. Ports open the search for nodes, with **Console** instead of
+  **Open in console**.
+* Opening data in the Python console inserts the code and waits for `Enter` instead of
+  loading right away, e.g. as many recordings take long. **Load data** still loads at once.
 * Double-click a node of an MNE-Python function to open its online documentation in the
   browser instead of its code. See
   [View and edit the code of a node](https://marsipu.github.io/mne-nodes/user-guide/plugins.html#view-and-edit-the-code-of-a-node).

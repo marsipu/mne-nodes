@@ -76,7 +76,8 @@ ACTIONS = {
     "hover": {"item"},
     "drag": {"to", "by", "offset", "button", "release", "moves"},
     "select": {"item"},
-    "menu": {"item", "offset"},
+    "menu": {"item", "offset", "search"},
+    "node_picker": {"offset", "search"},
     "type": {"text"},
     "key": {"target"},
     "resize": {"size", "width", "height"},
@@ -199,7 +200,7 @@ class Scenario:
         self.base = base
         self.workdir = workdir
         self.aliases: dict[str, Any] = {}
-        self.popups: list[QMenu] = []
+        self.popups: list[QWidget] = []
         self.menu_actions: list[QAction] = []
         self.window = None
         self.controller = None
@@ -557,8 +558,22 @@ class Scenario:
         else:
             raise ScreenshotError(f"Cannot select in {type(obj).__name__}.")
 
+    def _node_picker(self, target: str, step: dict) -> None:
+        """Open the node picker on the canvas, in which ``search`` is typed."""
+        viewer = self.resolve(target)
+        widget, position = self.event_position(viewer)
+        position += QPoint(*step.get("offset", [0, 0]))
+        picker = viewer.open_node_picker(widget.mapToGlobal(position))
+        picker.search.setText(step.get("search", ""))
+        self.popups.append(picker)
+
     def _menu(self, target: str, step: dict) -> None:
-        """Open a menu-bar menu, or the context menu of a widget or graph item."""
+        """Open a menu-bar menu, or the context menu of a widget or graph item.
+
+        For ports, this is the node picker, in which ``search`` is typed.
+        """
+        from mne_nodes.gui.node.node_picker import NodePicker
+
         obj = self.resolve(target)
         if isinstance(obj, QMenu):
             menu, bar = obj, self.window.menuBar()
@@ -587,6 +602,10 @@ class Scenario:
                 for module in modules:
                     module.QMenu = QMenu
             menu = QApplication.activePopupWidget()
+            if isinstance(menu, NodePicker):
+                self.popups.append(menu)
+                menu.search.setText(step.get("search", ""))
+                return
             if not isinstance(menu, QMenu):
                 raise ScreenshotError(f"'{target}' did not open a context menu.")
         self.popups.append(menu)
@@ -839,12 +858,10 @@ def data_console(scenario: Scenario, output, code: list[str]) -> None:
     scenario.controller.ensure_deriv_root(interactive=False)
     scenario.controller.ensure_subjects_dir(interactive=False)
     scenario.window.viewer.open_data_console(output)
-    console = scenario.window.viewer.data_console.console
-    wait_until(
-        lambda: "load_data(" in console._control.toPlainText(),
-        120,
-        "The console did not load the data.",
-    )
+    data_console = scenario.window.viewer.data_console
+    console = data_console.console
+    wait_until(data_console.waiting_variables, 120, "The code was not inserted.")
+    console.execute()
     for line in code:
         wait_until(lambda: not console._executing, 60, "The console is busy.")
         console.execute(line)

@@ -299,6 +299,10 @@ class DataConsole(QWidget):
         self.kernel_manager.kernel_restarted.connect(self._start_code)
         # What to load as soon as the console shows its prompt, if anything
         self._plan: dict = {}
+        self._run_plan = True
+        # The variables and the code inserted for them, which waits for Enter
+        self._waiting: tuple[list[str], str] = [], ""
+        self.console.executing.connect(self._code_started)
         self._load_timer = QTimer(self)
         self._load_timer.setInterval(100)
         self._load_timer.timeout.connect(self._load_at_prompt)
@@ -343,12 +347,14 @@ class DataConsole(QWidget):
             return
         self.kernel_client.execute(code, silent=silent, store_history=False)
 
-    def load_data(self, plan: dict) -> None:
+    def load_data(self, plan: dict, *, run: bool = True) -> None:
         """Load the data of a plan of ``plan_console_data`` as variables.
 
-        If other code is running, this waits for it.
+        With ``run=False``, the code is only inserted for the user to run it with
+        Enter. If other code is running, this waits for it.
         """
         self._plan = plan
+        self._run_plan = run
         if not self._load_timer.isActive():
             self.status.setText("Waiting for the running code...")
             self._load_timer.start()
@@ -373,10 +379,40 @@ class DataConsole(QWidget):
             "del set_plan",
             silent=True,
         )
-        # Run like typed code, as the console garbles the output of other code.
         typed = console.input_buffer
-        console.execute(loading_code(plan))
+        if self._waiting[1] and typed.strip() == self._waiting[1]:
+            typed = ""
+        code = loading_code(plan)
+        if not self._run_plan:
+            variables = [output["variable"] for output in plan["outputs"]]
+            self._waiting = variables, code
+            console.input_buffer = f"{code}\n{typed}" if typed.strip() else code
+            console._control.setFocus()
+            self.status.setText(f"Press Enter to load {self._plan_text(plan)}")
+            return
+        self._waiting = [], ""
+        # Run like typed code, as the console garbles the output of other code.
+        console.execute(code)
         console.input_buffer = typed
+
+    @staticmethod
+    def _plan_text(plan: dict) -> str:
+        """Describe what a plan loads, e.g. "epochs of 3 recordings"."""
+        variables = ", ".join(output["variable"] for output in plan["outputs"])
+        items = [name for names in plan["selection"].values() for name in names]
+        if len(items) == 1:
+            return f"{variables} of {items[0]}"
+        kind = "groups" if plan["for_groups"] else "recordings"
+        return f"{variables} of {len(items)} {kind}"
+
+    def waiting_variables(self) -> list[str]:
+        """Return the variables of the inserted code, if it still waits for Enter."""
+        variables, code = self._waiting
+        return variables if code and self.console.input_buffer.strip() == code else []
+
+    def _code_started(self, _code) -> None:
+        self._waiting = [], ""
+        self.status.clear()
 
     def close_plots(self) -> None:
         """Close the plot windows of the console, after code that is running."""

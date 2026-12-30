@@ -11,6 +11,7 @@ from typing import TypeGuard
 import qtpy
 from mne_bids import BIDSPath
 from qtpy.QtCore import (
+    QEvent,
     QMimeData,
     QPoint,
     QPointF,
@@ -22,7 +23,7 @@ from qtpy.QtCore import (
     QTimer,
     Signal,
 )
-from qtpy.QtGui import QAction, QColor, QPainter, QPainterPath, QWheelEvent
+from qtpy.QtGui import QAction, QColor, QCursor, QPainter, QPainterPath, QWheelEvent
 from qtpy.QtWidgets import (
     QAbstractScrollArea,
     QApplication,
@@ -36,6 +37,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.code_node import CODE, CODE_NODE
 from mne_nodes.backend.conditions import split_entry
 from mne_nodes.backend.console_data import plan_console_data, saved_outputs
 from mne_nodes.backend.controller import SAME
@@ -46,7 +48,16 @@ from mne_nodes.backend.exception_handling import (
     gui_error,
 )
 from mne_nodes.backend.function_meta import FIGURES, figure_outputs
-from mne_nodes.backend.plot_views import DATA, PLOT_NODE, is_view
+from mne_nodes.backend.node_search import (
+    BUILTIN_NODES,
+    NodeEntry,
+    count_use,
+    mark_general,
+    node_entries,
+    view_entries,
+)
+from mne_nodes.backend.pipeline_script import node_identifier
+from mne_nodes.backend.plot_views import DATA, PLOT_NODE
 from mne_nodes.backend.provenance import (
     ParameterConflict,
     SavedParameterHistory,
@@ -87,6 +98,7 @@ from mne_nodes.gui.node.layout import (
     snap_offset,
 )
 from mne_nodes.gui.node.node_defaults import defaults
+from mne_nodes.gui.node.node_picker import BUILTIN_ICONS, NodePicker
 from mne_nodes.gui.node.node_scene import NodeScene
 from mne_nodes.gui.node.pipes import LivePipeItem, Pipe, SlicerPipeItem
 from mne_nodes.gui.node.plot_node import PlotNode
@@ -914,16 +926,18 @@ class NodeViewer(QGraphicsView):
             return CodeNode
         return CommandNode if "command" in meta else FunctionNode
 
-    def open_data_console(self, output=None, input_node=None) -> None:
-        """Open the Python console and load the data of an output into it.
+    def open_data_console(self, port: Port | None = None, input_node=None) -> None:
+        """Open the Python console with the code loading the data of a port.
 
-        The first time, one recording of the run is chosen, or one group if the
-        output is computed for groups. Each dataset has its own console, that of
-        ``input_node`` is opened if there is no output.
+        The user runs the code with Enter, as loading can take long. For an input, it
+        is the data of the connected outputs. The first time, one recording of the run is chosen, or one group if the
+        data is computed for groups. Each dataset has its own console, that of
+        ``input_node`` is opened if there is no port.
         """
         with gui_error():
-            if output is not None:
-                input_node = self._shown_input(output.node)
+            outputs = [] if port is None else self._console_sources(port)
+            if outputs:
+                input_node = self._shown_input(outputs[0].node)
             input_node = input_node or self._input_node
             ct = self.ct if input_node is None else input_node.ct
             key = ct.dataset_key
@@ -937,7 +951,7 @@ class NodeViewer(QGraphicsView):
                     lambda: self.load_console_data(input_node=input_node)
                 )
                 console.sidebar.selectionChanged.connect(
-                    lambda: self.find_saved_outputs(input_node)
+                    lambda: self._console_selection_changed(input_node)
                 )
                 self._update_data_console(input_node)
             console = self._data_consoles[key]
@@ -945,14 +959,30 @@ class NodeViewer(QGraphicsView):
             console.show()
             console.raise_()
             console.activateWindow()
-            if output is not None:
-                self._preselect_console_data(output)
+            if outputs:
+                self._preselect_console_data(outputs[0])
                 sidebar = console.sidebar
-                dataset = isinstance(output.node, InputNode)
-                self.load_console_data(
-                    [sidebar.add_output(output.node.name, output.name, dataset)],
-                    input_node,
-                )
+                variables = [
+                    sidebar.add_output(
+                        output.node.name,
+                        output.name,
+                        isinstance(output.node, InputNode),
+                    )
+                    for output in outputs
+                ]
+                self.load_console_data(variables, input_node, run=False)
+
+    def _console_sources(self, port: Port) -> list[Port]:
+        """Return the outputs whose data the console loads for a port."""
+        outputs = [port] if port.port_type == "out" else port.connected_ports
+        # The outputs of one dataset, as each has its own console
+        shown = [self._shown_input(output.node) for output in outputs]
+        return [
+            output
+            for output, input_node in zip(outputs, shown, strict=True)
+            if input_node is shown[0]
+            and not CodeGenerator.is_figures(self.ct, output.node.name, output.name)
+        ]
 
     def _shown_input(self, node: BaseNode) -> InputNode | None:
         """Return the input node of the dataset a node shows."""
@@ -1008,12 +1038,24 @@ class NodeViewer(QGraphicsView):
         if console is not None and input_node is not None:
             console.sidebar.set_recordings(input_node.input_widget.recordings)
 
+    def _console_selection_changed(self, input_node: InputNode | None) -> None:
+        """Offer saved outputs and let code waiting for Enter load the new choice."""
+        self.find_saved_outputs(input_node)
+        console = self._console(input_node)
+        if console is not None and console.waiting_variables():
+            self.load_console_data(console.waiting_variables(), input_node, run=False)
+
     def load_console_data(
-        self, variables: list[str] | None = None, input_node: InputNode | None = None
+        self,
+        variables: list[str] | None = None,
+        input_node: InputNode | None = None,
+        *,
+        run: bool = True,
     ) -> None:
         """Load variables of the Python console, all checked ones by default.
 
-        If they can't be loaded, the reason is shown.
+        With ``run=False``, the code only waits in the console until the user presses
+        Enter. If they can't be loaded, the reason is shown.
         """
         input_node = input_node or self.input_node
         ct = input_node.ct
@@ -1077,7 +1119,7 @@ class NodeViewer(QGraphicsView):
                 config_path=ct.config_path,
             )
             if plan["saved"] or plan["computed"]:
-                console.load_data(plan)
+                console.load_data(plan, run=run)
                 return
             message = "\n".join(dict.fromkeys(plan["problems"].values()))
         raise_user_attention(message, message_type="warning", parent=self)
@@ -2895,61 +2937,155 @@ class NodeViewer(QGraphicsView):
         # right-button release to the view, so clear stale RMB state here.
         self.RMB_state = False
 
+        pos = event.pos()
         menu = QMenu(self)
+
+        def add_action(icon_name, text, slot, enabled=True):
+            action = QAction(icon(icon_name), text, menu)
+            action.triggered.connect(lambda: slot())
+            action.setEnabled(enabled)
+            menu.addAction(action)
+
+        add_action(
+            "add",
+            "Add node...",
+            lambda: self.open_node_picker(self.viewport().mapToGlobal(pos)),
+        )
+        for name in self._builtin_nodes():
+            add_action(
+                BUILTIN_ICONS[name],
+                BUILTIN_NODES[name],
+                partial(self.add_function_node, name, pos=self.mapToScene(pos)),
+            )
+        menu.addSeparator()
+        add_action(
+            "console",
+            "Open Python console",
+            lambda: self.open_data_console(input_node=self.selected_input_node()),
+        )
         if self.selected_nodes():
-            menu.addSeparator()
-            start_action = QAction(icon("start"), "Start selected nodes", menu)
-            start_action.setEnabled(
+            add_action(
+                "start",
+                "Start selected nodes",
+                lambda: self.start_nodes(self.selected_nodes()),
                 any(
                     input_node.run_enabled
                     for node in self.selected_nodes()
                     for input_node in self.input_nodes_of(node)
-                )
+                ),
             )
-            start_action.triggered.connect(
-                lambda: self.start_nodes(self.selected_nodes())
-            )
-            menu.addAction(start_action)
-        console_action = QAction(icon("console"), "Open Python console", menu)
-        console_action.triggered.connect(
-            lambda: self.open_data_console(input_node=self.selected_input_node())
-        )
-        menu.addAction(console_action)
-        dataset_action = QAction(icon("bids_root"), "Add dataset...", menu)
-        dataset_action.setEnabled(self.graph_loaded)
-        dataset_action.triggered.connect(
-            lambda: self.add_dataset(pos=self.mapToScene(event.pos()))
-        )
-        menu.addAction(dataset_action)
         menu.addSeparator()
-        for category, cat_dict in self.ct.get_functions_categorized().items():
-            category_menu = menu.addMenu(category)
-            for sub_category, func_list in cat_dict.items():
-                if sub_category != "__main__":
-                    sub_category_menu = category_menu.addMenu(sub_category)
-                else:
-                    sub_category_menu = category_menu
-                for func_name in func_list:
-                    func_action = QAction(func_name, sub_category_menu)
-                    func_action.triggered.connect(
-                        lambda checked=False, fn=func_name: self.add_function_node(
-                            function_name=fn, pos=self.mapToScene(event.pos())
-                        )
-                    )
-                    sub_category_menu.addAction(func_action)
-
-        if not menu.isEmpty():
-            menu.addSeparator()
-        autolayout_action = QAction(
-            "&Auto-Layout Nodes",
-            parent=menu,
-            icon=icon("auto_layout"),
-            statusTip="Automatically arrange all nodes in the viewer.",
+        add_action(
+            "bids_root",
+            "Add dataset...",
+            lambda: self.add_dataset(pos=self.mapToScene(pos)),
+            self.graph_loaded,
         )
-        autolayout_action.triggered.connect(self.auto_layout_nodes)
-        menu.addAction(autolayout_action)
+        add_action("auto_layout", "&Auto-Layout Nodes", self.auto_layout_nodes)
         menu.exec(event.globalPos())
         event.accept()
+
+    def _builtin_nodes(self) -> list[str]:
+        """Return the built-in nodes to offer first, unless a plugin replaces them."""
+        return [
+            name
+            for name in BUILTIN_NODES
+            if self.ct.function_meta.get(name, {}).get("builtin")
+        ]
+
+    def open_node_picker(
+        self, pos: QPoint, port: Port | None = None, scene_pos: QPointF | None = None
+    ) -> NodePicker:
+        """Open a popup to add a node, connected to ``port`` if it is given.
+
+        Parameters
+        ----------
+        pos : QPoint
+            The global position to open it at.
+        port : Port | None
+            Offer only nodes which can be connected to this port.
+        scene_pos : QPointF | None
+            Where to add the node. By default, next to the node of ``port`` or else
+            at ``pos``.
+        """
+        ct = self.ct
+        builtin = self._builtin_nodes()
+        views, console, data = [], None, None
+        if port is None:
+            entries = node_entries(ct)
+            console = "Open the Python console"
+            if scene_pos is None:
+                scene_pos = self.mapToScene(self.viewport().mapFromGlobal(pos))
+            if PLOT_NODE in builtin:
+                views = view_entries(ct)
+        else:
+            data = port.name
+            args = port.name, port.port_meta(), port.port_type
+            functions = ct.get_matching_functions(*args)
+            entries = mark_general(node_entries(ct, functions), ct, *args)
+            if port.port_type == "out":
+                kind = None if port.type_open else port.plot_type()
+                if PLOT_NODE in builtin and kind is not None:
+                    views = view_entries(ct, kind)
+                # The code gets the data of the port as an input.
+                fitting = {*functions, CODE_NODE}
+                if views or port.type_open:
+                    fitting.add(PLOT_NODE)
+                builtin = [name for name in builtin if name in fitting]
+            else:
+                builtin = [name for name in builtin if name in functions]
+            if self._console_sources(port):
+                console = f"Load {port.name} in the Python console"
+        picker = NodePicker(ct, entries, builtin, views, data, console, self)
+        picker.chosen.connect(partial(self._add_picked_node, port, scene_pos))
+        picker.console_requested.connect(partial(self.open_data_console, port))
+        picker.open_at(pos)
+        return picker
+
+    def _add_picked_node(
+        self, port: Port | None, pos: QPointF | None, entry: NodeEntry
+    ) -> None:
+        """Add the node of an entry of the node picker."""
+        with gui_error():
+            count_use(entry.function)
+            connected = None
+            if port is not None:
+                port_type = "in" if port.port_type == "out" else "out"
+                connected = {port.name: {"type": port_type, "port_to": port}}
+            if entry.function == CODE_NODE and port is not None:
+                self._add_code_node(port, pos)
+                return
+            kwargs = {} if entry.view is None else {"view": entry.view}
+            self.add_function_node(
+                entry.function, pos=pos, connected=connected, **kwargs
+            )
+
+    def _add_code_node(self, port: Port, pos: QPointF | None) -> None:
+        """Add a code node using the data of an output or providing that of an input."""
+        name = node_identifier(port.name)
+        node = self.add_function_node(CODE_NODE, pos=pos)
+        if port.port_type == "out":
+            code = f"data = {name}\n"
+        else:
+            code = f"{name} = None\n"
+        node.parameter_guis[CODE].value = code
+        node.update_ports()
+        ports = node.inputs if port.port_type == "out" else node.outputs
+        output, input_ = (
+            (port, ports[0]) if port.port_type == "out" else (ports[0], port)
+        )
+        if pos is None:
+            gap = self.default_x_distance
+            rect, target = node.boundingRect(), port.node.sceneBoundingRect()
+            x = (
+                target.right() + gap - rect.left()
+                if port.port_type == "out"
+                else target.left() - gap - rect.right()
+            )
+            node.setPos(QPointF(x, target.top()))
+            self._adjust_node(node, direction="y")
+        if self._validate_execution_connection(output, input_, ports[0]):
+            ports[0].connect_to(port)
 
     def _port_at_view_pos(self, pos: QPoint, tolerance: int = 8) -> Port | None:
         """Return the top-most port under a view position."""
@@ -2960,91 +3096,32 @@ class NodeViewer(QGraphicsView):
                 return port
         return None
 
-    def _add_plot_menu(self, menu: QMenu, port: Port, connected: dict) -> None:
-        """Add the views for the data of an output to its context menu."""
-        kind = None if port.type_open else port.plot_type()
-        views = self.ct.type_views(kind)
-        if not views or not self.ct.is_plot_node(PLOT_NODE):
-            return
-        plot_menu = menu.addMenu(icon("show_plots"), "Plot")
-        plot_menu.setToolTipsVisible(True)
-        for view, name in views.items():
-            title = self.ct.view_title(view)
-            action = QAction(name, plot_menu)
-            action.setToolTip(title)
-            action.triggered.connect(
-                lambda checked=False, view=view: self.add_function_node(
-                    PLOT_NODE, connected=connected, view=view
-                )
-            )
-            plot_menu.addAction(action)
-        menu.addSeparator()
-
     def _show_port_context_menu(self, port: Port, event) -> None:
-        """Show context menu with actions specific to a single port."""
+        """Offer the nodes fitting a port and to load its data in the console."""
         if not port.isEnabled():
             raise_user_attention(
                 port.toolTip() or "This output is unavailable.", message_type="info"
             )
             event.accept()
             return
-        menu = QMenu(self)
-        menus = {}
-        if port.port_type == "out" and not CodeGenerator.is_figures(
-            self.ct, port.node.name, port.name
-        ):
-            console_action = QAction(icon("console"), "Open in console", menu)
-            console_action.triggered.connect(lambda: self.open_data_console(port))
-            menu.addAction(console_action)
-            menu.addSeparator()
-
-        # Get corresponding functions for inputs/outputs
-        funcs = self.ct.get_matching_functions(
-            port.name, port.port_meta(), port.port_type
-        )
-        connected = (
-            {port.name: {"type": "in", "port_to": port}}
-            if port.port_type == "out"
-            else {port.name: {"type": "out", "port_to": port}}
-        )
-        if port.port_type == "out":
-            self._add_plot_menu(menu, port, connected)
-        funcs = [
-            name
-            for name in funcs
-            if not is_view(name, self.ct.function_meta[name])
-            and not (port.port_type == "out" and name == PLOT_NODE)
-        ]
-        for func_name in funcs:
-            func_meta = self.ct.get_function_meta(func_name)
-            cls_name = func_meta.get("class_name")
-            if cls_name is not None:
-                if cls_name not in menus:
-                    sub_menu = menu.addMenu(cls_name)
-                    menus[cls_name] = sub_menu
-                else:
-                    sub_menu = menus[cls_name]
-            else:
-                sub_menu = menu
-            func_action = QAction(func_name, sub_menu)
-            func_action.triggered.connect(
-                lambda checked=False, fn=func_name: self.add_function_node(
-                    function_name=fn, connected=connected
-                )
-            )
-            sub_menu.addAction(func_action)
-        if menu.isEmpty():
-            raise_user_attention(
-                "No functions available for this port or no plugins are loaded.",
-                message_type="info",
-            )
-        else:
-            menu.exec(event.globalPos())
+        self.open_node_picker(event.globalPos(), port)
         self.RMB_state = False
         event.accept()
 
     def mouseDoubleClickEvent(self, event):
-        """Also start a drag with the second of two quick presses."""
+        """Add a node on the empty canvas, else also start a drag.
+
+        The drag starts with the second of two quick presses.
+        """
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and event.modifiers() == Qt.KeyboardModifier.NoModifier
+            and not self.connecting
+            and not self._items_near(self.mapToScene(event.pos()), 3, 3)
+        ):
+            self.open_node_picker(event.globalPosition().toPoint())
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             self.LMB_state = True
             self._reset_drag(self.mapToScene(event.pos()))
@@ -3412,6 +3489,26 @@ class NodeViewer(QGraphicsView):
         self.pan_view(direction[0] * step, direction[1] * step)
         return True
 
+    def event(self, event):
+        """Open the node picker with Tab, unless a widget in a node is focused.
+
+        The scene would use Tab to focus the widgets of the nodes.
+        """
+        if (
+            event.type() == QEvent.Type.KeyPress
+            and event.key() == Qt.Key.Key_Tab
+            and event.modifiers() == Qt.KeyboardModifier.NoModifier
+            and not self.connecting
+            and self.embedded_focus_widget() is None
+        ):
+            pos = QCursor.pos()
+            if not self.viewport().rect().contains(self.viewport().mapFromGlobal(pos)):
+                pos = self.viewport().mapToGlobal(self.viewport().rect().center())
+            self.open_node_picker(pos)
+            event.accept()
+            return True
+        return super().event(event)
+
     def keyPressEvent(self, event):
         # Editors embedded in nodes need Backspace, Delete and arrow keys.
         if self.embedded_focus_widget() is not None:
@@ -3621,8 +3718,10 @@ class NodeViewer(QGraphicsView):
                 else:
                     start_port.disconnect_from(self._detached_port)
 
-            self._detached_port = None
+            detached, self._detached_port = self._detached_port, None
             self.end_live_connection()
+            if detached is None and self._dropped_on_canvas(event, start_port):
+                self.open_node_picker(event.screenPos(), start_port, event.scenePos())
             return
 
         else:
@@ -3772,6 +3871,19 @@ class NodeViewer(QGraphicsView):
             raise_user_attention(message, message_type="warning", parent=self)
             return False
         return True
+
+    def _dropped_on_canvas(self, event, port: Port) -> bool:
+        """Whether a connection was dragged from a port to the empty canvas."""
+        if (
+            event.type() != QEvent.Type.GraphicsSceneMouseRelease
+            or event.button() != Qt.MouseButton.LeftButton
+            or any(self.isnode(i) for i in self._items_near(event.scenePos(), 3, 3))
+        ):
+            return False
+        # A click with a slightly moving mouse is no drag.
+        start = self.mapFromScene(port.sceneBoundingRect().center())
+        moved = self.mapFromScene(event.scenePos()) - start
+        return moved.manhattanLength() > 3 * QApplication.startDragDistance()
 
     def start_live_connection(self, selected_port: Port | None):
         """Create new pipe for the connection.

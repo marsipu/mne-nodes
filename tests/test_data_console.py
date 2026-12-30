@@ -33,9 +33,20 @@ class _Console:
     def __init__(self, ct):
         self.sidebar = DataSidebar(ct)
         self.namespace = {}
+        self.waiting = []
 
-    def load_data(self, plan):
+    def load_data(self, plan, *, run=True):
         self.plan = plan
+        # Opened data waits for Enter.
+        self.waiting = [] if run else [o["variable"] for o in plan["outputs"]]
+        if run:
+            self.press_enter()
+
+    def waiting_variables(self):
+        return self.waiting
+
+    def press_enter(self):
+        plan, self.waiting = self.plan, []
         set_plan(plan)
         self.namespace["load_data"] = load_data
         exec(loading_code(plan), self.namespace)  # noqa: S102
@@ -63,16 +74,32 @@ def test_console_data(viewer, ct, console, qtbot, capsys):
     filter_node = viewer.function_nodes["test_filter"]
     epochs_node = viewer.function_nodes["test_epochs"]
     data = console.namespace
+
+    def open_output(port):
+        viewer.open_data_console(port)
+        assert console.waiting
+        console.press_enter()
+
     names = [recording.basename for recording in ct.available_recordings()]
     files = set(ct.bids_root.rglob("*"))
 
     # Without saved results, only what is needed is computed. Nothing is saved.
     epochs = epochs_node.output(port_name="epochs")
-    viewer.open_data_console(epochs)
+    open_output(epochs)
     assert len(data["epochs"].events) > 0
     assert console.plan["computed"][0]["nodes"] == ["test_filter", "test_epochs"]
-    viewer.open_data_console(viewer.input_node.output(port_name="eeg"))
+    # An input opens the data it is connected to.
+    open_output(filter_node.input(port_name="raw"))
+    # The code waiting for Enter follows the choice of recordings.
     viewer.open_data_console(filter_node.output(port_name="raw"))
+    assert "test_filter_raw" not in data
+    console.sidebar.select(None, names)
+    viewer._console_selection_changed(viewer.input_node)
+    assert console.waiting == ["test_filter_raw"]
+    assert [n for group in console.plan["selection"].values() for n in group] == names
+    console.sidebar.select(None, names[:1])
+    viewer._console_selection_changed(viewer.input_node)
+    console.press_enter()
     assert {"epochs", "raw", "test_filter_raw"} <= data.keys()
     assert data["test_filter_raw"].preload
     new = {path for path in set(ct.bids_root.rglob("*")) - files if path.is_file()}
@@ -84,7 +111,7 @@ def test_console_data(viewer, ct, console, qtbot, capsys):
     sequence = viewer.get_node_sequence([viewer.input_node])
     run_generated(ct, CodeGenerator(ct, sequence))
     capsys.readouterr()
-    viewer.open_data_console(epochs)
+    open_output(epochs)
     assert not console.plan["computed"]
     # Tells what is loaded, so that nobody takes it for a failure.
     printed = capsys.readouterr().out
@@ -147,7 +174,13 @@ def test_data_console(viewer, qtbot):
     assert AppStyle().pixelMetric(metric, None, console.console) > 0
     text = console.console._control.toPlainText
     try:
-        qtbot.waitUntil(lambda: 'raw = load_data("raw")' in text(), timeout=60000)
+        # The code waits for Enter.
+        code = 'raw = load_data("raw")'
+        qtbot.waitUntil(lambda: console.waiting_variables() == ["raw"], timeout=60000)
+        assert console.console.input_buffer == code and "Loading raw" not in text()
+        console.console.execute()
+        qtbot.waitUntil(lambda: "Loading raw" in text(), timeout=60000)
+        assert not console.waiting_variables()
         qtbot.waitUntil(lambda: not console.console._executing, timeout=60000)
         console.console.execute("print('channels:', raw.info['nchan'])")
         qtbot.waitUntil(lambda: "\nchannels: " in text(), timeout=60000)

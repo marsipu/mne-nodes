@@ -49,6 +49,7 @@ from mne_nodes.gui.dialogs.example_dataset_dialog import (
     prepare_example_dataset,
 )
 from mne_nodes.gui.gui_theme import WELCOME_TOUR_STYLE
+from mne_nodes.gui.node.node_picker import NodePicker
 from mne_nodes.gui.node.node_viewer import ARROW_KEY_DIRECTIONS
 from mne_nodes.gui.widget_registry import get_widget
 
@@ -550,7 +551,7 @@ class WelcomeTour(QObject):
             )
             self._interaction_policy_dirty = True
             self.schedule_refresh()
-        if isinstance(watched, QMenu) and event.type() == QEvent.Type.Show:
+        if isinstance(watched, QMenu | NodePicker) and event.type() == QEvent.Type.Show:
             self._interaction_policy_dirty = True
             self.refresh()
         if event.type() == QEvent.Type.Shortcut:
@@ -716,7 +717,7 @@ class WelcomeTour(QObject):
         parent = widget
         in_menu = False
         while parent is not None:
-            in_menu = in_menu or isinstance(parent, QMenu)
+            in_menu = in_menu or isinstance(parent, QMenu | NodePicker)
             if parent in views:
                 return in_menu
             parent = parent.parentWidget()
@@ -1244,8 +1245,8 @@ def build_welcome_steps(
         {
             "widget": input_port,
             "text": "Right-click the highlighted output port and choose "
-            "example_filter from example_plugin to add a connected node. "
-            "Right-clicking the background also lists all available functions.",
+            "example_filter to add a connected node. Type to search all nodes "
+            "fitting the data. Double-click the background to add any node.",
             "is_complete": lambda: function_node() is not None,
             "interactive_views": [viewer],
             "interactive_items": lambda: input_ports() + proxies(input_widget),
@@ -1260,7 +1261,7 @@ def build_welcome_steps(
             "widget": function_node,
             "text": "Connect the input node to your function node by dragging "
             "between compatible output and input ports. Nodes added from a "
-            "port's menu are already connected.",
+            "port are already connected.",
             "is_complete": node_is_connected,
             "interactive_views": [viewer],
             "interactive_items": lambda: connection_ports() + proxies(input_widget),
@@ -1337,8 +1338,8 @@ def build_welcome_steps(
         },
         {
             "widget": lambda: function_node(),
-            "text": "Right-click the canvas or the filter's raw output "
-            "and choose crop_raw.",
+            "text": "Double-click the canvas or right-click the filter's raw "
+            "output and choose crop_raw.",
             "is_complete": lambda: crop_node() is not None,
             "interactive_views": [viewer],
             "interactive_items": crop_source_ports,
