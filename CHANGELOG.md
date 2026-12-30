@@ -8,6 +8,16 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Compatibility
 
+* Ports in plugin configurations can have the new keys `types`, `same_as` and
+  `list`, and an argument can be both an input and a parameter, see
+  [Data types of ports](https://marsipu.github.io/mne-nodes/development/plugin_format.html#data-types-of-ports).
+  Existing configurations work as before. The type `any` marks ports for data of any
+  type. Older versions of mne-nodes ignore the
+  new keys and connect ports by their names only, so plugins using them should
+  require this version.
+* Connections in existing pipelines are kept if their data types fit. If a newer
+  version of a plugin sets data types which exclude a connection, it is removed
+  on loading and a message names it.
 * mne-nodes requires MNE-Python 1.13 or later.
 * Saved results of nodes that use the FreeSurfer subject or the head-to-MRI
   transformation, and of the nodes after them, are computed again once, unless you
@@ -26,6 +36,8 @@ authors. Versions up to 0.1.1 are described on the
   plot nodes. Remove report nodes before you open a pipeline there.
 * Older versions of mne-nodes do not know the **plot** node and open pipelines without it.
   Saving the pipeline there removes it.
+* Older versions of mne-nodes do not know the **python_code** node and open pipelines
+  without it. Saving the pipeline there removes it.
 * Older versions of mne-nodes ignore the **Save** and **Show** buttons of plot nodes. The
   pipeline options `save_plots` and `show_plots` had no effect and are removed when a
   pipeline is saved.
@@ -37,6 +49,23 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Added
 
+* Inputs that accept several kinds of data, e.g. raw data, epochs or evoked
+  responses, know which one is connected. Outputs returning the same kind of data
+  take over its color, only connect to nodes accepting it, and are saved and
+  loaded as this data.
+* Arguments accepting data or a setting, e.g. a transformation or `"auto"`, have
+  both a port and a field in the node. The field is disabled while the port is
+  connected.
+* Write Python code in the new node `python_code`, e.g. to create NumPy arrays. When you
+  press **Update ports**, each name you assign becomes an output, and each name you use
+  without assigning it an input, e.g. to change epochs in between. With the next version
+  of mne-functions, connect arrays to `RawArray`, `EpochsArray` or `EvokedArray` to use
+  them as data of MNE-Python. See
+  [Write code in a node](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#write-code-in-a-node).
+* Functions with `*args` and `**kwargs` work as nodes: connect several outputs to `*args`
+  and enter further keyword arguments in a field, e.g. `method_kw` for spectra. See
+  [Data types of ports](https://marsipu.github.io/mne-nodes/development/plugin_format.html#data-types-of-ports).
+* Choose colormaps from a list of names, or type another one.
 * Plot any data with the new node `plot`. It recognizes the type of the connected data,
   offers the views for it and shows their inputs and parameters, so you no longer need to
   find the plot function for each type. Right-click an output and choose a view under
@@ -158,6 +187,10 @@ authors. Versions up to 0.1.1 are described on the
   image and surfaces of a FreeSurfer subject.
 * Functions of MNE-Python that need FreeSurfer, e.g. `make_scalp_surfaces`, are
   detected by **Add Package API...** and run in the FreeSurfer environment.
+* Plugin functions can ask for the recording and condition they are called for with
+  `current_recording()` and `current_condition()` from `mne_nodes`, e.g. to look up
+  settings of a recording. See
+  [Current recording](https://marsipu.github.io/mne-nodes/development/plugin_format.html#current-recording).
 
 ### Changed
 
@@ -226,6 +259,11 @@ authors. Versions up to 0.1.1 are described on the
 * Large pipelines with connections routed around nodes respond faster.
 * Dragging a node over a connection no longer selects the connection, so that **Delete**
   removed both.
+* Many arguments of package functions had no widget in their nodes or a port that
+  nothing could be connected to, e.g. colormaps, channel names and arrays. More
+  argument types are now recognized in docstrings when you import functions.
+* A function entered as code for a parameter that also accepts text, e.g. `method`
+  of `Epochs.average`, is still used as a function after reopening the pipeline.
 * Nodes with a parameter of several types, e.g. `n_jobs`, are only as large as the
   selected type needs. Before, they left space for the editors of all types.
 * If the folder for results is missing, e.g. after you emptied the dataset, canceling the

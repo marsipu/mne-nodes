@@ -71,7 +71,9 @@ execution time.
 Metadata is inferred from signatures and numpydoc-style docstrings:
 documented object types become input ports, supported primitive types become
 parameters with widgets and signature defaults, and documented return names
-become output ports. Return values documented as returned only on request, such
+become output ports. An argument accepting data or a setting, such as a
+transformation or `"auto"`, becomes both. The path of a file with the data is not
+offered. Return values documented as returned only on request, such
 as "Only returned if `return_residual` is True", are left out unless the
 requesting parameter defaults to `True`, so that the outputs match a call with
 the default parameters. Class names and documented argument types help derive
@@ -119,7 +121,8 @@ The gear button of a parameter selects its widget and default value.
 ![The parameter configuration dialog](../_static/screenshots/linux/configure-parameter.png#only-light)
 ![The parameter configuration dialog](../_static/screenshots/linux/configure-parameter-dark.png#only-dark)
 
-The gear button of an input or output sets the accepted connections and the
+The gear button of an input or output sets the accepted connections, the
+[data types](../development/plugin_format.md#data-types-of-ports) and the
 BIDS suffix and file extension of [saved results](derivatives.md). MNE data is
 loaded and saved with the matching mne-python function. Select another **Load
 Function** or **Save Function** to override it, e.g. a function of your plugin.

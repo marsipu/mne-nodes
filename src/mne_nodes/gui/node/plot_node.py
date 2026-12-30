@@ -12,6 +12,7 @@ from mne_nodes.backend.array_plot import (
     custom_node_config,
     used_parameters,
 )
+from mne_nodes.backend.data_types import known_types
 from mne_nodes.backend.function_meta import expand_function_meta
 from mne_nodes.backend.plot_views import (
     DATA,
@@ -24,7 +25,7 @@ from mne_nodes.backend.plot_views import (
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.node.base_node import NodeProxyWidget
-from mne_nodes.gui.node.function_node import FunctionNode
+from mne_nodes.gui.node.function_node import FunctionNode, port_tooltip
 from mne_nodes.gui.parameter.param import icon_button
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.misc_widgets import ComboBox
@@ -101,6 +102,7 @@ class PlotNode(FunctionNode):
                     port["name"],
                     multi_connection=True,
                     accepted_ports=port["accepted_ports"],
+                    types=port.get("types"),
                     old_id=port.get("old_id"),
                 )
         self._update_inputs()
@@ -168,7 +170,9 @@ class PlotNode(FunctionNode):
         Functions for several types of data return the type they get, e.g. their
         output ``inst`` has the type of their input ``inst``.
         """
-        kind = self.ct.data_type(output.name, output.accepted_ports)
+        if output.type_open:
+            return None
+        kind = output.plot_type()
         if kind is not None or not output.name.startswith("inst"):
             return kind
         for port in output.node.inputs:
@@ -199,8 +203,8 @@ class PlotNode(FunctionNode):
                 return False
             views = self.ct.type_views(self.connected_type())
             return not views or bool(self._figure_views(views))
-        # The type of "inst" is not known before its node is connected.
-        if output_port.name.startswith("inst"):
+        # The type of e.g. "inst" is not known before its node is connected.
+        if output_port.type_open or output_port.name.startswith("inst"):
             return True
         kind = self.type_of(output_port)
         return kind is not None and bool(self._available_views(kind))
@@ -216,6 +220,7 @@ class PlotNode(FunctionNode):
         """Choose a view for data of another type, and hide unused inputs."""
         if self._deleting:
             return
+        super().connection_changed(input_port)
         if input_port.name == DATA:
             kind = self.connected_type()
             views = self._available_views(kind)
@@ -348,7 +353,9 @@ class PlotNode(FunctionNode):
             unused = port.name not in used
             port.setVisible(not unused or bool(port.connected_ports))
             port.setOpacity(0.45 if unused else 1.0)
-            port.setToolTip("Not used by this view" if unused else "")
+            port.setToolTip(
+                "Not used by this view" if unused else port_tooltip(used[port.name])
+            )
             # The name of the data in the view, e.g. "y"
             port.text.setPlainText(used.get(port.name, {}).get("label", port.name))
             if unused:
@@ -376,13 +383,16 @@ class PlotNode(FunctionNode):
         """Return the description without inputs the view doesn't use."""
         description, target = super().get_description()
         used = self.function_inputs()
-        for key in ("inputs", "input_ports"):
+        for key in ("inputs", "input_ports", "input_types", "source_types"):
             description[key] = {k: v for k, v in description[key].items() if k in used}
         port = self.input(port_name=DATA)
         sources = self.split_sources(port, port.execution_connected_ports)
         for name, outputs in sources.items():
             description["inputs"][name] = [output.node.name for output in outputs]
             description["input_ports"][name] = [output.name for output in outputs]
+            types = [known_types(output.data_types()) for output in outputs]
+            description["source_types"][name] = types
+            description["input_types"][name] = types[0] if types else []
         # The figure is no data of the dataset, unlike maybe the data next to it.
         data = sources[DATA]
         dataset = [name for name in description["dataset_inputs"] if name != DATA]

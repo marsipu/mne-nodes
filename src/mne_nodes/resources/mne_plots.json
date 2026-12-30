@@ -393,6 +393,8 @@
   "contours",
   "coregistration",
   "ems",
+  "epochsarray",
+  "evokedarray",
   "evokedfield",
   "figureclosing",
   "filterestimator",
@@ -405,6 +407,7 @@
   "linearmodel",
   "playbackspeed",
   "psdestimator",
+  "rawarray",
   "receptivefield",
   "report",
   "scaler",
@@ -432,11 +435,10 @@
    "inputs": {
     "data": {},
     "events": {
-     "accepted_ports": [
-      "events",
-      "array"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "events"
+     ]
     },
     "noise_cov": {
      "accepted_ports": [
@@ -446,17 +448,18 @@
       "data_cov",
       "inst",
       "orig",
-      "signal_cov",
-      "str"
+      "signal_cov"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "covariance"
+     ]
     },
     "event_id": {
-     "accepted_ports": [
-      "event_id",
-      "dict"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "event_id"
+     ]
     }
    },
    "parameters": {
@@ -473,11 +476,7 @@
      "default": 20
     },
     "bgcolor": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "w",
      "advanced": true
     },
@@ -492,19 +491,14 @@
      "advanced": true
     },
     "bad_color": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "lightgray",
      "advanced": true
     },
     "event_color": {
      "types": [
       "color",
-      "dict",
-      "str"
+      "dict"
      ],
      "gui": "MultiTypeGui",
      "default": "cyan",
@@ -611,8 +605,7 @@
     "decim": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -815,9 +808,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -825,8 +824,7 @@
     "exclude": {
      "types": [
       "list",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -843,6 +841,11 @@
      "default": 1,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -851,7 +854,13 @@
    "module_name": "mne.io",
    "callable_name": "Raw.plot_psd_topomap",
    "inputs": {
-    "data": {}
+    "data": {},
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "bands": {
@@ -932,12 +941,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -962,8 +965,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -981,9 +983,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -1001,8 +1009,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -1026,7 +1033,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -1072,6 +1090,11 @@
      "default": null,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -1082,7 +1105,10 @@
    "inputs": {
     "data": {},
     "layout": {
-     "optional": true
+     "optional": true,
+     "types": [
+      "layout"
+     ]
     }
    },
    "parameters": {
@@ -1154,6 +1180,11 @@
      "default": null,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -1162,7 +1193,13 @@
    "module_name": "mne.io",
    "callable_name": "Raw.plot_sensors",
    "inputs": {
-    "data": {}
+    "data": {},
+    "ch_groups": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "kind": {
@@ -1190,18 +1227,10 @@
      "advanced": true
     },
     "ch_groups": {
-     "types": [
-      "array",
-      "combo"
+     "gui": "ComboGui",
+     "options": [
+      "position"
      ],
-     "gui": "MultiTypeGui",
-     "type_kwargs": {
-      "combo": {
-       "options": [
-        "position"
-       ]
-      }
-     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -1215,9 +1244,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -1282,8 +1317,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -1301,9 +1335,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -1321,8 +1361,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -1346,7 +1385,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -1463,7 +1513,18 @@
      "none_select": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -1530,12 +1591,10 @@
    "inputs": {
     "data": {},
     "events": {
-     "accepted_ports": [
-      "events",
-      "bool",
-      "array"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "events"
+     ]
     },
     "noise_cov": {
      "accepted_ports": [
@@ -1545,18 +1604,18 @@
       "data_cov",
       "inst",
       "orig",
-      "signal_cov",
-      "str"
+      "signal_cov"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "covariance"
+     ]
     },
     "event_id": {
-     "accepted_ports": [
-      "event_id",
-      "bool",
-      "dict"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "event_id"
+     ]
     }
    },
    "parameters": {
@@ -1600,6 +1659,11 @@
      "none_select": true,
      "advanced": true
     },
+    "events": {
+     "gui": "BoolGui",
+     "default": false,
+     "advanced": true
+    },
     "event_color": {
      "types": [
       "color",
@@ -1620,8 +1684,7 @@
     "decim": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -1711,7 +1774,10 @@
    "inputs": {
     "data": {},
     "layout": {
-     "optional": true
+     "optional": true,
+     "types": [
+      "layout"
+     ]
     }
    },
    "parameters": {
@@ -1753,7 +1819,7 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "gui": "ColormapGui",
      "default": "RdBu_r",
      "advanced": true
     },
@@ -1779,11 +1845,7 @@
      "advanced": true
     },
     "fig_facecolor": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "k",
      "advanced": true
     },
@@ -1794,11 +1856,7 @@
      "advanced": true
     },
     "font_color": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "w",
      "advanced": true
     },
@@ -1921,9 +1979,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -1931,8 +1995,7 @@
     "exclude": {
      "types": [
       "list",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -1949,6 +2012,11 @@
      "default": 1,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -1957,7 +2025,13 @@
    "module_name": "mne",
    "callable_name": "Epochs.plot_psd_topomap",
    "inputs": {
-    "data": {}
+    "data": {},
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "bands": {
@@ -2038,12 +2112,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -2068,8 +2136,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2087,9 +2154,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -2107,8 +2180,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2132,7 +2204,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -2178,6 +2261,11 @@
      "default": null,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -2188,7 +2276,10 @@
    "inputs": {
     "data": {},
     "layout": {
-     "optional": true
+     "optional": true,
+     "types": [
+      "layout"
+     ]
     }
    },
    "parameters": {
@@ -2260,6 +2351,11 @@
      "default": null,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -2312,7 +2408,10 @@
    "inputs": {
     "data": {},
     "calibration": {
-     "optional": true
+     "optional": true,
+     "types": [
+      "calibration"
+     ]
     }
    },
    "parameters": {
@@ -2332,7 +2431,7 @@
      "none_select": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "gui": "ColormapGui",
      "default": null,
      "none_select": true
     },
@@ -2357,7 +2456,13 @@
    "module_name": "mne",
    "callable_name": "Epochs.plot_sensors",
    "inputs": {
-    "data": {}
+    "data": {},
+    "ch_groups": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "kind": {
@@ -2385,18 +2490,10 @@
      "advanced": true
     },
     "ch_groups": {
-     "types": [
-      "array",
-      "combo"
+     "gui": "ComboGui",
+     "options": [
+      "position"
      ],
-     "gui": "MultiTypeGui",
-     "type_kwargs": {
-      "combo": {
-       "options": [
-        "position"
-       ]
-      }
-     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -2410,9 +2507,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -2477,8 +2580,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2496,9 +2598,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -2516,8 +2624,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2541,7 +2648,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -2596,8 +2714,7 @@
      "types": [
       "float",
       "array",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2631,8 +2748,7 @@
     "exclude": {
      "types": [
       "list",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2670,10 +2786,12 @@
       "data_cov",
       "inst",
       "orig",
-      "signal_cov",
-      "str"
+      "signal_cov"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "covariance"
+     ]
     }
    },
    "parameters": {
@@ -2690,8 +2808,7 @@
     "exclude": {
      "types": [
       "list",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2717,8 +2834,7 @@
     "xlim": {
      "types": [
       "tuple",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2796,8 +2912,7 @@
     "spatial_colors": {
      "types": [
       "bool",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2832,9 +2947,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -2853,15 +2974,20 @@
    "module_name": "mne",
    "callable_name": "Evoked.plot_topomap",
    "inputs": {
-    "data": {}
+    "data": {},
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "times": {
      "types": [
       "float",
       "array",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2948,12 +3074,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -2978,8 +3098,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2997,9 +3116,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -3017,8 +3142,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -3042,7 +3166,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -3117,8 +3252,7 @@
     "ncols": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -3181,7 +3315,11 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "tuple",
+      "colormap"
+     ],
+     "gui": "MultiTypeGui",
      "default": null,
      "none_select": true,
      "advanced": true
@@ -3189,8 +3327,7 @@
     "vlines": {
      "types": [
       "list",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -3217,8 +3354,7 @@
     "truncate_yaxis": {
      "types": [
       "bool",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -3303,9 +3439,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -3339,8 +3481,7 @@
     "exclude": {
      "types": [
       "list",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -3365,8 +3506,7 @@
     "xlim": {
      "types": [
       "tuple",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -3414,7 +3554,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": "RdBu_r",
      "advanced": true
     },
@@ -3441,7 +3592,18 @@
      "advanced": true
     },
     "mask_cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": "Greys",
      "advanced": true
     },
@@ -3483,9 +3645,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -3499,7 +3667,10 @@
    "inputs": {
     "data": {},
     "layout": {
-     "optional": true
+     "optional": true,
+     "types": [
+      "layout"
+     ]
     },
     "noise_cov": {
      "accepted_ports": [
@@ -3509,10 +3680,12 @@
       "data_cov",
       "inst",
       "orig",
-      "signal_cov",
-      "str"
+      "signal_cov"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "covariance"
+     ]
     }
    },
    "parameters": {
@@ -3604,19 +3777,14 @@
      "advanced": true
     },
     "background_color": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "w",
      "advanced": true
     },
     "exclude": {
      "types": [
       "list",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -3644,14 +3812,16 @@
     "noise_cov": {
      "accepted_ports": [
       "noise_cov",
-      "list",
       "covariance",
       "cov",
       "data_cov",
       "inst",
       "orig",
-      "signal_cov",
-      "path"
+      "signal_cov"
+     ],
+     "types": [
+      "covariance",
+      "covariances"
      ]
     }
    },
@@ -3681,17 +3851,22 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true
     },
     "spatial_colors": {
      "types": [
       "bool",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -3717,6 +3892,9 @@
       "inverseoperator",
       "inverse_operator",
       "src"
+     ],
+     "types": [
+      "inverseoperator"
      ]
     }
    },
@@ -3728,6 +3906,11 @@
    "callable_name": "Evoked.plot_field",
    "inputs": {
     "data": {},
+    "surf_maps": {
+     "types": [
+      "surf_maps"
+     ]
+    },
     "fig": {
      "accepted_ports": [
       "fig",
@@ -3736,15 +3919,14 @@
       "brain"
      ],
      "optional": true,
+     "types": [
+      "figure3d",
+      "brain"
+     ],
      "shared_with": "data"
     }
    },
    "parameters": {
-    "surf_maps": {
-     "gui": "ListGui",
-     "default": [],
-     "advanced": true
-    },
     "time": {
      "gui": "FloatGui",
      "default": null,
@@ -3930,9 +4112,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -3940,8 +4128,7 @@
     "exclude": {
      "types": [
       "list",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -3958,6 +4145,11 @@
      "default": 1,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -3966,7 +4158,13 @@
    "module_name": "mne",
    "callable_name": "Evoked.plot_psd_topomap",
    "inputs": {
-    "data": {}
+    "data": {},
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "bands": {
@@ -4047,12 +4245,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -4077,8 +4269,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -4096,9 +4287,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -4116,8 +4313,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -4141,7 +4337,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -4187,6 +4394,11 @@
      "default": null,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -4197,7 +4409,10 @@
    "inputs": {
     "data": {},
     "layout": {
-     "optional": true
+     "optional": true,
+     "types": [
+      "layout"
+     ]
     }
    },
    "parameters": {
@@ -4269,6 +4484,11 @@
      "default": null,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -4277,7 +4497,13 @@
    "module_name": "mne",
    "callable_name": "Evoked.plot_sensors",
    "inputs": {
-    "data": {}
+    "data": {},
+    "ch_groups": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "kind": {
@@ -4305,18 +4531,10 @@
      "advanced": true
     },
     "ch_groups": {
-     "types": [
-      "array",
-      "combo"
+     "gui": "ComboGui",
+     "options": [
+      "position"
      ],
-     "gui": "MultiTypeGui",
-     "type_kwargs": {
-      "combo": {
-       "options": [
-        "position"
-       ]
-      }
-     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -4330,9 +4548,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -4397,8 +4621,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -4416,9 +4639,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -4436,8 +4665,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -4461,7 +4689,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -4521,7 +4760,11 @@
       "epochs",
       "epochs_list"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "raw",
+      "epochs"
+     ]
     }
    },
    "parameters": {
@@ -4559,8 +4802,7 @@
     "reject": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -4604,8 +4846,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -4623,9 +4864,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -4643,8 +4890,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -4668,8 +4914,20 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": "RdBu_r",
+     "none_select": true,
      "advanced": true
     },
     "vlim": {
@@ -4700,8 +4958,7 @@
     "nrows": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -4717,8 +4974,7 @@
     "ncols": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -4764,6 +5020,11 @@
       "all_evoked",
       "all_inst",
       "evokeds"
+     ],
+     "types": [
+      "raw",
+      "epochs",
+      "evoked"
      ]
     }
    },
@@ -4892,6 +5153,10 @@
       "other",
       "raw_er",
       "raw_event"
+     ],
+     "types": [
+      "epochs",
+      "raw"
      ]
     }
    },
@@ -4951,8 +5216,7 @@
     "reject": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -5000,6 +5264,10 @@
       "all_inst",
       "epochs",
       "evokeds"
+     ],
+     "types": [
+      "raw",
+      "evoked"
      ]
     }
    },
@@ -5059,21 +5327,34 @@
    "callable_name": "ICA.plot_scores",
    "inputs": {
     "data": {},
-    "labels": {
-     "accepted_ports": [
-      "labels",
-      "str",
-      "list",
-      "combo"
-     ],
-     "optional": true
-    },
-    "scores": {}
+    "scores": {
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "exclude": {
      "gui": "ArrayGui",
      "dtype": "int",
+     "default": null,
+     "none_select": true
+    },
+    "labels": {
+     "types": [
+      "list",
+      "combo"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "combo": {
+       "options": [
+        "ecg",
+        "eog"
+       ],
+       "editable": true
+      }
+     },
      "default": null,
      "none_select": true
     },
@@ -5141,8 +5422,7 @@
     "ci": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -5185,9 +5465,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -5214,7 +5500,13 @@
    "module_name": "mne.time_frequency",
    "callable_name": "Spectrum.plot_topomap",
    "inputs": {
-    "data": {}
+    "data": {},
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "bands": {
@@ -5271,12 +5563,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -5301,8 +5587,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -5320,9 +5605,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -5340,8 +5631,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -5365,7 +5655,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -5415,7 +5716,10 @@
    "inputs": {
     "data": {},
     "layout": {
-     "optional": true
+     "optional": true,
+     "types": [
+      "layout"
+     ]
     }
    },
    "parameters": {
@@ -5456,7 +5760,10 @@
    "inputs": {
     "data": {},
     "layout": {
-     "optional": true
+     "optional": true,
+     "types": [
+      "layout"
+     ]
     }
    },
    "parameters": {
@@ -5564,7 +5871,18 @@
      }
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -5579,6 +5897,7 @@
      "options": [
       "auto"
      ],
+     "editable": true,
      "default": null,
      "none_select": true,
      "advanced": true
@@ -5601,8 +5920,9 @@
      "advanced": true
     },
     "mask_cmap": {
-     "gui": "StringGui",
+     "gui": "ColormapGui",
      "default": "Greys",
+     "none_select": true,
      "advanced": true
     },
     "mask_alpha": {
@@ -5621,7 +5941,11 @@
    },
    "parameters": {
     "timefreqs": {
-     "gui": "ListGui",
+     "types": [
+      "list",
+      "dict"
+     ],
+     "gui": "MultiTypeGui",
      "default": null,
      "none_select": true,
      "advanced": true
@@ -5654,7 +5978,6 @@
     "combine": {
      "types": [
       "combo",
-      "str",
       "callable"
      ],
      "gui": "MultiTypeGui",
@@ -5730,7 +6053,7 @@
      }
     },
     "cmap": {
-     "gui": "StringGui",
+     "gui": "ColormapGui",
      "default": null,
      "none_select": true,
      "advanced": true
@@ -5765,7 +6088,13 @@
    "module_name": "mne.time_frequency",
    "callable_name": "AverageTFR.plot_topomap",
    "inputs": {
-    "data": {}
+    "data": {},
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "tmin": {
@@ -5840,12 +6169,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -5870,8 +6193,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -5889,9 +6211,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -5909,8 +6237,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -5934,7 +6261,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -5973,7 +6311,10 @@
    "inputs": {
     "data": {},
     "layout": {
-     "optional": true
+     "optional": true,
+     "types": [
+      "layout"
+     ]
     }
    },
    "parameters": {
@@ -6038,7 +6379,7 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "gui": "ColormapGui",
      "default": "RdBu_r",
      "advanced": true
     },
@@ -6083,11 +6424,7 @@
      "advanced": true
     },
     "font_color": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "w",
      "advanced": true
     },
@@ -6116,6 +6453,9 @@
       "info_to",
       "montage",
       "pos"
+     ],
+     "types": [
+      "info"
      ]
     }
    },
@@ -6155,6 +6495,9 @@
       "info_to",
       "montage",
       "pos"
+     ],
+     "types": [
+      "info"
      ]
     },
     "noise_cov": {
@@ -6167,7 +6510,10 @@
       "orig",
       "signal_cov"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "covariance"
+     ]
     }
    },
    "parameters": {
@@ -6257,8 +6603,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -6276,9 +6621,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -6296,8 +6647,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -6321,7 +6671,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -6371,7 +6732,10 @@
       "montage",
       "pos"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "info"
+     ]
     }
    },
    "parameters": {
@@ -6406,11 +6770,10 @@
    "inputs": {
     "data": {},
     "subject": {
-     "accepted_ports": [
-      "subject",
-      "str"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "subject"
+     ]
     },
     "src": {
      "accepted_ports": [
@@ -6420,17 +6783,24 @@
       "src_to",
       "vertices"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "sourcespaces"
+     ]
     },
     "figure": {
      "accepted_ports": [
       "figure",
       "figure3d",
-      "fig",
-      "list",
-      "int"
+      "fig"
      ],
      "optional": true,
+     "types": [
+      "figure3d",
+      "figure",
+      "figure3ds",
+      "figures"
+     ],
      "shared_with": "data"
     }
    },
@@ -6444,7 +6814,7 @@
      "default": "lh"
     },
     "colormap": {
-     "gui": "StringGui",
+     "gui": "ColormapGui",
      "default": "auto"
     },
     "time_label": {
@@ -6522,11 +6892,7 @@
      "advanced": true
     },
     "background": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "black",
      "advanced": true
     },
@@ -6633,11 +6999,10 @@
    "inputs": {
     "data": {},
     "subject": {
-     "accepted_ports": [
-      "subject",
-      "str"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "subject"
+     ]
     },
     "src": {
      "accepted_ports": [
@@ -6647,17 +7012,22 @@
       "src_to",
       "vertices"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "sourcespaces"
+     ]
     },
     "figure": {
      "accepted_ports": [
       "figure",
       "figure3d",
-      "fig",
-      "list",
-      "int"
+      "fig"
      ],
      "optional": true,
+     "types": [
+      "figure3d",
+      "figure3ds"
+     ],
      "shared_with": "data"
     }
    },
@@ -6673,7 +7043,7 @@
      "default": "lh"
     },
     "colormap": {
-     "gui": "StringGui",
+     "gui": "ColormapGui",
      "default": "hot"
     },
     "time_label": {
@@ -6768,11 +7138,7 @@
      "advanced": true
     },
     "background": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "black",
      "advanced": true
     },
@@ -6865,14 +7231,17 @@
       "src_to",
       "vertices",
       "sourcemorph"
+     ],
+     "types": [
+      "sourcespaces",
+      "sourcemorph"
      ]
     },
     "subject": {
-     "accepted_ports": [
-      "subject",
-      "str"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "subject"
+     ]
     }
    },
    "parameters": {
@@ -6890,7 +7259,7 @@
      "advanced": true
     },
     "colormap": {
-     "gui": "StringGui",
+     "gui": "ColormapGui",
      "default": "auto"
     },
     "clim": {
@@ -6931,11 +7300,10 @@
    "inputs": {
     "data": {},
     "subject": {
-     "accepted_ports": [
-      "subject",
-      "str"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "subject"
+     ]
     },
     "src": {
      "accepted_ports": [
@@ -6945,17 +7313,24 @@
       "src_to",
       "vertices"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "sourcespaces"
+     ]
     },
     "figure": {
      "accepted_ports": [
       "figure",
       "figure3d",
-      "fig",
-      "list",
-      "int"
+      "fig"
      ],
      "optional": true,
+     "types": [
+      "figure3d",
+      "figure",
+      "figure3ds",
+      "figures"
+     ],
      "shared_with": "data"
     }
    },
@@ -6969,7 +7344,7 @@
      "default": "both"
     },
     "colormap": {
-     "gui": "StringGui",
+     "gui": "ColormapGui",
      "default": "auto"
     },
     "time_label": {
@@ -7047,11 +7422,7 @@
      "advanced": true
     },
     "background": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "black",
      "advanced": true
     },
@@ -7158,18 +7529,9 @@
    "inputs": {
     "data": {},
     "src": {
-     "accepted_ports": [
-      "src",
-      "dict"
+     "types": [
+      "sourcespaces"
      ]
-    },
-    "labels": {
-     "accepted_ports": [
-      "labels",
-      "array",
-      "ndarray"
-     ],
-     "optional": true
     }
    },
    "parameters": {
@@ -7214,6 +7576,15 @@
      "gui": "BoolGui",
      "default": false
     },
+    "labels": {
+     "types": [
+      "array",
+      "list"
+     ],
+     "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    },
     "modes": {
      "gui": "ListGui",
      "default": [
@@ -7227,6 +7598,10 @@
       1,
       0.6
      ]
+    },
+    "kwargs": {
+     "gui": "DictGui",
+     "default": {}
     }
    },
    "argument": "stcs"
@@ -7238,15 +7613,13 @@
    "inputs": {
     "data": {},
     "trans": {
-     "accepted_ports": [
-      "trans",
-      "dict"
+     "types": [
+      "transform"
      ]
     },
     "subject": {
-     "accepted_ports": [
-      "subject",
-      "str"
+     "types": [
+      "subject"
      ]
     },
     "fig": {
@@ -7256,6 +7629,9 @@
       "figure"
      ],
      "optional": true,
+     "types": [
+      "figure3d"
+     ],
      "shared_with": "data"
     }
    },
@@ -7272,8 +7648,7 @@
     "idx": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -7305,11 +7680,7 @@
      "advanced": true
     },
     "highlight_color": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "r",
      "advanced": true
     },
@@ -7357,11 +7728,7 @@
    },
    "parameters": {
     "color": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "k"
     }
    }
@@ -7394,26 +7761,28 @@
       "montage",
       "pos"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "info"
+     ]
     },
     "trans": {
      "accepted_ports": [
       "trans",
-      "path",
-      "dict",
       "transform",
       "destination",
-      "mri_head_t",
-      "combo"
+      "mri_head_t"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "transform"
+     ]
     },
     "subject": {
-     "accepted_ports": [
-      "subject",
-      "str"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "subject"
+     ]
     },
     "src": {
      "accepted_ports": [
@@ -7423,16 +7792,21 @@
       "src_to",
       "vertices"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "sourcespaces"
+     ]
     },
     "bem": {
      "accepted_ports": [
       "bem",
-      "list",
       "conductormodel",
       "sphere"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "conductormodel"
+     ]
     },
     "fig": {
      "accepted_ports": [
@@ -7441,10 +7815,22 @@
       "figure"
      ],
      "optional": true,
+     "types": [
+      "figure3d"
+     ],
      "shared_with": "data"
     }
    },
    "parameters": {
+    "trans": {
+     "gui": "ComboGui",
+     "options": [
+      "fsaverage"
+     ],
+     "default": null,
+     "none_select": true,
+     "advanced": true
+    },
     "surfaces": {
      "types": [
       "str",
@@ -7597,13 +7983,10 @@
    "inputs": {
     "data": {},
     "trans": {
-     "accepted_ports": [
-      "trans",
-      "path",
-      "dict",
-      "combo"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "transform"
+     ]
     },
     "fig": {
      "accepted_ports": [
@@ -7612,6 +7995,9 @@
       "figure"
      ],
      "optional": true,
+     "types": [
+      "figure3d"
+     ],
      "shared_with": "data"
     }
    },
@@ -7639,6 +8025,14 @@
      "default": null,
      "none_select": true
     },
+    "trans": {
+     "gui": "ComboGui",
+     "options": [
+      "auto"
+     ],
+     "default": null,
+     "none_select": true
+    },
     "set_view": {
      "gui": "BoolGui",
      "default": true
@@ -7659,26 +8053,28 @@
       "montage",
       "pos"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "info"
+     ]
     },
     "trans": {
      "accepted_ports": [
       "trans",
-      "path",
-      "dict",
       "transform",
       "destination",
-      "mri_head_t",
-      "combo"
+      "mri_head_t"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "transform"
+     ]
     },
     "subject": {
-     "accepted_ports": [
-      "subject",
-      "str"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "subject"
+     ]
     },
     "fwd": {
      "accepted_ports": [
@@ -7687,16 +8083,21 @@
       "fwds",
       "src"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "forward"
+     ]
     },
     "bem": {
      "accepted_ports": [
       "bem",
-      "list",
       "conductormodel",
       "sphere"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "conductormodel"
+     ]
     },
     "fig": {
      "accepted_ports": [
@@ -7705,10 +8106,22 @@
       "figure"
      ],
      "optional": true,
+     "types": [
+      "figure3d"
+     ],
      "shared_with": "data"
     }
    },
    "parameters": {
+    "trans": {
+     "gui": "ComboGui",
+     "options": [
+      "fsaverage"
+     ],
+     "default": null,
+     "none_select": true,
+     "advanced": true
+    },
     "surfaces": {
      "types": [
       "str",
@@ -7868,26 +8281,28 @@
       "montage",
       "pos"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "info"
+     ]
     },
     "trans": {
      "accepted_ports": [
       "trans",
-      "path",
-      "dict",
       "transform",
       "destination",
-      "mri_head_t",
-      "combo"
+      "mri_head_t"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "transform"
+     ]
     },
     "subject": {
-     "accepted_ports": [
-      "subject",
-      "str"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "subject"
+     ]
     },
     "fwd": {
      "accepted_ports": [
@@ -7896,7 +8311,10 @@
       "fwds",
       "src"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "forward"
+     ]
     },
     "src": {
      "accepted_ports": [
@@ -7906,7 +8324,10 @@
       "src_to",
       "vertices"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "sourcespaces"
+     ]
     },
     "fig": {
      "accepted_ports": [
@@ -7915,10 +8336,22 @@
       "figure"
      ],
      "optional": true,
+     "types": [
+      "figure3d"
+     ],
      "shared_with": "data"
     }
    },
    "parameters": {
+    "trans": {
+     "gui": "ComboGui",
+     "options": [
+      "fsaverage"
+     ],
+     "default": null,
+     "none_select": true,
+     "advanced": true
+    },
     "surfaces": {
      "types": [
       "str",
@@ -8078,14 +8511,16 @@
       "montage",
       "pos"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "info"
+     ]
     },
     "subject": {
-     "accepted_ports": [
-      "subject",
-      "str"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "subject"
+     ]
     },
     "fwd": {
      "accepted_ports": [
@@ -8094,7 +8529,10 @@
       "fwds",
       "src"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "forward"
+     ]
     },
     "src": {
      "accepted_ports": [
@@ -8104,16 +8542,21 @@
       "src_to",
       "vertices"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "sourcespaces"
+     ]
     },
     "bem": {
      "accepted_ports": [
       "bem",
-      "list",
       "conductormodel",
       "sphere"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "conductormodel"
+     ]
     },
     "fig": {
      "accepted_ports": [
@@ -8122,6 +8565,9 @@
       "figure"
      ],
      "optional": true,
+     "types": [
+      "figure3d"
+     ],
      "shared_with": "data"
     }
    },
@@ -8283,22 +8729,24 @@
       "sourcespaces",
       "src_from",
       "src_to",
-      "vertices",
-      "path"
+      "vertices"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "sourcespaces"
+     ]
     },
     "trans": {
      "accepted_ports": [
       "trans",
-      "path",
-      "dict",
       "transform",
       "destination",
-      "mri_head_t",
-      "combo"
+      "mri_head_t"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "transform"
+     ]
     }
    },
    "parameters": {
@@ -8309,7 +8757,8 @@
     "slices": {
      "gui": "ListGui",
      "default": null,
-     "none_select": true
+     "none_select": true,
+     "advanced": true
     },
     "brain_surfaces": {
      "types": [
@@ -8318,15 +8767,27 @@
      ],
      "gui": "MultiTypeGui",
      "default": null,
-     "none_select": true
+     "none_select": true,
+     "advanced": true
+    },
+    "trans": {
+     "gui": "ComboGui",
+     "options": [
+      "fsaverage"
+     ],
+     "default": null,
+     "none_select": true,
+     "advanced": true
     },
     "show_indices": {
      "gui": "BoolGui",
-     "default": true
+     "default": true,
+     "advanced": true
     },
     "mri": {
      "gui": "StringGui",
-     "default": "T1.mgz"
+     "default": "T1.mgz",
+     "advanced": true
     },
     "show_orientation": {
      "types": [
@@ -8334,7 +8795,8 @@
       "str"
      ],
      "gui": "MultiTypeGui",
-     "default": true
+     "default": true,
+     "advanced": true
     }
    },
    "argument": "subject"
@@ -8344,7 +8806,13 @@
    "module_name": "mne",
    "callable_name": "Info.plot_sensors",
    "inputs": {
-    "data": {}
+    "data": {},
+    "ch_groups": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "kind": {
@@ -8372,18 +8840,10 @@
      "advanced": true
     },
     "ch_groups": {
-     "types": [
-      "array",
-      "combo"
+     "gui": "ComboGui",
+     "options": [
+      "position"
      ],
-     "gui": "MultiTypeGui",
-     "type_kwargs": {
-      "combo": {
-       "options": [
-        "position"
-       ]
-      }
-     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -8397,9 +8857,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -8415,21 +8881,20 @@
     "trans": {
      "accepted_ports": [
       "trans",
-      "path",
-      "dict",
       "transform",
       "destination",
-      "mri_head_t",
-      "combo"
+      "mri_head_t"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "transform"
+     ]
     },
     "subject": {
-     "accepted_ports": [
-      "subject",
-      "str"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "subject"
+     ]
     },
     "fwd": {
      "accepted_ports": [
@@ -8438,7 +8903,10 @@
       "fwds",
       "src"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "forward"
+     ]
     },
     "src": {
      "accepted_ports": [
@@ -8448,16 +8916,21 @@
       "src_to",
       "vertices"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "sourcespaces"
+     ]
     },
     "bem": {
      "accepted_ports": [
       "bem",
-      "list",
       "conductormodel",
       "sphere"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "conductormodel"
+     ]
     },
     "fig": {
      "accepted_ports": [
@@ -8466,10 +8939,22 @@
       "figure"
      ],
      "optional": true,
+     "types": [
+      "figure3d"
+     ],
      "shared_with": "data"
     }
    },
    "parameters": {
+    "trans": {
+     "gui": "ComboGui",
+     "options": [
+      "fsaverage"
+     ],
+     "default": null,
+     "none_select": true,
+     "advanced": true
+    },
     "surfaces": {
      "types": [
       "str",
@@ -8643,9 +9128,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true
     }
@@ -8687,6 +9178,9 @@
       "info_to",
       "montage",
       "pos"
+     ],
+     "types": [
+      "info"
      ]
     }
    },
@@ -8721,8 +9215,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -8740,9 +9233,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -8760,8 +9259,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -8785,7 +9283,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -8843,6 +9352,9 @@
       "epochs",
       "evokeds",
       "inst"
+     ],
+     "types": [
+      "evoked"
      ]
     }
    },
@@ -8872,11 +9384,10 @@
    "inputs": {
     "data": {},
     "event_id": {
-     "accepted_ports": [
-      "event_id",
-      "dict"
-     ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "event_id"
+     ]
     }
    },
    "parameters": {
@@ -8923,6 +9434,9 @@
       "info_to",
       "montage",
       "pos"
+     ],
+     "types": [
+      "info"
      ]
     },
     "ch_names": {}
@@ -8948,13 +9462,14 @@
     "destination": {
      "accepted_ports": [
       "destination",
-      "path",
-      "array",
       "transform",
       "mri_head_t",
       "trans"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "transform"
+     ]
     },
     "info": {
      "accepted_ports": [
@@ -8964,7 +9479,10 @@
       "montage",
       "pos"
      ],
-     "optional": true
+     "optional": true,
+     "types": [
+      "info"
+     ]
     }
    },
    "parameters": {
@@ -8973,19 +9491,24 @@
      "default": "traces"
     },
     "cmap": {
-     "gui": "StringGui",
+     "gui": "ColormapGui",
      "default": "viridis"
     },
     "direction": {
      "gui": "StringGui",
      "default": "z"
     },
-    "color": {
+    "destination": {
      "types": [
-      "color",
-      "str"
+      "path",
+      "array"
      ],
      "gui": "MultiTypeGui",
+     "default": null,
+     "none_select": true
+    },
+    "color": {
+     "gui": "ColorGui",
      "default": "k"
     },
     "totals": {
@@ -9017,9 +9540,16 @@
       "info_to",
       "montage",
       "pos"
+     ],
+     "types": [
+      "info"
      ]
     },
-    "ed_matrix": {}
+    "ed_matrix": {
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "title": {
@@ -9063,11 +9593,7 @@
      "none_select": true
     },
     "color": {
-     "types": [
-      "color",
-      "str"
-     ],
-     "gui": "MultiTypeGui",
+     "gui": "ColorGui",
      "default": "#1f77b4"
     },
     "flim": {
@@ -9197,8 +9723,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -9216,9 +9741,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -9236,8 +9767,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -9261,7 +9791,18 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -9306,6 +9847,15 @@
       "info_to",
       "montage",
       "pos"
+     ],
+     "types": [
+      "info"
+     ]
+    },
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
      ]
     }
    },
@@ -9364,12 +9914,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -9394,8 +9938,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -9413,9 +9956,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -9433,8 +9982,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -9458,8 +10006,20 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": "RdBu_r",
+     "none_select": true,
      "advanced": true
     },
     "vlim": {
@@ -9511,8 +10071,7 @@
     "ncols": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -9540,6 +10099,15 @@
       "info_to",
       "montage",
       "pos"
+     ],
+     "types": [
+      "info"
+     ]
+    },
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
      ]
     }
    },
@@ -9598,12 +10166,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -9628,8 +10190,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -9647,9 +10208,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -9667,8 +10234,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -9692,8 +10258,20 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": "RdBu_r",
+     "none_select": true,
      "advanced": true
     },
     "vlim": {
@@ -9756,8 +10334,7 @@
     "ncols": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -9785,6 +10362,15 @@
       "info_to",
       "montage",
       "pos"
+     ],
+     "types": [
+      "info"
+     ]
+    },
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
      ]
     }
    },
@@ -9843,12 +10429,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -9873,8 +10453,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -9892,9 +10471,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -9912,8 +10497,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -9937,8 +10521,20 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": "RdBu_r",
+     "none_select": true,
      "advanced": true
     },
     "vlim": {
@@ -9990,8 +10586,7 @@
     "ncols": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -10019,6 +10614,15 @@
       "info_to",
       "montage",
       "pos"
+     ],
+     "types": [
+      "info"
+     ]
+    },
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
      ]
     }
    },
@@ -10077,12 +10681,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -10107,8 +10705,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -10126,9 +10723,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -10146,8 +10749,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -10171,8 +10773,20 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": "RdBu_r",
+     "none_select": true,
      "advanced": true
     },
     "vlim": {
@@ -10235,8 +10849,7 @@
     "ncols": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -10256,7 +10869,13 @@
    "module_name": "mne.decoding",
    "callable_name": "SpatialFilter.plot_patterns",
    "inputs": {
-    "data": {}
+    "data": {},
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "components": {
@@ -10324,12 +10943,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -10354,8 +10967,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -10373,9 +10985,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -10393,8 +11011,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -10418,8 +11035,20 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": "RdBu_r",
+     "none_select": true,
      "advanced": true
     },
     "vlim": {
@@ -10486,8 +11115,7 @@
     "ncols": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -10507,7 +11135,13 @@
    "module_name": "mne.decoding",
    "callable_name": "SpatialFilter.plot_filters",
    "inputs": {
-    "data": {}
+    "data": {},
+    "mask": {
+     "optional": true,
+     "types": [
+      "array"
+     ]
+    }
    },
    "parameters": {
     "components": {
@@ -10575,12 +11209,6 @@
      "default": false,
      "advanced": true
     },
-    "mask": {
-     "gui": "ArrayGui",
-     "default": null,
-     "none_select": true,
-     "advanced": true
-    },
     "mask_params": {
      "gui": "DictGui",
      "default": null,
@@ -10605,8 +11233,7 @@
     "outlines": {
      "types": [
       "dict",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -10624,9 +11251,15 @@
      "types": [
       "float",
       "array",
-      "str"
+      "str",
+      "list"
      ],
      "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "array": {
+       "dtype": "float"
+      }
+     },
      "default": null,
      "none_select": true,
      "advanced": true
@@ -10644,8 +11277,7 @@
     "border": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -10669,8 +11301,20 @@
      "advanced": true
     },
     "cmap": {
-     "gui": "StringGui",
+     "types": [
+      "colormap",
+      "tuple"
+     ],
+     "gui": "MultiTypeGui",
+     "type_kwargs": {
+      "colormap": {
+       "options": [
+        "interactive"
+       ]
+      }
+     },
      "default": "RdBu_r",
+     "none_select": true,
      "advanced": true
     },
     "vlim": {
@@ -10737,8 +11381,7 @@
     "ncols": {
      "types": [
       "int",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {

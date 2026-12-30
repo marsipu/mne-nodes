@@ -65,6 +65,18 @@ read/write function to its reader, writer, BIDS suffix and file extension. The
 extension is `.fif` or `.h5` if the `fname` parameter of the writer (or else the
 reader) documents it, otherwise the recording's extension is kept.
 
+`backend/data_types.py` decides which ports match by their data types, see
+[data types of ports](plugin_format.md#data-types-of-ports). The generator
+derives `types` from the documented classes, `same_as` from outputs documented
+like an input or named like it. Data such as a BEM solution is only an input,
+also if the function accepts the path of its file. An argument is input and
+parameter if a setting can be entered instead of the data, e.g. `"auto"`;
+`data_names` and `value_names` of `mne_config.py` list exceptions. Correct documentation that is wrong or can't be
+parsed in `documented_types` of `mne_config.py`.
+`Port.data_types` follows `same_as` through the graph, so connecting an input
+also checks the nodes after it. The node's `input_types` pass the connected
+types on to code generation.
+
 Names standing for several data types, such as `inst` or `all_inst`, get no
 entry. Code generation then takes the reader or writer from the connected port,
 e.g. `tfr` for `grand_average(all_inst=...)`. A `.save` method is only used if
