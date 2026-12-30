@@ -742,7 +742,7 @@ def test_mne_api_generation_keeps_io_registry(tmp_path):
         "# mne-nodes: mne:make_forward_solution\n"
         # Its argument "evoked" also accepts epochs
         "# mne-nodes: mne:make_field_map\n"
-        "# mne-nodes: mne.preprocessing:ICA.apply\n"
+        "# mne-nodes: mne.preprocessing.ica:ICA.apply\n"
         "# mne-nodes: mne.epochs:equalize_epoch_counts\n"
         "# mne-nodes: mne.chpi:compute_chpi_locs\n"
         "# mne-nodes: mne.chpi:compute_head_pos\n",
