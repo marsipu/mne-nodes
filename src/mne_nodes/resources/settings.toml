@@ -69,6 +69,16 @@ default = true
 alias = "Console word wrap"
 description = "Wrap long lines in all consoles instead of scrolling horizontally. Applied immediately."
 
+[console_copy_lines]
+tab = "Console"
+gui_type = "IntGui"
+default = 1000
+alias = "Lines to copy"
+description = "Maximum number of lines the copy button of a console copies, counted from the end of the output."
+[console_copy_lines.gui_kwargs]
+min_val = 1
+max_val = 60000
+
 [keep_plots_open]
 tab = "Plots"
 gui_type = "BoolGui"

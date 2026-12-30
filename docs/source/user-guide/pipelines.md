@@ -228,6 +228,12 @@ second tab opens only while another run is still in progress. **Stop** below the
 output ends the run with all its processes. Results already saved are kept. Indicators clear only after a successful
 run; changes made during a run remain pending.
 
+To copy output of the console, select it with the mouse and press `Ctrl+C`. While
+text is selected or you scrolled up, the console doesn't move to new output. Click
+into it or scroll to the end to follow the output again. The copy button, shown in
+the upper-right corner while the mouse is over the console, copies the last 1000
+lines. Change this number in the [settings](settings.md).
+
 ### See the results of a run
 
 When a run ends or you stop it, its tab shows an overview instead of the output:
