@@ -1,4 +1,5 @@
 from copy import deepcopy
+from functools import partial
 
 from mne_bids import get_bids_path_from_fname
 from qtpy.QtCore import Qt, Signal
@@ -25,7 +26,6 @@ from mne_nodes.gui.dialogs.parameter_history_dialog import (
     ApplyParametersDialog,
     ParameterHistoryDialog,
 )
-from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
 from mne_nodes.gui.dialogs.run_plan_dialog import (
     OUTPUT_STATUS,
     RunPlanDialog,
@@ -37,9 +37,36 @@ from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.gui.widgets.busy_overlay import BusyOverlay
-from mne_nodes.gui.widgets.recording_selection_widget import RecordingSelectionWidget
+from mne_nodes.gui.widgets.recording_selection_widget import (
+    RecordingSelectionWidget,
+    count_groups,
+)
 from mne_nodes.gui.widgets.tree_widgets import CustomGroupTreeWidget, ShallowTreeWidget
 from mne_nodes.logger import logger
+
+# Method of the main window opening a dialog -> icon, text and tooltip of its button
+DATASET_BUTTONS = {
+    "show_dataset_folders": (
+        "bids_root",
+        "Folders",
+        "Choose the folders of the dataset, results, settings and FreeSurfer.",
+    ),
+    "show_recordings": (
+        "overview",
+        "Recordings",
+        "View, import, relabel or remove recordings.",
+    ),
+    "show_freesurfer": (
+        "freesurfer",
+        "FreeSurfer",
+        "Manage reconstructions, template brains and head-to-MRI transformations.",
+    ),
+    "show_conditions": (
+        "conditions",
+        "Conditions",
+        "Define event IDs and conditions in condition sets.",
+    ),
+}
 
 
 def color_dot(color: str | QColor, size: int = 10) -> QIcon:
@@ -63,32 +90,36 @@ class InputWidget(QWidget):
     def __init__(self, ct, **kwargs):
         super().__init__(**kwargs)
         self.ct = ct
+        # Its input node, None if it is shown on its own
+        self.node: InputNode | None = None
+        self.recordings: list[str] = []
         self.selected_inputs = self.ct.get("selected_inputs")
         layout = QVBoxLayout()
         self.setLayout(layout)
         self.setMinimumSize(400, 300)
 
-        # Buttons for the dataset, also in the BIDS menu
+        # The entries of the BIDS menu for this dataset
         hbox = QHBoxLayout()
         hbox.setSpacing(2)
         layout.addLayout(hbox)
-        self.root_bt = self._tool_button("bids_root", "Set BIDS root", self.set_root)
-        self.import_bt = self._tool_button(
-            "import", "Import recordings...", lambda: self.show_recordings("import")
-        )
-        self.manage_bt = self._tool_button(
-            "manage",
-            "Relabel or remove recordings...",
-            lambda: self.show_recordings("manage"),
-        )
-        self.overview_bt = self._tool_button(
-            "overview",
-            "Overview of the recordings...",
-            lambda: self.show_recordings("overview"),
-        )
-        for button in (self.root_bt, self.import_bt, self.manage_bt, self.overview_bt):
+        self.dataset_buttons = {}
+        for method, (icon_name, text, tooltip) in DATASET_BUTTONS.items():
+            button = QToolButton()
+            button.setIcon(icon(icon_name))
+            button.setText(text)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            button.setToolTip(tooltip)
+            button.clicked.connect(partial(self._open_dialog, method))
             hbox.addWidget(button)
+            self.dataset_buttons[method] = button
         hbox.addStretch()
+
+        self.missing_label = QLabel(
+            "The dataset was not found on this device. Choose it with Folders above."
+        )
+        self.missing_label.setWordWrap(True)
+        self.missing_label.hide()
+        layout.addWidget(self.missing_label)
 
         # Datatype Tab Widget
         self.tab_widget = QTabWidget()
@@ -104,6 +135,8 @@ class InputWidget(QWidget):
         self.group_cmbx.addItems(self.ct.scopes)
         self.group_cmbx.currentTextChanged.connect(self.cmbx_changed)
         self.group_layout.addWidget(self.group_cmbx)
+        self.group_label = QLabel()
+        self.group_layout.addWidget(self.group_label)
 
         run_box = QGroupBox("Run pipeline")
         run_layout = QVBoxLayout(run_box)
@@ -198,18 +231,34 @@ class InputWidget(QWidget):
 
     def apply_font(self) -> None:
         """Size the icons to a changed application font."""
-        for button in (self.root_bt, self.import_bt, self.manage_bt, self.overview_bt):
+        for button in self.dataset_buttons.values():
             button.setIconSize(icon_size(1.3))
         for status, symbol in self.status_symbols.items():
             symbol.setPixmap(output_status_icon(status).pixmap(icon_size()))
 
-    @staticmethod
-    def _tool_button(icon_name: str, tooltip: str, slot) -> QToolButton:
-        button = QToolButton()
-        button.setIcon(icon(icon_name))
-        button.setToolTip(tooltip)
-        button.clicked.connect(slot)
-        return button
+    def _open_dialog(self, method: str, _checked: bool = False) -> None:
+        """Open a dialog of the main window for this dataset."""
+        main_window = get_widget("main_window")
+        if main_window is not None:
+            getattr(main_window, method)(controller=self.ct)
+
+    def _show_groups(self) -> list[str]:
+        """Show the selected groups below the recordings and return their names."""
+        groups = [
+            name
+            for scope, names in self.ct.get("selected_inputs").items()
+            if scope in self.ct.scopes
+            for name in names
+        ]
+        for index in range(self.tab_widget.count()):
+            page = self.tab_widget.widget(index)
+            if isinstance(page, RecordingSelectionWidget):
+                page.show_groups(groups)
+        self.group_label.setText(
+            f"{count_groups(groups) if groups else 'No groups'} selected"
+        )
+        self.group_label.setToolTip(", ".join(groups))
+        return groups
 
     def update_run_controls(self, enabled: bool, plan: RunPlan) -> None:
         """Preview derivative changes and respect input selection."""
@@ -223,6 +272,7 @@ class InputWidget(QWidget):
             else "Enforce current parameters. Apply chooses recordings."
         )
         self._plan = plan
+        groups = self._show_groups()
         counts = {
             "updated": plan.updated,
             "created": plan.created,
@@ -233,6 +283,8 @@ class InputWidget(QWidget):
         self.details_button.setEnabled(bool(plan.outputs))
         plural = "" if plan.n_recordings == 1 else "s"
         text = f"{plan.n_recordings} recording{plural} selected"
+        if groups:
+            text += f", with those of {count_groups(groups)}"
         if plan.seconds is not None:
             text += f", about {rough_duration(plan.seconds)}"
         if not plan.n_recordings:
@@ -263,7 +315,7 @@ class InputWidget(QWidget):
         if viewer is not None:
             with gui_error():
                 dialog = ParameterHistoryDialog(
-                    viewer.parameter_conflicts(),
+                    viewer.parameter_conflicts(self.node),
                     allow_mixed=self.ct.get("allow_mixed_parameters"),
                     parent=viewer,
                 )
@@ -274,13 +326,30 @@ class InputWidget(QWidget):
         viewer = get_widget("viewer")
         if viewer is not None:
             with gui_error():
-                dialog = ApplyParametersDialog(viewer)
+                dialog = ApplyParametersDialog(viewer, self.node)
                 dialog.open()
 
-    def update_widgets(self):
+    def show_parameter_policy(self) -> None:
+        """Show whether mixed parameters are allowed, which all datasets share."""
         self.allow_mixed_checkbox.blockSignals(True)
         self.allow_mixed_checkbox.setChecked(self.ct.get("allow_mixed_parameters"))
         self.allow_mixed_checkbox.blockSignals(False)
+
+    def _show_missing(self, missing: bool) -> None:
+        """Show that the dataset is missing instead of its recordings."""
+        self.missing_label.setVisible(missing)
+        self.tab_widget.setVisible(not missing)
+        for method, button in self.dataset_buttons.items():
+            button.setEnabled(not missing or method == "show_dataset_folders")
+
+    def update_widgets(self):
+        self.show_parameter_policy()
+        missing = self.ct.dataset_key is not None and self.ct.bids_root is None
+        self._show_missing(missing)
+        if missing:
+            self.recordings = []
+            self.ct.check_selection_enable()
+            return
         self.ct.discard_legacy_segmentation_checks()
         self.selected_inputs = self.ct.get("selected_inputs")
         inventory = self.ct.get_all_datatype_items()
@@ -327,7 +396,8 @@ class InputWidget(QWidget):
             if color is not None:
                 self.tab_widget.setTabIcon(index, color_dot(color))
         # Initialize group widget via combobox
-        self.tab_widget.addTab(self.group_widget, "Groups")
+        index = self.tab_widget.addTab(self.group_widget, "Groups")
+        self.tab_widget.setTabIcon(index, color_dot(datatype_color("groups")))
         gb = self.ct.get("group_by")
         if self.group_cmbx.currentText() != gb:
             self.group_cmbx.setCurrentText(gb)
@@ -340,10 +410,7 @@ class InputWidget(QWidget):
         """Take over a selection, which plans the run and checks its inputs."""
         with self.busy_overlay.busy():
             self.ct.input_selection_changed(selected, data_type)
-
-    def show_recordings(self, tab: str) -> None:
-        """Open a tab of the recordings dialog outside the node graph."""
-        RecordingsDialog(self.ct, self, tab).open()
+        self._show_groups()
 
     def set_root(self):
         new_root = get_user_input(
@@ -352,10 +419,9 @@ class InputWidget(QWidget):
         if new_root is None:
             return
         self.ct.bids_root = new_root
-        # The controller refreshes only the viewer's input node.
+        # The controller refreshes only the viewer's input nodes.
         viewer = get_widget("viewer")
-        input_node = getattr(viewer, "input_node", None)
-        if getattr(input_node, "input_widget", None) is not self:
+        if viewer is None or self.node not in viewer.input_nodes:
             self.update_widgets()
 
     def cmbx_changed(self, group_by):
@@ -399,7 +465,8 @@ class InputWidget(QWidget):
         if group_by == "custom":
             self.group_tree.dataChanged.connect(self._mark_members)
             self._mark_members()
-        self.group_layout.addWidget(self.group_tree)
+        self.group_layout.insertWidget(1, self.group_tree)
+        self._show_groups()
         self.group_widget.update()
 
     def mark_without_conditions(self, names: list[str]) -> None:
@@ -435,11 +502,14 @@ class InputWidget(QWidget):
 class InputNode(BaseNode):
     # Function nodes take the data of inputs connected to it from the dataset.
     provides_dataset = True
+    # It has one dataset, also while the viewer looks at another one.
+    _dataset_view = None
 
-    def __init__(self, **kwargs):
-        super().__init__(startable=False, deletable=False, **kwargs)
+    def __init__(self, ct, *, deletable=False, **kwargs):
+        super().__init__(ct, startable=False, deletable=deletable, **kwargs)
         self.input_widget = None
-        self._run_enabled = False
+        # Whether any recording is selected
+        self.run_enabled = False
         self._empty_rooms: list[str] | None = None
         self.update_widgets()
 
@@ -463,14 +533,18 @@ class InputNode(BaseNode):
         # Add input widget
         if self.input_widget is None:
             self.input_widget = InputWidget(self.ct)
+            self.input_widget.node = self
             self.start_button = self.input_widget.run_button
             self.input_widget.runRequested.connect(self.start_clicked)
             self.add_widget(self.input_widget)
         else:
             self.input_widget.update_widgets()
 
-        # Add data-types as outputs
-        data_types = self.ct.get_datatypes()
+        # Add data-types as outputs, or keep the saved ones without the dataset
+        if self.missing_dataset:
+            data_types = [port.name for port in self.outputs]
+        else:
+            data_types = self.ct.get_datatypes()
         for port in list(self.outputs):
             if port.name not in data_types:
                 self.remove_port(port)
@@ -503,6 +577,14 @@ class InputNode(BaseNode):
         if self.scene() is not None:
             self.draw_node()
 
+    @property
+    def missing_dataset(self) -> bool:
+        """Whether the folder of a further dataset is unknown on this device.
+
+        That of the first dataset is asked for before the graph is loaded.
+        """
+        return self.ct.dataset_key is not None and self.ct.bids_root is None
+
     def apply_font(self):
         """Take over a changed application font."""
         self.input_widget.apply_font()
@@ -514,7 +596,7 @@ class InputNode(BaseNode):
 
     def enable_start(self, enable: bool = True) -> None:
         """Enable the dedicated run controls when inputs are selected."""
-        self._run_enabled = enable
+        self.run_enabled = enable
         if self.viewer is None:
             self.update_run_controls()
             return
@@ -528,16 +610,20 @@ class InputNode(BaseNode):
             viewer = self.viewer
             if viewer is not None:
                 viewer.update_idle_nodes()
-            plan = viewer.run_plan() if viewer is not None else RunPlan()
-            self.input_widget.update_run_controls(self._run_enabled, plan)
+            plan = viewer.run_plan(self) if viewer is not None else RunPlan()
+            self.input_widget.update_run_controls(self.run_enabled, plan)
 
     def start_clicked(self) -> None:
         """Run the current incremental plan for the selected inputs."""
         if self.viewer is not None:
-            self.viewer.run_pipeline()
+            self.viewer.run_pipeline(self)
 
     def update_output_availability(self, *, selection_only: bool = False) -> None:
         """Dim and disable unavailable outputs, which keep their connections."""
+        if self.missing_dataset:
+            for port in self.outputs:
+                self._show_availability(port, "The dataset was not found.")
+            return
         unavailable, subjects, empty_rooms = BackgroundTask.run(
             self.viewer,
             inspect_input_availability,
@@ -552,6 +638,34 @@ class InputNode(BaseNode):
             reason = unavailable.get(port.name, "")
             if not associated.get(port.name, True):
                 reason = f"No {port.name} data in this dataset."
-            port.setEnabled(not reason)
-            port.setOpacity(0.35 if reason else 1.0)
-            port.setToolTip(reason)
+            self._show_availability(port, reason)
+
+    @staticmethod
+    def _show_availability(port, reason: str) -> None:
+        """Disable an output if there is a reason it is unavailable."""
+        port.setEnabled(not reason)
+        port.setOpacity(0.35 if reason else 1.0)
+        port.setToolTip(reason)
+
+
+class DatasetNode(InputNode):
+    """The input node of a further dataset of the pipeline.
+
+    Its ``ct`` is the controller of that dataset, see ``Controller.dataset``.
+    The class is saved by name, so that versions of mne-nodes with a single
+    dataset leave these nodes out and keep the first dataset.
+    """
+
+    def __init__(self, ct, **kwargs):
+        super().__init__(ct, deletable=True, **kwargs)
+
+    def to_dict(self):
+        """Save the key of the dataset with the node."""
+        return {**super().to_dict(), "dataset": self.ct.dataset_key}
+
+    @classmethod
+    def from_dict(cls, ct, node_dict):
+        """Restore the node with the controller of its dataset."""
+        node_dict = dict(node_dict)
+        dataset = node_dict.pop("dataset")
+        return super().from_dict(ct.dataset_main.dataset(dataset), node_dict)

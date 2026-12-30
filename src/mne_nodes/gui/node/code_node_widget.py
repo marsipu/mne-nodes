@@ -18,6 +18,9 @@ from mne_nodes.gui.node.function_node import FunctionNode
 class CodeNode(FunctionNode):
     """Node with an editor for its code, whose names are the ports."""
 
+    # The code defines the ports, which are the same for all datasets.
+    own_parameters = False
+
     def __init__(self, ct, **kwargs):
         super().__init__(ct, **kwargs)
         self.update_button = QPushButton(icon("refresh"), "Update ports")

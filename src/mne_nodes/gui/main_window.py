@@ -1,11 +1,22 @@
 import subprocess
 import sys
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
 from qtpy.QtCore import QMimeData, QProcess, QSignalBlocker, Qt, QTimer, QUrl, Signal
 from qtpy.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
-from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox, QWidget
+from qtpy.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QWidget,
+    QWidgetAction,
+)
 
 import mne_nodes
 from mne_nodes import ismac, iswin
@@ -45,6 +56,7 @@ from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
 from mne_nodes.gui.dialogs.system_info_dialog import SystemInfoDialog
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
+    ask_user_custom,
     get_user_input,
     information_message,
     raise_user_attention,
@@ -185,6 +197,17 @@ class MainWindow(QMainWindow):
         file_menu.addAction(export_action)
         # BIDS Menu
         bids_menu = self.menuBar().addMenu("&BIDS")
+        # Shown if there are several datasets
+        dataset_row = QWidget()
+        row_layout = QHBoxLayout(dataset_row)
+        row_layout.addWidget(QLabel("Dataset"))
+        self.dataset_combo = QComboBox()
+        row_layout.addWidget(self.dataset_combo, 1)
+        self.dataset_choice = QWidgetAction(self)
+        self.dataset_choice.setDefaultWidget(dataset_row)
+        bids_menu.addAction(self.dataset_choice)
+        bids_menu.aboutToShow.connect(self._update_dataset_choice)
+        self._update_dataset_choice()
         folders_action = QAction(
             "Dataset &folders...",
             parent=self,
@@ -193,7 +216,7 @@ class MainWindow(QMainWindow):
             "and FreeSurfer subjects.",
         )
         folders_action.triggered.connect(
-            lambda _checked=False: self.show_dataset_folders()
+            self._dataset_action(self.show_dataset_folders)
         )
         bids_menu.addAction(folders_action)
         recordings_action = QAction(
@@ -203,9 +226,7 @@ class MainWindow(QMainWindow):
             statusTip="View, import, relabel or remove recordings, or add an "
             "example dataset.",
         )
-        recordings_action.triggered.connect(
-            lambda _checked=False: self.show_recordings()
-        )
+        recordings_action.triggered.connect(self._dataset_action(self.show_recordings))
         bids_menu.addAction(recordings_action)
         freesurfer_action = QAction(
             "Free&Surfer and coregistration...",
@@ -214,9 +235,7 @@ class MainWindow(QMainWindow):
             statusTip="Manage reconstructions, template brains, head-to-MRI "
             "transformations.",
         )
-        freesurfer_action.triggered.connect(
-            lambda _checked=False: self.show_freesurfer()
-        )
+        freesurfer_action.triggered.connect(self._dataset_action(self.show_freesurfer))
         bids_menu.addAction(freesurfer_action)
         conditions_action = QAction(
             "&Events and conditions...",
@@ -224,7 +243,7 @@ class MainWindow(QMainWindow):
             icon=icon("conditions"),
             statusTip="Define event IDs and conditions in condition sets.",
         )
-        conditions_action.triggered.connect(self.show_conditions)
+        conditions_action.triggered.connect(self._dataset_action(self.show_conditions))
         bids_menu.addAction(conditions_action)
 
         # Plugin Menu
@@ -387,27 +406,93 @@ class MainWindow(QMainWindow):
                     self.windowHandle().setScreen(screen)
                     break
 
-    def show_dataset_folders(self, parent: QWidget | None = None) -> QDialog:
+    def _choose_input_node(self):
+        """Return the input node of the dataset to use, None if canceled.
+
+        It is that of the selected nodes, or the user chooses if there are several.
+        """
+        nodes = self.viewer.input_nodes
+        selected = self.viewer.selected_input_node()
+        if selected is not None or len(nodes) < 2:
+            return selected or self.viewer.input_node
+        labels = self._dataset_labels(nodes)
+        answer = ask_user_custom("Which dataset?", buttons=list(labels), parent=self)
+        if isinstance(answer, bool):
+            # Of two buttons, the answer is whether it is the first one.
+            return nodes[0 if answer else 1]
+        return labels.get(answer)
+
+    @staticmethod
+    def _dataset_labels(nodes: list) -> dict:
+        """Return input nodes by the names of their datasets, which are unique."""
+        names = [node.name for node in nodes]
+        return {
+            node.name
+            if names.count(node.name) == 1
+            else f"{node.name} ({node.ct.settings.get('bids_root')})": node
+            for node in nodes
+        }
+
+    def _update_dataset_choice(self) -> None:
+        """List the datasets in the BIDS menu, from top to bottom of the canvas.
+
+        A selected input node is the default, otherwise the last choice is kept.
+        """
+        # A locked canvas has no input nodes.
+        nodes = self.viewer.input_nodes if self.viewer.graph_loaded else []
+        nodes = sorted(nodes, key=lambda node: node.scenePos().y())
+        controllers = [node.ct for node in nodes]
+        chosen = [node.ct for node in nodes if node.isSelected()]
+        if self.dataset_combo.currentData() in controllers:
+            chosen.append(self.dataset_combo.currentData())
+        self.dataset_combo.clear()
+        for label, node in self._dataset_labels(nodes).items():
+            self.dataset_combo.addItem(label, node.ct)
+        if chosen:
+            self.dataset_combo.setCurrentIndex(controllers.index(chosen[0]))
+        self.dataset_choice.setVisible(len(nodes) > 1)
+
+    def _dataset_action(self, action: Callable) -> Callable:
+        """Return a function calling a menu action for the dataset chosen in it."""
+
+        def run(*_args) -> None:
+            action(controller=self.dataset_combo.currentData() or self.controller)
+
+        return run
+
+    def show_dataset_folders(
+        self, parent: QWidget | None = None, controller=None
+    ) -> QDialog:
         """Open the folders of the dataset, which also unlocks the node graph.
 
         A dialog linking to the folders has to be the *parent*, so that they open
         above it. On macOS, a second dialog of the main window would wait for the
-        first.
+        first. Without a *controller*, they are those of the first dataset.
         """
+        controller = controller or self.controller
         dialog = DatasetFoldersDialog(
-            self.controller, self.change_bids_root, parent or self
+            controller,
+            partial(self.change_bids_root, controller=controller),
+            parent or self,
         )
-        dialog.folder_changed.connect(self._dataset_folder_changed)
+        dialog.folder_changed.connect(
+            partial(self._dataset_folder_changed, controller=controller)
+        )
         dialog.open()
         return dialog
 
-    def show_freesurfer(self, tab: str = "reconstructions") -> None:
+    def show_freesurfer(self, tab: str = "reconstructions", controller=None) -> None:
         """Open a tab of the FreeSurfer and coregistration dialog."""
-        dialog = FreeSurferDialog(self.controller, self, tab)
+        controller = controller or self.controller
+        dialog = FreeSurferDialog(controller, self, tab)
         dialog.folders_requested.connect(
-            lambda: self.show_dataset_folders(dialog).finished.connect(dialog.reload)
+            lambda: self.show_dataset_folders(dialog, controller).finished.connect(
+                dialog.reload
+            )
         )
-        dialog.subjects_changed.connect(self._refresh_dataset_inputs)
+        dialog.subjects_changed.connect(
+            partial(self._refresh_dataset_inputs, controller)
+        )
         dialog.setup_requested.connect(lambda: self.show_freesurfer_setup(dialog))
         dialog.open()
 
@@ -419,33 +504,41 @@ class MainWindow(QMainWindow):
         dialog.tabs.setCurrentWidget(dialog.freesurfer)
         dialog.open()
 
-    def _dataset_folder_changed(self, key: str) -> None:
+    def _dataset_folder_changed(self, key: str, controller=None) -> None:
         """Refresh what depends on a changed folder and finish a failed setup."""
+        controller = controller or self.controller
         title = FOLDERS[key][0]
         self.statusBar().showMessage(
-            f"{title}: {getattr(self.controller, key) or 'dataset default'}. "
+            f"{title}: {getattr(controller, key) or 'dataset default'}. "
             "Existing files have not been moved."
         )
         if key != "deriv_root":
-            self._refresh_dataset_inputs()
+            self._refresh_dataset_inputs(controller)
         if key != "code_root":
-            self.controller.refresh_input_outputs()
+            controller.refresh_input_outputs()
         self.retry_controller_setup()
 
-    def _refresh_dataset_inputs(self) -> None:
+    def _input_node(self, controller):
+        """Return the input node of a dataset."""
+        return next(
+            (node for node in self.viewer.input_nodes if node.ct is controller),
+            self.viewer.input_node,
+        )
+
+    def _refresh_dataset_inputs(self, controller, *_args) -> None:
         # Without a loaded graph, the input node would be created on a locked canvas.
         if self.viewer.graph_loaded:
-            self.viewer.input_node.update_widgets()
+            self._input_node(controller).update_widgets()
 
-    def show_conditions(self) -> None:
+    def show_conditions(self, _checked: bool = False, controller=None) -> None:
         """Open the event IDs and conditions of the condition sets."""
-        ConditionsDialog(self.controller, self).open()
+        ConditionsDialog(controller or self.controller, self).open()
 
     def show_recordings(
-        self, tab: str | None = None, sources: list[Path] | None = None
+        self, tab: str | None = None, sources: list[Path] | None = None, controller=None
     ) -> None:
         """Open a tab of the recordings dialog, optionally adding *sources*."""
-        dialog = RecordingsDialog(self.controller, self, tab)
+        dialog = RecordingsDialog(controller or self.controller, self, tab)
         dialog.dataset_changed.connect(self.retry_controller_setup)
         dialog.open(sources)
 
@@ -521,8 +614,7 @@ class MainWindow(QMainWindow):
     def close_plots(self) -> None:
         """Close the plot windows of all runs and the Python console."""
         self.console_dock.close_plots()
-        if self.viewer.data_console is not None:
-            self.viewer.data_console.close_plots()
+        self.viewer.close_console_plots()
 
     def restart_welcome_tour(self) -> None:
         """Start the welcome tour again without restarting the application."""
@@ -686,12 +778,14 @@ class MainWindow(QMainWindow):
         self.controller.ensure_ready()
         self.statusBar().showMessage(f"{self.controller.name} saved as {config_path}.")
 
-    def _export_node_sequence(self):
-        if self.viewer.input_node is None:
+    def _export_node_sequence(self, input_node):
+        if input_node is None:
             raise_user_attention("There is no pipeline code to export.", parent=self)
             return None
         try:
-            node_sequence = self.viewer.get_node_sequence([self.viewer.input_node])
+            node_sequence = self.viewer.get_node_sequence(
+                [input_node], input_node=input_node
+            )
         except MissingInputError as error:
             raise_user_attention(str(error), message_type="warning", parent=self)
             return None
@@ -719,7 +813,10 @@ class MainWindow(QMainWindow):
 
     def export_pipeline(self, _checked=False):
         """Ask for the format and options of an export, then export the pipeline."""
-        node_sequence = self._export_node_sequence()
+        input_node = self._choose_input_node()
+        if input_node is None:
+            return
+        node_sequence = self._export_node_sequence(input_node)
         if node_sequence is None:
             return
         dialog = ExportDialog(self)
@@ -728,13 +825,18 @@ class MainWindow(QMainWindow):
         if dialog.export_format == "project":
             self._export_project(
                 node_sequence,
+                input_node,
                 reproducible=dialog.reproducible,
                 comments=dialog.comments,
             )
         else:
-            self._export_code(node_sequence, dialog.export_format, dialog.comments)
+            self._export_code(
+                node_sequence, input_node.ct, dialog.export_format, dialog.comments
+            )
 
-    def _export_code(self, node_sequence, export_format: str, comments: bool):
+    def _export_code(
+        self, node_sequence, controller, export_format: str, comments: bool
+    ):
         """Export the code as a Python script, standalone or not, or a notebook."""
         notebook = export_format == "notebook"
         description = {
@@ -763,12 +865,14 @@ class MainWindow(QMainWindow):
                 generator = StandaloneCodeGenerator
             else:
                 generator = CodeGenerator
-            code = generator(self.controller, node_sequence, comments=comments)
+            code = generator(controller, node_sequence, comments=comments)
             return code.jupyter_notebook if notebook else code.code
 
         self._write_export(path, content, description)
 
-    def _export_project(self, node_sequence, *, reproducible: bool, comments: bool):
+    def _export_project(
+        self, node_sequence, input_node, *, reproducible: bool, comments: bool
+    ):
         """Export a project ZIP, with locked dependencies if ``reproducible``."""
         # Report all expected problems at once, before choosing a file.
         problems = BackgroundTask.run(
@@ -812,10 +916,13 @@ class MainWindow(QMainWindow):
                 export_project,
                 title="Exporting the project",
                 dialog=True,
-                controller=self.controller,
+                controller=input_node.ct,
                 node_sequence=node_sequence,
                 archive_path=archive_path,
-                node_config=self.viewer.to_dict(),
+                node_config=self.viewer.to_dict(
+                    # A project has a single dataset.
+                    input_node if len(self.viewer.input_nodes) > 1 else None
+                ),
                 environment_lock=environment_lock,
                 comments=comments,
             )
@@ -959,11 +1066,11 @@ class MainWindow(QMainWindow):
 
         PluginManagerDlg(self, self.controller)
 
-    def change_bids_root(self):
+    def change_bids_root(self, controller=None):
         """Choose a dataset using the same cancelable action as the input node."""
         # Without a loaded graph, the input node would be created on a locked canvas.
         if self.viewer.graph_loaded:
-            self.viewer.input_node.input_widget.set_root()
+            self._input_node(controller).input_widget.set_root()
             return
         root = get_user_input(
             "Select BIDS root directory", "folder", parent=self, cancel_allowed=True

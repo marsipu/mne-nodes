@@ -99,6 +99,15 @@ def compare(result):
 
 def summarize(info):
     _log("summarize", len(list(LOG.glob("analyze-*"))))
+
+
+def combine(info):
+    _log("combine", len(list(LOG.glob("analyze-*"))))
+    raise ValueError("no average")
+
+
+def follow(info):
+    _log("follow", len(list(LOG.glob("combine-*"))))
 """
 SCRIPT = """
 import os
@@ -172,6 +181,12 @@ def pipeline_run(ct, tmp_path):
         "compare": {"inputs": {"result": {}}},
         "report": {"inputs": {"info": {}}},
         "summarize": {"inputs": {"info": {}}, "target": "group"},
+        "combine": {
+            "inputs": {"info": {}},
+            "outputs": {"result": {}},
+            "target": "subject",
+        },
+        "follow": {"inputs": {"info": {}}},
     }
     config = plugin / "parallel_steps_config.json"
     config.write_text(json.dumps(meta))
@@ -454,3 +469,26 @@ def test_performance_model(tmp_path):
 def test_best_workers(seconds, expected):
     """Recordings only run in parallel as far as this saves time."""
     assert best_workers(seconds, 8) == expected
+
+
+def test_recordings_after_subjects(ct, pipeline_run):
+    """Workers wait for the results of subjects and skip what needs failed ones."""
+    script, names = pipeline_run.script, pipeline_run.names
+    ct.settings.set("continue_on_error", True)
+    loops = """
+for participant in pipeline.participants():
+    result = nodes.combine(info=participant.load_info())
+for recording in pipeline.recordings("eeg"):
+    nodes.follow(info=recording.load_info())
+    nodes.compare(result=recording.load("compare", "result", "combine:result"))
+for group in"""
+    script.write_text(script.read_text().replace("\nfor group in", loops))
+    completed = pipeline_run.run()
+    output = completed.stdout
+    assert completed.returncode == 1, output + completed.stderr
+    # The subject has the four recordings, and its loop is between the others.
+    assert pipeline_run.logged("combine") == ["4"]
+    assert pipeline_run.logged("follow") == ["1"] * 4
+    assert not pipeline_run.logged("compare")
+    assert "1 error, 4 skipped" in output
+    assert all(name in output for name in names)

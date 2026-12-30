@@ -285,3 +285,6 @@ class BackgroundTask(QObject):
             self.dialog.mark_finished()
         self.finished.emit(result)
         self.deleteLater()
+        # As the last reference to the window, it would delete the window, and with
+        # it this task again, while this task is deleted.
+        self._owner = None

@@ -37,6 +37,7 @@ from mne_bids import BIDSPath
 
 from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.current_call import condition_call
+from mne_nodes.backend.group_data import GroupData, GroupsData
 from mne_nodes.backend.plot_collection import call_plotting, plot_labels
 from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.logger import logger
@@ -252,6 +253,8 @@ class ConditionResults(dict):
 
 def _per_condition(value) -> bool:
     """Whether a value holds data per condition, also per group member."""
+    if isinstance(value, GroupsData):
+        return any(_per_condition(data) for data in value.values())
     if isinstance(value, list):
         return any(isinstance(item, ConditionResults) for item in value)
     return isinstance(value, ConditionResults)
@@ -261,16 +264,36 @@ def _of_condition(value, name):
     """Return the data of one condition, for group members as a list.
 
     Group members without the condition, e.g. of a condition set not defining
-    it, are left out.
+    it, are left out, and so are groups without any such member.
     """
+    if isinstance(value, GroupsData):
+        groups = {group: _of_condition(data, name) for group, data in value.items()}
+        return GroupsData(
+            {
+                group: data
+                for group, data in groups.items()
+                if data is not None and not (isinstance(data, list) and not data)
+            }
+        )
     if isinstance(value, list):
-        members = (_of_condition(item, name) for item in value)
-        return [data for data in members if data is not None]
+        members = [_of_condition(item, name) for item in value]
+        found = [data for data in members if data is not None]
+        if not isinstance(value, GroupData):
+            return found
+        recordings = (
+            recording
+            for data, recording in zip(members, value.recordings, strict=True)
+            if data is not None
+        )
+        return GroupData(found, recordings)
     return value.get(name)
 
 
 def input_conditions(value) -> list[str]:
     """Return the condition names of data per condition, also of group members."""
+    if isinstance(value, GroupsData):
+        names = (name for data in value.values() for name in input_conditions(data))
+        return list(dict.fromkeys(names))
     if isinstance(value, list):
         return list(dict.fromkeys(name for member in value for name in member))
     return list(value)
@@ -281,9 +304,9 @@ def all_conditions(value):
 
     The data of group members is regrouped to lists per condition.
     """
-    if not isinstance(value, list):
+    if not isinstance(value, list | GroupsData):
         return value
-    names = dict.fromkeys(name for item in value for name in item)
+    names = input_conditions(value)
     return ConditionResults({name: _of_condition(value, name) for name in names})
 
 
@@ -292,10 +315,10 @@ def as_list(value) -> list:
 
     The data of routes and conditions, a dict each, is put in one list.
     """
-    if isinstance(value, ConditionResults | RouteResults):
+    if isinstance(value, ConditionResults | RouteResults | GroupsData):
         return [item for data in value.values() for item in as_list(data)]
     # Not lists with more information, e.g. SourceSpaces
-    return list(value) if type(value) in (list, tuple) else [value]
+    return list(value) if type(value) in (list, tuple, GroupData) else [value]
 
 
 def call_per_condition(

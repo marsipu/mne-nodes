@@ -92,8 +92,6 @@ class PlotNode(FunctionNode):
         layout.addWidget(self._view_frame)
         self.view_proxy = NodeProxyWidget(self, self)
         self.view_proxy.setWidget(panel)
-        # The parameters below would be drawn over the opened list of views.
-        self.view_proxy.setZValue(1)
         self.widgets.insert(0, self.view_proxy)
         self.parameter_frames[VIEW] = self._view_frame
         # Connections of inputs which the view doesn't use
@@ -217,6 +215,11 @@ class PlotNode(FunctionNode):
         if target_port.port_type == "out" and self.accepts(data, target_port):
             return data
         return super().matching_port(target_port)
+
+    def set_dataset(self, ct) -> None:
+        """Process another dataset of the pipeline, with its controller."""
+        super().set_dataset(ct)
+        self.parameter_frames[VIEW] = self._view_frame
 
     def connection_changed(self, input_port) -> None:
         """Choose a view for data of another type, and hide unused inputs."""

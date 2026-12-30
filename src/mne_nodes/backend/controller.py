@@ -20,6 +20,7 @@ from pathlib import Path, PureWindowsPath
 from time import perf_counter
 from types import ModuleType
 from typing import Any
+from uuid import uuid4
 
 import mne
 from filelock import FileLock, Timeout
@@ -66,6 +67,7 @@ from mne_nodes.backend.dataset_profile import (
     read_profile,
     write_profile,
 )
+from mne_nodes.backend.empty_room import find_empty_room
 from mne_nodes.backend.events import changed_event_id, events_from_raw, read_event_id
 from mne_nodes.backend.exception_handling import SetupCanceled
 from mne_nodes.backend.execution import build_command
@@ -144,6 +146,10 @@ from mne_nodes.logger import logger
 # Version 2 stores the settings of the dataset with it, see dataset_profile.py.
 PIPELINE_FORMAT_VERSION = 2
 
+
+# How a node processes a dataset, if the pipeline has several: with the same
+# parameters as for others, with its own ones, or not at all
+SAME, OWN, SKIP = "same", "own", "skip"
 
 # Classes of nodes named after their function in pipeline files
 NODE_CLASSES = ("FunctionNode", "CommandNode", "PlotNode", "CodeNode")
@@ -268,6 +274,8 @@ class Controller:
     """
 
     raw_datatypes: tuple[str, ...] = ("eeg", "meg", "ieeg")
+    # The key of a further dataset of the pipeline, see dataset_controller.py
+    dataset_key: str | None = None
 
     def __init__(
         self, config_path: str | Path | None = None, settings: Settings | None = None
@@ -275,6 +283,8 @@ class Controller:
         self.settings = settings or Settings()
         # The GUI subscribes to these; the controller never calls widgets.
         self.signals = ControllerSignals()
+        # The controllers of further datasets by key, see dataset_controller.py
+        self._datasets: dict[str, Controller] = {}
         # These hidden attributes should not be set directly
         self._config = deepcopy(default_config)
         self._config_path: Path | None = None
@@ -439,6 +449,9 @@ class Controller:
             # The shown graph belongs to the previous pipeline.
             if not keep_graph:
                 self.signals.pipeline_switched.emit()
+                for dataset in self._datasets.values():
+                    dataset._save_profile()
+                self._datasets = {}
             self.settings.set("deriv_root", None)
             self._bids_root_confirmation_pending = (
                 self._paths_config_path is not None and self.bids_root is not None
@@ -506,6 +519,7 @@ class Controller:
         """Forget the active pipeline file without saving it."""
         self._config_path = None
         self._config_lock = None
+        self._datasets = {}
         self._config = deepcopy(default_config)
         self._last_load = 0
         self._local_set = False
@@ -730,6 +744,9 @@ class Controller:
             ),
             reprompt_on_none=True,
         )
+        if not self._check_unused_root(new_root):
+            self.settings.set("bids_root", stored_root)
+            return
         # A missing stored root, e.g. after a device switch, may have moved here.
         moved = (
             previous_root is None
@@ -747,6 +764,104 @@ class Controller:
             self.settings.set("bids_root", stored_root)
             return
         self._activate_bids_root(new_root)
+
+    def dataset(self, key: str | None) -> "Controller":
+        """Return the controller of a dataset, this one for None.
+
+        See dataset_controller.py.
+        """
+        if key is None:
+            return self
+        if key not in self._datasets:
+            from mne_nodes.backend.dataset_controller import DatasetController
+
+            self._datasets[key] = DatasetController(self, key)
+        return self._datasets[key]
+
+    def add_dataset(self, bids_root: str | Path) -> "Controller | None":
+        """Add a further dataset to the pipeline and return its controller.
+
+        Returns None if the pipeline has the dataset already.
+        """
+        root = self._validate_existing_dir(bids_root, key="bids_root")
+        name = self._read_bids_dataset_name(root) or root.name
+        label = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        # Folders are stored by key for all pipelines, so keys are never reused.
+        key = f"{label or 'dataset'}-{uuid4().hex[:8]}"
+        dataset = self.dataset(key)
+        if not dataset._check_unused_root(root):
+            del self._datasets[key]
+            return None
+        dataset.bids_root = root
+        return dataset
+
+    def keep_datasets(self, keys: builtins.set[str]) -> None:
+        """Forget the further datasets of the pipeline that aren't in ``keys``.
+
+        Their folders stay known on this device.
+        """
+        datasets = self.get("datasets", {})
+        if datasets.keys() - keys:
+            self.set("datasets", {k: v for k, v in datasets.items() if k in keys})
+        nodes = self.get("dataset_nodes", {})
+        if nodes.keys() - keys - {""}:
+            kept = {k: v for k, v in nodes.items() if k in keys or not k}
+            self.set("dataset_nodes", kept)
+
+    def _dataset_node(self, function_name: str) -> dict[str, Any]:
+        """Return how a node processes this dataset, empty if like all others."""
+        nodes = self.get("dataset_nodes", {})
+        return nodes.get(self.dataset_key or "", {}).get(function_name, {})
+
+    def dataset_mode(self, function_name: str) -> str:
+        """Return whether a node processes this dataset, and with own parameters."""
+        return self._dataset_node(function_name).get("mode", SAME)
+
+    def set_dataset_mode(self, function_name: str, mode: str) -> None:
+        """Choose how a node processes this dataset, see ``dataset_mode``.
+
+        Own parameters start with the shared ones and are kept for later while
+        the node doesn't use them.
+        """
+        nodes = self.get("dataset_nodes", {})
+        settings = nodes.setdefault(self.dataset_key or "", {}).setdefault(
+            function_name, {}
+        )
+        settings["mode"] = mode
+        if mode == OWN and "parameters" not in settings:
+            values = self.get("parameters").get(function_name, {})
+            settings["parameters"] = {function_name: deepcopy(values)}
+        self.set("dataset_nodes", nodes)
+
+    def forget_dataset_node(self, function_name: str) -> None:
+        """Let a new node process all datasets, unlike an earlier one of its name."""
+        nodes = self.get("dataset_nodes", {})
+        removed = [settings.pop(function_name, None) for settings in nodes.values()]
+        if any(removed):
+            self.set("dataset_nodes", nodes)
+
+    def _check_unused_root(self, root: Path) -> bool:
+        """Tell the user if another dataset of the pipeline has this BIDS root."""
+        main = self.dataset_main
+        for key in (None, *main.get("datasets", {})):
+            other = main.dataset(key)
+            used = other._setting_folder("bids_root")
+            if (
+                other is not self
+                and used is not None
+                and used.resolve() == root.resolve()
+            ):
+                raise_user_attention(
+                    f"The pipeline already uses the dataset in {root}. Choose "
+                    "another one, or connect the nodes to its input node."
+                )
+                return False
+        return True
+
+    @property
+    def dataset_main(self) -> "Controller":
+        """The controller of the first dataset, which holds the pipeline."""
+        return self
 
     def _follow_moved_dataset(self, old_root: Path, new_root: Path) -> bool:
         """Let paths of a dataset moved to ``new_root`` follow it.
@@ -1146,6 +1261,7 @@ class Controller:
         snapshot._config = deepcopy(self._config)
         snapshot._profile = deepcopy(self.dataset_profile())
         snapshot._profile_dirty = False
+        snapshot._datasets = {}
         snapshot.function_meta = deepcopy(self.function_meta)
         snapshot._plot_metas = {}
         snapshot._config_path = None
@@ -1364,6 +1480,9 @@ class Controller:
                 if not self._profile_dirty:
                     # Read the profile again, too.
                     self._profile = None
+                for dataset in self._datasets.values():
+                    if not dataset._profile_dirty:
+                        dataset._profile = None
                 self._config = self._load_config()
                 self._last_load = perf_counter()
                 self._local_set = False
@@ -1378,6 +1497,8 @@ class Controller:
     def flush(self) -> bool:
         """Force writing the current config to disk and return whether it was."""
         self._save_profile()
+        for dataset in self._datasets.values():
+            dataset._save_profile()
         if self._config_path is None:
             logger.debug("Config path is not set. Skipping config flush.")
             return False
@@ -1595,9 +1716,10 @@ class Controller:
 
     def get_group_by(self, group_by):
         if group_by == "custom":
+            root = self.bids_root
             data = {
                 k: [
-                    path
+                    path.update(root=root)
                     for i in v
                     if not self.is_empty_room(path := get_bids_path_from_fname(i))
                 ]
@@ -1702,7 +1824,7 @@ class Controller:
                 f"No empty-room association for {recording.basename}: "
                 "select a participant MEG recording."
             )
-        empty_room = recording.find_empty_room(verbose=False)
+        empty_room = find_empty_room(recording)
         if empty_room is None:
             raise FileNotFoundError(
                 f"No associated empty-room recording for {recording.basename}."
@@ -2409,7 +2531,7 @@ class Controller:
                 return legacy[parameter_name]
             return self.get_default(parameter_name, function_name)
 
-        parameters = self.get("parameters")
+        parameters = self._stored_parameters(function_name, parameter_name)
         values = self._parameter_values(parameters, function_name, parameter_name)
         if parameter_name not in values:
             # logger.debug(
@@ -2423,9 +2545,19 @@ class Controller:
 
     def has_parameter(self, parameter_name: str, function_name: str) -> bool:
         """Whether a value of a parameter is stored."""
-        parameters = self.get("parameters")
+        parameters = self._stored_parameters(function_name, parameter_name)
         values = self._parameter_values(parameters, function_name, parameter_name)
         return parameter_name in values
+
+    def _stored_parameters(self, function_name: str, parameter_name: str) -> dict:
+        """Return the parameters by node which have those of a node for this dataset.
+
+        The view of a plot node is the same for all datasets.
+        """
+        settings = self._dataset_node(function_name)
+        if settings.get("mode") == OWN and parameter_name != VIEW:
+            return settings["parameters"]
+        return self.get("parameters")
 
     def _parameter_values(
         self, parameters: dict, function_name: str, parameter_name: str
@@ -2438,7 +2570,8 @@ class Controller:
         values = parameters.setdefault(function_name, {})
         if parameter_name == VIEW or not self.is_plot_node(function_name):
             return values
-        return values.setdefault(values.get(VIEW) or DATA, {})
+        view = self.get("parameters").get(function_name, {}).get(VIEW)
+        return values.setdefault(view or DATA, {})
 
     def set_parameter(
         self, parameter_name: str, value: Any, function_name: str
@@ -2453,10 +2586,13 @@ class Controller:
             self._profile_dirty = True
             self._delayed_flush()
             return
-        parameters = self.get("parameters")
+        parameters = self._stored_parameters(function_name, parameter_name)
         values = self._parameter_values(parameters, function_name, parameter_name)
         values[parameter_name] = value
-        self.set("parameters", parameters)
+        if parameters is self.get("parameters"):
+            self.set("parameters", parameters)
+        else:
+            self.set("dataset_nodes", self.get("dataset_nodes"))
 
     def _condition_parameter(self, function_name: str) -> str | None:
         """Return the parameter of a node selecting conditions, if any."""
@@ -2506,7 +2642,7 @@ class Controller:
         return params
 
     def function_target(self, function_name: str) -> str | None:
-        """Return whether a node runs per recording ("file") or per "group"."""
+        """Return what a node runs for, one of ``run_levels.LEVELS``."""
         meta = self.get_function_meta(function_name)
         if meta.get("report"):
             per_group = self.parameter("report_per", function_name) == "group"
@@ -3696,20 +3832,31 @@ class Controller:
             base, index = match.group(1), match.group(2) or ""
             return nodes[base] + index if base in nodes else name
 
-        parameters = self.get("parameters")
-        for name, values in parameters.items():
-            if self.is_plot_node(name) and (view := values.get(VIEW)) in nodes:
-                values[VIEW] = nodes[view]
-            if self.is_plot_node(name):
-                for old in nodes.keys() & values.keys():
-                    values[nodes[old]] = values.pop(old)
-        self.set("parameters", {renamed(name): v for name, v in parameters.items()})
-        choices = self._condition_choices()
-        if any(renamed(name) != name for name in choices):
-            renamed_choices = {renamed(name): v for name, v in choices.items()}
-            choices.clear()
-            choices.update(renamed_choices)
-            self._profile_dirty = True
+        def rename_parameters(parameters: dict) -> dict:
+            for name, values in parameters.items():
+                if self.is_plot_node(name) and (view := values.get(VIEW)) in nodes:
+                    values[VIEW] = nodes[view]
+                if self.is_plot_node(name):
+                    for old in nodes.keys() & values.keys():
+                        values[nodes[old]] = values.pop(old)
+            return {renamed(name): v for name, v in parameters.items()}
+
+        self.set("parameters", rename_parameters(self.get("parameters")))
+        dataset_nodes = self.get("dataset_nodes", {})
+        for key, settings in dataset_nodes.items():
+            for node in settings.values():
+                if "parameters" in node:
+                    node["parameters"] = rename_parameters(node["parameters"])
+            dataset_nodes[key] = {renamed(name): v for name, v in settings.items()}
+        if dataset_nodes:
+            self.set("dataset_nodes", dataset_nodes)
+        for dataset in (self, *self._datasets.values()):
+            choices = dataset._condition_choices()
+            if any(renamed(name) != name for name in choices):
+                renamed_choices = {renamed(name): v for name, v in choices.items()}
+                choices.clear()
+                choices.update(renamed_choices)
+                dataset._profile_dirty = True
         node_config = deepcopy(self.get("node_config"))
         for node in node_config.get("nodes", {}).values():
             if node.get("class") in NODE_CLASSES:

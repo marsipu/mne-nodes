@@ -5,6 +5,7 @@ import time
 
 import pytest
 from qtpy.QtCore import Qt
+from qtpy.QtWidgets import QWidget
 
 from mne_nodes.backend.execution import Process, WorkerSignals
 from mne_nodes.backend.threads import map_threads
@@ -179,6 +180,23 @@ def test_worker_signals_deleted_in_main_thread(qtbot):
     del worker
     qtbot.waitUntil(lambda: bool(threads))
     assert threads == [get_ident()]
+
+
+@pytest.mark.parametrize("dropped_early", [False, True])
+def test_background_task_releases_window(qtbot, dropped_early):
+    """A task must not delete its window, which would delete the task twice."""
+    window = QWidget()
+    results, deleted = [], []
+    window.destroyed.connect(lambda: deleted.append(True))
+    task = BackgroundTask(window, lambda: 1, title="Work")
+    task.finished.connect(results.append)
+    del task
+    if not dropped_early:
+        qtbot.waitUntil(lambda: bool(results))
+        assert not deleted
+    del window
+    qtbot.waitUntil(lambda: bool(deleted))
+    assert results == [1]
 
 
 def test_ui_response_workers(qtbot, monkeypatch):

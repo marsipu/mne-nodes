@@ -49,7 +49,8 @@ class _Console:
 @pytest.fixture
 def console(viewer, ct, qtbot, monkeypatch):
     monkeypatch.setattr(
-        "mne_nodes.backend.pipeline_script.Pipeline", lambda _path: Pipeline(ct)
+        "mne_nodes.backend.pipeline_script.Pipeline",
+        lambda _path, dataset=None: Pipeline(ct),
     )
     viewer.data_console = _Console(ct)
     qtbot.addWidget(viewer.data_console.sidebar)

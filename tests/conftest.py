@@ -1,4 +1,3 @@
-import faulthandler
 import json
 import subprocess
 import sys
@@ -221,7 +220,6 @@ def create_test_controller(settings, tmp_path, monkeypatch):
     settings.set("bids_root", bids_root)
 
     # Create Controller
-    faulthandler.enable()
     controller = Controller(settings=settings)
     controller.config_path = tmp_path / "test_config.json"
     controller.set("name", "test")
