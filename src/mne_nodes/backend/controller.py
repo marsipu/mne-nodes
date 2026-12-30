@@ -67,6 +67,7 @@ from mne_nodes.backend.dataset_profile import (
     read_profile,
     write_profile,
 )
+from mne_nodes.backend.empty_room import find_empty_room
 from mne_nodes.backend.events import changed_event_id, events_from_raw, read_event_id
 from mne_nodes.backend.exception_handling import SetupCanceled
 from mne_nodes.backend.execution import build_command
@@ -1823,7 +1824,7 @@ class Controller:
                 f"No empty-room association for {recording.basename}: "
                 "select a participant MEG recording."
             )
-        empty_room = recording.find_empty_room(verbose=False)
+        empty_room = find_empty_room(recording)
         if empty_room is None:
             raise FileNotFoundError(
                 f"No associated empty-room recording for {recording.basename}."
