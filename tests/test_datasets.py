@@ -258,6 +258,7 @@ def test_run_second_dataset(ct, nodeviewer, second, monkeypatch):
 PLUGIN = """
 import json
 import os
+import time
 from pathlib import Path
 
 from mne_nodes import average_subjects
@@ -272,6 +273,12 @@ def log(name, value):
 
 
 def measure(raw, scale=1):
+    log("begin", scale)
+    # Only continues if another process works on a recording at the same time.
+    end = time.monotonic() + 40
+    while len([*LOG.glob("begin-*")]) < 2:
+        assert time.monotonic() < end, "The recordings do not run in parallel."
+        time.sleep(0.1)
     return log("measure", scale)
 
 
@@ -452,8 +459,6 @@ def test_datasets_together(ct, nodeviewer, second, joint_nodes, monkeypatch, tmp
         return [json.loads(x) for f in files for x in f.read_text().splitlines()]
 
     assert sorted(logged("measure")) == [1, 5]
-    # Recordings of both datasets were processed in parallel.
-    assert len([*(tmp_path / "plugin" / "log").glob("measure-*")]) == 2
     assert logged("only_second") == [1]
     assert logged("participant") == [[1, 5]]
     labels = list(joint.labels.values())
