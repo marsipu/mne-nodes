@@ -119,6 +119,11 @@ class BrainControls(QWidget):
         subscribe(brain, "time_change", self._time_changed)
         subscribe(brain, "playback_speed", self._speed_changed)
         subscribe(brain, "colormap_range", self._limits_changed)
+        subscribe(brain, "vertex_select", self._labels_changed)
+        with suppress(KeyError, AttributeError):
+            # It sends no event.
+            clear = brain._renderer.actions["clear"]._action
+            clear.triggered.connect(lambda: self._changed(brain, "labels", set()))
         for name in _WIDGETS:
             widget = getattr(brain.widgets.get(name), "_widget", None)
             for signal in ("floatValueChanged", "valueChanged", "currentTextChanged"):
@@ -156,11 +161,47 @@ class BrainControls(QWidget):
         }
         self._changed(event.source, "limits", limits)
 
+    @staticmethod
+    def _picked_labels(brain) -> set[str]:
+        """Return the names of the labels selected in a brain."""
+        return {
+            labels[index].name
+            for hemi, labels in brain._annotation_labels.items()
+            for index in brain._picked_patches[hemi]
+        }
+
+    def _labels_changed(self, event) -> None:
+        # Selected vertices are not shared, as they differ between subjects.
+        if event.source.traces_mode == "label":
+            self._changed(event.source, "labels", self._picked_labels(event.source))
+
+    def _select_labels(self, brain, names: set[str]) -> None:
+        """Select these labels of the atlas of a brain and no others."""
+        from mne.viz.ui_events import VertexSelect, publish
+
+        if getattr(brain, "traces_mode", None) != "label":
+            return
+        # Selecting a selected label again deselects it.
+        different = self._picked_labels(brain) ^ names
+        for hemi, labels in brain._annotation_labels.items():
+            for label in labels:
+                if label.name in different and len(label.vertices):
+                    vertex = label.vertices[0]
+                    # Small labels can have no sources in some of the brains.
+                    with suppress(ValueError):
+                        publish(brain, VertexSelect(hemi=hemi, vertex_id=vertex))
+
     def _changed(self, source, name: str, value) -> None:
         """Apply a change made in one brain to the others."""
         if self._applying or not any(source is brain for brain in self.brains):
             return
-        self._changes.setdefault(self._node, {})[name] = value
+        changes = self._changes.setdefault(self._node, {})
+        if name == "annotation":
+            # Another atlas has other labels.
+            changes.pop("labels", None)
+        # The last change comes last, so labels follow their atlas.
+        changes.pop(name, None)
+        changes[name] = value
         for brain in self.brains:
             if brain is not source:
                 self._apply(brain, name, value)
@@ -181,6 +222,8 @@ class BrainControls(QWidget):
                 publish(brain, PlaybackSpeed(speed=value))
             elif name == "limits":
                 self._set_limits(brain, value)
+            elif name == "labels":
+                self._select_labels(brain, value)
             elif brain.widgets.get(name) is not None:
                 brain.widgets[name].set_value(value)
         finally:

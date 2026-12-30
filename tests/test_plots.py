@@ -234,6 +234,7 @@ def test_brains_share_controls(qtbot, monkeypatch):
     import mne
     import numpy as np
     import pyvista
+    from mne.viz.ui_events import VertexSelect, publish
 
     from mne_nodes.gui.plot_manager import PlotManager
     from tests.conftest import tiny_derivatives_root
@@ -269,6 +270,15 @@ def test_brains_share_controls(qtbot, monkeypatch):
     first.update_lut(fmax=8)
     assert second._current_time == first._current_time == pytest.approx(0.2)
     assert (second._surf, second._data["fmax"]) == ("white", 8)
+    # A label selected in one brain is selected in the others.
+    first.widgets["annotation"].set_value("aparc")
+    select = VertexSelect(hemi="lh", vertex_id=50)
+    label = first._annotation_labels["lh"][first._vertex_to_label_id["lh"][50]]
+    publish(first, select)
+    assert controls._picked_labels(second) == {label.name}
+    publish(second, select)
+    assert controls._picked_labels(first) == set()
+    publish(second, select)
     # Closing the brain whose controls are shown leaves those of another one.
     manager.plots[0].window.close()
     qtbot.waitUntil(lambda: len(manager.plots) == 2)
@@ -276,6 +286,9 @@ def test_brains_share_controls(qtbot, monkeypatch):
     # The conditions of the other subject are compared now.
     assert controls.brains == [second, later]
     assert later._current_time == pytest.approx(0.2)
+    assert controls._picked_labels(later) == {label.name}
+    second._renderer.actions["clear"]._action.trigger()
+    assert controls._picked_labels(later) == set()
     manager.close()
 
 

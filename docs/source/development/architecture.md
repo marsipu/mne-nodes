@@ -136,7 +136,7 @@ taken over with the same labels after the function returned.
 the original windows. Workers for parallel recordings send pickled copies of their
 Matplotlib figures to it. Other windows can't be copied, so workers send the arguments
 of the plot function and the run calls it again. `gui.brain_controls` moves the controls
-of one brain next to the plots and applies its changes to all brains shown. With
+of one brain next to the plots and applies its changes, also of the selected labels, to all brains shown. With
 `backend.plot_windows`, the app counts and closes the windows of all processes of a
 run through a temporary folder.
 

@@ -174,6 +174,11 @@ def init_plotting() -> None:
     warnings.filterwarnings(
         "ignore", "libpyside: Failed to disconnect", category=RuntimeWarning
     )
+    # MNE shows it when the surface of a brain with selected labels changes. They do move
+    # with the surface, only foci don't.
+    warnings.filterwarnings(
+        "ignore", "Foci and label/annotation outlines", category=RuntimeWarning
+    )
     show = plt.show
 
     def show_nonblocking(*args, **kwargs):

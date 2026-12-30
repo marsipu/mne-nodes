@@ -68,7 +68,8 @@ authors. Versions up to 0.1.1 are described on the
 * The plots of a run open next to each other in one window, where you compare them e.g.
   by route, condition, recording, task or subject. This includes Matplotlib figures, 3D
   plots and the Qt data browser of MNE, also of recordings processed in parallel. Lines
-  and brains can get the same scale, and brains share one sidebar with their controls.
+  and brains can get the same scale, and brains share one sidebar with their controls and
+  the labels you select.
   Disable
   **Compare plots in one window** in the settings to open each plot
   in a window of its own as before. Plot windows follow the theme of mne-nodes. See

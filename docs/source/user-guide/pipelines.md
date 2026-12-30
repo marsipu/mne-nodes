@@ -297,8 +297,9 @@ color limits.
 
 Brains next to each other share one sidebar. The time, playback, color limits,
 orientation, surface and all other settings there apply to all of them, also to those
-you select later, e.g. of another condition. You can still turn each brain on its own
-with the mouse.
+you select later, e.g. of another condition. If you choose an atlas under **Annotation**
+and click on a label, it is selected in all of them. You can still turn each brain on its
+own with the mouse.
 
 Plot windows use the theme of mne-nodes from the [settings](settings.md) when the run
 starts. The figures of Matplotlib and the background of 3D plots keep their own colors.
