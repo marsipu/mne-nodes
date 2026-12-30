@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import mne
 import numpy as np
@@ -109,6 +110,8 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
     ct.set_parameter("tmax", 0.4, "make_epochs")
     ct.set_parameter("condition", ["auditory", "visual"], "compute_evoked")
 
+    ct.set_parameter("open_report", False, "html_report")
+    ct.set_parameter("open_report", False, "html_report-1")
     ct.set_view("plot", "Evoked.plot_joint")
     ct.set_parameter("title", "Joint plot", "plot")
     ct.set_view("plot-1", "plot_compare_evokeds")
@@ -162,9 +165,23 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
             | {"condition_inputs": ["data"], "output_ports": {}},
             # Views calling a method of the data and a function
             *(
-                node(name, {"data": (["compute_evoked"], ["evoked"])}, {})
-                | {"condition_inputs": ["data"], "output_ports": {}}
+                node(
+                    name,
+                    {"data": (["compute_evoked"], ["evoked"])},
+                    {"figures": ["html_report"]},
+                )
+                | {"condition_inputs": ["data"]}
                 for name in ("plot", "plot-1")
+            ),
+            node(
+                "html_report",
+                {
+                    "contents": (
+                        ["tiny_bids", "make_epochs", "plot", "plot-1"],
+                        ["events", "epochs", "figures", "figures"],
+                    )
+                },
+                {},
             ),
         ],
         "group": [
@@ -174,8 +191,11 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
                 {"evoked": []},
                 checked=True,
             ),
-            # Reports need mne-nodes and are left out.
-            node("html_report", {"contents": (["compute_evoked"], ["evoked"])}, {}),
+            node(
+                "html_report-1",
+                {"contents": (["compute_evoked", "plot"], ["evoked", "figures"])},
+                {},
+            ),
         ],
     }
     sequence["group"][0]["condition_inputs"] = ["evoked"]
@@ -186,8 +206,8 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
     results = tmp_path / "standalone"
     code = StandaloneCodeGenerator(ct, sequence, results_root=results).code
     assert "mne_nodes" not in code
-    assert '.plot_joint(title="Joint plot")' in code
-    assert "mne.viz.plot_compare_evokeds(" in code
+    assert ".plot_joint," in code and 'title="Joint plot"' in code
+    assert "mne.viz.plot_compare_evokeds," in code
     # The plot of arrays is written into the script.
     assert 'def draw_plot_2(y, title="Array", tstep=0.1):' in code
     script = tmp_path / "standalone_pipeline.py"
@@ -206,6 +226,19 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
         check=False,
     )
     assert process.returncode == 0, process.stderr + "\n\n" + code
+    # Reports show the results per route and condition, and of each recording.
+    title = Path(recording).stem
+    for label, contents in {
+        "htmlReport": ("Dataset: events", "make_epochs: ", "plot-1"),
+        "groupHtmlReport1": (
+            f"compute_evoked: filter_raw: auditory: {title}",
+            f"plot: {title}: filter_raw: auditory",
+        ),
+    }.items():
+        report = next(results.rglob(f"*_desc-{label}_report.html"))
+        text = report.read_text(encoding="utf-8")
+        assert all(content in text for content in contents)
+    assert "is missing in the report" not in process.stdout
     # Its results match those of mne-nodes, saved under the same names.
     expected = sorted(deriv_root.rglob("*ave.fif"))
     assert {path.name for path in expected} == {

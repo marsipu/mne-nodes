@@ -80,7 +80,8 @@ authors. Versions up to 0.1.1 are described on the
   [When plots open](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#when-plots-open).
 * Create an HTML report per recording or group with the new node `html_report`.
   Connect results of any type and the new **figures** output of plot nodes. The report
-  also lists the parameters used and opens in your browser. See
+  also lists the parameters used and opens in your browser. Standalone Python scripts
+  create reports, too. See
   [Create reports](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#create-reports).
 * Save the plots of a run as images with the new **Save** button of plot nodes, in the
   folder `plots` of the results. Matplotlib figures can be saved as PNG, PDF or SVG, 3D

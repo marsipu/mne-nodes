@@ -85,7 +85,11 @@ parameters that differ from the functions' defaults, the selected recordings and
 groups, event IDs, the conditions each node runs for and the paths of the
 dataset. Reading and saving results is written out with MNE's functions, and
 the nodes are imported from their plugins.
-[Report nodes](pipelines.md#create-reports) and the buttons to [save or hide plots](derivatives.md#save-plots) are left out, as they need mne-nodes:
+[Reports](pipelines.md#create-reports) are written with `mne.Report`. They contain the
+script instead of a list of parameters, open in the browser if there is only one, and get
+no overview page. Reports per group need **Save** turned on for the results they show. The
+buttons to [save or hide plots](derivatives.md#save-plots) are left out, as they need
+mne-nodes:
 
 ```python
 from my_plugin import compute_evoked, filter_raw, make_epochs

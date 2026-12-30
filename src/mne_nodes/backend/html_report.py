@@ -20,15 +20,14 @@ from typing import Any
 from mne_nodes.backend import process_log
 from mne_nodes.backend.conditions import ConditionResults
 from mne_nodes.backend.function_meta import expand_plugin_config
+from mne_nodes.backend.report_contents import add_data
 from mne_nodes.backend.report_figures import ReportFigures
 from mne_nodes.backend.routes import RouteResults
 from mne_nodes.backend.run_errors import FailedResult, describe
 
 REPORT_SUFFIX = "report"
 OVERVIEW_NAME = "reports.html"
-# Points in time shown as topographies per evoked, to keep reports small
-_N_TIME_POINTS = 5
-_MAX_ROWS = 200
+# Longer parameters are cut, to keep reports small
 _MAX_TEXT = 5000
 
 
@@ -177,106 +176,22 @@ def _parts(title: str, data, members: list[str]) -> list[tuple[str, Any]]:
 
 def _add(report, title: str, data, context: ReportContext) -> None:
     """Add data by its type."""
-    import mne
-    import numpy as np
-    import pandas as pd
-    from matplotlib.figure import Figure
-
     if isinstance(data, ReportFigures):
         _add_figures(report, title, data)
-    elif isinstance(data, mne.io.BaseRaw):
-        report.add_raw(data, title, psd=context.raw_psd)
-    elif isinstance(data, mne.BaseEpochs):
-        report.add_epochs(data, title)
-    elif isinstance(data, mne.Evoked) or _all(data, mne.Evoked):
-        evokeds = [data] if isinstance(data, mne.Evoked) else list(data)
-        titles = [title]
-        if len(evokeds) > 1:
-            titles = [
-                f"{title}: {evoked.comment or number}"
-                for number, evoked in enumerate(evokeds, 1)
-            ]
-        points = min(_N_TIME_POINTS, *(len(evoked.times) for evoked in evokeds))
-        report.add_evokeds(evokeds, titles=titles, n_time_points=points)
-    elif isinstance(data, mne.preprocessing.ICA):
-        report.add_ica(data, title, inst=None)
-    elif isinstance(data, mne.Covariance):
-        report.add_covariance(data, info=context.load_info(), title=title)
-    elif isinstance(data, mne.Forward):
-        report.add_forward(data, title, subjects_dir=context.subjects_dir)
-    elif isinstance(data, mne.minimum_norm.InverseOperator):
-        report.add_inverse_operator(data, title, subjects_dir=context.subjects_dir)
-    elif isinstance(data, mne.Transform):
-        report.add_trans(
-            data,
-            info=context.load_info(),
-            title=title,
-            subject=context.load_subject(),
-            subjects_dir=context.subjects_dir,
-        )
-    elif isinstance(data, mne.SourceEstimate):
-        report.add_stc(
-            data,
-            title,
-            subject=data.subject or context.load_subject(),
-            subjects_dir=context.subjects_dir,
-            n_time_points=_N_TIME_POINTS,
-        )
-    elif _is_events(data):
-        sfreq = context.load_info()["sfreq"]
-        report.add_events(data, title, sfreq=sfreq)
-    elif isinstance(data, Figure) or _all(data, Figure):
-        report.add_figure(data, title)
-    elif isinstance(data, mne.time_frequency.AverageTFR):
-        _add_plot(report, title, data.plot_joint(show=False))
-    elif isinstance(data, mne.time_frequency.EpochsTFR):
-        _add_plot(report, title, data.average().plot_joint(show=False))
-    elif isinstance(data, mne.time_frequency.spectrum.BaseSpectrum):
-        _add_plot(report, title, data.plot(show=False))
-    elif isinstance(data, pd.DataFrame | pd.Series):
-        table = pd.DataFrame(data)
-        report.add_html(table.head(_MAX_ROWS).to_html(), title)
-        if len(table) > _MAX_ROWS:
-            _add_text(report, f"The first {_MAX_ROWS} of {len(table)} rows.", title)
-    elif hasattr(data, "_repr_html_") and not isinstance(data, np.ndarray):
-        report.add_html(data._repr_html_(), title)
-    else:
-        text = str(data)
-        if len(text) > _MAX_TEXT:
-            text = f"{text[:_MAX_TEXT]} ..."
-        if isinstance(data, np.ndarray):
-            text = f"Array of {' x '.join(map(str, data.shape))}\n{text}"
-        report.add_html(f"<pre>{html.escape(text)}</pre>", title)
-
-
-def _all(data, data_type) -> bool:
-    return (
-        isinstance(data, list | tuple)
-        and bool(data)
-        and all(isinstance(item, data_type) for item in data)
-    )
-
-
-def _is_events(data) -> bool:
-    import numpy as np
-
-    return (
-        isinstance(data, np.ndarray)
-        and data.ndim == 2
-        and data.shape[1] == 3
-        and np.issubdtype(data.dtype, np.integer)
+        return
+    add_data(
+        report,
+        title,
+        data,
+        info=context.load_info,
+        subject=context.load_subject,
+        subjects_dir=context.subjects_dir,
+        raw_psd=context.raw_psd,
     )
 
 
 def _add_text(report, text: str, title: str) -> None:
     report.add_html(f"<p>{html.escape(text)}</p>", title)
-
-
-def _add_plot(report, title: str, figure) -> None:
-    import matplotlib.pyplot as plt
-
-    report.add_figure(figure, title)
-    plt.close(figure)
 
 
 def _add_figures(report, title: str, figures: ReportFigures) -> None:

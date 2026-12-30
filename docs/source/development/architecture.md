@@ -167,7 +167,8 @@ output. Plot nodes (see `function_meta.offers_figures`) offer an additional outp
 is connected. The generated script then calls them with `capture_figures=True` and
 `backend.report_figures` takes images of their figures, saved in a zip file for later runs
 and groups. Paths of reports are sent like the status, from workers to the run and from
-there to the app, which opens them. Standalone scripts leave out reports.
+there to the app, which opens them. `backend.report_contents` adds data by its type with
+MNE-Python only, so standalone scripts contain its code and create the same sections.
 
 ### Plot node
 
