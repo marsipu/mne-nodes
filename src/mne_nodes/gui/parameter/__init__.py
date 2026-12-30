@@ -4,7 +4,9 @@ from .array_gui import ArrayGui
 from .bool_gui import BoolGui
 from .callable_gui import CallableGui
 from .checklist_gui import CheckListGui
+from .code_gui import CodeGui
 from .color_gui import ColorDictGui, ColorGui
+from .colormap_gui import ColormapGui
 from .combo_gui import ComboGui
 from .condition_gui import ConditionGui
 from .dataframe_gui import DataFrameGui
@@ -29,8 +31,10 @@ __all__ = [
     "BoolGui",
     "CallableGui",
     "CheckListGui",
+    "CodeGui",
     "ColorDictGui",
     "ColorGui",
+    "ColormapGui",
     "ComboGui",
     "ConditionGui",
     "DataFrameGui",

@@ -6,7 +6,8 @@ import time
 import pytest
 from qtpy.QtCore import Qt
 
-from mne_nodes.backend.execution import Process
+from mne_nodes.backend.execution import Process, WorkerSignals
+from mne_nodes.backend.threads import map_threads
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.console import ConsoleWidget
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
@@ -113,6 +114,54 @@ def test_background_task_dialog(qtbot):
     qtbot.mouseClick(dialog.cancel_bt, Qt.MouseButton.LeftButton)
     assert not dialog.isVisible()
     assert owner.close()
+
+
+def test_map_threads():
+    """Keep the order, stop after errors or canceling and restore the log level."""
+    from threading import Barrier
+
+    import mne
+
+    signals = WorkerSignals()
+    progress = []
+    signals.pgbar_n.connect(progress.append, Qt.ConnectionType.DirectConnection)
+    barrier = Barrier(4)
+    level = mne.utils.logger.level
+
+    def work(item):
+        # Passes only if 4 items are processed at the same time.
+        barrier.wait(5)
+        with mne.use_log_level("ERROR" if item % 2 else "DEBUG"):
+            time.sleep(0.01 * (4 - item % 4))
+        return item
+
+    assert map_threads(work, range(8), worker_signals=signals, n_threads=4) == [
+        *range(8)
+    ]
+    assert progress == [*range(1, 9)]
+    assert mne.utils.logger.level == level
+
+    done = []
+
+    def fail(item):
+        done.append(item)
+        if item == 1:
+            raise ValueError("Unreadable")
+        time.sleep(0.01)
+
+    with pytest.raises(ValueError, match="Unreadable"):
+        map_threads(fail, range(100), n_threads=2)
+    assert len(done) < 100
+
+    def cancel(item):
+        signals.was_canceled = item == 2
+        return item
+
+    assert map_threads(cancel, range(9), worker_signals=signals, n_threads=1) == [
+        0,
+        1,
+        2,
+    ]
 
 
 def test_worker_signals_deleted_in_main_thread(qtbot):

@@ -1,6 +1,10 @@
 import os
 import sys
 
+from mne_nodes.backend.current_call import current_condition, current_recording
+
+__all__ = ["current_condition", "current_recording"]
+
 # Use PySide6 even if other Qt bindings (e.g. PyQt5) are installed.
 # A QT_API set by the user (e.g. "pyqt6") takes precedence.
 os.environ.setdefault("QT_API", "pyside6")

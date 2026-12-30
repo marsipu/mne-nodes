@@ -401,6 +401,7 @@ QPushButton:default:hover, QPushButton[primary="true"]:hover { border-color: $te
 QPushButton[primary="true"]:disabled {
     background: $surface; color: $text_disabled; border-color: $border;
 }
+QLabel[warning="true"] { color: $warning; }
 QPushButton[attention="true"] { border: 2px solid $warning; }
 QToolButton {
     background: transparent; border: 1px solid transparent; border-radius: 5px;
@@ -719,6 +720,16 @@ def set_app_theme() -> None:
     qta.set_defaults(color=_current["text"], color_disabled=_current["text_disabled"])
     # The small logo is used where the letters of the large one are not legible.
     app.setWindowIcon(QIcon(logo_path("icon")))
+
+
+def set_plot_theme() -> None:
+    """Apply the colors of the theme to the plot windows of a run.
+
+    They belong to other packages, so they keep their fonts and layout.
+    """
+    app = QApplication.instance()
+    app.setStyle("Fusion")
+    app.setPalette(get_palette(resolve_theme_name()))
 
 
 @cache

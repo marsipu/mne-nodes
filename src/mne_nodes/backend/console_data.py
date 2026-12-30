@@ -135,6 +135,7 @@ def _computation(controller, nodes, outputs, items, target, worker_signals) -> d
         "name": CONSOLE,
         "inputs": {source.key: [source.node] for source in outputs},
         "input_ports": {source.key: [source.port] for source in outputs},
+        "input_types": _source_types(controller, nodes, outputs),
         "dataset_inputs": [source.key for source in outputs if source.dataset],
         "condition_inputs": [source.key for source in outputs if source.per_condition],
         "outputs": {},
@@ -163,6 +164,8 @@ def _computation(controller, nodes, outputs, items, target, worker_signals) -> d
                 {
                     **node.description,
                     "checked": False,
+                    "save_figures": False,
+                    "show_figures": True,
                     "run_items": plan.runs[node.name],
                     "save_outputs_by_item": {},
                 }
@@ -174,13 +177,24 @@ def _computation(controller, nodes, outputs, items, target, worker_signals) -> d
     }
 
 
+def _source_types(controller, nodes, outputs) -> dict[str, list[str]]:
+    """Return the data types of ``outputs`` by key, see ``data_types``."""
+    descriptions = {node.name: node.description for node in nodes}
+    return {
+        source.key: CodeGenerator.result_types(
+            controller,
+            source.node,
+            source.port,
+            CodeGenerator.connected_types(controller, descriptions[source.node]),
+        )
+        for source in outputs
+        if source.node in descriptions
+    }
+
+
 def _with_all_outputs(controller, node: HistoryNode) -> HistoryNode:
     """Return ``node`` with every output that can be saved, also without Save."""
-    inputs = {
-        name: "raw" if ports[0] in controller.raw_types else ports[0]
-        for name, ports in node.description["input_ports"].items()
-        if ports
-    }
+    inputs = CodeGenerator.connected_types(controller, node.description)
     outputs = [
         output
         for output in controller.get_function_meta(node.name).get("outputs", {})
@@ -218,6 +232,7 @@ def _find_saved(controller, nodes, outputs, selection, worker_signals):
         )
     }
     targets = {node.name: node.target for node in nodes}
+    types = _source_types(controller, nodes, outputs)
     items = {}
     saved: dict[str, dict] = {}
     for source in outputs:
@@ -227,7 +242,7 @@ def _find_saved(controller, nodes, outputs, selection, worker_signals):
         found = saved[source.variable] = {}
         if source.dataset or controller.deriv_root is None:
             continue
-        ports = {"input_ports": {source.key: [source.port]}}
+        ports = {"input_ports": {source.key: [source.port]}, "input_types": types}
         match, fields, _ = CodeGenerator.resolve_read(
             controller, CONSOLE, source.key, ports, warn=False
         )

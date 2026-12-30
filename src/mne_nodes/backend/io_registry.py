@@ -161,10 +161,15 @@ def resolve_function_object(
     """
     module_name = func_meta.get("module_name")
 
-    def lookup(attribute):
-        found = getattr(plugin, attribute, None)
+    def attribute_of(module, path):
+        for attribute in path.split("."):
+            module = getattr(module, attribute, None)
+        return module
+
+    def lookup(path):
+        found = attribute_of(plugin, path)
         if found is None and module_name:
-            found = getattr(import_module(module_name), attribute, None)
+            found = attribute_of(import_module(module_name), path)
         return found
 
     class_name = func_meta.get("class_name")

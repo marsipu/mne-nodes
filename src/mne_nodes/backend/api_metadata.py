@@ -17,11 +17,13 @@ from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 import docstring_parser
 
+from mne_nodes.backend.data_types import ANY, CLASS_TYPES, NAMED_TYPES, list_type
 from mne_nodes.backend.function_parser import DEFAULT_TYPE_GUIS as default_type_guis
 from mne_nodes.backend.function_parser import TYPE_DEFAULTS as type_defaults
 from mne_nodes.backend.function_parser import (
     parse_docstring_type,
     reconcile_default_type,
+    split_top_level,
     strip_shape_annotations,
 )
 from mne_nodes.backend.io import TypedJSONEncoder
@@ -52,6 +54,8 @@ RESERVED_NAMES = frozenset(
         "write_kwargs",
     }
 )
+
+_CONTAINERS = ("array", "dict", "list", "tuple")
 
 _CONDITIONAL_RETURN = re.compile(
     r"only\s+(?:be\s+)?returned|returned\s+only|if\s+requested|^if\b.*\breturned\b",
@@ -144,6 +148,21 @@ def derive_class_aliases(objects: Iterable[tuple[str, object]]) -> dict[str, lis
     return {key: sorted(names) for key, names in aliases.items()}
 
 
+def class_data_types(cls: type) -> list[str]:
+    """Return the data types of a class and its base classes, see ``data_types``."""
+    types = []
+    for base in cls.__mro__:
+        name = base.__name__.lower()
+        if name in CLASS_TYPES:
+            types.append(CLASS_TYPES[name])
+        elif not (
+            name.startswith("_") or "mixin" in name or base.__module__ == "builtins"
+        ):
+            # Classes like SpectrumArray only create the data from an array.
+            types.append(name.removesuffix("array") or name)
+    return list(dict.fromkeys(types))
+
+
 class ApiMetadataBuilder:
     """Build function metadata with configurable object and port aliases."""
 
@@ -157,6 +176,12 @@ class ApiMetadataBuilder:
         always_input_names: set[str] | None = None,
         group_functions: set[str] | None = None,
         missing_types: dict[str, set[str]] | None = None,
+        loose_types: dict[str, str] | None = None,
+        documented_types: dict[str, str] | None = None,
+        widget_names: set[str] | None = None,
+        replaced_names: dict[str, str] | None = None,
+        data_names: set[str] | None = None,
+        value_names: set[str] | None = None,
     ) -> None:
         self.class_alias = class_alias if class_alias is not None else {}
         self.io_read_entries = io_read_entries if io_read_entries is not None else []
@@ -169,6 +194,20 @@ class ApiMetadataBuilder:
         self.missing_types = (
             missing_types if missing_types is not None else defaultdict(set)
         )
+        # Classes documented for all classes with the same data type
+        self.loose_types = loose_types if loose_types is not None else {}
+        # Corrected type descriptions by argument or "function:argument"
+        self.documented_types = documented_types if documented_types is not None else {}
+        # Settings without an input, though outputs have the same name
+        self.widget_names = widget_names if widget_names is not None else set()
+        # Arrays and containers which are only connected, never entered, and
+        # objects for which a value like a name or position can be entered
+        self.data_names = data_names if data_names is not None else set()
+        self.value_names = value_names if value_names is not None else set()
+        # Legacy arguments that can't be passed together with their replacement
+        self.replaced_names = replaced_names if replaced_names is not None else {}
+        # The data types of classes, most specific first, see class_data_types
+        self.class_types: dict[str, list[str]] = {}
 
     def _accepted_aliases(self, name):
         """Return class-derived and hardcoded aliases, keeping the port name first."""
@@ -190,7 +229,7 @@ class ApiMetadataBuilder:
     def _accepted_names_from_type_name(self, type_name):
         if not type_name:
             return []
-        types = re.split(r"\s*\|\s*|\s+or\s+|,", type_name)
+        types = split_top_level(type_name, r"\s*\|\s*|\s+or\s+|,")
         return self._accepted_names_from_types([type.strip() for type in types])
 
     def _is_class_alias(self, name):
@@ -218,86 +257,305 @@ class ApiMetadataBuilder:
         # Skip parameters that don't have a valid name (e.g. *args, **kwargs)
         if not param.arg_name or not param.arg_name.isidentifier():
             return
-        # Get default from inspection signature
         default = sig.parameters[param.arg_name].default
         optional = default is not inspect.Parameter.empty
         parsed = parse_docstring_type(param.type_name)
-        types = parsed["types"]
-        options = parsed["options"]
-        array_dtypes = parsed["array_dtypes"]
-        is_dual_tuple = parsed["is_dual_tuple"]
         # Only use the type description's default if the signature had none.
-        if (
-            default is inspect.Parameter.empty
-            and parsed["default"] is not inspect.Parameter.empty
-        ):
+        if not optional:
             default = parsed["default"]
-        none_select = parsed["none_select"] or default is None
-        # Non-primitive types (object references) are treated as node inputs.
-        non_primitive = [t for t in types if t not in default_type_guis]
-        # A name matching a known class/io/hard alias only forces a param into being an
-        # input when its type isn't already a clean, GUI-backed primitive (e.g.
-        # "DataFrame") or is a container commonly used for pipeline data (e.g.
-        # array-typed "events"); this avoids sweeping in unrelated params that
-        # merely share a name with an alias (e.g. Epochs' "proj" bool vs.
-        # Projection's "proj"/"projs", or "metadata" vs. the DataFrame class).
-        container_types = ("array", "dict", "list", "tuple")
-        force_input = param.arg_name in self.always_input_names
-        if not force_input and (
-            not types or non_primitive or any(t in container_types for t in types)
-        ):
-            force_input = (
-                self._is_class_alias(param.arg_name)
-                or self._is_known_io_name(param.arg_name)
-                or param.arg_name.lower() in self.hard_aliases
-            )
-        if force_input or len(types) == 0 or len(non_primitive) > 0:
-            # Report only genuinely unrecognized types, not known object classes.
-            for t in non_primitive:
-                if not self._is_class_alias(t):
-                    self.missing_types.setdefault(t, set()).add(param.arg_name)
-            input_config = {
-                "accepted_ports": _accepted_names(
-                    param.arg_name,
-                    *self.hard_aliases.get(param.arg_name.lower(), []),
-                    *self._accepted_names_from_types(types),
-                ),
-                "optional": optional,
-            }
-            obj_config["inputs"][param.arg_name] = input_config
+        group = obj_config["target"] == "group"
+        port = self._input_config(param.arg_name, parsed, optional, group)
+        types = self._widget_types(param.arg_name, parsed, port is not None)
+        if port is not None:
+            obj_config["inputs"][param.arg_name] = port
+            types = self._entered_types(param.arg_name, port, types)
+        elif param.type_name and optional and not types and parsed["none_select"]:
+            # Documented as None only, e.g. "bw_method : None"
+            types = ["int", "float", "str"]
+        elif not types:
+            if not param.type_name or not optional:
+                obj_config["inputs"][param.arg_name] = {
+                    "accepted_ports": _accepted_names(
+                        param.arg_name,
+                        *self.hard_aliases.get(param.arg_name.lower(), []),
+                    ),
+                    "optional": optional,
+                }
+            # Other values, e.g. a class, can't be set in mne-nodes.
             return
+        if types:
+            obj_config["parameters"][param.arg_name] = self._parameter_config(
+                types, parsed, default, none_select=port is not None and not optional
+            )
+
+    def _entered_types(
+        self, name: str, port: dict[str, Any], types: list[str]
+    ) -> list[str]:
+        """Return the types of values to enter for an argument that is an input.
+
+        Data like a BEM solution is always connected, also if the function
+        accepts its file. Only settings can be entered instead, e.g. "auto".
+        """
+        if name in self.data_names:
+            return []
+        if name in self.value_names or set(port.get("types", [])) <= {"array"}:
+            return types
+        return [t for t in types if t not in {"path", "str", *_CONTAINERS}]
+
+    def _class_type(self, class_name: str) -> str:
+        """Return the data type of a class documented for an argument."""
+        name = class_name.lower()
+        loose = self.loose_types.get(name)
+        return loose or self.class_types.get(name, [CLASS_TYPES.get(name, name)])[0]
+
+    def _named_types(self, name: str, parsed: dict[str, Any]) -> list[str]:
+        """Return the types of data documented as a plain container, by its name.
+
+        E.g. ``events`` are documented as array and a forward solution as dict.
+        """
+        name = name.lower()
+        types = parsed["types"]
+        if "str" in types or any(t not in default_type_guis for t in types):
+            return []
+        if name.endswith("events") and "array" in types:
+            return ["events"]
+        plain = [t for t in types if t in _CONTAINERS and t != "array"]
+        # MNE-Python documents some of its classes as "list of dict".
+        elements = [e for t in plain for e in parsed["elements"].get(t, [])]
+        if not plain or any(element != "dict" for element in elements):
+            return []
+        if name in NAMED_TYPES:
+            return list(NAMED_TYPES[name])
+        if name in self.hard_aliases:
+            return [name, *self.hard_aliases[name]]
+        return [name] if name in self.class_types else []
+
+    def _input_config(
+        self, name: str, parsed: dict[str, Any], optional: bool, group: bool
+    ) -> dict[str, Any] | None:
+        """Return the port of an argument taking data of other nodes, if any."""
+        types = parsed["types"]
+        single = [t for t in types if t not in default_type_guis]
+        contained = [
+            element
+            for elements in parsed["elements"].values()
+            for element in elements
+            if element not in default_type_guis and re.fullmatch(r"\w+", element)
+        ]
+        arrays = "array" in parsed["elements"].get("list", [])
+        named = self._named_types(name, parsed)
+        always = name in self.always_input_names and types != ["int"]
+        data_types = [self._class_type(t) for t in single]
+        if {"list", "tuple"} & {*types} and not parsed["elements"]:
+            # E.g. "instance of Label | list"
+            data_types += [list_type(data_type) for data_type in data_types]
+        data_types += [
+            data_type
+            for t in contained
+            for data_type in (self._class_type(t), list_type(self._class_type(t)))
+        ]
+        if always:
+            data_types.append(name.lower())
+        data_types += named
+        as_list = bool(contained) and not single and "list" in types
+        if arrays and parsed["is_data_array"] and types == ["list"]:
+            as_list = True
+            data_types.append("array")
+        if "array" in types and "events" not in named and name not in self.widget_names:
+            typed = any(t not in _CONTAINERS for t in types if t in default_type_guis)
+            computed = not (optional or typed or parsed["is_fixed_array"])
+            if parsed["is_data_array"] or computed:
+                data_types.append("array")
+        anything = "object" in types
+        if not data_types and not anything:
+            return None
+        for t in {*single, *contained}:
+            if t.lower() not in self.class_types:
+                self.missing_types.setdefault(t, set()).add(name)
+        config = {
+            "accepted_ports": _accepted_names(
+                name,
+                *self.hard_aliases.get(name.lower(), []),
+                *self._accepted_names_from_types([*single, *contained]),
+            ),
+            "optional": optional,
+            "types": [ANY] if anything else list(dict.fromkeys(data_types)),
+        }
+        if as_list:
+            # Connected data is passed as list, e.g. several evoked
+            config.update({"list": True, "all_routes": True})
+            # Groups get the data of several recordings anyway.
+            config["all_conditions"] = not group
+        return config
+
+    def several_input(
+        self, name: str, type_name: str | None, target: str
+    ) -> dict[str, Any]:
+        """Return the input for the data of an argument like ``*args``."""
+        parsed = parse_docstring_type(type_name)
+        classes = [t for t in parsed["types"] if t not in default_type_guis]
+        types = [self._class_type(t) for t in classes]
+        arrays = [*parsed["types"], *parsed["elements"].get("list", [])]
+        if "array" in arrays and not types:
+            types = ["array"]
+        return {
+            "accepted_ports": [name],
+            "optional": False,
+            "types": types or [ANY],
+            "list": True,
+            "all_routes": True,
+            "all_conditions": target != "group",
+        }
+
+    def _widget_types(self, name: str, parsed: dict[str, Any], port: bool) -> list[str]:
+        """Return the types of an argument that can be entered in a widget."""
+        types = [t for t in parsed["types"] if t in default_type_guis and t != "object"]
+        if not port:
+            return types
+        if name in self.always_input_names:
+            return []
+        classes = any(t not in default_type_guis for t in parsed["types"])
+
+        def is_data(kind):
+            elements = parsed["elements"].get(kind, [])
+            if any(element not in default_type_guis for element in elements):
+                return True
+            if elements == ["array"] and parsed["is_data_array"]:
+                return True
+            if kind == "array":
+                return parsed["is_data_array"] or name.lower().endswith("events")
+            # E.g. the dict of a "dict | instance of Transform"
+            plain = kind in ("list", "dict", "tuple", "DataFrame") and (
+                not elements or elements == ["dict"]
+            )
+            return plain and (classes or bool(self._named_types(name, parsed)))
+
+        return [t for t in types if not is_data(t)]
+
+    def _parameter_config(
+        self,
+        types: list[str],
+        parsed: dict[str, Any],
+        default: Any,
+        none_select: bool = False,
+    ) -> dict[str, Any]:
+        """Return the metadata of the widget of a parameter."""
+        options = parsed["options"]
+        none_select = none_select or parsed["none_select"] or default is None
         # get rid of empty default
         if default is inspect.Parameter.empty:
-            default = type_defaults.get(types[0], None)
+            default = None if none_select else type_defaults.get(types[0], None)
+            if types == ["combo"] and not none_select:
+                default = options[0]
             none_select = default is None or none_select
+        # Widgets for strings with suggestions also hold other strings.
+        types = list(types)
+        kwargs = {}
+        suggestions = next((t for t in ("colormap", "combo") if t in types), None)
+        if suggestions is not None:
+            if options:
+                kwargs["options"] = options
+            if suggestions == "combo" and "str" in types:
+                kwargs["editable"] = True
+            if (
+                suggestions == "combo"
+                and isinstance(default, str)
+                and default not in options
+            ):
+                kwargs["options"] = [default, *options]
+            drop = {"str", "combo", "colormap"} - {suggestions}
+            types = [t for t in types if t not in drop]
         default, types = reconcile_default_type(default, types)
-        # If types is "str" and "combo", then remove "str" and keep "combo"
-        if len(types) == 2 and "str" in types and "combo" in types:
-            types.remove("str")
-        # Regular parameters with known types
-        param_config = {}
+        type_kwargs = {suggestions: kwargs} if kwargs else {}
+        for arr_type, dtype in parsed["array_dtypes"].items():
+            if arr_type in types:
+                type_kwargs[arr_type] = {"dtype": dtype}
         if len(types) > 1:
-            param_config.update({"types": types, "gui": "MultiTypeGui"})
-            type_kwargs = {}
-            if len(options) > 0:
-                type_kwargs["combo"] = {"options": options}
-            for arr_type, dtype in array_dtypes.items():
-                if arr_type in types:
-                    type_kwargs[arr_type] = {"dtype": dtype}
+            config = {"types": types, "gui": "MultiTypeGui"}
             if type_kwargs:
-                param_config["type_kwargs"] = type_kwargs
+                config["type_kwargs"] = type_kwargs
         else:
             gui_class = default_type_guis[types[0]]
-            if types[0] == "tuple" and is_dual_tuple:
+            if types[0] == "tuple" and parsed["is_dual_tuple"]:
                 gui_class = DualTupleGui
-            param_config.update({"gui": gui_class.__name__})
-            if len(options) > 0:
-                param_config["options"] = options
-            if types[0] in array_dtypes:
-                param_config["dtype"] = array_dtypes[types[0]]
+            config = {"gui": gui_class.__name__, **type_kwargs.get(types[0], {})}
+        config.update({"default": default, "none_select": none_select})
+        return config
 
-        param_config.update({"default": default, "none_select": none_select})
-        obj_config["parameters"][param.arg_name] = param_config
+    def _class_output(self, name: str) -> dict[str, Any]:
+        """Return the output of a class, which is an instance of it."""
+        return {
+            "accepted_ports": self._accepted_aliases(name),
+            "types": self.class_types.get(name, [name]),
+        }
+
+    def _own_type(self, class_name: str) -> dict[str, Any]:
+        """Return the types of an output of a method with the data of its instance."""
+        name = class_name.lower()
+        config: dict[str, Any] = {"types": self.class_types.get(name, [name])}
+        own = config["types"][0]
+        if any(own in types[1:] for types in self.class_types.values()):
+            # The method is also used by subclasses, e.g. of a base class.
+            config["same_as"] = name
+        return config
+
+    def _output_config(
+        self, name: str, class_name: str | None, inputs: dict[str, Any], type_name: str
+    ) -> dict[str, Any]:
+        """Return the port of a documented return value."""
+        config: dict[str, Any] = {
+            "accepted_ports": _accepted_names(
+                name,
+                *self._accepted_aliases(name),
+                *self._accepted_names_from_type_name(type_name),
+            )
+        }
+        if re.match(r"same (?:type )?as (?:the )?input", type_name):
+            # The input of a method is not its instance, e.g. an ICA.
+            typed = [i for i, port in inputs.items() if port.get("types")]
+            source = typed[1 if class_name and len(typed) > 1 else 0] if typed else None
+            if source is not None:
+                config["types"] = list(inputs[source]["types"])
+                config["same_as"] = source
+            return config
+        parsed = parse_docstring_type(type_name)
+        classes = [t for t in parsed["types"] if t not in default_type_guis]
+        types = []
+        for token in classes:
+            key = token.lower()
+            if key in self.loose_types and len(classes) == 1:
+                loose = self.loose_types[key]
+                types.append(loose)
+                types += [n for n, kinds in self.class_types.items() if loose in kinds]
+            types += self.class_types.get(key, [CLASS_TYPES.get(key, key)])
+        for elements in parsed["elements"].values():
+            types += [
+                list_type(self._class_type(element))
+                for element in elements
+                if element not in default_type_guis and re.fullmatch(r"\w+", element)
+            ]
+        plain = [t for t in parsed["types"] if t in default_type_guis]
+        if plain and not types:
+            named = self._named_types(name, parsed)
+            # E.g. only a list for "evokeds", which can't be used as an evoked
+            lists = {list_type(data_type) for data_type in named}
+            named = [t for t in named if t in lists] or named
+            types += named or [name.lower()]
+            if "array" in plain and named != ["events"]:
+                types.append("array")
+        elif "array" in plain:
+            types.append("array")
+        if not types:
+            return config
+        config["types"] = list(dict.fromkeys(types))
+        # E.g. raw, epochs or evoked for an argument taking any of them
+        kinds = {self._class_type(token) for token in classes}
+        if len(kinds) > 1:
+            for source, port in inputs.items():
+                if kinds <= {*port.get("types", [])}:
+                    config["same_as"] = source
+                    break
+        return config
 
     def build_object_config(
         self,
@@ -342,6 +600,7 @@ class ApiMetadataBuilder:
                     lower_name, *self._accepted_aliases(lower_name)
                 ),
                 "optional": False,
+                "types": self.class_types.get(lower_name, [lower_name])[:1],
             }
             obj_config["inputs"][lower_name] = input_config
             # change sub-category
@@ -353,24 +612,27 @@ class ApiMetadataBuilder:
             if not param.arg_name:
                 continue
             for name in [name.strip() for name in param.arg_name.split(",")]:
-                if name not in sig.parameters:
+                if (
+                    name not in sig.parameters
+                    or self.replaced_names.get(name) in sig.parameters
+                ):
                     continue
                 param_copy = docstring_parser.DocstringParam(
                     args=param.args,
                     is_optional=param.is_optional,
                     default=param.default,
                     arg_name=name,
-                    type_name=param.type_name,
+                    type_name=self.documented_types.get(
+                        f"{obj.__qualname__}:{name}",
+                        self.documented_types.get(name, param.type_name),
+                    ),
                     description=param.description,
                 )
                 self.get_param_config(param_copy, sig, obj_config)
 
         if inspect.isclass(obj):
             output_key = obj.__name__.lower()
-            accepted = self._accepted_aliases(output_key)
-            output_key = accepted[0]
-            return_config = {"accepted_ports": accepted}
-            obj_config["outputs"][output_key] = return_config
+            obj_config["outputs"][output_key] = self._class_output(output_key)
         else:
             # Values returned only on request at the end, e.g. with
             # return_residual=True, would not match the outputs of a call with
@@ -383,19 +645,24 @@ class ApiMetadataBuilder:
                 # Set output name to class name if it is an instance of the class for methods
                 if ret.return_name is None:
                     continue
+                output_name = ret.return_name
+                type_name = self.documented_types.get(
+                    f"{obj.__qualname__}:{output_name}", ret.type_name or ""
+                )
+                # A method can document its instance only as "MNE-object".
+                own = class_name is not None and type_name == "MNE-object"
                 if class_name is not None and any(
                     x in ret.return_name.lower() for x in ["inst", "instance", "self"]
                 ):
                     output_name = class_name.lower()
-                else:
-                    output_name = ret.return_name
-                accepted = _accepted_names(
-                    output_name,
-                    *self._accepted_aliases(output_name),
-                    *self._accepted_names_from_type_name(ret.type_name),
+                    own = True
+                config = self._output_config(
+                    output_name, class_name, obj_config["inputs"], type_name
                 )
-                return_config = {"accepted_ports": accepted}
-                obj_config["outputs"][output_name] = return_config
+                if own:
+                    config.pop("same_as", None)
+                    config.update(self._own_type(class_name))
+                obj_config["outputs"][output_name] = config
         return doc, obj_config
 
 
@@ -650,6 +917,14 @@ def needs_freesurfer(function: Any, _checked: set | None = None) -> bool:
     )
 
 
+def _renamed(port: dict[str, Any], name: str, new_name: str) -> dict[str, Any]:
+    """Return an output with another name, also as data type named after it."""
+    port = {**port, "accepted_ports": [new_name]}
+    if "types" in port:
+        port["types"] = [new_name if t == name.lower() else t for t in port["types"]]
+    return port
+
+
 def _build_api_config(
     builder: ApiMetadataBuilder,
     module_name: str,
@@ -711,9 +986,7 @@ def _build_api_config(
         config["parameters"].pop(parameters[0].name, None)
     if inspect.isclass(obj):
         output_name = name.lower()
-        config["outputs"] = {
-            output_name: {"accepted_ports": builder._accepted_aliases(output_name)}
-        }
+        config["outputs"] = {output_name: builder._class_output(output_name)}
     documented = {
         arg.strip(): item.type_name
         for item in doc.params
@@ -723,12 +996,14 @@ def _build_api_config(
     for index, param in enumerate(parameters):
         if class_name and index == 0:
             continue
-        if param.kind in (
-            inspect.Parameter.VAR_POSITIONAL,
-            inspect.Parameter.VAR_KEYWORD,
-        ):
-            config["inputs"].pop(param.name, None)
-            config["parameters"].pop(param.name, None)
+        if param.kind is param.VAR_KEYWORD:
+            # Entered as a dict, see ``call_arguments``
+            config["parameters"][param.name] = {"gui": "DictGui", "default": {}}
+            continue
+        if param.kind is param.VAR_POSITIONAL:
+            config["inputs"][param.name] = builder.several_input(
+                param.name, documented.get(f"*{param.name}"), config["target"]
+            )
             continue
         if not documented.get(param.name):
             config["inputs"].pop(param.name, None)
@@ -740,6 +1015,7 @@ def _build_api_config(
             elif not type_name and optional and not _is_data_port(builder, param):
                 # Only names of registered data types become optional inputs
                 type_name = "int | float | str | bool | None"
+            type_name = builder.documented_types.get(param.name, type_name)
             doc_param = docstring_parser.DocstringParam(
                 args=["param"],
                 arg_name=param.name,
@@ -750,7 +1026,19 @@ def _build_api_config(
             )
             builder.get_param_config(doc_param, signature, config)
     if outputs is not None:
-        config["outputs"] = {output: {"accepted_ports": [output]} for output in outputs}
+        # The placeholder selects or renames them, the documentation tells their type.
+        documented_outputs = config["outputs"]
+        if len(documented_outputs) == len(outputs):
+            documented_outputs = {
+                output: documented_outputs.get(output) or _renamed(port, name, output)
+                for output, (name, port) in zip(
+                    outputs, documented_outputs.items(), strict=True
+                )
+            }
+        config["outputs"] = {
+            output: documented_outputs.get(output, {"accepted_ports": [output]})
+            for output in outputs
+        }
     if class_name is None and needs_freesurfer(obj):
         config["uses_freesurfer"] = True
         if config["parameters"].pop("subject", None) is not None:
@@ -800,6 +1088,7 @@ def _build_api_config(
                 "dataframe",
                 "datetime",
                 "color",
+                "colormap",
                 "callable",
             }
             type_aliases = {
@@ -833,6 +1122,51 @@ def _build_api_config(
         if param.default is not inspect.Parameter.empty
     ]
     return config
+
+
+def _match_ports(
+    configs: dict[str, dict[str, Any]], widget_names: set[str], data_names: set[str]
+) -> None:
+    """Match the inputs of the selected functions with their outputs in place.
+
+    Containers with the name of an output, e.g. a dict ``chpi_locs``, get an
+    input in addition to their widget, or instead of it for ``data_names``, except
+    ``widget_names``. Optional inputs
+    for objects that no node provides, e.g. Matplotlib axes, are removed.
+    """
+    provided = {kind for kinds in NAMED_TYPES.values() for kind in kinds}
+    provided.add(ANY)
+    containers = {}
+    for config in configs.values():
+        for name, port in config["outputs"].items():
+            types = port.get("types", [])
+            provided.update(types)
+            if name.lower() in types:
+                containers.setdefault(name, []).extend(types)
+    for config in configs.values():
+        for name, param in list(config["parameters"].items()):
+            guis = {t: default_type_guis[t].__name__ for t in _CONTAINERS}
+            kinds = param.get("types") or [t for t in guis if guis[t] == param["gui"]]
+            if (
+                name in containers
+                and name not in {*config["inputs"], *widget_names, *NAMED_TYPES}
+                and kinds
+                and all(kind in _CONTAINERS for kind in kinds)
+            ):
+                optional = name in config["api_optional_arguments"]
+                config["inputs"][name] = {
+                    "accepted_ports": [name],
+                    "optional": optional,
+                    "types": list(dict.fromkeys([name.lower(), *containers[name]])),
+                }
+                if name in data_names:
+                    config["parameters"].pop(name)
+                elif not optional:
+                    param.update({"default": None, "none_select": True})
+        for name, port in list(config["inputs"].items()):
+            types = port.get("types")
+            if types and port["optional"] and provided.isdisjoint(types):
+                config["inputs"].pop(name)
 
 
 def generate_api_configs(
@@ -908,6 +1242,17 @@ def generate_api_configs(
     )
     for key, names in derived.items():
         builder.class_alias[key] = sorted({*builder.class_alias.get(key, []), *names})
+    classes = [obj for _, obj, _ in selected.values() if inspect.isclass(obj)]
+    for name in dict.fromkeys(placeholder.module for placeholder in placeholders):
+        package = name.split(".")[0]
+        classes += [
+            obj
+            for obj in vars(import_module(name)).values()
+            if inspect.isclass(obj) and _belongs_to(obj, package)
+        ]
+    builder.class_types = {
+        cls.__name__.lower(): class_data_types(cls) for cls in classes
+    }
     if worker_signals is not None:
         worker_signals.pgbar_max.emit(len(placeholders) + len(selected))
     configs = {}
@@ -934,6 +1279,7 @@ def generate_api_configs(
         if placeholder.is_wildcard:
             config["api_placeholder"] = placeholder.reference
         configs[name] = config
+    _match_ports(configs, builder.widget_names, builder.data_names)
     for placeholder in placeholders:
         if placeholder.is_wildcard and not any(
             config.get("api_placeholder") == placeholder.reference

@@ -31,7 +31,13 @@ import psutil
 from filelock import FileLock
 
 from mne_nodes.backend import performance, process_log, run_status
-from mne_nodes.backend.pipeline_utils import open_plot_windows, sleep_with_plots
+from mne_nodes.backend.pipeline_utils import (
+    delete_closed_windows,
+    open_plot_windows,
+    sleep_with_plots,
+)
+from mne_nodes.backend.plot_collection import receive_plots
+from mne_nodes.backend.plot_images import close_kept_plots
 from mne_nodes.backend.run_errors import RunErrors, SubjectFailedError
 
 WORKER_ENV = "MNENODES_WORKER"
@@ -245,6 +251,8 @@ class ParallelRun:
         self.guard_memory = False
         self.status: run_status.RunStatus | None = None
         self.errors = RunErrors(enabled=False)
+        # Reports of the workers, see Pipeline.add_report
+        self.reports: list[dict] = []
         self._memory_checked = 0.0
         self._waiting = False
         self.cores = cores
@@ -348,6 +356,7 @@ class ParallelRun:
         unfinished = list(range(len(items)))
         failed = []
         while unfinished and not all(w.closed for w in self._workers):
+            receive_plots(self.folder)
             if self.guard_memory and not failed:
                 self._check_memory(items)
             try:
@@ -389,6 +398,9 @@ class ParallelRun:
                 if "run_error" in status:
                     worker.errors.append(status["run_error"])
                     continue
+                if "run_report" in status:
+                    self.reports.append(status["run_report"])
+                    continue
                 if "run_item" in status:
                     worker.memory = status["run_item"]["memory"]
                     continue
@@ -425,6 +437,7 @@ class ParallelRun:
                 self._finish(worker, items)
                 worker.current = None
                 remaining(unfinished)
+        receive_plots(self.folder, finished=not unfinished)
         if unfinished:
             n_finished = n_done + len(items) - len(unfinished)
             self.close()
@@ -607,6 +620,9 @@ class RunWorker:
                 continue
             process_log.worker_marker(f"start {index}")
             yield loop["n_done"] + index, items[index], loop["total"]
+            # The run shows them, only later nodes of the recording needed them.
+            close_kept_plots()
+            delete_closed_windows()
             self._done(index).touch()
             _release_memory(self.folder, os.getpid())
             process_log.worker_marker(f"windows {len(open_plot_windows())}")

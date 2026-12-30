@@ -40,6 +40,7 @@ class RunOverview(QWidget):
     """Shows what a run did, with its errors, and leads to its console."""
 
     console_requested = Signal()
+    report_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -58,6 +59,11 @@ class RunOverview(QWidget):
         console_button.clicked.connect(self.console_requested)
         header.addWidget(self.symbol)
         header.addWidget(self.title, 1)
+        self.report_button = QPushButton(icon("browser"), "Open report")
+        self.report_button.setToolTip("Open the reports of this run in the browser")
+        self.report_button.clicked.connect(self.report_requested)
+        self.report_button.hide()
+        header.addWidget(self.report_button)
         header.addWidget(console_button)
         layout.addLayout(header)
         decision = QHBoxLayout()
