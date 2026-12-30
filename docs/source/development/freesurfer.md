@@ -25,12 +25,14 @@ shows that they are up to date. To also skip it if the files were made without
 mne-nodes, list them in `subject_files`, relative to the folder of the subject:
 
 ```json
-"subject_files": ["bem/watershed/{subject}_inner_skull_surface", "bem/{subject}-head.fif"]
+"subject_files": ["bem/{subject}-inner.surf", "bem/outer_skin.surf"]
 ```
 
 `{subject}` is replaced by the name of the subject. The node is skipped if all of them
-exist, so include the file it writes last. Leave `subject_files` out for functions that
-are meant to change existing files.
+exist. If any is missing or older than the last run of a node before it, e.g.
+`recon-all`, the node runs, with `overwrite=True` if the function has this parameter.
+List only files later nodes need, including the one written last. Leave `subject_files`
+out for functions that are meant to change existing files.
 
 ## Command nodes
 

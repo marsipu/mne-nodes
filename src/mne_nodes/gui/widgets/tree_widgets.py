@@ -9,18 +9,16 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTreeView,
     QVBoxLayout,
 )
 
-from mne_nodes.backend.recording_selection import (
-    SELECTION_ENTITIES,
-    RecordingSelection,
-    recording_tree,
-)
+from mne_nodes.backend.recording_selection import SELECTION_ENTITIES, recording_tree
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
+from mne_nodes.gui.gui_theme import set_style_property
 from mne_nodes.gui.widget_models.tree_models import ShallowTreeModel, TreeModel
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.base import Base, ItemToolBar
@@ -37,8 +35,29 @@ class BaseTree(Base):
     def __init__(self, model, view, parent=None, title=None):
         super().__init__(model=model, view=view, parent=parent, title=title)
         self._expanded = set()
+        # Whether the user collapsed all branches, which a rebuilt tree keeps
+        self._collapsed = False
+        self.view.expanded.connect(self._branch_expanded)
         self.model.modelAboutToBeReset.connect(self._save_expanded)
         self.model.modelReset.connect(self._restore_expanded)
+
+    def add_expand_buttons(self, toolbar: ItemToolBar) -> None:
+        """Add the buttons expanding and collapsing all branches."""
+        toolbar.add_button("expand_all", "Expand all branches", self.expand_all)
+        toolbar.add_button("collapse_all", "Collapse all branches", self.collapse_all)
+
+    def _branch_expanded(self, _index) -> None:
+        self._collapsed = False
+
+    def expand_all(self) -> None:
+        """Show all branches and items."""
+        self.view.expandAll()
+        self._collapsed = False
+
+    def collapse_all(self) -> None:
+        """Show only the first level."""
+        self.view.collapseAll()
+        self._collapsed = True
 
     def _paths(self, parent=None, path=()):
         """Yield the key paths and indexes of the expanded branches."""
@@ -97,6 +116,8 @@ class TreeWidget(BaseTree):
         Tooltips of leaves by their value.
     dimmed : set of tuple | None
         Key paths of branches shown dimmed, see ``TreeModel``.
+    ui_buttons : bool
+        Show the buttons expanding and collapsing all branches below the tree.
 
     Notes
     -----
@@ -120,7 +141,9 @@ class TreeWidget(BaseTree):
         checked=None,
         tooltips=None,
         dimmed=None,
+        ui_buttons=True,
     ):
+        self.ui_buttons = ui_buttons
         # Initialize the tree view
         view = QTreeView()
         view.setAlternatingRowColors(True)
@@ -148,6 +171,13 @@ class TreeWidget(BaseTree):
         # Expand the first level by default
         self.view.expandToDepth(0)
 
+    def init_ui(self):
+        toolbar = None
+        if self.ui_buttons:
+            toolbar = ItemToolBar("bottom")
+            self.add_expand_buttons(toolbar)
+        self.build_layout(toolbar)
+
 
 class _RecordingLevels(QObject):
     """Announce new levels of recording trees, so that all trees follow them."""
@@ -158,12 +188,22 @@ class _RecordingLevels(QObject):
 recording_levels = _RecordingLevels()
 
 
+class _ExpressionEdit(QLineEdit):
+    """A line edit whose Enter key doesn't also press the default button."""
+
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()
+
+
 class RecordingTreeWidget(BaseTree):
     """Recordings in a tree of their BIDS entities, e.g. subject › session.
 
     Each level shows one entity, so a recording needs only a short label, e.g.
     ``run-1``. Its file name is its tooltip. **Group by** chooses the entities
-    of the levels for all recording trees on this device.
+    of the levels for all recording trees on this device. Another button shows a
+    field to check the recordings matching a regular expression.
 
     Parameters
     ----------
@@ -174,7 +214,8 @@ class RecordingTreeWidget(BaseTree):
         Checking a branch checks all its recordings. Without a list, the
         recordings have no check boxes.
     ui_buttons : bool
-        Show the buttons grouping the tree and checking all or no recordings.
+        Show the buttons grouping and expanding the tree and checking all or no
+        recordings.
     ui_button_pos : str
         "top" shows the buttons above the tree, any other value below it.
     parent : QWidget | None
@@ -232,12 +273,31 @@ class RecordingTreeWidget(BaseTree):
             self.names_button.setCheckable(True)
             self.names_button.setChecked(Settings().get("recording_file_names"))
             if self.model.checkable:
+                self.regex_button = toolbar.add_button(
+                    "regex",
+                    "Check recordings by a regular expression for their file names",
+                    self.show_expression,
+                )
+                self.regex_button.setCheckable(True)
+            self.add_expand_buttons(toolbar)
+            if self.model.checkable:
                 toolbar.add_stretch()
                 toolbar.add_button("check_all", "Check all recordings", self.select_all)
                 toolbar.add_button(
                     "check_none", "Uncheck all recordings", self.clear_all
                 )
         self.build_layout(toolbar)
+        self.regex_edit = _ExpressionEdit()
+        self.regex_edit.setPlaceholderText("e.g. task-rest_run-0[12], then press Enter")
+        self.regex_edit.setToolTip(
+            "Enter checks only the recordings whose file names match this regular "
+            "expression."
+        )
+        self.regex_edit.hide()
+        self.regex_edit.textChanged.connect(self._validate_expression)
+        self.regex_edit.returnPressed.connect(self.check_matching)
+        layout = self.layout()
+        layout.insertWidget(layout.count() - 1, self.regex_edit)
 
     def _tree(self):
         settings = Settings()
@@ -260,7 +320,7 @@ class RecordingTreeWidget(BaseTree):
         self.model.rebuild_tree()
         if self.ui_buttons:
             self.names_button.setChecked(Settings().get("recording_file_names"))
-        if not any(True for _ in self._paths()):
+        if not self._collapsed and not any(True for _ in self._paths()):
             self._expand()
 
     def replace_data(self, recordings):
@@ -279,6 +339,29 @@ class RecordingTreeWidget(BaseTree):
         """Label the recordings of all recording trees by their full file names."""
         Settings().set("recording_file_names", show)
         recording_levels.changed.emit()
+
+    def show_expression(self, show: bool):
+        """Show or hide the field for a regular expression."""
+        self.regex_edit.setVisible(show)
+        if show:
+            self.regex_edit.setFocus()
+
+    def _validate_expression(self, *_args) -> re.Pattern | None:
+        """Return the entered expression, None if it is invalid, and mark it then."""
+        try:
+            pattern = re.compile(self.regex_edit.text())
+        except re.error:
+            pattern = None
+        set_style_property(self.regex_edit, "invalid", pattern is None)
+        return pattern
+
+    def check_matching(self):
+        """Check only the recordings matching the entered expression."""
+        pattern = self._validate_expression()
+        if pattern is None or not pattern.pattern:
+            return
+        names = [recording.basename for recording in self.recordings]
+        self._set_checked([name for name in names if pattern.search(name)])
 
     def get_checked(self):
         return self.model._checked
@@ -343,7 +426,8 @@ class ShallowTreeWidget(BaseTree):
 
     Top-level keys are checkable and mirrored in ``checked`` similarly to
     :class:`CheckList`. With ``editable``, group names and items are edited by
-    double-clicking them, and added items are edited in place.
+    double-clicking them, and added items are edited in place. Without
+    ``ui_buttons``, only the buttons to expand and collapse the groups are shown.
     """
 
     checkedChanged = Signal(list)
@@ -382,9 +466,8 @@ class ShallowTreeWidget(BaseTree):
         self.model.dataChanged.connect(self._checked_changed)
 
     def init_ui(self):
-        toolbar = None
+        toolbar = ItemToolBar(self.ui_button_pos)
         if self.ui_buttons:
-            toolbar = ItemToolBar(self.ui_button_pos)
             toolbar.add_button(
                 "mdi6.folder-plus-outline", "Add a group", self.add_group
             )
@@ -396,6 +479,9 @@ class ShallowTreeWidget(BaseTree):
             toolbar.add_separator()
             toolbar.add_button("add", "Add items to the current group", self.add_item)
             toolbar.add_button("remove", "Remove the selected items", self.remove_items)
+            toolbar.add_separator()
+        self.add_expand_buttons(toolbar)
+        if self.ui_buttons:
             toolbar.add_stretch()
             toolbar.add_button("check_all", "Check all groups", self.select_all)
             toolbar.add_button("check_none", "Uncheck all groups", self.clear_all)
@@ -526,7 +612,6 @@ class _SelectFilesDialog(QDialog):
         self.datatype_items = datatype_items
         self.used_items = used_items or []
         self.available = []
-        self.selection = {}
         self.file_list = None
 
         layout = QVBoxLayout(self)
@@ -570,25 +655,12 @@ class _SelectFilesDialog(QDialog):
             for item in self.datatype_items.get(datatype, [])
             if item not in self.used_items
         ]
-        self.selection = {"mode": "recordings"}
-        self.file_list = RecordingSelectionWidget(
-            self.available, self.selection, expand=True
-        )
+        self.file_list = RecordingSelectionWidget(self.available, [], expand=True)
         self.list_layout.addWidget(self.file_list)
-
-    def accept(self):
-        """Close only with a valid selection."""
-        try:
-            RecordingSelection.from_dict(self.selection).validate()
-        except re.error as error:
-            raise_user_attention(f"Invalid regular expression: {error}", parent=self)
-            return
-        super().accept()
 
     def selected_files(self):
         """Return the file names of the selected recordings."""
-        selection = RecordingSelection.from_dict(self.selection)
-        return [recording.basename for recording in selection.filter(self.available)]
+        return [recording.basename for recording in self.file_list.selected()]
 
 
 class CustomGroupTreeWidget(ShallowTreeWidget):

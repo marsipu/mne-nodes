@@ -244,6 +244,19 @@ def ct(qtbot, tmp_path, monkeypatch, settings):
 
 
 @pytest.fixture
+def agg_backend(monkeypatch):
+    """Create Matplotlib figures without windows, also in subprocesses."""
+    import matplotlib.pyplot as plt
+
+    backend = plt.get_backend()
+    monkeypatch.setenv("MPLBACKEND", "agg")
+    plt.switch_backend("agg")
+    yield
+    plt.close("all")
+    plt.switch_backend(backend)
+
+
+@pytest.fixture
 def parameter_values():
     """Fixture to provide a dictionary of parameter values."""
     return test_parameters

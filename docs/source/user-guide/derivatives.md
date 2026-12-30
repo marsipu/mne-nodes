@@ -12,6 +12,44 @@ saves and loads MNE data, such as epochs, evoked data or ICA solutions, with
 the matching mne-python functions. A plugin can define its own functions for
 other data, see [function importer](function_importer.md).
 
+## Save plots
+
+Plot nodes have a **figures** output with the figures they open. mne-nodes recognizes them
+by "plot" in the name of the function or by an output that is a figure, and plugins can
+[mark other functions](../development/plugin_format.md#plot-functions). They have a **Save** button next to their **figures** output. Turn it on to save an
+image of each figure on every run, also without a [report](pipelines.md#create-reports).
+It is off by default.
+
+To save plots without opening them, turn off **Show**, the button with the eye next to
+**Save**. This works for all plot functions and saves memory in long runs, because the
+figures are closed right after they are saved. If **Show** is on, figures open even if the
+function only creates them, e.g. with `show=False`. Only functions that wait for you, e.g. with
+`raw.plot(block=True)`, still open their plot.
+
+Plots have their own folder `plots` in the results folder, with the same subfolders per
+subject and session, e.g.
+`plots/sub-01/eeg/sub-01_task-rest_desc-plotEvoked_plot.png`. Routes and conditions are
+added to the `desc-` label. If a node opens several figures, the further ones are numbered,
+e.g. `_plot2.png`. A JSON file next to each image records the parameters and the processing
+history. Each run replaces the images of the previous one.
+
+Choose the file format (PNG, PDF or SVG) and the resolution under **Plots** in the
+[settings](settings.md). PDF and SVG only apply to Matplotlib figures. 3D plots, e.g. of
+source estimates, and the data browser are always saved as PNG.
+
+Images are taken when the function of the node returns, so changes you make in the
+plot window afterwards are not part of them. Figures the function closes itself can't be
+saved.
+
+### Figure outputs
+
+Some plot functions also return their figure as an output of its own, e.g. `fig` or `brain`.
+Only nodes that change the plot need it, e.g. to add labels. As it is easily confused with
+**figures**, the node hides it and shows **+1** next to **figures** instead, or a higher
+number for more outputs. Click it to show or hide them. They also appear while you drag a
+connection from an input they fit to, and stay visible while they are connected. Reports
+only accept **figures**.
+
 ## When results are overwritten
 
 Each saved file gets a JSON file of the same name, which records the source
@@ -19,7 +57,9 @@ files, the node's function and its parameters, following the
 [BIDS derivatives](https://bids-specification.readthedocs.io/en/stable/derivatives/introduction.html)
 standard. When you run the pipeline again, a saved file is only
 overwritten if a parameter of its node or of a previous node changed, or if its
-input data changed. Otherwise, the existing file is kept. To overwrite an
+input data changed. For nodes that use the `subject` or `trans` output of the input
+node, also another FreeSurfer subject or a changed head-to-MRI transformation counts.
+Otherwise, the existing file is kept. To overwrite an
 output on every run, also turn on **Overwrite**, the button with the file icon
 next to its **Save** button; the input node's smart Run also updates affected downstream outputs.
 Its [run preview](pipelines.md#5-run) counts new, updated and skipped saved outputs.
@@ -41,8 +81,13 @@ Nodes that only write files of a FreeSurfer subject have
 
 Results are stored in `<BIDS-root>/derivatives/mne-nodes`, which mne-nodes
 describes as a BIDS derivative dataset in its `dataset_description.json`. To
-use another folder, choose **BIDS > Derivative storage...**. Existing results are not
+use another folder, choose it in **BIDS > Dataset folders...**. Existing results are not
 moved. Coregistration transformations are stored in the same folder.
+
+If the default folder is missing, e.g. after you emptied the dataset, it is created
+again. If another folder you chose is missing, mne-nodes asks for a new one. You can
+cancel this and still edit the pipeline or switch to another dataset. You are asked again
+when the folder is needed, e.g. when you run the pipeline.
 
 Each saved output gets its own file, named after its recording and its node with
 the BIDS entity `desc-`, e.g. `sub-01_task-rest_desc-filterRaw_raw.fif` for the

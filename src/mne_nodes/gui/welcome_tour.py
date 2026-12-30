@@ -76,14 +76,7 @@ VIEW_INPUT_EVENTS = (
 PAN_BUTTONS = Qt.MouseButton.MiddleButton | Qt.MouseButton.RightButton
 WELCOME_CONFIG_PATH = Path(__file__).parents[1] / "resources" / "Welcome_pipeline.json"
 # Device-wide settings the example dataset replaces during the tour.
-WELCOME_PATH_SETTINGS = (
-    "config_path",
-    "bids_root",
-    "deriv_root",
-    "code_root",
-    "plot_root",
-    "plot_root_is_config_specific",
-)
+WELCOME_PATH_SETTINGS = ("config_path", "bids_root", "deriv_root", "code_root")
 WELCOME_CROP_CODE = (
     "def crop_raw(raw, tmin=0.0, tmax=10.0):\n"
     '    """Crop a copy; times are in seconds."""\n'
@@ -1315,12 +1308,11 @@ def build_welcome_steps(
         },
         {
             "widget": main_window.menuBar(),
-            "text": "Source-space tools are in the BIDS menu: Data overview... "
-            "shows which recordings have anatomy and a transformation, Import "
-            "FreeSurfer subjects... and FreeSurfer setup... connect FreeSurfer "
-            "reconstructions, and Coregistration... opens the coregistration "
-            "helper to fit head-to-MRI transformations automatically or to "
-            "inspect and adjust them manually.",
+            "text": "Source-space tools are in the BIDS menu: Recordings... "
+            "shows which recordings have anatomy and a transformation. FreeSurfer "
+            "and coregistration... imports FreeSurfer reconstructions, assigns "
+            "fsaverage to participants without one and fits head-to-MRI "
+            "transformations automatically or manually.",
         },
         {
             "widget": main_window.menuBar(),

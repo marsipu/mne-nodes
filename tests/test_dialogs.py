@@ -550,6 +550,11 @@ def test_conditions_dialog_keeps_event_id_changes(ct, qtbot):
     qtbot.addWidget(dialog)
     recordings = [recording for recording, _, _ in discover_recording_event_ids(ct)]
     dialog._discovered([(recordings[0], {"a": 1, "b": 2}, {})])
+    # The rules of earlier versions become the recordings they select.
+    assert dialog.current_set["recordings"] == {
+        "mode": "recordings",
+        "recordings": [recordings[0].basename],
+    }
     dialog.change_dataset_check.setChecked(True)
     # Renamed a to c and b to a, then the name of c is cleared.
     for event_id in ({"c": 1, "a": 2}, {"": 1, "a": 2}):

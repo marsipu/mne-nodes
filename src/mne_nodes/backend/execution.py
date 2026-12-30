@@ -84,6 +84,9 @@ class WorkerSignals(QObject):
 class Worker(QRunnable):
     """A class to execute a function in a seperate Thread.
 
+    GUI code should use ``BackgroundTask`` instead, which runs a ``Worker``, shows
+    its progress and guards the window meanwhile.
+
     Parameters
     ----------
     function

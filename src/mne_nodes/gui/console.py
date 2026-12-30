@@ -7,15 +7,28 @@ import queue
 import re
 import sys
 import time
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from functools import wraps
 from html import escape
+from pathlib import Path
 from threading import Event, Lock
 
 from ansi2html import Ansi2HTMLConverter
-from qtpy.QtCore import QObject, QProcess, QRunnable, QSize, Qt, QThreadPool, Signal
-from qtpy.QtGui import QTextCursor
+from qtpy.QtCore import (
+    QObject,
+    QProcess,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    QTimer,
+    QUrl,
+    Signal,
+)
+from qtpy.QtGui import QDesktopServices, QTextCursor
 from qtpy.QtWidgets import (
+    QApplication,
     QDockWidget,
     QHBoxLayout,
     QLabel,
@@ -24,24 +37,30 @@ from qtpy.QtWidgets import (
     QStackedWidget,
     QTabBar,
     QTabWidget,
+    QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 from rich.ansi import AnsiDecoder
 
 from mne_nodes.backend.execution import Process
+from mne_nodes.backend.plot_windows import FOLDER_ENV, RunPlots
 from mne_nodes.backend.settings import Settings
 from mne_nodes.backend.streams import init_streams
 from mne_nodes.gui.dialogs.process_output_dialog import ProcessOutputDialog
-from mne_nodes.gui.dialogs.user_interaction import ask_user
+from mne_nodes.gui.dialogs.user_interaction import ask_user, raise_user_attention
 from mne_nodes.gui.gui_theme import code_font
 from mne_nodes.gui.gui_utils import fit_to_window
+from mne_nodes.gui.icons import icon
 from mne_nodes.gui.run_overview import RunOverview
 from mne_nodes.gui.run_status_bar import RunStatusBar
 from mne_nodes.logger import logger
 
 # Maximum initial share of the main window, keeping the node canvas usable.
 CONSOLE_DOCK_SHARE = 0.3
+# Interval in ms to look for open plot windows of a run
+PLOTS_INTERVAL = 500
 
 
 # ---------------------------------------------------------------------------
@@ -291,7 +310,10 @@ def busy_state(func):
 
 class ConsoleWidget(QPlainTextEdit):
     """Plain text console keeping an in-progress status line pinned at
-    bottom."""
+    bottom.
+
+    It follows new output unless the user scrolled up or selected text.
+    """
 
     def __init__(self):
         super().__init__()
@@ -300,6 +322,17 @@ class ConsoleWidget(QPlainTextEdit):
         self.setFont(code_font(12))
         self._progress_line: str | None = None
         self.autoscroll = True
+        self.verticalScrollBar().actionTriggered.connect(self._user_scrolled)
+        # The range can change after the output was added.
+        self.verticalScrollBar().rangeChanged.connect(self._follow_output)
+        self.copy_button = QToolButton(self)
+        self.copy_button.setIcon(icon("copy"))
+        self.copy_button.setToolTip(
+            "Copy the output, up to the number of last lines chosen in the settings"
+        )
+        self.copy_button.setCursor(Qt.CursorShape.ArrowCursor)
+        self.copy_button.clicked.connect(self.copy_output)
+        self.copy_button.hide()
         self.stream_worker = StreamWorker()
         self.stream_worker.signals.text_ready.connect(self._on_text)
         self.stream_worker.signals.progress_ready.connect(self._on_progress)
@@ -336,15 +369,62 @@ class ConsoleWidget(QPlainTextEdit):
         self.stream_worker.stop()
         self._progress_line = None
 
+    def copy_output(self) -> None:
+        """Copy the last lines of the output, up to the limit in the settings."""
+        lines = self.toPlainText().rstrip("\n").split("\n")
+        copied = lines[-Settings().get("console_copy_lines") :]
+        QApplication.clipboard().setText("\n".join(copied))
+        text = f"Copied {len(copied)} lines"
+        if len(copied) < len(lines):
+            text = f"Copied the last {len(copied)} of {len(lines)} lines"
+        position = self.copy_button.rect().bottomLeft()
+        QToolTip.showText(self.copy_button.mapToGlobal(position), text)
+
     # Internal line operations ------------------------------------------
+    def _end_cursor(self) -> QTextCursor:
+        """Return a cursor at the end, independent of the user's selection."""
+        cursor = QTextCursor(self.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        return cursor
+
+    def _user_scrolled(self) -> None:
+        """Follow new output only while the user is at the end."""
+        scroll_bar = self.verticalScrollBar()
+        self.autoscroll = scroll_bar.sliderPosition() >= scroll_bar.maximum()
+
+    def _follow_output(self) -> None:
+        if self.autoscroll and not self.textCursor().hasSelection():
+            scroll_bar = self.verticalScrollBar()
+            scroll_bar.setValue(scroll_bar.maximum())
+
+    @contextmanager
+    def _keep_selection(self) -> Iterator[None]:
+        """Prevent that text inserted at the end extends a selection up to there."""
+        cursor = self.textCursor()
+        end = self._end_cursor()
+        end.setKeepPositionOnInsert(True)
+        anchor_at_end = cursor.anchor() == end.position()
+        position_at_end = cursor.position() == end.position()
+        restore = cursor.hasSelection() and (anchor_at_end or position_at_end)
+        yield
+        if restore:
+            position = end.position() if position_at_end else cursor.position()
+            cursor.setPosition(end.position() if anchor_at_end else cursor.anchor())
+            cursor.setPosition(position, QTextCursor.MoveMode.KeepAnchor)
+            # Setting the cursor scrolls to it.
+            scroll_bars = (self.verticalScrollBar(), self.horizontalScrollBar())
+            values = [scroll_bar.value() for scroll_bar in scroll_bars]
+            self.setTextCursor(cursor)
+            for scroll_bar, value in zip(scroll_bars, values, strict=True):
+                scroll_bar.setValue(value)
+
     def add_text(self, text):
-        self.textCursor().insertHtml(text)
-        if self.autoscroll:
-            self.ensureCursorVisible()
+        with self._keep_selection():
+            self._end_cursor().insertHtml(text)
+        self._follow_output()
 
     def _remove_last_line(self):
-        cursor = self.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor = self._end_cursor()
         cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
         cursor.movePosition(
             QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor
@@ -368,7 +448,9 @@ class ConsoleWidget(QPlainTextEdit):
         self._remove_last_line()
         self.add_text(line)
         if finished:
-            self.textCursor().insertBlock()
+            with self._keep_selection():
+                self._end_cursor().insertBlock()
+            self._follow_output()
             self._progress_active = False
             self._progress_line = None
         else:
@@ -376,12 +458,22 @@ class ConsoleWidget(QPlainTextEdit):
             self._progress_line = line
 
     # Event overrides ----------------------------------------------------
-    # The cursor should not be moved my mouse clicks
-    def mousePressEvent(self, event):
-        event.accept()
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        area = self.viewport().geometry()
+        size = self.copy_button.sizeHint()
+        self.copy_button.setGeometry(
+            area.right() - size.width() - 4, area.top() + 4, size.width(), size.height()
+        )
+        self._follow_output()
 
-    def mouseDoubleClickEvent(self, event):
-        event.accept()
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.copy_button.show()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.copy_button.hide()
 
 
 class MainConsoleWidget(ConsoleWidget):
@@ -464,6 +556,9 @@ class RunView(QWidget):
     The output of each process of a parallel run can be opened in a dialog.
     """
 
+    # With the number of open plot windows
+    plots_changed = Signal(int)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.process: Process | None = None
@@ -472,11 +567,21 @@ class RunView(QWidget):
         self._stopped_by_user = False
         # Those of parallel processes, by their number
         self._outputs: dict[int, ProcessOutputDialog] = {}
+        # The report of the run or an overview of several
+        self.report: Path | None = None
+        self.plots = RunPlots()
+        self.n_plots = 0
+        self._n_hidden = (0, 0)
+        self._plots_timer = QTimer(self)
+        self._plots_timer.setInterval(PLOTS_INTERVAL)
+        self._plots_timer.timeout.connect(self._update_plots)
         self.console = ConsoleWidget()
         self.status_bar = RunStatusBar()
         self.status_bar.stop_requested.connect(self.stop)
         self.status_bar.overview_requested.connect(self.show_overview)
+        self.status_bar.close_plots_requested.connect(self.plots.close_windows)
         self.status_bar.output_requested.connect(self.show_output)
+        self.status_bar.report_requested.connect(self.open_report)
         console_page = QWidget()
         layout = QVBoxLayout(console_page)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -484,6 +589,7 @@ class RunView(QWidget):
         layout.addWidget(self.status_bar)
         self.overview = RunOverview()
         self.overview.console_requested.connect(self.show_console)
+        self.overview.report_requested.connect(self.open_report)
         self.pages = QStackedWidget()
         self.pages.addWidget(console_page)
         self.pages.addWidget(self.overview)
@@ -495,7 +601,20 @@ class RunView(QWidget):
     def set_process(self, process: Process) -> None:
         """Follow the process of the run, which writes to ``console``."""
         self.process = process
+        environment = process.processEnvironment()
+        environment.insert(FOLDER_ENV, str(self.plots.folder))
+        process.setProcessEnvironment(environment)
         process.allFinished.connect(self._process_finished)
+        self._plots_timer.start()
+
+    def _update_plots(self) -> None:
+        self._set_n_plots(*self.plots.count())
+
+    def _set_n_plots(self, count: int, held: int, saved: int) -> None:
+        if (count, held, saved) != (self.n_plots, *self._n_hidden):
+            self.n_plots, self._n_hidden = count, (held, saved)
+            self.status_bar.set_plots(count, held, saved)
+            self.plots_changed.emit(count)
 
     @property
     def is_running(self) -> bool:
@@ -517,6 +636,18 @@ class RunView(QWidget):
                 self._stopped_by_user = True
                 self.process.kill_tree()
         return True
+
+    def open_report(self) -> None:
+        """Open the report of the run in the default web browser."""
+        if not self.report.is_file():
+            raise_user_attention(
+                f"The report {self.report} does not exist anymore.", parent=self
+            )
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.report))):
+            raise_user_attention(
+                f"No web browser could be opened. The report is in {self.report}.",
+                parent=self,
+            )
 
     def show_overview(self) -> None:
         """Show the results of the run instead of its console."""
@@ -544,6 +675,12 @@ class RunView(QWidget):
             self.status_bar.add_error(message["run_error"])
         elif "run_item" in message:
             self.items.append(message["run_item"])
+        elif "run_report" in message:
+            self.report = Path(message["run_report"]["path"])
+            self.status_bar.report_button.show()
+            self.overview.report_button.show()
+            if message["run_report"]["open"]:
+                self.open_report()
         elif "run_output" in message:
             output = message["run_output"]
             dialog = self._output(output["process"])
@@ -555,6 +692,9 @@ class RunView(QWidget):
 
     def _process_finished(self) -> None:
         self._exited = True
+        self._plots_timer.stop()
+        self._set_n_plots(0, 0, 0)
+        self.plots.cleanup()
         self.status_bar.stop(by_user=self._stopped_by_user)
 
     def _output_finished(self) -> None:
@@ -598,7 +738,34 @@ class ConsoleDock(QDockWidget):
         self.tab_widget.setDocumentMode(False)
         self.tab_widget.setTabsClosable(True)
         self.tab_widget.tabCloseRequested.connect(self._close_process)
+        self.plots_button = QToolButton()
+        self.plots_button.setAutoRaise(True)
+        self.plots_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.plots_button.setIcon(icon("close"))
+        self.plots_button.setToolTip(
+            "Close the plot windows of all runs. If a node is running, those of its "
+            "run are closed when it is finished."
+        )
+        self.plots_button.clicked.connect(self.close_plots)
+        self.tab_widget.setCornerWidget(self.plots_button)
+        self.plots_button.hide()
         self.setWidget(self.tab_widget)
+
+    def _runs(self) -> list[RunView]:
+        return [self.tab_widget.widget(i) for i in range(self.tab_widget.count())]
+
+    def close_plots(self) -> None:
+        """Close the plot windows of all runs."""
+        for run in self._runs():
+            if run.n_plots:
+                run.plots.close_windows()
+
+    def _update_plots(self) -> None:
+        count = sum(run.n_plots for run in self._runs())
+        self.plots_button.setText(f"Close all plots ({count})")
+        self.plots_button.setVisible(count > 0)
 
     def showEvent(self, event) -> None:
         """Open the docked console no wider than its share of the main window."""
@@ -622,6 +789,7 @@ class ConsoleDock(QDockWidget):
         """
         self._n_runs += 1
         view = RunView()
+        view.plots_changed.connect(self._update_plots)
         process_idx = next(
             (
                 index
@@ -659,4 +827,5 @@ class ConsoleDock(QDockWidget):
         self.processes.pop(process_idx)
         view = self.tab_widget.widget(process_idx)
         self.tab_widget.removeTab(process_idx)
+        self._update_plots()
         view.deleteLater()

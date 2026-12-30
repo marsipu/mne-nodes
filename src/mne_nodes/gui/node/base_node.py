@@ -13,7 +13,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.gui.colors import datatype_color
+from mne_nodes.backend.data_types import known_types
 from mne_nodes.gui.gui_theme import theme_color, theme_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.node_defaults import defaults
@@ -105,6 +105,9 @@ class BaseNode(QGraphicsItem):
     deletable: bool, optional
         If True, the node can be deleted. Default is True.
     """
+
+    # Why Run doesn't include the node, see ``FunctionNode.set_idle_reason``
+    idle_reason: str | None = None
 
     def __init__(
         self, ct, name=None, ports=None, old_id=None, startable=False, deletable=True
@@ -272,6 +275,8 @@ class BaseNode(QGraphicsItem):
         optional=False,
         old_id=None,
         warn_existing=True,
+        types=None,
+        same_as=None,
     ):
         """Adds a Port QGraphicsItem into the node.
 
@@ -291,6 +296,10 @@ class BaseNode(QGraphicsItem):
             old port id for reestablishing connections.
         warn_existing : bool
             whether to warn if the port already exists. Default is True.
+        types : list, optional
+            the data types of the port, see :class:`Port`.
+        same_as : str, optional
+            the input whose data an output has the type of.
 
 
         Returns
@@ -318,6 +327,8 @@ class BaseNode(QGraphicsItem):
             accepted_ports,
             optional,
             old_id=old_id,
+            types=types,
+            same_as=same_as,
         )
         # Add port to port-container
         ports = self._inputs if port_type == "in" else self._outputs
@@ -397,8 +408,6 @@ class BaseNode(QGraphicsItem):
         port_id=None,
         old_id=None,
         ignore_warnings=False,
-        include_accepted=False,
-        accepted_ports=None,
     ):
         """Get port by the name or index.
 
@@ -419,7 +428,7 @@ class BaseNode(QGraphicsItem):
         include_accepted : bool
             If True and no port with a matching name is found, fall back to a
             port compatible via ``accepted_ports``: either a candidate whose
-            own ``accepted_ports`` contains ``port_name``, or (if
+            own ``accepted_ports`` contains ``port_name`` or is empty, or (if
             ``accepted_ports`` is given) a candidate whose name is in it.
             Default is False.
         accepted_ports : list, optional
@@ -461,15 +470,6 @@ class BaseNode(QGraphicsItem):
                     "More than two ports with the same name. This should not be allowed."
                 )
             elif len(port_names) == 0:
-                if include_accepted:
-                    accepted_matches = [
-                        p
-                        for p in port_list
-                        if (p.accepted_ports and port_name in p.accepted_ports)
-                        or (accepted_ports and p.name in accepted_ports)
-                    ]
-                    if accepted_matches:
-                        return accepted_matches[0]
                 if not ignore_warnings:
                     logger.warning(f"{port_type} port {port_name} not found.")
             else:
@@ -498,6 +498,10 @@ class BaseNode(QGraphicsItem):
         else:
             logger.warning("No port identifier provided.")
         return None
+
+    def has_value(self, name: str) -> bool:
+        """Whether a value is entered for an input instead of connecting it."""
+        return False
 
     def input(self, **port_kwargs):
         """Get input port by the name, index, id, or old id as in port()."""
@@ -538,6 +542,33 @@ class BaseNode(QGraphicsItem):
             for p in self.outputs
         }
 
+    def used_sources(self, ports: list, input_port) -> list:
+        """Return the outputs connected to an input which the node uses."""
+        return ports
+
+    def split_sources(self, input_port, ports: list) -> dict[str, list]:
+        """Return the outputs connected to an input by the argument they are for."""
+        return {input_port.name: ports}
+
+    def accepts(self, input_port, output_port) -> bool | None:
+        """Whether an input of this node takes an output, None to compare their names."""
+        return None
+
+    def connection_changed(self, input_port) -> None:
+        """React to an output connected to or disconnected from an input."""
+
+    def matching_port(self, target_port):
+        """Return a port fitting to that of another node, by name if possible."""
+        ports = self.inputs if target_port.port_type == "out" else self.outputs
+        fitting = [port for port in ports if port.compatible(target_port, False)]
+        named = [port for port in fitting if port.name == target_port.name]
+        # A setting that can also be entered fits less than data.
+        fitting.sort(key=lambda port: port.optional)
+        return next(iter([*named, *fitting]), None)
+
+    def update_hidden_outputs(self, dragged_input=None) -> None:
+        """Show or hide outputs which are only shown when needed."""
+
     def get_description(self):
         """Returns node description."""
         description = {
@@ -545,6 +576,16 @@ class BaseNode(QGraphicsItem):
             "class": self.__class__.__name__,
             "inputs": self.connected_inputs(),
             "input_ports": self.connected_input_ports(),
+            "input_types": {
+                port.name: known_types(port.connected_types()) for port in self.inputs
+            },
+            # Of each output connected to an input, as those of a report can differ
+            "source_types": {
+                port.name: [
+                    known_types(p.data_types()) for p in port.execution_connected_ports
+                ]
+                for port in self.inputs
+            },
             "dataset_inputs": [
                 port.name
                 for port in self.inputs
@@ -565,7 +606,7 @@ class BaseNode(QGraphicsItem):
             target = None
         else:
             description["function_meta"] = func_meta
-            target = func_meta.get("target", None)
+            target = self.ct.function_target(self.name)
 
         return description, target
 
@@ -598,6 +639,19 @@ class BaseNode(QGraphicsItem):
         if viewer is not None:
             viewer.auto_layout_nodes(nodes=list(viewer.nodes.values()))
 
+    @staticmethod
+    def remove_proxy(proxy) -> None:
+        """Remove an embedded widget from the scene and delete it."""
+        widget = proxy.widget()
+        if widget is not None:
+            # Detached, it would be a visible window until it is deleted.
+            widget.hide()
+            proxy.setWidget(None)
+            widget.deleteLater()
+        proxy.setParentItem(None)
+        if proxy.scene() is not None:
+            proxy.scene().removeItem(proxy)
+
     def delete(self):
         """Remove node and owned graphics/widget objects from the scene."""
         # Remove ports and any connected pipes first.
@@ -607,17 +661,8 @@ class BaseNode(QGraphicsItem):
         # lingering QWidget ownership chains during Qt teardown.
         proxy_widgets = [*self.widgets, *self.output_bars.values(), self.header_proxy]
         for proxy in proxy_widgets:
-            if proxy is None:
-                continue
-            widget = proxy.widget()
-            if widget is not None:
-                # Detached, it would be a visible window until it is deleted.
-                widget.hide()
-                proxy.setWidget(None)
-                widget.deleteLater()
-            proxy.setParentItem(None)
-            if proxy.scene() is not None:
-                proxy.scene().removeItem(proxy)
+            if proxy is not None:
+                self.remove_proxy(proxy)
 
         self.widgets.clear()
         self.output_bars.clear()
@@ -669,7 +714,7 @@ class BaseNode(QGraphicsItem):
     def accent_color(self) -> QColor | None:
         """Color of the line on top: the datatype of the first typed port."""
         for port in self.outputs + self.inputs:
-            color = datatype_color(port.name, port.accepted_ports)
+            color = port.datatype_color()
             if color is not None:
                 return QColor(color)
         return None
@@ -688,11 +733,12 @@ class BaseNode(QGraphicsItem):
         header = QPainterPath()
         header.addRect(header_rect)
         header = header.intersected(body)
-        painter.fillPath(header, theme_color("node_header"))
+        if not self.idle_reason:
+            painter.fillPath(header, theme_color("node_header"))
         if any(port.missing_connection for port in self.inputs):
             painter.fillPath(header, theme_color("danger", 0.18))
         accent = self.accent_color()
-        if accent is not None:
+        if accent is not None and not self.idle_reason:
             accent_path = QPainterPath()
             accent_path.addRect(
                 QRectF(
@@ -714,6 +760,8 @@ class BaseNode(QGraphicsItem):
             pen = QPen(theme_color("warning"), 2.0)
         else:
             pen = QPen(theme_color("node_border"), 1.0)
+        if self.idle_reason:
+            pen.setStyle(Qt.PenStyle.DashLine)
         pen.setCosmetic(True)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(pen)

@@ -12,13 +12,10 @@ from typing import Any
 from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.conditions import (
     ConditionResults,
+    RouteResults,
     _per_condition,
     all_conditions,
 )
-
-
-class RouteResults(dict):
-    """The data of converging routes by route name."""
 
 
 def route_label(name: str) -> str:

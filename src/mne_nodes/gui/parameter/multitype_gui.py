@@ -6,13 +6,15 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from qtpy.QtWidgets import QComboBox, QHBoxLayout, QSizePolicy, QStackedLayout
+from qtpy.QtCore import Signal
+from qtpy.QtWidgets import QComboBox, QHBoxLayout, QSizePolicy
 
 from .array_gui import ArrayGui
 from .bool_gui import BoolGui
-from .callable_gui import CallableGui
+from .callable_gui import CallableGui, check_function_code
 from .checklist_gui import CheckListGui
 from .color_gui import ColorGui
+from .colormap_gui import ColormapGui
 from .combo_gui import ComboGui
 from .dataframe_gui import DataFrameGui
 from .datetime_gui import DateTimeGui
@@ -30,6 +32,12 @@ from .tuple_gui import TupleGui
 
 
 class MultiTypeGui(Param):
+    """Parameter GUI for values of several types, with a widget for each type."""
+
+    # Emitted with True before and False after showing the widget of another type,
+    # which has another size
+    typeChanging = Signal(bool)
+
     def __init__(
         self,
         types: Sequence[str] | None = None,
@@ -57,6 +65,7 @@ class MultiTypeGui(Param):
                 "dataframe",
                 "datetime",
                 "color",
+                "colormap",
                 "callable",
             ]
         )
@@ -77,6 +86,7 @@ class MultiTypeGui(Param):
             "dataframe": pd.DataFrame(),
             "datetime": datetime.now(tz=UTC),
             "color": "#000000",
+            "colormap": "viridis",
             "callable": "lambda: None",
         }
         self.type_kwargs = type_kwargs or {
@@ -106,6 +116,7 @@ class MultiTypeGui(Param):
             "dataframe": "DataFrameGui",
             "datetime": "DateTimeGui",
             "color": "ColorGui",
+            "colormap": "ColormapGui",
             "callable": "CallableGui",
         }
         self.gui_class_map = {
@@ -126,6 +137,7 @@ class MultiTypeGui(Param):
             "DataFrameGui": DataFrameGui,
             "DateTimeGui": DateTimeGui,
             "ColorGui": ColorGui,
+            "ColormapGui": ColormapGui,
             "CallableGui": CallableGui,
         }
         self.gui_widgets = {}
@@ -143,20 +155,7 @@ class MultiTypeGui(Param):
         self.read_param()
         self._previous_value = self.value
 
-        self.param_type = type(self.value).__name__
-        if self.param_type == "NoneType":
-            self.param_type = self.types[0]
-        elif self.param_type not in self.types:
-            self.param_type = next(
-                (
-                    name
-                    for name in self.types
-                    if isinstance(
-                        self.value, self.gui_class_map[self.gui_types[name]].data_type
-                    )
-                ),
-                self.types[0],
-            )
+        self.param_type = self._value_type()
 
         self.param_widget = None
         self.type_cmbx = QComboBox()
@@ -167,10 +166,38 @@ class MultiTypeGui(Param):
         self.type_cmbx.activated.connect(self.change_type)
         self.type_cmbx.setCurrentText(self.param_type)
         self.type_layout.addWidget(self.type_cmbx)
-        self.stack_layout = QStackedLayout()
-        self.type_layout.addLayout(self.stack_layout)
+        # Hidden widgets take no space, unlike in a QStackedLayout.
+        self.widget_layout = QHBoxLayout()
+        self.type_layout.addLayout(self.widget_layout)
         self._init_type_guis()
         self.init_ui(self.type_layout)
+
+    def _value_type(self) -> str:
+        """Return the type whose widget shows the current value."""
+        if self.value is None:
+            return self.types[0]
+        # Functions are stored as code, so other strings are only shown by the
+        # callable widget if no other one fits, e.g. not "mean".
+        types = sorted(self.types, key="callable".__eq__)
+        if (
+            isinstance(self.value, str)
+            and "callable" in types
+            and check_function_code(self.value)[0] is None
+        ):
+            return "callable"
+        name = type(self.value).__name__
+        if name in types:
+            return name
+        return next(
+            (
+                name
+                for name in types
+                if isinstance(
+                    self.value, self.gui_class_map[self.gui_types[name]].data_type
+                )
+            ),
+            self.types[0],
+        )
 
     def _init_type_guis(self):
         for type_name in self.types:
@@ -207,18 +234,25 @@ class MultiTypeGui(Param):
             gui_instance.data = self.data
             gui_instance.paramChanged.connect(lambda x: self.paramChanged.emit(x))
             self.gui_widgets[type_name] = gui_instance
-            self.stack_layout.addWidget(gui_instance)
+            self.widget_layout.addWidget(gui_instance)
         if self.param_type not in self.gui_widgets:
             self.param_widget = self.gui_widgets[self.types[0]]
         else:
             self.param_widget = self.gui_widgets[self.param_type]
-        self.stack_layout.setCurrentWidget(self.param_widget)
+        for gui in self.gui_widgets.values():
+            if gui is not self.param_widget:
+                gui.hide()
 
     def change_type(self, type_idx):
-        self.param_type = self.types[type_idx]
-        self.param_widget = self.gui_widgets[self.param_type]
-        self.stack_layout.setCurrentWidget(self.param_widget)
-        self.value = self.param_widget._load_from_data(self.name)
+        self.typeChanging.emit(True)
+        try:
+            self.param_type = self.types[type_idx]
+            self.param_widget.hide()
+            self.param_widget = self.gui_widgets[self.param_type]
+            self.param_widget.show()
+            self.value = self.param_widget._load_from_data(self.name)
+        finally:
+            self.typeChanging.emit(False)
 
     def _set_widget_value(self, value):
         if not isinstance(value, self.param_widget.data_type):

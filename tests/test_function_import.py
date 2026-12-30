@@ -173,6 +173,28 @@ def _replace(importer, old, new, count=-1):
     editor.setPlainText(editor.toPlainText().replace(old, new, count))
 
 
+def test_returned_figures_are_no_outputs(qtbot, importer_input):
+    """Figures of plot functions only become outputs if they were configured."""
+    code = (
+        "def plot_raw(raw):\n    fig = raw.plot()\n    return fig\n\n\n"
+        "def plot_mean(raw):\n    mean, fig = raw\n    return mean, fig\n\n\n"
+        "def make_fig(raw):\n    fig = raw.plot()\n    return fig\n"
+    )
+    importer = FunctionImporter(code=code)
+    qtbot.addWidget(importer)
+
+    def outputs():
+        return {name: list(c["outputs"]) for name, c in importer.func_config.items()}
+
+    others = {"plot_mean": ["mean", "fig"], "make_fig": ["fig"]}
+    assert outputs() == {"plot_raw": [], **others}
+    importer.func_config["plot_raw"]["outputs"]["fig"] = {"accepted_ports": ["fig"]}
+    importer.reanalyze()
+    assert outputs() == {"plot_raw": ["fig"], **others}
+    importer.func_config.clear()
+    importer.close()
+
+
 def test_optional_input_reanalysis(qtbot, importer_input):
     """Reanalysis keeps configured argument categories and parameter GUIs."""
     importer = FunctionImporter(code=CODE)
@@ -517,6 +539,12 @@ def test_explicit_package_api_import(
         importer.load_file(bad_source)
     assert importer.get_code() == code
     assert "scale" in importer.func_config
+    # Arguments taking connected data or a value stay in both sections
+    both = importer.func_config["scale"]
+    both["inputs"]["factor"] = {"accepted_ports": ["factor"], "optional": True}
+    merged = importer._merge_api_config(both, both)
+    assert "factor" in merged["inputs"] and "factor" in merged["parameters"]
+    both["inputs"].pop("factor")
     # Moving a function between wildcard and explicit placeholders keeps saving
     importer.analyze_code(code + "# mne-nodes: selected_api:Data.shift -> data\n")
     assert "api_placeholder" not in importer.func_config["Data.shift"]
@@ -574,7 +602,7 @@ def test_explicit_package_api_import(
     monkeypatch.setattr(
         ct,
         "func_parameters",
-        lambda name: {
+        lambda name, connected=(): {
             "scale": {"factor": 4, "enabled": True},
             "Data": {"value": 7},
             "Data.normalize": {"factor": 2.0},
@@ -703,19 +731,40 @@ def test_mne_api_generation_keeps_io_registry(tmp_path):
     _, meta = builder.build_object_config(
         example, module_name="example", category="example", sub_category=None
     )
-    assert meta["inputs"]["event_id"]["accepted_ports"] == ["event_id", "int", "str"]
+    assert meta["inputs"]["event_id"]["types"] == ["event_id"]
     script = tmp_path / "mne_functions.py"
     script.write_text(
         "# mne-nodes-category: epochs\n"
         "# mne-nodes: mne:Epochs.*\n"
         "# mne-nodes: mne:Covariance.*\n"
         "# mne-nodes: mne:compute_covariance\n"
-        "# mne-nodes: mne:grand_average\n",
+        "# mne-nodes: mne:grand_average\n"
+        "# mne-nodes: mne:make_forward_solution\n"
+        # Its argument "evoked" also accepts epochs
+        "# mne-nodes: mne:make_field_map\n"
+        "# mne-nodes: mne.preprocessing.ica:ICA.apply\n"
+        "# mne-nodes: mne.epochs:equalize_epoch_counts\n"
+        "# mne-nodes: mne.chpi:compute_chpi_locs\n"
+        "# mne-nodes: mne.chpi:compute_head_pos\n",
         encoding="utf-8",
     )
     config, registry, _ = generate(script)
     assert config["grand_average"]["category"] == "epochs"
     assert config["grand_average"]["target"] == "group"
+    # Ports have data types, arguments also taking a setting both port and widget
+    ica = config["ICA.apply"]
+    assert ica["inputs"]["inst"]["types"] == ["raw", "epochs", "evoked"]
+    assert ica["outputs"]["out"]["same_as"] == "inst"
+    forward = config["make_forward_solution"]
+    assert forward["inputs"]["bem"]["types"] == ["conductormodel"]
+    # Data is always connected, only settings can be entered instead
+    assert not {"bem", "src", "info"} & {*forward["parameters"]}
+    assert forward["parameters"]["trans"]["options"] == ["fsaverage"]
+    assert "trans" in forward["inputs"]
+    epochs = config["equalize_epoch_counts"]["inputs"]["epochs_list"]
+    assert epochs["types"] == ["epochs", "epochs_list"] and epochs["list"]
+    assert "random_state" not in config["equalize_epoch_counts"]["parameters"]
+    assert config["compute_head_pos"]["inputs"]["chpi_locs"]["types"] == ["chpi_locs"]
     # Saving and loading is left to mne-nodes, not to nodes
     assert "Epochs.save" not in config
     assert registry["ports"]["epochs"]["read"] == "read_epochs"

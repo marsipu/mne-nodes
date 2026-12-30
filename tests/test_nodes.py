@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 from qtpy.QtCore import QPointF, Qt
 
+from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.function_meta import expand_function_meta
 from mne_nodes.gui.gui_utils import mouseDrag
 from mne_nodes.gui.node.ports import Port
 from tests.conftest import _add_complex_nodes
@@ -85,9 +87,30 @@ def test_input_outputs_require_selection(nodeviewer):
     assert file_node.idle_reason and group_node.idle_reason
     ct.input_selection_changed([eeg.basename], "eeg")
     assert file_node.idle_reason is None
-    assert group_node.idle_reason and group_node.opacity() < 1
+    assert group_node.idle_reason
+    # Without groups, a report per recording leaves out their results.
+    report = nodeviewer.add_function_node("html_report")
+    contents = report.input(port_name="contents")
+    ct.function_meta["idle_group"]["outputs"] = {"evoked": {"accepted_ports": []}}
+    mean_node = nodeviewer.add_function_node("idle_group")
+    raw_port, mean_port = (
+        node.output(port_name="eeg"),
+        mean_node.output(port_name="evoked"),
+    )
+    raw_port.connect_to(mean_node.input(port_name="raw"))
+    mean_port.connect_to(contents)
+    nodeviewer.update_idle_nodes()
+    assert report.idle_reason
+    raw_port.connect_to(contents)
+    nodeviewer.update_idle_nodes()
+    assert report.idle_reason is None
+    assert contents.execution_connected_ports == [raw_port]
+    assert mean_port.execution_connected_ports == []
+    assert nodeviewer._node_target(report) == "file"
     ct.input_selection_changed([eeg.subject], "subject")
-    assert group_node.idle_reason is None and group_node.opacity() == 1
+    assert group_node.idle_reason is None and report.idle_reason is None
+    assert mean_port in contents.execution_connected_ports
+    assert nodeviewer._node_target(report) == "group"
 
 
 def test_same_root_refresh_preserves_selections_connections_and_output_settings(
@@ -153,11 +176,21 @@ def test_rebuilding_input_checklists_removes_hidden_stale_selections(
         for index in range(tabs.count())
         if tabs.tabText(index) == "eeg"
     )
-    widget.clear_all()
+    widget.recording_list.clear_all()
     assert not node.output(port_name="eeg").isEnabled()
-    widget.select_all()
+    widget.recording_list.select_all()
     assert ct.get("selected_inputs")["eeg"] == ct.get_datatype_items("eeg")
     assert node.output(port_name="eeg").isEnabled()
+    tree = widget.recording_list
+    tree.regex_edit.setText("[")
+    tree.check_matching()
+    assert ct.get("selected_inputs")["eeg"] == ct.get_datatype_items("eeg")
+    tree.regex_edit.setText("sub-absent")
+    tree.check_matching()
+    assert ct.get("selected_inputs")["eeg"] == []
+    tree.regex_edit.setText("^sub-.*_eeg")
+    tree.check_matching()
+    assert ct.get("selected_inputs")["eeg"] == ct.get_datatype_items("eeg")
 
 
 def test_input_output_availability_tracks_all_selected_recordings(nodeviewer):
@@ -363,6 +396,78 @@ def test_port_connections(nodeviewer, qtbot, capfd):
     nodeviewer.remove_node(node2)
     assert nodeviewer.node(node_name="test_filter") is None
     assert port2 not in port1.connected_ports
+
+
+def test_port_types(nodeviewer, monkeypatch):
+    """Data types decide on connections, also of outputs with an input's type."""
+    ct = nodeviewer.ct
+    several = ["raw", "epochs", "evoked"]
+    cov = {"gui": "PathGui", "default": None, "none_select": True}
+    functions = {
+        "apply": {
+            "inputs": {"inst": {"types": several}},
+            "outputs": {"out": {"types": several, "same_as": "inst"}},
+        },
+        "use_raw": {
+            "inputs": {
+                "data": {"types": ["raw"]},
+                "noise": {"types": ["covariance"], "optional": False},
+            },
+            "parameters": {"noise": cov},
+        },
+        "use_evoked": {"inputs": {"response": {"types": ["evoked"]}}},
+        "any": {"inputs": {"thing": {"types": ["any"]}}},
+    }
+    for name, meta in functions.items():
+        ct.function_meta[name] = expand_function_meta({**meta, "plugin": "test"})
+    monkeypatch.setattr(ct, "get_summary", lambda *_: "")
+    monkeypatch.setattr(ct, "get_description", lambda *_: "")
+    apply, use_raw, use_evoked, anything = (
+        nodeviewer.add_function_node(name) for name in functions
+    )
+    eeg = nodeviewer.input_node.output(port_name="eeg")
+    inst, out = apply.input(port_idx=0), apply.output(port_idx=0)
+    raw, response = use_raw.input(port_idx=0), use_evoked.input(port_idx=0)
+    # The type isn't known yet
+    assert out.compatible(raw) and out.compatible(response)
+    assert out.compatible(anything.input(port_idx=0))
+    out.connect_to(response)
+    assert not eeg.compatible(inst), "raw doesn't fit the node after it"
+    out.disconnect_from(response)
+    plot, report = (
+        nodeviewer.add_function_node(name, connected={"out": {"port_to": out}})
+        for name in ("plot", "html_report")
+    )
+    assert out.connected_ports and plot.view is None
+    eeg.connect_to(inst)
+    assert out.data_types() == ["raw"]
+    assert plot.view == "Raw.plot"
+    description, _ = report.get_description()
+    source = CodeGenerator.source_ports(description, "contents", "apply", "out")
+    assert source["input_types"] == {"contents": ["raw"]}
+    assert out.compatible(raw) and not out.compatible(response)
+    out.connect_to(raw)
+    description, _ = use_raw.get_description()
+    assert description["input_types"]["data"] == ["raw"]
+    evokeds = nodeviewer.node(node_name="test_filter")
+    assert not evokeds.output(port_idx=0).compatible(response)
+    matching = ct.get_matching_functions(out.name, out.port_meta(), "out")
+    assert "use_raw" in matching and "use_evoked" not in matching
+    # A value can be entered for an input which is a parameter as well.
+    noise = use_raw.input(port_name="noise")
+    assert noise.missing_connection
+    ct.set_parameter("noise", "noise-cov.fif", "use_raw")
+    assert not noise.missing_connection
+    # Saved connections that don't fit anymore are removed with a message.
+    saved = nodeviewer.to_dict()
+    messages = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.node.node_viewer.raise_user_attention",
+        lambda message, *_, **__: messages.append(message),
+    )
+    ct.function_meta["use_raw"]["inputs"]["data"]["types"] = ["epochs"]
+    nodeviewer.from_dict(saved)
+    assert len(messages) == 1 and "apply/out to use_raw/data" in messages[0]
 
 
 def test_node_serialization(nodeviewer):

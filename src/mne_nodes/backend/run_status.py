@@ -86,7 +86,10 @@ class RunStatus:
             self._decision = decision
             reason = decision["reason"]
         self._kind = unit
+        # Estimates are of the whole run, so the last one is kept until the next.
+        estimate = {k: v for k, v in self._loop.items() if k in ("end", "missing")}
         self._loop = {
+            **estimate,
             "unit": run_unit or unit,
             "total": total,
             "done": done,
@@ -96,9 +99,13 @@ class RunStatus:
         self._rows = {}
         self._show()
 
-    def estimate(self, seconds: float | None) -> None:
-        """Set the expected time until the run ends."""
-        self._loop["end"] = None if seconds is None else time.time() + seconds
+    def estimate(self, seconds: float, missing: list[str]) -> None:
+        """Set the expected time until the run ends.
+
+        It does not include the nodes in ``missing``, whose time is not known yet.
+        """
+        self._loop["end"] = time.time() + seconds
+        self._loop["missing"] = missing
         self._show()
 
     def start(
@@ -186,6 +193,12 @@ def send_error(entry: dict) -> None:
         _send({"run_error": entry})
 
 
+def send_report(report: dict) -> None:
+    """Send the report to show for a run, or one created by a worker."""
+    if in_app():
+        _send({"run_report": report})
+
+
 def send_output(process: int, item: str | None, text: str) -> None:
     """Send new output of a parallel process, shown in a window of its own."""
     if in_app():
@@ -237,12 +250,30 @@ def summary(status: dict, *, details: bool = True) -> str:
         return " · ".join([text, *_failed_text(status)])
     parts = [f"{status['done']} of {_count(status['total'], status['unit'])}"]
     parts += _failed_text(status)
-    if status.get("end"):
-        left = max(1.0, status["end"] - time.time())
-        parts.append(f"about {process_log.rough_duration(left)} left")
+    parts.append(_time_left(status))
     if details:
         parts += [parallel_text(status), memory_text()]
     return " · ".join(parts)
+
+
+def _time_left(status: dict) -> str:
+    """Return the expected time until the run ends."""
+    left = status.get("end", 0) - time.time()
+    missing = status.get("missing")
+    if "end" not in status or (missing and left < 1):
+        return "time left not known yet"
+    about = "at least" if missing else "about"
+    return f"{about} {process_log.rough_duration(max(1.0, left))} left"
+
+
+def time_left_details(status: dict) -> str:
+    """Return why the time left is not known exactly, empty if it is estimated."""
+    if status["finished"] or not (missing := status.get("missing")):
+        return ""
+    return (
+        "The time left does not include nodes that were never measured on this "
+        f"device: {', '.join(missing)}"
+    )
 
 
 def _failed_text(status: dict) -> list[str]:
