@@ -18,6 +18,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.gui import parameter
 from mne_nodes.gui.parameter import Param
 from mne_nodes.gui.parameter.callable_gui import CallableGui, evaluate_function_code
+from mne_nodes.gui.widget_registry import screen_position
 
 gui_mapping = {
     "IntGui": "int",
@@ -199,6 +200,11 @@ def test_multitype_other_values(qtbot):
     proxy = scene.addWidget(gui)
     view.show()
     QApplication.processEvents()
+    # Menus open at the widget, also in a zoomed view.
+    view.scale(2, 2)
+    corner = view.mapFromScene(proxy.mapToScene(gui.rect().bottomRight()))
+    corner = view.viewport().mapToGlobal(corner)
+    assert screen_position(gui, gui.rect().bottomRight()) == corner
     # Qt crashed when its clear button was removed by its own click in a graphics view.
     clear = gui.param_widget.findChild(QLineEdit).findChild(QToolButton)
     center = clear.mapTo(gui, clear.rect().center())

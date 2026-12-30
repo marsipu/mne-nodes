@@ -12,7 +12,7 @@ from qtpy.QtWidgets import QHBoxLayout, QMenu
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.gui.icons import icon
-from mne_nodes.gui.widget_registry import dialog_parent
+from mne_nodes.gui.widget_registry import dialog_parent, screen_position
 
 from .array_gui import ArrayGui
 from .bool_gui import BoolGui
@@ -306,7 +306,7 @@ class MultiTypeGui(Param):
             menu.addAction(action)
         self._type_menu = menu
         button = self.type_button
-        menu.popup(button.mapToGlobal(button.rect().bottomLeft()))
+        menu.popup(screen_position(button, button.rect().bottomLeft()))
 
     def _show_type(self, type_name: str) -> None:
         """Show the widget of a type."""

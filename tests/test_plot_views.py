@@ -145,10 +145,12 @@ def test_plot_node(ct, nodeviewer, spikes_plugin):
     ct.settings.set("shown_parameters", "3")
     nodeviewer.update_shown_parameters()
     assert len(shown()) == 4 and "cmap" in shown()
+    size = node.width, node.height
     node._more_button().click()
     assert len(shown()) == len(node.parameter_guis)
+    assert node.height > size[1]
     node._more_button().click()
-    assert len(shown()) == 4
+    assert len(shown()) == 4 and (node.width, node.height) == size
 
     # Inputs of other views keep their connection, but are not used.
     node.set_view("Evoked.plot_topo")

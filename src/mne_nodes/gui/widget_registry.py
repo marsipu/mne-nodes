@@ -2,6 +2,7 @@
 
 from weakref import ReferenceType, ref
 
+from qtpy.QtCore import QPoint, QPointF
 from qtpy.QtWidgets import QApplication, QWidget
 
 
@@ -68,3 +69,18 @@ def dialog_parent(widget=None) -> QWidget | None:
     if isinstance(widget, QWidget) and widget.window().graphicsProxyWidget() is None:
         return widget
     return get_widget("main_window") or get_widget("viewer")
+
+
+def screen_position(widget: QWidget, position: QPoint) -> QPoint:
+    """Return where a position in ``widget`` is on the screen, e.g. to open a menu.
+
+    ``QWidget.mapToGlobal`` ignores the zoom and scroll position of the node graph for
+    widgets inside a node.
+    """
+    window = widget.window()
+    proxy = window.graphicsProxyWidget()
+    views = proxy.scene().views() if proxy is not None and proxy.scene() else []
+    if not views:
+        return widget.mapToGlobal(position)
+    in_scene = proxy.mapToScene(QPointF(widget.mapTo(window, position)))
+    return views[0].viewport().mapToGlobal(views[0].mapFromScene(in_scene))

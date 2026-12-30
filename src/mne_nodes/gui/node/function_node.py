@@ -707,6 +707,8 @@ class FunctionNode(BaseNode):
         try:
             self._fit_parameters()
             invalidate_layouts(self.param_box)
+            # Otherwise, the previous minimum size keeps the node from shrinking.
+            self.param_box.layout().activate()
             self.param_proxy.updateGeometry()
             self.param_proxy.resize(QSizeF(self.param_box.sizeHint()))
         finally:
