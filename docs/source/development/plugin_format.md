@@ -233,6 +233,31 @@ front of names used by several routes, e.g. `compute_evoked-1/auditory`:
 }
 ```
 
+### Current recording
+
+Functions get only their data and parameters. If one needs to know the recording,
+e.g. to look up its settings in a table, ask for it inside the function:
+
+```python
+from mne_nodes import current_recording
+
+
+def mark_bads(raw):
+    """Mark the bad channels listed for the recording."""
+    recording = current_recording()
+    raw.info["bads"] = BAD_CHANNELS.get(recording.subject, [])
+    return raw
+```
+
+`current_recording()` returns the `BIDSPath` of the recording. It is `None` for
+groups and outside of a pipeline run by mne-nodes, e.g. in
+[standalone scripts](../user-guide/sharing.md#standalone-scripts), which need
+mne-nodes installed to import it. Nodes that run once per subject
+get the first recording they run for. `current_condition()` returns the
+`Condition` of functions running per condition, otherwise `None`. mne-nodes
+doesn't notice changes of files you look up this way, so the results stay up to
+date until you run the node again.
+
 ## Installed packages
 
 Expose configuration from the plugin's importable module, typically

@@ -120,7 +120,10 @@ def test_code_node(ct, nodeviewer, tmp_path, monkeypatch):
     editor.setPlainText("a = (")
     node.update_ports()
     assert len(messages) == 1 and len(node.outputs) == 3
-    editor.setPlainText("import numpy as np\nb = np.arange(2)\na = b + 1")
+    editor.setPlainText(
+        "import numpy as np\nfrom mne_nodes import current_recording\n"
+        "b = np.arange(2)\na = b + 1\n_subject = current_recording().subject"
+    )
     node.update_ports()
     assert [port.name for port in node.outputs] == ["b", "a"]
     assert len(arrays.connected_ports) == 2 and len(messages) == 1

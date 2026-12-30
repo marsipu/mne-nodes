@@ -187,6 +187,10 @@ authors. Versions up to 0.1.1 are described on the
   image and surfaces of a FreeSurfer subject.
 * Functions of MNE-Python that need FreeSurfer, e.g. `make_scalp_surfaces`, are
   detected by **Add Package API...** and run in the FreeSurfer environment.
+* Plugin functions can ask for the recording and condition they are called for with
+  `current_recording()` and `current_condition()` from `mne_nodes`, e.g. to look up
+  settings of a recording. See
+  [Current recording](https://marsipu.github.io/mne-nodes/development/plugin_format.html#current-recording).
 
 ### Changed
 

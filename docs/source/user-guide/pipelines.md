@@ -164,6 +164,8 @@ evoked data, a 3D array of shape (epochs, channels, times) becomes epochs.
 
 The code runs once for each selected recording, so select at least one, also if the code
 doesn't use it. After nodes running for groups, it runs for groups, too. Double-click the node to edit the code in a larger window.
+To use the name of the recording in your code, see
+[Current recording](../development/plugin_format.md#current-recording).
 An output can be saved if mne-nodes knows how to save data with its name, e.g. `info`
 or `evoked`.
 

@@ -9,10 +9,14 @@ from threading import Thread
 from types import SimpleNamespace
 
 import pytest
+from mne_bids import BIDSPath
 from qtpy.QtCore import QTimer
 from qtpy.QtWidgets import QMainWindow, QWidget
 
+from mne_nodes import current_condition, current_recording
 from mne_nodes.backend import held_plots, plot_collection, plot_windows
+from mne_nodes.backend.conditions import Condition
+from mne_nodes.backend.current_call import condition_call, recording_call
 from mne_nodes.backend.function_meta import offers_figures
 from mne_nodes.backend.html_report import _parts
 from mne_nodes.backend.pipeline_utils import (
@@ -124,7 +128,8 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     assert worker_window.isVisible()
     worker_window.close()
     # Later nodes of the worker can still use it.
-    worker_window = plot_window("worker", data=[1])
+    with recording_call(BIDSPath(subject="a")), condition_call(Condition("worker")):
+        worker_window = plot_window("worker", data=[1])
     assert not worker_window.isVisible()
     close_kept_plots()
     (call,) = tmp_path.glob("call-*")
@@ -143,14 +148,15 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     plotted = []
 
     def plot_again(name, arguments):
-        plotted.append((name, arguments))
+        called_for = current_recording().subject, current_condition().name
+        plotted.append((name, arguments, called_for))
         open_window(**arguments)
 
     monkeypatch.setattr(collection, "plot", plot_again)
     # The first figure opens the manager, which is no plot itself.
     plot_recording("audvis")
     receive_plots(tmp_path)
-    assert plotted == [("window", {"data": [1]})]
+    assert plotted == [("window", {"data": [1]}, ("a", "worker"))]
     assert not list(tmp_path.glob("*-*"))
     # It deletes itself when it is closed.
     manager = PlotManager.instance()

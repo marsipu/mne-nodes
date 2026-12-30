@@ -14,6 +14,7 @@ from pathlib import Path
 import mne
 import pytest
 
+import mne_nodes
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.performance import FILE_NAME, OTHER, Measurements
@@ -282,13 +283,24 @@ def test_codegen_conditions(ct, monkeypatch):
     pipeline_file = json.loads(ct.config_path.read_text(encoding="utf-8"))
     assert "conditions" not in pipeline_file
     assert "condition" not in pipeline_file["parameters"].get("make_evokeds", {})
-    compare = Mock()
+    calls = []
+
+    def called(node):
+        condition = mne_nodes.current_condition()
+        name = None if condition is None else condition.name
+        calls.append((node, mne_nodes.current_recording().subject, name))
+
+    def process(evoked, condition):
+        called("process")
+        return f"{evoked}!"
+
+    compare = Mock(side_effect=lambda **_kwargs: called("compare"))
     monkeypatch.setitem(
         ct.plugins,
         "cond_plugin",
         SimpleNamespace(
             make_evokeds=lambda condition: f"{condition.name}: {condition.events}",
-            process=lambda evoked, condition: f"{evoked}!",
+            process=process,
             compare=compare,
             save=lambda path, data: Path(path).write_text(data),
             load=lambda path: Path(path).read_text(),
@@ -327,6 +339,14 @@ def test_codegen_conditions(ct, monkeypatch):
 
     expected = {"a": "a: ['show_stimulus']!", "b": "b: ['start_experiment']!"}
     assert run(nodes) == expected
+    # Functions can ask what they are called for, but only during the call.
+    subject = calls[0][1]
+    assert subject and calls == [
+        ("process", subject, "a"),
+        ("process", subject, "b"),
+        ("compare", subject, None),
+    ]
+    assert mne_nodes.current_recording() is mne_nodes.current_condition() is None
     saved = sorted(deriv_root.rglob("*_desc-makeEvokeds[AB]_*"))
     assert [path.name.split("_desc-makeEvokeds")[1][0] for path in saved] == [
         "A",

@@ -25,7 +25,7 @@ from functools import partial, reduce, wraps
 from pathlib import Path
 from typing import Any
 
-from mne_bids import get_bids_path_from_fname
+from mne_bids import BIDSPath, get_bids_path_from_fname
 
 import mne_nodes
 from mne_nodes.backend import process_log, run_status
@@ -40,6 +40,7 @@ from mne_nodes.backend.conditions import (
     condition_parameter,
     input_conditions,
 )
+from mne_nodes.backend.current_call import recording_call
 from mne_nodes.backend.data_types import output_types
 from mne_nodes.backend.figures_3d import copy_data, figure_window, figures_in, is_open
 from mne_nodes.backend.function_meta import FIGURES, offers_figures
@@ -1516,6 +1517,14 @@ class PipelineItem:
 
                 def run():
                     return call_plotting(function, {**args, **parameters}, receiver)
+
+        call = run
+
+        def run():
+            # Groups have a list of recordings.
+            recording = self.source if isinstance(self.source, BIDSPath) else None
+            with recording_call(recording):
+                return call()
 
         subject_level = (
             not per_condition
