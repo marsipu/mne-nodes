@@ -56,8 +56,9 @@ authors. Versions up to 0.1.1 are described on the
 * Arguments accepting data or a setting, e.g. a transformation or `"auto"`, have
   both a port and a field in the node. The field is disabled while the port is
   connected.
-* Write Python code in the new node `python_code`, e.g. to create NumPy arrays. Each name
-  you assign becomes an output when you press **Update outputs**. With the next version
+* Write Python code in the new node `python_code`, e.g. to create NumPy arrays. When you
+  press **Update ports**, each name you assign becomes an output, and each name you use
+  without assigning it an input, e.g. to change epochs in between. With the next version
   of mne-functions, connect arrays to `RawArray`, `EpochsArray` or `EvokedArray` to use
   them as data of MNE-Python. See
   [Write code in a node](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#write-code-in-a-node).

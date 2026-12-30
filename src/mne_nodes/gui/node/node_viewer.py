@@ -1587,9 +1587,11 @@ class NodeViewer(QGraphicsView):
         return list(collected)
 
     def run_starts(self) -> list[BaseNode]:
-        """Return the nodes a run starts from: the input node and code nodes."""
+        """Return the nodes a run starts from: the input node and code nodes without inputs."""
         code_nodes = [
-            n for n in self.function_nodes.values() if isinstance(n, CodeNode)
+            n
+            for n in self.function_nodes.values()
+            if isinstance(n, CodeNode) and not n.inputs
         ]
         return [self.input_node, *code_nodes]
 

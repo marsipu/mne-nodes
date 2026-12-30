@@ -137,20 +137,33 @@ data = np.sin(2 * np.pi * 10 * _times)[np.newaxis]
 info = mne.create_info(["sine"], sfreq, "eeg")
 ```
 
-Press **Update outputs** below the code. Each name you assign becomes an output, here
+Press **Update ports** below the code. Each name you assign becomes an output, here
 `sfreq`, `data` and `info`. Imports, functions, loop variables and names starting with an
-underscore are left out. This only reads the code, it runs with the pipeline. Press the
-button again when you assign other names. Connections of names which are still assigned
-stay.
+underscore are left out.
 
-The outputs can be connected to any input, as their type is only known when the code ran.
+Names your code uses without assigning them before become inputs. This code gets an input
+`epochs` and an output `data`:
+
+```python
+data = epochs.get_data() * 1e6
+```
+
+A name can be both, e.g. `raw` in `raw = raw.filter(1, 40)`. Connect all inputs before you
+run the node. If an input appears that you don't expect, check the name for a typo. With
+`from ... import *`, the node has no inputs, as it can't tell which names are imported.
+
+The button only reads the code, which runs with the pipeline. Press it again when you use
+other names. Connections of remaining names stay.
+
+Inputs and outputs can be connected to any port, as their type is only known when the code
+runs.
 To use arrays in nodes for MNE-Python data, connect them to `RawArray`, `EpochsArray` or
 `EvokedArray` of the mne-functions plugin, with the `info` from your code, from the node
 `create_info` or from your recordings. A 2D array of shape (channels, times) becomes raw or
 evoked data, a 3D array of shape (epochs, channels, times) becomes epochs.
 
-The code has no inputs. It runs once for each selected recording, so select at least one,
-also if the code doesn't use it. Double-click the node to edit the code in a larger window.
+The code runs once for each selected recording, so select at least one, also if the code
+doesn't use it. After nodes running for groups, it runs for groups, too. Double-click the node to edit the code in a larger window.
 An output can be saved if mne-nodes knows how to save data with its name, e.g. `info`
 or `evoked`.
 

@@ -560,7 +560,7 @@ class Pipeline:
             plugin = ct.plugins.get(meta.get("plugin"))
             return partial(draw, meta, view_function(meta, plugin))
         if meta.get("code_node"):
-            return partial(run_code, outputs=list(meta["outputs"]))
+            return partial(run_code, list(meta["outputs"]))
         callable_name = meta.get("callable_name", re.sub(r"-\d+$", "", name))
         if meta.get("class_name") is not None:
             # Called on the instance passed for the class, e.g. "raw".

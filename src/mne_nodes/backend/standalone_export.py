@@ -455,7 +455,8 @@ class StandaloneCodeGenerator(CodeGenerator):
                     self._callables[name] = function = f"run_{node_identifier(name)}"
                     code = self.ct.parameter(CODE, name)
                     try:
-                        added = code_function(function, code, list(meta["outputs"]))
+                        ports = list(meta["inputs"]), list(meta["outputs"])
+                        added = code_function(function, code, *ports)
                     except (SyntaxError, ValueError) as error:
                         self._problems.append(
                             f"The code of '{name}' can't be exported: {error}"

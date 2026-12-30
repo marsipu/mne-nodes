@@ -5,7 +5,12 @@ import json
 import numpy as np
 import pytest
 
-from mne_nodes.backend.code_node import code_function, code_outputs, run_code
+from mne_nodes.backend.code_node import (
+    code_function,
+    code_inputs,
+    code_outputs,
+    run_code,
+)
 
 PLUGIN = '''
 results = []
@@ -49,15 +54,36 @@ def test_code_outputs():
     """Names assigned at the top level are outputs, also in exported functions."""
     outputs = code_outputs(CODE)
     assert outputs == ["text", "first", "second", "rest"]
-    values = run_code(CODE, outputs)
+    values = run_code(outputs, code=CODE)
     namespace = {}
-    exec(code_function("run", CODE, outputs), namespace)  # noqa: S102
+    exec(code_function("run", CODE, [], outputs), namespace)  # noqa: S102
     exported = namespace["run"]()
     assert values[0] == exported[0] == "a\n  b"
     np.testing.assert_array_equal(values[1], exported[1])
     assert values[3] == exported[3] == [3, 4]
     with pytest.raises(NameError, match="missing"):
-        run_code(CODE, ["missing"])
+        run_code(["missing"], code=CODE)
+
+
+@pytest.mark.parametrize(
+    ("code", "inputs"),
+    (
+        (CODE, []),
+        ("raw = raw.copy().filter(low, 40)", ["raw", "low"]),
+        ("total += 1\nb = total", ["total"]),
+        ("x = [i * f for i in x if i]\ny = {k: v for k, v in x}", ["x", "f"]),
+        ("import a.b as c, d.e\nz = c.f(d) + len(g)", ["g"]),
+        ("def f(p=q):\n    s = p\n    return s + r + t\nt = 1\nu = f()", ["q", "r"]),
+        ("f = lambda e: e + h", ["h"]),
+        ("class A:\n    n = m\n    def f(self):\n        return A", ["m"]),
+        ("with o as p:\n    pass\ntry:\n    p\nexcept E as e:\n    e", ["o", "E"]),
+        ("for i in j:\n    k = i\nif (w := k):\n    w", ["j"]),
+        ("from math import *\ny = sin(1)", []),
+    ),
+)
+def test_code_inputs(code, inputs):
+    """Names used before they are assigned are inputs."""
+    assert code_inputs(code) == inputs
 
 
 def test_code_node(ct, nodeviewer, tmp_path, monkeypatch):
@@ -84,7 +110,7 @@ def test_code_node(ct, nodeviewer, tmp_path, monkeypatch):
     stack = nodeviewer.add_function_node("stack")
     editor = node.parameter_guis["code"].editor
     editor.setPlainText("import numpy as np\na = np.arange(2)\nb = a + 1\nc = 0")
-    node.update_outputs()
+    node.update_ports()
     assert [port.name for port in node.outputs] == ["a", "b", "c"]
     arrays = stack.input(port_name="arrays")
     for name in ("a", "b"):
@@ -92,10 +118,10 @@ def test_code_node(ct, nodeviewer, tmp_path, monkeypatch):
         assert nodeviewer._ports_can_connect(port, arrays)
         port.connect_to(arrays)
     editor.setPlainText("a = (")
-    node.update_outputs()
+    node.update_ports()
     assert len(messages) == 1 and len(node.outputs) == 3
     editor.setPlainText("import numpy as np\nb = np.arange(2)\na = b + 1")
-    node.update_outputs()
+    node.update_ports()
     assert [port.name for port in node.outputs] == ["b", "a"]
     assert len(arrays.connected_ports) == 2 and len(messages) == 1
 
@@ -118,6 +144,36 @@ def test_code_node(ct, nodeviewer, tmp_path, monkeypatch):
     script = StandaloneCodeGenerator(ct, sequence, results_root=tmp_path).code
     assert "def run_python_code():" in script and "axis=1" in script
     compile(script, "<script>", "exec")
+
+    # Names which are only used are inputs, here also of data of the dataset.
+    change = nodeviewer.add_function_node("python_code")
+    editor = change.parameter_guis["code"].editor
+    editor.setPlainText("values = values * 3 + len(data.ch_names) * 0")
+    change.update_ports()
+    assert [port.name for port in change.inputs] == ["values", "data"]
+    # Without connections, it doesn't prevent a run of the other nodes.
+    nodeviewer.get_node_sequence(nodeviewer.run_starts())
+    node.output(port_name="a").connect_to(change.input(port_name="values"))
+    eeg = nodeviewer.input_node.output(port_name="eeg")
+    eeg.connect_to(change.input(port_name="data"))
+    arrays = stack.input(port_name="arrays")
+    for port in list(arrays.connected_ports):
+        port.disconnect_from(arrays)
+    change.output(port_name="values").connect_to(arrays)
+    sequence = nodeviewer.get_node_sequence(nodeviewer.run_starts())
+    sequence["file"] = [n for n in sequence["file"] if n["name"] != "test_filter"]
+    run_generated(ct, CodeGenerator(ct, sequence))
+    assert ct.plugins["stacking"].results[-1][0] == [[3, 6]]
+    script = StandaloneCodeGenerator(ct, sequence, results_root=tmp_path).code
+    assert "def run_python_code_1(values, data):" in script
+    compile(script, "<script>", "exec")
+    editor.setPlainText("values = force")
+    change.update_ports()
+    assert len(messages) == 2 and len(change.inputs) == 2
+    editor.setPlainText("values = values * 3")
+    change.update_ports()
+    assert len(messages) == 3 and [p.name for p in change.inputs] == ["values"]
+    assert change not in [port.node for port in eeg.connected_ports]
 
     # Data for a plot node, which shows it as an array.
     plot = nodeviewer.add_function_node("plot")
