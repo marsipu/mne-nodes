@@ -312,6 +312,39 @@ def test_installed_plugin_discovery_respects_disable(settings, installed_entry):
     assert restarted.plugins["discovered"].transform(2) == 4
 
 
+def test_removed_plugin_stays_removed(ct, installed_entry, tmp_path):
+    """Discovery adds an installed plugin again only if the user asks for it."""
+    ct.load_recent_plugins()
+    assert "discovered" in ct.plugins
+    other = tmp_path / "other.json"
+    ct.flush()
+    other.write_bytes(ct.config_path.read_bytes())
+
+    ct.remove_plugin("discovered")
+    ct.discover_installed_plugins()
+    assert "discovered" not in ct.plugins
+    assert "discovered" not in ct.get("plugin_meta")
+    ct.flush()
+    removed_from = ct.config_path
+    # Another pipeline keeps the plugin, also when switching between them.
+    ct.load_config(other)
+    assert "discovered" in ct.plugins
+    ct.load_config(removed_from)
+    assert "discovered" not in ct.plugins
+    assert "transform" not in ct.function_meta
+
+    ct.restore_plugin("discovered")
+    assert ct.plugins["discovered"].transform(2) == 4
+    # Loading the plugin from its folder adds it again as well.
+    ct.remove_plugin("discovered")
+    ct.load_plugin_path(tmp_path / "discovery_plugin_config.json")
+    assert ct.get("removed_plugins") == []
+    # Installing an uninstalled plugin again adds it, too.
+    ct.remove_plugin("discovered", remember=False)
+    ct.discover_installed_plugins()
+    assert "discovered" in ct.plugins
+
+
 def test_discovery_preserves_path_registration(ct, installed_entry, monkeypatch):
     ct.load_plugin_path(Path(sys.path[0]) / "discovery_plugin_config.json")
     original = ct.get("plugin_meta")["discovered"].copy()

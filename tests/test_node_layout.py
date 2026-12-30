@@ -3,9 +3,9 @@
 from itertools import combinations
 
 import pytest
-from qtpy.QtCore import QPointF
-from qtpy.QtGui import QPainterPathStroker
-from qtpy.QtWidgets import QLabel
+from qtpy.QtCore import QEvent, QPointF, Qt
+from qtpy.QtGui import QMouseEvent, QPainterPathStroker
+from qtpy.QtWidgets import QApplication, QLabel
 
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.node.node_viewer import NodeViewer
@@ -151,3 +151,97 @@ def test_snap_dropped_nodes(viewer):
     assert target.pos().x() == 300
     drop(target, 420, 500)
     assert (target.pos().x() % grid, target.pos().y() % grid) == (0, 0)
+
+
+def _drag(
+    viewer,
+    node,
+    dx,
+    dy,
+    modifiers=Qt.KeyboardModifier.NoModifier,
+    grip=(60, 12),
+    press=QEvent.Type.MouseButtonPress,
+):
+    """Drag a node at *grip*, holding *modifiers* only at the release."""
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    grip = node.scenePos() + QPointF(*grip)
+    start = QPointF(viewer.mapFromScene(grip))
+    end = QPointF(viewer.mapFromScene(grip + QPointF(dx, dy)))
+    for event_type, pos, button, buttons, modifier in (
+        (QEvent.Type.MouseMove, start, none, none, None),
+        (press, start, left, left, None),
+        (QEvent.Type.MouseMove, (start + end) / 2, none, left, None),
+        (QEvent.Type.MouseMove, end, none, left, None),
+        (QEvent.Type.MouseButtonRelease, end, left, none, modifiers),
+    ):
+        event = QMouseEvent(
+            event_type,
+            pos,
+            QPointF(viewer.viewport().mapToGlobal(pos.toPoint())),
+            button,
+            buttons,
+            modifier or Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(viewer.viewport(), event)
+
+
+def test_drag_nodes(viewer):
+    """Dragged nodes stay off others, and clicked nodes stay where they are."""
+    viewer.resize(1200, 800)
+    viewer.snap_nodes = False
+    first, second = _node(viewer, "first"), _node(viewer, "second")
+    first.setPos(100, 100)
+    second.setPos(500, 100)
+    # Stops next to the other node, and passes it if there is room behind it.
+    _drag(viewer, first, 350, 0)
+    assert not first.sceneBoundingRect().intersects(second.sceneBoundingRect())
+    assert 100 < first.x() < second.x()
+    _drag(viewer, first, 800 - first.x(), 0)
+    assert first.x() == pytest.approx(800, abs=2)
+    # Qt misses the end of a drag released with Alt. The next clicked node
+    # jumped to the origin of the canvas.
+    _drag(viewer, first, 0, 100, Qt.KeyboardModifier.AltModifier)
+    viewer.clear_selection()
+    _drag(viewer, second, 2, 0)
+    assert second.pos() == QPointF(500, 100)
+    # Nodes also follow the mouse from the label of a port, and after a quick
+    # second press.
+    label = second.input(port_name="raw").text
+    grip = second.mapFromItem(label, label.boundingRect().center())
+    _drag(viewer, second, 0, 200, grip=(grip.x(), grip.y()))
+    assert second.y() == pytest.approx(300, abs=2)
+    _drag(viewer, second, 0, 100, press=QEvent.Type.MouseButtonDblClick)
+    assert second.y() == pytest.approx(400, abs=2)
+    # Resizing the canvas back and forth doesn't zoom in.
+    zoom = viewer.transform().m11()
+    for height in (780, 800):
+        viewer.resize(1200, height)
+    assert viewer.transform().m11() == pytest.approx(zoom)
+
+
+def test_resize_node(viewer):
+    """A node which grows moves only the nodes it would cover."""
+    nodes = [_node(viewer, name, (150, 80)) for name in ("grown", "below", "far")]
+    grown, below, far = nodes
+    grown.setPos(0, 0)
+    below.setPos(0, grown.height + 30)
+    far.setPos(-900, 700)
+    grown.widgets[0].widget().setFixedSize(150, 300)
+    QApplication.processEvents()
+    assert grown.pos() == QPointF(0, 0)
+    assert far.pos() == QPointF(-900, 700)
+    assert not grown.sceneBoundingRect().intersects(below.sceneBoundingRect())
+
+
+def test_route_between_close_nodes(viewer):
+    """Routed pipes also find their way between nodes close to each other."""
+    nodes = [_node(viewer, name) for name in ("source", "middle", "target")]
+    source, middle, target = nodes
+    x = 0
+    for node in nodes:
+        node.setPos(x, 0)
+        x += node.width + 20
+    _connect(source, target)
+    _connect(middle, target)
+    viewer.pipe_layout = "routed"
+    assert _obstructions(viewer) == 0

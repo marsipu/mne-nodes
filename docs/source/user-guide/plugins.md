@@ -19,10 +19,11 @@ Choose **Plugins > Add Plugin...** and select where the plugin comes from.
 | **Plugin folder** | The folder containing `<name>.py` and `<name>_config.json`, or the project folder of a plugin package |
 | **GitHub repository** | Its URL. The plugin is installed with uv, or pip if uv is unavailable, and added automatically. |
 
-Installed plugin packages, e.g. from PyPI, are also found automatically when the
-application starts. When a plugin folder is part of a package project, you can
-install it while adding; leave the box unchecked to load it directly from its
-folder.
+Installed plugin packages, e.g. from PyPI, are also found and enabled
+automatically when the application starts or a pipeline is opened, unless you
+[disabled or removed](#manage-plugins) them. When a plugin folder is part of a
+package project, you can install it while adding; leave the box unchecked to
+load it directly from its folder.
 
 The functions of a loaded plugin appear in the menu that opens with a
 right-click on the canvas. If two plugins define a function with the same name,
@@ -41,7 +42,8 @@ such conflicts before you start it.
 | Button | Effect |
 | --- | --- |
 | **Disable** / **Enable** | Switches the plugin off or on for this device. Nothing is deleted. |
-| **Remove** | Removes the plugin from the pipeline. Its files and package stay. |
+| **Remove** | Removes the plugin from this pipeline. Its files and package stay. An installed plugin stays listed as removed. Other pipelines are not affected. |
+| **Add** | Adds a removed plugin to the pipeline again. Shown only if its package is installed; load a plugin folder with **Add Plugin...** instead. |
 | **Edit...** | Opens the functions and node definitions of a local plugin, see [below](#edit-a-plugin). |
 | **Copy to edit...** | Creates an editable local copy of an installed plugin. |
 | **Make Package...** | Turns a plugin folder into an installable package project; see [share a plugin](sharing.md#share-a-plugin). |
@@ -90,9 +92,11 @@ to change such a plugin, use **Copy to edit...**.
 
 A pipeline file stores which plugins it uses and their versions, not where
 they are. Each device remembers the plugin folders, so you select a plugin
-folder only once per device, not again for every pipeline. If the
-plugin is installed as a package on this device, it is used instead of the
-folder.
+folder only once per device, not again for every pipeline.
+
+If a plugin is available both as a folder and as an installed package, the
+pipeline uses the kind it was saved with. If that one is not available on this
+device, it uses the other.
 
 When you open a pipeline whose plugin packages are not installed, one message
 lists them. Their nodes are unavailable until you install or load the plugin;

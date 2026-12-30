@@ -43,9 +43,13 @@ connect data or enter a value; the field is disabled while data is connected.
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports.png#only-light)
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports-dark.png#only-dark)
 
-When you drop a node, it snaps to the grid of the canvas. Near the height of a
-connected node, it snaps so that the connection between them is straight. Turn
-this off with **View > Snap Nodes**.
+To put a node between two connected nodes, connect it to both and delete the direct
+connection. If you keep the direct connection, both ways are run, so that you can
+[compare them](#compare-analysis-routes).
+
+Nodes can't be dragged onto other nodes. When you drop a node, it snaps to the grid of
+the canvas. Near the height of a connected node, it snaps so that the connection
+between them is straight. Turn this off with **View > Snap Nodes**.
 
 Faster: right-click a port to add a compatible function that is connected
 right away.

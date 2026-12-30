@@ -1,8 +1,9 @@
 # Claude Instructions
 
-Always follow the shared development instructions, which also apply to Copilot:
+Always follow the shared development instructions, which apply to all AI
+assistants:
 
-@../.github/copilot-instructions.md
+@../AGENTS.md
 
-Keep project-wide rules in `.github/copilot-instructions.md` so all assistants
-share one source of truth.
+Keep project-wide rules in `AGENTS.md` so all assistants share one source of
+truth.

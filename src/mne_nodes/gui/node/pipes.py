@@ -328,12 +328,8 @@ class Pipe(QGraphicsPathItem):
         if out_port is None or in_port is None or self.scene() is None:
             return None
         viewer = self.scene().viewer()
-
-        def rect_tuple(rect):
-            return rect.left(), rect.top(), rect.right(), rect.bottom()
-
         obstacles = [
-            rect_tuple(node.sceneBoundingRect())
+            node.sceneBoundingRect().getCoords()
             for node in viewer.nodes.values()
             if node.isVisible() and node not in (out_port.node, in_port.node)
         ]
@@ -341,8 +337,8 @@ class Pipe(QGraphicsPathItem):
             self._port_center(out_port),
             self._port_center(in_port),
             obstacles,
-            rect_tuple(out_port.node.sceneBoundingRect()),
-            rect_tuple(in_port.node.sceneBoundingRect()),
+            out_port.node.sceneBoundingRect().getCoords(),
+            in_port.node.sceneBoundingRect().getCoords(),
             margin=defaults["pipes"]["route_margin"],
         )
 
