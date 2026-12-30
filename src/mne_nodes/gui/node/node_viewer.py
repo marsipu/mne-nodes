@@ -3016,8 +3016,9 @@ class NodeViewer(QGraphicsView):
             functions = ct.get_matching_functions(*args)
             entries = mark_general(node_entries(ct, functions), ct, *args)
             if port.port_type == "out":
-                if PLOT_NODE in builtin and not port.type_open:
-                    views = view_entries(ct, port.plot_type())
+                kind = None if port.type_open else port.plot_type()
+                if PLOT_NODE in builtin and kind is not None:
+                    views = view_entries(ct, kind)
                 # The code gets the data of the port as an input.
                 fitting = {*functions, CODE_NODE}
                 if views or port.type_open:

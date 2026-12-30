@@ -69,3 +69,11 @@ def test_node_picker(nodeviewer, ct, qtbot):
     picker.search.setText("evoked.plot_joint")
     qtbot.keyClick(picker.search, Qt.Key.Key_Return)
     assert nodeviewer.function_nodes["plot"].view == "Evoked.plot_joint"
+
+    # Figures can't be plotted.
+    figures = nodeviewer.add_function_node("test_plot_evokeds").output(
+        port_name="figures"
+    )
+    picker = nodeviewer.open_node_picker(QPoint(0, 0), figures)
+    picker.search.setText("evoked.plot_joint")
+    assert picker.list.get_current() is None
