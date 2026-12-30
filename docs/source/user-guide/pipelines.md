@@ -252,7 +252,8 @@ own plan: a stale result for one recording does not rerun other current recordin
 Nodes that **Run** doesn't include have a dashed border and a dimmed title. Point at one to see why: it
 isn't connected to the input node, no recordings are selected, or it runs for
 groups and no group is checked in the **Groups** tab. Nodes after a node of
-groups run for groups, too.
+groups run for groups, too. Nodes for subjects get all recordings of a participant,
+which are processed even if only one of them is selected.
 
 The line above **Run** counts the saved outputs **to update** (orange arrows),
 **new** (green plus) and **skipped** (gray check). Next to **Run**, you see the

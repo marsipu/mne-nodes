@@ -18,6 +18,15 @@ from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import match_port
 from mne_nodes.backend.pipeline_script import DATASET, node_identifier
 from mne_nodes.backend.routes import member_names
+from mne_nodes.backend.run_levels import (
+    ALL,
+    FILE,
+    GROUP,
+    GROUP_LEVELS,
+    SUBJECT,
+    run_stages,
+    with_all_recordings,
+)
 from mne_nodes.logger import logger
 
 
@@ -29,6 +38,15 @@ class _Statement:
     node: str
     uses: tuple[str, ...] = ()
     assigns: tuple[str, ...] = ()
+
+
+# The variable of an item of each level and the method of the pipeline to loop over them
+ITEM_LOOPS = {
+    FILE: ("recording", "recordings"),
+    SUBJECT: ("participant", "participants"),
+    GROUP: ("group", "groups"),
+    ALL: ("all_groups", "all_groups"),
+}
 
 
 class CodeGenerator:
@@ -286,19 +304,42 @@ class CodeGenerator:
         dataset = "" if key is None else f", dataset={json.dumps(key)}"
         return f"pipeline = Pipeline({literal}{dataset})\n"
 
+    def _level_inputs(self, level: str) -> dict[str, list[str]]:
+        """Return the items the nodes of a level run for, by selection type.
+
+        With nodes for subjects, recordings include all of the selected participants.
+        """
+        inputs = self.ct.execution_inputs()
+        groups = {scope: inputs[scope] for scope in inputs if scope in self.ct.scopes}
+        if level == GROUP:
+            return groups
+        if level == ALL:
+            return {ALL: [ALL]} if any(groups.values()) else {}
+        recordings = {scope: inputs[scope] for scope in inputs if scope not in groups}
+        if not self.node_sequence.get(SUBJECT):
+            return recordings
+        subjects = with_all_recordings(
+            self.ct.selected_recordings(), self.ct.get_group_by
+        )
+        if level == SUBJECT:
+            return {SUBJECT: list(subjects)}
+        for recording in (path for paths in subjects.values() for path in paths):
+            names = recordings.setdefault(recording.datatype, [])
+            if recording.basename not in names:
+                names.append(recording.basename)
+        return recordings
+
     def _execution_batches(self):
         """Group items sharing one smart plan, so skipped values are loaded safely."""
-        for target, nodes in self.node_sequence.items():
+        for target, nodes in run_stages(self.node_sequence):
             if not any("run_items" in node for node in nodes):
                 yield target, nodes, None
                 continue
             run_items = [set(node.get("run_items", [])) for node in nodes]
-            for scope, items in self.ct.execution_inputs().items():
-                if (scope in self.ct.scopes) != (target == "group"):
-                    continue
+            for scope, items in self._level_inputs(target).items():
                 batches = {}
                 for item in dict.fromkeys(items):
-                    plan_item = (scope, item) if target == "group" else item
+                    plan_item = item if target == FILE else (scope, item)
                     signature = tuple(
                         (
                             index,
@@ -384,19 +425,12 @@ class CodeGenerator:
             if not nodes:
                 continue
             execution_inputs = (
-                self.ct.execution_inputs() if planned_inputs is None else planned_inputs
+                self._level_inputs(target) if planned_inputs is None else planned_inputs
             )
-            data_types = self.ct.get_datatypes()
             for selection_type, items in execution_inputs.items():
                 if not items or selection_type in self.ct.non_selectable_datatypes:
                     continue
-                if (selection_type in self.ct.scopes and target == "file") or (
-                    selection_type in data_types
-                    and selection_type not in self.ct.scopes
-                    and target == "group"
-                ):
-                    continue
-                item_var = "group" if target == "group" else "recording"
+                item_var, _ = ITEM_LOOPS[target]
                 self._begin_loop(target, selection_type, list(items))
                 statements = self._item_statements(
                     target, nodes, descriptions, selection_type, item_var
@@ -404,11 +438,15 @@ class CodeGenerator:
                 if self.free_memory:
                     statements = self._free_memory(statements)
                 body = self._loop_body(statements)
-                heading = (
-                    f"# Process each selected {item_var} of {selection_type!r}.\n"
-                    if self.comments
-                    else ""
+                heading = {
+                    SUBJECT: "# Process each participant with all recordings.\n",
+                    ALL: "# Process all selected groups together.\n",
+                }.get(
+                    target,
+                    f"# Process each selected {item_var} of {selection_type!r}.\n",
                 )
+                if not self.comments:
+                    heading = ""
                 header = self._loop_header(
                     target, selection_type, items, planned_inputs is not None
                 )
@@ -428,8 +466,12 @@ class CodeGenerator:
 
     def _loop_header(self, target, selection_type, items, planned: bool) -> str:
         """Return the line starting the loop over the items of a selection type."""
-        item_var = "group" if target == "group" else "recording"
-        iterate = "groups" if target == "group" else "recordings"
+        item_var, iterate = ITEM_LOOPS[target]
+        if target == ALL:
+            return f"for {item_var} in pipeline.{iterate}():\n"
+        if target == SUBJECT:
+            selection = repr(list(items)) if planned else ""
+            return f"for {item_var} in pipeline.{iterate}({selection}):\n"
         selection = repr(selection_type)
         if planned:
             selection += f", {list(items)!r}"
@@ -477,19 +519,19 @@ class CodeGenerator:
             ("code", setup),
         ]
         for target, selection_type, items, item_var, statements in self._notebook_items:
-            cells.append(("markdown", f"## {target.title()}s: {selection_type}\n"))
-            start = "group" if target == "group" else "recording"
+            title = {SUBJECT: "Participants", ALL: "All groups"}.get(
+                target, f"{target.title()}s: {selection_type}"
+            )
+            cells.append(("markdown", f"## {title}\n"))
             for index, item in enumerate(items, 1):
+                start = f"pipeline.{item_var}({selection_type!r}, "
+                start += f"{item!r}, {index}, {len(items)})"
+                if target == SUBJECT:
+                    start = f"pipeline.{item_var}({item!r}, {index}, {len(items)})"
+                elif target == ALL:
+                    start = "next(pipeline.all_groups())"
                 cells.append(("markdown", f"### Item {index}: `{item}`\n"))
-                cells.append(
-                    (
-                        "code",
-                        (
-                            f"{item_var} = pipeline.{start}({selection_type!r}, "
-                            f"{item!r}, {index}, {len(items)})\n"
-                        ),
-                    )
-                )
+                cells.append(("code", f"{item_var} = {start}\n"))
                 nodes = dict.fromkeys(statement.node for statement in statements)
                 for node in nodes:
                     code = "".join(s.code for s in statements if s.node == node)
@@ -627,7 +669,7 @@ class CodeGenerator:
             if parameter == "event_id":
                 return load(name, "event_id", (DATASET, "event_id"))
             if parameter == "raw" or port in self.ct.raw_types:
-                default = target == "file" and port == selection_type
+                default = target == FILE and port == selection_type
                 return load(
                     name, "raw", (DATASET, f"raw:{port}"), None if default else port
                 )
@@ -753,7 +795,8 @@ class CodeGenerator:
         source = ":".join(key)
         if self.is_figures(self.ct, *key):
             variable = assign(key, FIGURES)
-            code = f"{variable} = {item}.load({name!r}, {parameter!r}, {source!r})\n"
+            level = "".join(f", {a}" for a in self._level_argument(node, key[0]))
+            code = f"{variable} = {item}.load({name!r}, {parameter!r}, {source!r}{level})\n"
             statements.append(_Statement(code, name, assigns=(variable,)))
             return variable
         if self.ct.get_input_meta(name, parameter).get("accepts_any"):
@@ -782,6 +825,7 @@ class CodeGenerator:
             name, parameter
         ).get("accepts_any"):
             arguments.append("conditions=True")
+        arguments += self._level_argument(node, key[0])
         variable = assign(key, load_name)
         statements.append(
             _Statement(
@@ -791,6 +835,16 @@ class CodeGenerator:
             )
         )
         return variable
+
+    def _level_argument(self, node, producer: str) -> list[str]:
+        """Return the argument with the level of a producer, if it differs from its own.
+
+        Nodes after a node for groups run for groups, whatever their function is for.
+        """
+        level = node.get("upstream_levels", {}).get(producer)
+        if level not in GROUP_LEVELS or level == self.ct.function_target(producer):
+            return []
+        return [f"level={level!r}"]
 
     def _save_statement(self, node, output, outputs, input_types, item):
         """Return the statement saving a node result, if it has a writer."""

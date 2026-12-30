@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
     from mne_bids import BIDSPath
@@ -18,6 +18,16 @@ if TYPE_CHECKING:
 
 _recording: ContextVar[BIDSPath | None] = ContextVar("recording", default=None)
 _condition: ContextVar[Condition | None] = ContextVar("condition", default=None)
+
+
+class RecordingGroup(NamedTuple):
+    """A group of recordings, e.g. those of a subject."""
+
+    name: str
+    recordings: list[BIDSPath]
+
+
+_group: ContextVar[RecordingGroup | None] = ContextVar("group", default=None)
 
 
 def current_recording() -> BIDSPath | None:
@@ -32,6 +42,21 @@ def current_recording() -> BIDSPath | None:
     """
     recording = _recording.get()
     return None if recording is None else recording.copy()
+
+
+def current_group() -> RecordingGroup | None:
+    """Return the group for which the current node function is called.
+
+    Returns
+    -------
+    group : RecordingGroup | None
+        The name and the recordings of the group, which can include recordings without
+        data for the call, see ``GroupData``. None for nodes running per recording.
+    """
+    group = _group.get()
+    if group is None:
+        return None
+    return RecordingGroup(group.name, [path.copy() for path in group.recordings])
 
 
 def current_condition() -> Condition | None:
@@ -58,6 +83,11 @@ def _during_call(variable: ContextVar, value: Any) -> Iterator[None]:
 def recording_call(recording: BIDSPath | None):
     """Set the recording returned by ``current_recording``."""
     return _during_call(_recording, recording)
+
+
+def group_call(group: RecordingGroup | None):
+    """Set the group returned by ``current_group``."""
+    return _during_call(_group, group)
 
 
 def condition_call(condition: Condition | None):

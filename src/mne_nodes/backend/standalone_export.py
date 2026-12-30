@@ -36,6 +36,7 @@ from mne_nodes.backend.pipeline_script import DATASET, node_identifier
 from mne_nodes.backend.plot_views import DATA, VIEW, figure_input, receiver_input
 from mne_nodes.backend.report_contents import contents_code
 from mne_nodes.backend.routes import member_names, route_names
+from mne_nodes.backend.run_levels import ALL, SUBJECT
 
 # Code lines wrap at this length.
 WIDTH = 88
@@ -428,6 +429,16 @@ class StandaloneCodeGenerator(CodeGenerator):
 
     def generate_code(self):
         """Convert the node sequence to the code of a standalone script."""
+        new_levels = [
+            node["name"]
+            for level in (SUBJECT, ALL)
+            for node in self.node_sequence.get(level, [])
+        ]
+        if new_levels:
+            raise ExportError(
+                f"The standalone export doesn't support nodes that run per subject or "
+                f"once for all groups yet: {', '.join(new_levels)}"
+            )
         self._find_saved()
         for nodes in self.node_sequence.values():
             for node in nodes:

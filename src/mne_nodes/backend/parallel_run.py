@@ -328,6 +328,8 @@ class ParallelRun:
             "workers": workers,
             "n_done": n_done,
             "total": total,
+            # Results missing because of them can be used by later loops.
+            "errors": self.errors.entries,
         }
         path = self.folder / f"loop-{self._loop}.json"
         temporary = path.with_suffix(".tmp")
@@ -569,6 +571,7 @@ class RunWorker:
         self.folder = Path(info["folder"])
         self.shared_results = SharedResults(self.folder)
         self.load = info["load"]
+        self.errors = RunErrors(enabled=False)
         self._loop = 0
         # The libraries have read them; joblib sets its own for its processes.
         for name in info["threads"]:
@@ -611,6 +614,7 @@ class RunWorker:
         limit_cores(loop["cores"])
         started(loop["workers"], loop["cores"])
         items = loop["items"]
+        self.errors.entries[:] = loop["errors"]
         reservation = self.folder / f"memory-{os.getpid()}.json"
         # Recordings stopped for their memory become available again.
         while not all(self._done(index).exists() for index in range(len(items))):

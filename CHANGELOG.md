@@ -38,6 +38,8 @@ authors. Versions up to 0.1.1 are described on the
   plot nodes. Remove report nodes before you open a pipeline there.
 * Older versions of mne-nodes do not know the **plot** node and open pipelines without it.
   Saving the pipeline there removes it.
+* Older versions of mne-nodes can't run functions with the new targets `"subject"` and
+  `"all"`, so plugins using them should require this version.
 * Older versions of mne-nodes do not know the **python_code** node and open pipelines
   without it. Saving the pipeline there removes it.
 * Older versions of mne-nodes ignore the **Save** and **Show** buttons of plot nodes. The
@@ -195,6 +197,14 @@ authors. Versions up to 0.1.1 are described on the
   `current_recording()` and `current_condition()` from `mne_nodes`, e.g. to look up
   settings of a recording. See
   [Current recording](https://marsipu.github.io/mne-nodes/development/plugin_format.html#current-recording).
+* Functions can run once per participant (`"target": "subject"`), e.g. to average the noise
+  covariances of all sessions. Later nodes run per recording again with this result. With
+  `"target": "all"`, a function runs once for all selected groups, e.g. to compare them. See
+  [Recordings, subjects and groups](https://marsipu.github.io/mne-nodes/development/plugin_format.html#recordings-subjects-and-groups).
+* Functions of groups can find out which recording each item of their data belongs to.
+  With `average_subjects`, `by_subject` and `current_group`, plugins average repeated
+  recordings of a subject first, so that all subjects count equally, see
+  [Subjects of a group](https://marsipu.github.io/mne-nodes/development/plugin_format.html#subjects-of-a-group).
 
 ### Changed
 
@@ -251,6 +261,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* Custom groups can have names with `-`, `_` or `/`, e.g. `A_loud`. Before, nodes for such
+  groups failed. The names of their files contain a short code instead of these characters.
 * A clicked node no longer jumps to a place far away on the canvas, e.g. after another
   node was dragged at its upper or left edge or with the Alt key pressed. Clicking a node
   with a slightly moving mouse no longer moves it.

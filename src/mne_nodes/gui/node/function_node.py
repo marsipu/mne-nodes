@@ -25,6 +25,7 @@ from mne_nodes.backend.function_meta import (
 from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plot_views import VIEW
 from mne_nodes.backend.plugin_package import get_plugin_source
+from mne_nodes.backend.run_levels import GROUP_LEVELS
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
@@ -833,7 +834,7 @@ class FunctionNode(BaseNode):
 
     def runs_for_groups(self) -> bool:
         """Whether the node or one it depends on runs for groups."""
-        return self.ct.function_target(self.name) == "group" or any(
+        return self.ct.function_target(self.name) in GROUP_LEVELS or any(
             port.node.runs_for_groups()
             for connected in self.inputs
             for port in connected.connected_ports
@@ -848,7 +849,7 @@ class FunctionNode(BaseNode):
         if (
             len(ports) < 2
             or not self.ct.get_function_meta(self.name).get("report")
-            or self.ct.function_target(self.name) == "group"
+            or self.ct.function_target(self.name) in GROUP_LEVELS
             or any(
                 names
                 for scope, names in self.ct.get("selected_inputs").items()

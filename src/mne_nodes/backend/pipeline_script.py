@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
-from functools import partial, reduce, wraps
+from functools import cached_property, partial, partialmethod, reduce, wraps
 from pathlib import Path
 from typing import Any
 
@@ -40,10 +40,11 @@ from mne_nodes.backend.conditions import (
     condition_parameter,
     input_conditions,
 )
-from mne_nodes.backend.current_call import recording_call
+from mne_nodes.backend.current_call import RecordingGroup, group_call, recording_call
 from mne_nodes.backend.data_types import output_types
 from mne_nodes.backend.figures_3d import copy_data, figure_window, figures_in, is_open
 from mne_nodes.backend.function_meta import FIGURES, offers_figures
+from mne_nodes.backend.group_data import GroupData, GroupsData
 from mne_nodes.backend.held_plots import hide_plots, hold_plots, start_node
 from mne_nodes.backend.html_report import (
     REPORT_SUFFIX,
@@ -78,6 +79,7 @@ from mne_nodes.backend.routes import (
     RouteResults,
     combine_routes,
     regroup_members,
+    regroup_routes,
     route_label,
     routes,
 )
@@ -86,6 +88,15 @@ from mne_nodes.backend.run_errors import (
     RunErrors,
     SubjectFailedError,
     describe,
+)
+from mne_nodes.backend.run_levels import (
+    ALL,
+    FILE,
+    GROUP,
+    SUBJECT,
+    by_participant,
+    saved_as,
+    with_all_recordings,
 )
 from mne_nodes.backend.subject_files import SubjectFiles, file_parameters
 
@@ -257,7 +268,7 @@ class Pipeline:
             script is not None and bool(self.ct.settings.get("continue_on_error"))
         )
         process_log.set_continues(self.errors.enabled)
-        if isinstance(self._parallel, ParallelRun):
+        if self._parallel is not None:
             self._parallel.errors = self.errors
         # Results of subject-level nodes, reused for all recordings of a subject
         self.subject_cache: dict[tuple, Any] = {}
@@ -452,7 +463,44 @@ class Pipeline:
         """Iterate over the selected groups of a grouping, e.g. subjects."""
         if items is None:
             items = self.ct.execution_inputs()[selection_type]
-        items = list(items)
+
+        def start(item, index, total, groups):
+            return self.group(selection_type, item, index, total, groups=groups)
+
+        yield from self._groups(
+            list(items), lambda: self.ct.get_group_by(selection_type), start
+        )
+
+    def participants(self, items=None) -> Iterator["Participant"]:
+        """Iterate over the participants of the selected recordings.
+
+        Each has all of its recordings, also those that are not selected.
+        """
+        items = list(self.subjects if items is None else items)
+
+        def start(item, index, total, _groups):
+            return self.participant(item, index, total)
+
+        yield from self._groups(items, lambda: self.subjects, start)
+
+    def all_groups(self) -> Iterator["AllGroups"]:
+        """Yield all selected groups once, for nodes that need them together."""
+
+        def recordings():
+            groups = self.ct.selected_groups().values()
+            return {ALL: [path for members in groups for path in members]}
+
+        def start(_item, index, total, _groups):
+            groups = AllGroups(self, self.ct.selected_groups())
+            return self._start_item(groups, "groups", index, total)
+
+        yield from self._groups([ALL], recordings, start)
+
+    def _groups(self, items: list[str], find_groups, start) -> Iterator["PipelineItem"]:
+        """Process groups of recordings one after another, in the run itself.
+
+        ``find_groups`` returns the recordings by group, ``start`` starts an item.
+        """
         measure = self._performance
         if measure is not None:
             measure.next_loop("groups", len(items))
@@ -460,17 +508,28 @@ class Pipeline:
         if isinstance(self._parallel, RunWorker):
             # Groups need the results of all workers.
             return
-        groups = self.ct.get_group_by(selection_type)
+        groups = find_groups()
         sources = [list(groups[item]) for item in items]
         if measure is not None:
             measure.begin(reason="Groups are processed one after another")
         n_before, total = self._count(len(items))
         for index, item in enumerate(items):
             self._show_estimate("group", sources[index:], start=index == 0)
-            number = n_before + index + 1
-            group = self.group(selection_type, item, number, total, groups=groups)
+            group = start(item, n_before + index + 1, total, groups)
             yield group
             self._finish_item(group)
+
+    @cached_property
+    def subjects(self) -> dict[str, list[BIDSPath]]:
+        """All recordings of each participant with selected recordings."""
+        return with_all_recordings(self.ct.selected_recordings(), self.ct.get_group_by)
+
+    def subject_recordings(self, recording: BIDSPath) -> list[BIDSPath]:
+        """Return all recordings of the participant of a recording."""
+        subject = recording.subject
+        if subject not in self.subjects:
+            self.subjects |= with_all_recordings([recording], self.ct.get_group_by)
+        return self.subjects[subject]
 
     def _show_estimate(self, target: str, sources: list, *, start: bool) -> None:
         if self._performance is not None:
@@ -496,6 +555,11 @@ class Pipeline:
             groups = self.ct.get_group_by(selection_type)
         group = Group(self, selection_type, item, groups[item])
         return self._start_item(group, selection_type, index, total)
+
+    def participant(self, item, index=1, total=1) -> "Participant":
+        """Start processing the recordings of a participant, e.g. in a notebook."""
+        participant = Participant(self, SUBJECT, item, self.subjects[item])
+        return self._start_item(participant, SUBJECT, index, total)
 
     def _start_item(self, item, selection_type, index, total):
         global _active
@@ -696,7 +760,8 @@ def _reports_errors(load):
 class PipelineItem:
     """The data of one recording or group while the pipeline processes it."""
 
-    target = "file"
+    # The level of its nodes, see run_levels
+    target = FILE
 
     def __init__(self, pipeline: Pipeline, selection_type: str, name: str, source):
         self.pipeline = pipeline
@@ -866,8 +931,23 @@ class PipelineItem:
             description += self.ct.condition_label(condition)
         return {**fields, "description": description}
 
-    def _paths(self, fields: dict) -> list:
+    def _results(self, level: str) -> dict[str, BIDSPath]:
+        """Return the items of a level whose results the item uses, by name.
+
+        The paths have the entities of their saved results.
+        """
         raise NotImplementedError
+
+    def _level(self, node: str) -> str:
+        """Return for what the function of a node runs."""
+        return (node != DATASET and self.ct.function_target(node)) or FILE
+
+    def _paths(self, fields: dict, level: str = FILE) -> list[Path]:
+        """Return the paths of the results of a node of a level."""
+        return [
+            path.copy().update(**fields, root=self.ct.deriv_root, check=False).fpath
+            for path in self._results(level).values()
+        ]
 
     @staticmethod
     def _adopt_legacy(node: str, fields: dict, paths, per_condition: bool) -> None:
@@ -880,29 +960,44 @@ class PipelineItem:
             adopt_legacy_result(old, path, node, per_condition)
 
     def _member_names(self) -> list[str]:
-        """Return the names of the recordings whose saved results are loaded."""
-        return [self.name]
+        """Return the names of the recordings of the item."""
+        return list(self._results(FILE))
 
-    def load(self, node: str, input: str, source: str, *, ports=None, conditions=False):
+    def _is_listed(self, level: str) -> bool:
+        """Whether results of a level are a list for the item, one per member."""
+        return False
+
+    def load(
+        self,
+        node: str,
+        input: str,
+        source: str,
+        *,
+        ports=None,
+        conditions=False,
+        level=None,
+    ):
         """Load the saved result ``source`` (``"node:output"``) for an input.
 
         Files of nodes that failed in this run are outdated and not loaded.
 
         ``ports`` are the data types connected to the input, if they differ
         from the source's output. With ``conditions``, the data is read from its
-        files per condition.
+        files per condition. ``level`` is what the source ran for, if this isn't what its
+        function is for, see ``run_levels``.
         """
         from mne_nodes.backend.code_generation import CodeGenerator
 
         producer, _, port = source.rpartition(":")
+        level = level or self._level(producer)
         if CodeGenerator.is_figures(self.ct, producer, port):
-            return self._load_figures(producer)
-        for name in self._member_names():
+            return self._load_figures(producer, level)
+        for name in self._results(level):
             cause = self.errors.cause(name, producer)
             if cause is not None:
                 return FailedResult(cause if name == self.name else f"{cause}: {name}")
         try:
-            return self._load_result(node, input, source, ports, conditions)
+            return self._load_result(node, input, source, ports, conditions, level)
         except Exception as error:
             if isinstance(error, FileNotFoundError) and self.ct.get_input_meta(
                 node, input
@@ -922,11 +1017,11 @@ class PipelineItem:
         label = CodeGenerator.output_label(self.ct, node, FIGURES, FIGURES)
         return {"suffix": FIGURES, "extension": ".zip", "description": label}
 
-    def _load_figures(self, node: str):
+    def _load_figures(self, node: str, level: str):
         """Load the figures of a plot node, of all group members it has some for."""
-        paths = self._paths(self._figure_fields(node))
+        paths = self._paths(self._figure_fields(node), level)
         found = []
-        for name, path in zip(self._member_names(), paths, strict=True):
+        for name, path in zip(self._results(level), paths, strict=True):
             if self.errors.cause(name, node) is None and path.is_file():
                 found.append(path)
         if not found:
@@ -943,7 +1038,7 @@ class PipelineItem:
         self.registry.add(figures, origin)
         return figures
 
-    def _load_result(self, node, input, source, ports, conditions):
+    def _load_result(self, node, input, source, ports, conditions, level):
         from mne_nodes.backend.code_generation import CodeGenerator
 
         producer, _, port = source.rpartition(":")
@@ -955,7 +1050,8 @@ class PipelineItem:
             raise ValueError(f"No read function found for {node}/{input}.")
         if producer != DATASET:
             fields = CodeGenerator.saved_fields(self.ct, fields, producer, port)
-            self._adopt_legacy(producer, fields, self._paths, conditions)
+            find_paths = partial(self._paths, level=level)
+            self._adopt_legacy(producer, fields, find_paths, conditions)
         reader = self.pipeline.resolve(match.function, builtin=match.builtin)
         kwargs = dict(self.ct.get_input_meta(node, input).get("read_kwargs") or {})
         if match.function.endswith("read_evokeds") and name == "evoked":
@@ -966,23 +1062,20 @@ class PipelineItem:
                 return self.ct.read_conditions(reader, path, **kwargs)
             return reader(path, **kwargs)
 
-        paths = self._paths(fields)
+        paths = self._paths(fields, level)
+        listed = self._is_listed(level)
         manifests = [route_paths(path) for path in paths]
         if self.ct.get_input_meta(node, input).get("accepts_any"):
             conditions = any(condition_paths(path) for path in paths)
         if any(manifests):
             return self._load_routes(
-                producer, port, manifests, reader, match.function, kwargs, name
+                producer, port, manifests, reader, match.function, kwargs, name, listed
             )
         with process_log.loading(name, paths):
-            value = (
-                [read(path) for path in paths]
-                if self.target == "group"
-                else read(paths[0])
-            )
+            value = [read(path) for path in paths] if listed else read(paths[0])
         types = self._loaded_types(producer, port, name)
         origin = _Origin(producer, port, types=types)
-        paths = paths if self.target == "group" else paths[0]
+        paths = paths if listed else paths[0]
         self.provenance.load(origin.name, paths, match.function, kwargs)
         self.registry.add(value, origin)
         return value
@@ -995,7 +1088,9 @@ class PipelineItem:
             return []
         return CodeGenerator.result_types(self.ct, producer, port, {}) or [name]
 
-    def _load_routes(self, producer, port, manifests, reader, function, kwargs, name):
+    def _load_routes(
+        self, producer, port, manifests, reader, function, kwargs, name, listed
+    ):
         """Load a result saved per route, see ``Provenance.write_route_manifest``."""
 
         def read(entry):
@@ -1018,7 +1113,7 @@ class PipelineItem:
                 members.append(
                     RouteResults({route: read(e) for route, e in manifest.items()})
                 )
-        value = regroup_members(members) if self.target == "group" else members[0]
+        value = regroup_members(members) if listed else members[0]
         types = self._loaded_types(producer, port, name)
         for route, data in value.items():
             origin = _Origin(producer, port, route=route, types=types)
@@ -1284,12 +1379,14 @@ class PipelineItem:
             data = load()
             if isinstance(data, FailedResult):
                 raise ValueError(data.cause)  # noqa: TRY004
-            return data[0] if self.target == "group" else data
+            while isinstance(data, list | GroupsData):
+                data = data[0] if isinstance(data, list) else next(iter(data.values()))
+            return data
 
         context = ReportContext(
             raw_psd=parameters["raw_psd"],
             members=[Path(member).stem for member in self._member_names()]
-            if self.target == "group"
+            if self.target in (SUBJECT, GROUP)
             else [],
             subjects_dir=self.ct.subjects_dir,
             load_info=lambda: first(self.load_info),
@@ -1297,7 +1394,7 @@ class PipelineItem:
             parameters=nodes,
         )
         # A group can be saved under the same entities as one of its recordings.
-        label = bids_label(f"group_{name}" if self.target == "group" else name, "node")
+        label = bids_label(name if self.target == FILE else f"group_{name}", "node")
         fields = {"suffix": REPORT_SUFFIX, "extension": ".html", "description": label}
         path = Path(self._path(fields)).absolute()
         sections = []
@@ -1306,13 +1403,15 @@ class PipelineItem:
             if origin is not None and origin.dataset:
                 title = f"Dataset: {origin.port}"
             # Results of group nodes belong to the group, not to its recordings.
-            per_recording = not any(
-                not known.dataset and self.ct.function_target(known.node) == "group"
+            per_recording = all(
+                known.dataset or self._level(known.node) == FILE
                 for known in self._origins(data)
             )
             sections.append(ReportSection(title, data, per_recording))
         name_shown = Path(self.name).stem
-        if self.target == "group":
+        if self.target == ALL:
+            name_shown = "All groups"
+        elif self.target != FILE:
             name_shown = f"{self.selection_type.capitalize()} {self.name}"
 
         def run():
@@ -1428,6 +1527,26 @@ class PipelineItem:
             ct.get_function_meta(name).get("subject_files", []),
         )
 
+    def _with_recordings(self, value, origins):
+        """Add the recordings to a list with the data of group members.
+
+        For results of subjects, these are the first recordings of the subjects.
+        """
+        if self.target not in (SUBJECT, GROUP) or type(value) is not list:
+            return value
+        levels = {
+            FILE if origin.dataset else self._level(origin.node) for origin in origins
+        } or {FILE}
+        # Nodes of groups can return any list.
+        if len(levels) > 1 or not self._is_listed(*levels):
+            return value
+        recordings = self.source
+        if levels == {SUBJECT}:
+            recordings = [paths[0] for paths in by_participant(recordings).values()]
+        if len(value) != len(recordings):
+            return value
+        return GroupData(value, recordings)
+
     def _call(self, name, meta, inputs, origins, context, route=None, force=False):
         """Run a node function once and record its results.
 
@@ -1440,6 +1559,10 @@ class PipelineItem:
         # Copying it together keeps shared parts shared, e.g. raw and raw.info.
         copied = any(origin.dataset for param in origins.values() for origin in param)
         args = copy_data(inputs) if copied else dict(inputs)
+        args = {
+            param: self._with_recordings(value, origins.get(param, []))
+            for param, value in args.items()
+        }
         parameters = ct.func_parameters(name, args)
         listed = [param for param in args if meta["inputs"].get(param, {}).get("list")]
         fingerprint_parameters = parameters
@@ -1527,9 +1650,11 @@ class PipelineItem:
         call = run
 
         def run():
-            # Groups have a list of recordings.
             recording = self.source if isinstance(self.source, BIDSPath) else None
-            with recording_call(recording):
+            group = None
+            if self.target != FILE:
+                group = RecordingGroup(self.name, self.source)
+            with recording_call(recording), group_call(group):
                 return call()
 
         subject_level = (
@@ -1698,8 +1823,6 @@ class PipelineItem:
 class Recording(PipelineItem):
     """A recording of the dataset, processed by file-level nodes."""
 
-    target = "file"
-
     def __init__(self, pipeline, selection_type, item, is_datatype=True):
         # Items of other selection types, e.g. stale ones, have no recording.
         source = get_bids_path_from_fname(item) if is_datatype else None
@@ -1724,15 +1847,18 @@ class Recording(PipelineItem):
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
-    def _paths(self, fields):
-        path = self.source.copy().update(**fields, root=self.ct.deriv_root, check=False)
-        return [path.fpath]
+    def _results(self, level):
+        if level != SUBJECT:
+            return {self.name: self.source}
+        recordings = self.pipeline.subject_recordings(self.source)
+        subject = self.source.subject
+        return {subject: saved_as(SUBJECT, subject, recordings)}
 
 
 class Group(PipelineItem):
     """A group of recordings, e.g. of a subject, processed by group-level nodes."""
 
-    target = "group"
+    target = GROUP
 
     def __init__(self, pipeline, selection_type, item, members):
         super().__init__(pipeline, selection_type, item, list(members))
@@ -1740,8 +1866,19 @@ class Group(PipelineItem):
     def plot_labels(self) -> dict[str, str]:
         return {"Group": self.name}
 
-    def _member_names(self) -> list[str]:
-        return [member.basename for member in self.source]
+    def _results(self, level):
+        if level == self.target:
+            return {self.name: saved_as(level, self.name, self.source)}
+        if level == SUBJECT:
+            subjects = by_participant(self.source)
+            return {
+                name: saved_as(level, name, self.pipeline.subject_recordings(paths[0]))
+                for name, paths in subjects.items()
+            }
+        return {member.basename: member for member in self.source}
+
+    def _is_listed(self, level):
+        return level in (FILE, SUBJECT) and level != self.target
 
     def _default_port(self) -> str:
         datatypes = {member.datatype for member in self.source}
@@ -1751,14 +1888,84 @@ class Group(PipelineItem):
         updates = {
             "root": self.ct.deriv_root,
             **self._description(fields, condition, route),
-            "subject": self.name,
         }
-        path = self.source[0].copy().update(**updates, check=False)
+        path = saved_as(self.target, self.name, self.source)
+        path.update(**updates, check=False)
         path.mkdir(exist_ok=True)
         return path
 
-    def _paths(self, fields):
-        return [
-            member.copy().update(**fields, root=self.ct.deriv_root, check=False).fpath
-            for member in self.source
+
+class Participant(Group):
+    """All recordings of a participant, processed by subject-level nodes."""
+
+    target = SUBJECT
+
+    def plot_labels(self) -> dict[str, str]:
+        return {"Subject": self.name}
+
+
+class AllGroups(Group):
+    """All selected groups, whose data nodes get as ``GroupsData``."""
+
+    target = ALL
+
+    def __init__(self, pipeline, groups: dict[str, list[BIDSPath]]):
+        recordings = {path.basename: path for g in groups.values() for path in g}
+        super().__init__(pipeline, ALL, ALL, list(recordings.values()))
+        self._groups = [
+            Group(pipeline, GROUP, name, members) for name, members in groups.items()
         ]
+
+    def plot_labels(self) -> dict[str, str]:
+        return {"Group": "all groups"}
+
+    def _dataset_of_groups(self, load: str, *args):
+        """Load data of the dataset for each group."""
+        value = GroupsData()
+        for group in self._groups:
+            value[group.name] = data = getattr(group, load)(*args)
+            if isinstance(data, FailedResult):
+                return data
+        origin = group.registry.get(data)
+        return self._dataset(origin.port, value, subject=origin.subject)
+
+    load_raw = partialmethod(_dataset_of_groups, "load_raw")
+    load_event_id = partialmethod(_dataset_of_groups, "load_event_id")
+    load_events = partialmethod(_dataset_of_groups, "load_events")
+    load_raw_er = partialmethod(_dataset_of_groups, "load_raw_er")
+    load_info = partialmethod(_dataset_of_groups, "load_info")
+    load_trans = partialmethod(_dataset_of_groups, "load_trans")
+    load_subject = partialmethod(_dataset_of_groups, "load_subject")
+    load_anat = partialmethod(_dataset_of_groups, "load_anat")
+
+    def load(self, node, input, source, **kwargs):
+        """Load a saved result for each group, see ``PipelineItem.load``."""
+        if (kwargs.get("level") or self._level(source.rpartition(":")[0])) == ALL:
+            return super().load(node, input, source, **kwargs)
+        value = GroupsData()
+        for group in self._groups:
+            value[group.name] = data = group.load(node, input, source, **kwargs)
+            if isinstance(data, FailedResult):
+                return data
+        value = regroup_routes(value)
+        results = value.values() if isinstance(value, RouteResults) else [value]
+        for result in results:
+            (name, data), *_ = result.items()
+            members = {group.name: group for group in self._groups}
+            origin = members[name].registry.get(data)
+            self.provenance.combine(
+                origin.name, [members[name].provenance for name in result]
+            )
+            self.registry.add(result, origin)
+        return value
+
+    def _with_recordings(self, value, origins):
+        if not isinstance(value, GroupsData):
+            return value
+        members = {group.name: group for group in self._groups}
+        return GroupsData(
+            {
+                name: members[name]._with_recordings(data, origins)
+                for name, data in value.items()
+            }
+        )
