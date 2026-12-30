@@ -48,6 +48,10 @@ ICONS = {
     "overwrite": "mdi6.file-replace-outline",
     "created": "mdi6.creation",
     "conflicts": "mdi6.file-compare",
+    # How a node processes one of several datasets
+    "dataset_same": "mdi6.set-center",
+    "dataset_own": "mdi6.set-right",
+    "dataset_skip": "mdi6.debug-step-over",
     "details": "mdi6.text-box-search-outline",
     # What a run does with a saved output, see gui/dialogs/run_plan_dialog.py
     "output_created": "mdi6.plus-circle",

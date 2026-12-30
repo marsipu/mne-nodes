@@ -1,9 +1,20 @@
 import os
 import sys
 
-from mne_nodes.backend.current_call import current_condition, current_recording
+from mne_nodes.backend.current_call import (
+    current_condition,
+    current_group,
+    current_recording,
+)
+from mne_nodes.backend.group_data import average_subjects, by_subject
 
-__all__ = ["current_condition", "current_recording"]
+__all__ = [
+    "average_subjects",
+    "by_subject",
+    "current_condition",
+    "current_group",
+    "current_recording",
+]
 
 # Use PySide6 even if other Qt bindings (e.g. PyQt5) are installed.
 # A QT_API set by the user (e.g. "pyqt6") takes precedence.

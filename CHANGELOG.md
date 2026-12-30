@@ -38,11 +38,16 @@ authors. Versions up to 0.1.1 are described on the
   plot nodes. Remove report nodes before you open a pipeline there.
 * Older versions of mne-nodes do not know the **plot** node and open pipelines without it.
   Saving the pipeline there removes it.
+* Older versions of mne-nodes can't run functions with the new targets `"subject"` and
+  `"all"`, so plugins using them should require this version.
 * Older versions of mne-nodes do not know the **python_code** node and open pipelines
   without it. Saving the pipeline there removes it.
 * Older versions of mne-nodes ignore the **Save** and **Show** buttons of plot nodes. The
   pipeline options `save_plots` and `show_plots` had no effect and are removed when a
   pipeline is saved.
+* Older versions of mne-nodes open pipelines with several datasets with the first one only
+  and use the parameters shared by the datasets. Saving the pipeline there removes the
+  other input nodes.
 * Condition sets store the recordings they apply to instead of a rule for BIDS entities
   or file names. Saved rules keep working until you open **BIDS > Events and
   conditions...** and confirm it with **OK**. They then become the recordings they select,
@@ -51,6 +56,12 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Added
 
+* Analyze several datasets with one pipeline: right-click the canvas, choose **Add
+  dataset...** and connect the new input node to the same nodes. Each dataset has its own
+  selection, groups, conditions and results, and runs by itself. A switch on each node sets
+  whether it uses the same parameters for a dataset, its own ones, or skips it. Choose at
+  the top of the **BIDS** menu which dataset its entries apply to. See
+  [Several datasets](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#several-datasets).
 * Inputs that accept several kinds of data, e.g. raw data, epochs or evoked
   responses, know which one is connected. Outputs returning the same kind of data
   take over its color, only connect to nodes accepting it, and are saved and
@@ -203,6 +214,14 @@ authors. Versions up to 0.1.1 are described on the
   `current_recording()` and `current_condition()` from `mne_nodes`, e.g. to look up
   settings of a recording. See
   [Current recording](https://marsipu.github.io/mne-nodes/development/plugin_format.html#current-recording).
+* Functions can run once per participant (`"target": "subject"`), e.g. to average the noise
+  covariances of all sessions. Later nodes run per recording again with this result. With
+  `"target": "all"`, a function runs once for all selected groups, e.g. to compare them. See
+  [Recordings, subjects and groups](https://marsipu.github.io/mne-nodes/development/plugin_format.html#recordings-subjects-and-groups).
+* Functions of groups can find out which recording each item of their data belongs to.
+  With `average_subjects`, `by_subject` and `current_group`, plugins average repeated
+  recordings of a subject first, so that all subjects count equally, see
+  [Subjects of a group](https://marsipu.github.io/mne-nodes/development/plugin_format.html#subjects-of-a-group).
 
 ### Changed
 
@@ -213,6 +232,10 @@ authors. Versions up to 0.1.1 are described on the
   chosen with the button behind the value. Arrays are entered in one row, e.g.
   `0.1, 0.2`, and the table for them and the editor for functions open with a button.
 * The **Help** menu is now called **About**.
+* The buttons at the top of the input node open the entries of the **BIDS** menu for its
+  dataset: **Folders**, **Recordings**, **FreeSurfer** and **Conditions**. Choose the
+  dataset itself in **Folders**. The **Groups** tab has a color, and the number of
+  selected groups is shown with that of the recordings.
 * Recordings are selected in the same tree everywhere, also for condition sets and custom
   groups, instead of by BIDS entities in a separate view. Use **Group by** and check a
   branch, e.g. a session. If no recordings are selected, this is highlighted. A new
@@ -265,6 +288,11 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* The overview of the recordings opens much faster for MEG datasets, as the empty-room
+  recordings are found without opening every file for each recording.
+* Opened lists in nodes are no longer covered by the parameters below them.
+* Custom groups can have names with `-`, `_` or `/`, e.g. `A_loud`. Before, nodes for such
+  groups failed. The names of their files contain a short code instead of these characters.
 * mne-nodes no longer crashes when you clear a number or a pair of numbers in a node, e.g.
   to set `vlim` to None.
 * Parameters accepting several types are no longer cut off and show all their buttons after

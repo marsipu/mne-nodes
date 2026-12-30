@@ -1,5 +1,6 @@
 """Associated empty-room inputs and the recording data overview."""
 
+import shutil
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -8,7 +9,9 @@ from mne_bids import BIDSPath
 
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.data_overview import DataAvailability, discover_data_overview
+from mne_nodes.backend.empty_room import _read_date, find_empty_room
 from tests._test_utils import run_generated
+from tests.conftest import copy_tiny_bids
 
 
 @pytest.fixture
@@ -45,6 +48,31 @@ def meg_associations(ct):
             encoding="utf-8",
         )
     return first, second, empty_room
+
+
+def test_empty_room_by_date(tmp_path):
+    """Without an association, the dates decide as in MNE-BIDS, read only once."""
+    root = tmp_path / "bids"
+    copy_tiny_bids(root)
+    session = root / "sub-emptyroom" / "ses-20021203"
+    recording = BIDSPath(root=root, subject="02", session="meg", task="audvis")
+    recording.update(datatype="meg", suffix="meg", extension=".fif")
+    # Their sessions are no dates, so those in the scans files are used.
+    for name, day in (("a", "2002-11-01"), ("b", "2002-12-04"), ("c", "2003-02-01")):
+        copy = root / "sub-emptyroom" / f"ses-{name}"
+        shutil.copytree(session, copy)
+        for path in list(copy.rglob("*_ses-*")):
+            path = path.rename(path.with_name(path.name.replace("20021203", name)))
+            if path.name.endswith("_scans.tsv"):
+                file = f"meg/sub-emptyroom_ses-{name}_task-noise_meg.fif"
+                path.write_text(f"filename\tacq_time\n{file}\t{day}T12:00:00Z\n")
+    shutil.rmtree(session)
+    expected = recording.find_empty_room()
+    assert expected.session == "b"
+    assert find_empty_room(recording) == expected
+    misses = _read_date.cache_info().misses
+    assert find_empty_room(recording) == expected
+    assert _read_date.cache_info().misses == misses
 
 
 def test_empty_room_association(ct, meg_associations, monkeypatch):
@@ -229,7 +257,9 @@ def test_empty_room_output_connects_as_raw(nodeviewer, meg_associations, monkeyp
     raw_input.clear_connections()
     output.connect_to(raw_input)
     started = []
-    monkeypatch.setattr(nodeviewer, "run_sequence", started.append)
+    monkeypatch.setattr(
+        nodeviewer, "run_sequence", lambda sequence, _node: started.append(sequence)
+    )
     first.copy().update(extension=".json").fpath.unlink()
     ct.input_selection_changed([first.basename, second.basename], "meg")
     assert not output.isEnabled()

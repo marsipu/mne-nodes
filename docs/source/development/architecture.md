@@ -60,6 +60,24 @@ loaded. It is written into the configuration only through
 window keeps the canvas disabled, so an empty or partial graph is never saved
 over the pipeline file.
 
+## Several datasets
+
+Each input node stands for one dataset. The first one uses the main `Controller`. Each
+further one has a `backend.dataset_controller.DatasetController`, which shares the
+pipeline, parameters and plugins with it, but has its own folders, dataset profile and
+signals. Code that gets a controller therefore works with any dataset.
+
+All input nodes can feed the same function nodes, while a run always processes one
+dataset. `NodeViewer.view_dataset(input_node)` is a context in which nodes return the
+controller of this dataset and `Port.execution_connected_ports` only the connections used
+for it, without skipped nodes. Plan, order and describe nodes inside it, but don't open
+dialogs or start a `BackgroundTask` there, since events would be processed with this view.
+Outside, `node.ct` is the controller of the dataset the node shows.
+
+The pipeline file stores the names of the further datasets in `datasets` and how nodes
+process them in `dataset_nodes`, both by the key of the dataset. Their folders are device
+settings.
+
 ## From graph to execution
 
 ```mermaid
@@ -82,12 +100,21 @@ flowchart LR
 4. `backend.execution` also provides workers for background GUI operations;
    their signals report results, errors, progress, and cooperative cancellation.
 
+### Levels
+
+`backend.run_levels` defines what nodes run for: recordings, subjects, groups or all
+groups (`Controller.function_target`). `run_stages` orders the nodes in loops, since
+recordings can need results of their subject and the other way round. Between loops, data
+is passed on through saved files. `selection_analysis.RunItems` finds the items of each
+level and those whose results they need, and `saved_as` decides where results are saved.
+
 ### Parallel recordings
 
 With parallel recordings enabled, `backend.parallel_run` starts worker
 processes that execute the same generated script. `Pipeline.recordings` lets each
 worker claim recordings one by one, while the run itself waits and shows their
-output. `Pipeline.groups` yields groups only in the run itself. The processes
+output. `Pipeline.participants`, `Pipeline.groups` and `Pipeline.all_groups` yield only in
+the run itself, and workers wait for them before the next loop over recordings. The processes
 communicate through a temporary folder, which also holds the results of
 subject-level nodes, computed once and shared. Workers end with the run, also if it
 is killed.

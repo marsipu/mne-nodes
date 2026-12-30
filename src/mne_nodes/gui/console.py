@@ -782,10 +782,11 @@ class ConsoleDock(QDockWidget):
         extent = size.height() if bottom else size.width()
         main_window.resizeDocks([self], [extent], orientation)
 
-    def start_process(self, program, arguments):
+    def start_process(self, program, arguments, working_directory=None):
         """Start a run in the tab of a finished one, or in a new one if all are busy.
 
-        The output and overview of the finished run are removed.
+        The output and overview of the finished run are removed. The run works in
+        the derivatives folder of the first dataset by default.
         """
         self._n_runs += 1
         view = RunView()
@@ -809,7 +810,7 @@ class ConsoleDock(QDockWidget):
         process = Process(
             proc_id=self._n_runs,
             console=view.console,
-            working_directory=self.ct.deriv_root,
+            working_directory=working_directory or self.ct.deriv_root,
             self_destruct=True,
         )
         self.processes.insert(process_idx, process)

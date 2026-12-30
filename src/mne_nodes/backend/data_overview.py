@@ -44,11 +44,10 @@ def discover_data_overview(
     subjects_dir = ct.subjects_dir
     deriv_root = ct.deriv_root
     other_roots = ct.other_derivative_roots()
+    subjects = ct.get_datatype_items("subject")
     inventory = {
         "Anatomy": [str(path.fpath) for path in anatomy],
-        "FreeSurfer": [
-            str(subjects_dir / subject) for subject in ct.get_datatype_items("subject")
-        ]
+        "FreeSurfer": [str(subjects_dir / subject) for subject in subjects]
         if subjects_dir is not None
         else [],
         "Empty-room": [
@@ -85,7 +84,9 @@ def discover_data_overview(
             subject_key = (recording.subject, subject_mappings.get(recording.basename))
             if subject_key not in subject_cache:
                 try:
-                    subject = ct.resolve_recording_subject(recording)
+                    subject = ct.resolve_recording_subject(
+                        recording, available=subjects
+                    )
                     subject_cache[subject_key] = DataAvailability(
                         "present", f"FreeSurfer subject: {subject}"
                     )

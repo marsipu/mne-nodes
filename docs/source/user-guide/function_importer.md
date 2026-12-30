@@ -116,7 +116,7 @@ drop a `.py` file onto the main window or paste code with `Ctrl+V`.
 | --- | --- |
 | Arrows button | Switch an argument between input and parameter |
 | Gear button | Configure an input, output, or parameter |
-| **target** | `file` runs once per recording, `group` once per group |
+| **target** | `file` runs once per recording, `subject` once per participant, `group` once per group and `all` once for all groups, see [Recordings, subjects and groups](../development/plugin_format.md#recordings-subjects-and-groups) |
 | **Run in FreeSurfer environment** | Only for functions that need [FreeSurfer](freesurfer.md) |
 | **Change Function Description** | Edit the text shown to users |
 | Pencil button | Rename the function in the code and keep its definition |

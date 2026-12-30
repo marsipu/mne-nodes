@@ -184,7 +184,10 @@ class Port(QGraphicsItem):
         """Whether a required input has no data connected and no value entered."""
         if self.port_type != "in" or self.optional:
             return False
-        sources = self.node.split_sources(self, self.connected_ports)[self.name]
+        sources = self.connected_ports
+        if getattr(self.node.viewer, "dataset_view", None) is not None:
+            sources = self._sources()
+        sources = self.node.split_sources(self, sources)[self.name]
         return not sources and not self.node.has_value(self.name)
 
     # --------------------------------------------------------------------------------------
@@ -523,20 +526,29 @@ class Port(QGraphicsItem):
             f"{target_port.node.name}/{target_port.name}"
         )
 
+    def _sources(self) -> list:
+        """Return the outputs an input uses, only of one dataset if there are more."""
+        viewer = self.node.viewer
+        sources = self.connected_ports
+        if getattr(viewer, "uses_datasets", False):
+            sources = viewer.dataset_sources(self)
+        return self.node.used_sources(sources, self)
+
     @property
     def execution_connected_ports(self):
         """Return the connected ports, outputs converging on an input in route order.
 
         See ``route_order``. Outputs a report doesn't use now are left out, see
-        ``FunctionNode.used_sources``.
+        ``FunctionNode.used_sources``. Of several datasets, only the connections of
+        one are returned, see ``NodeViewer.view_dataset``.
         """
         if self.port_type == "out":
-            return [
-                port
-                for port in self.connected_ports
-                if self in port.node.used_sources(port.connected_ports, port)
-            ]
-        sources = self.node.used_sources(self.connected_ports, self)
+            viewer = self.node.viewer
+            targets = self.connected_ports
+            if getattr(viewer, "uses_datasets", False):
+                targets = viewer.dataset_targets(self)
+            return [port for port in targets if self in port._sources()]
+        sources = self._sources()
         return route_order(sources) if len(sources) > 1 else sources
 
     def disconnect_from(self, target_port=None):

@@ -10,6 +10,11 @@ from mne_nodes.gui.widgets.tree_widgets import RecordingTreeWidget
 _TREE_HEIGHT = 220
 
 
+def count_groups(names: list[str]) -> str:
+    """Return the number of groups as text."""
+    return f"{len(names)} group{'' if len(names) == 1 else 's'}"
+
+
 class RecordingSelectionWidget(QWidget):
     """Check recordings in a tree, with their number below it.
 
@@ -42,6 +47,7 @@ class RecordingSelectionWidget(QWidget):
         self.recordings = recordings
         self.checked = checked
         self.warn_empty = warn_empty
+        self._groups: list[str] = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.recording_list = RecordingTreeWidget(recordings, checked)
@@ -58,12 +64,21 @@ class RecordingSelectionWidget(QWidget):
         checked = set(self.checked)
         return [path for path in self.recordings if path.basename in checked]
 
+    def show_groups(self, names: list[str]) -> None:
+        """Also mention groups selected in addition to the recordings."""
+        self._groups = names
+        self._update_count()
+
     def _changed(self, checked):
         self._update_count()
         self.selectionChanged.emit(checked)
 
     def _update_count(self):
         count = len(self.selected())
-        text = f"{count} of {len(self.recordings)} recordings selected"
-        self.count_label.setText(text if count else "No recordings selected")
-        set_style_property(self.count_label, "warning", self.warn_empty and count == 0)
+        parts = [f"{count} of {len(self.recordings)} recordings"] if count else []
+        if self._groups:
+            parts.append(count_groups(self._groups))
+        text = " and ".join(parts) or "No recordings"
+        self.count_label.setText(f"{text} selected")
+        self.count_label.setToolTip(", ".join(self._groups))
+        set_style_property(self.count_label, "warning", self.warn_empty and not parts)

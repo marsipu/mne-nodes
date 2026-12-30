@@ -9,7 +9,17 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from mne_nodes.backend import process_log
-from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.code_generation import ITEM_LOOPS, CodeGenerator
+from mne_nodes.backend.run_levels import (
+    ALL,
+    FILE,
+    GROUP,
+    GROUP_LEVELS,
+    SUBJECT,
+    empty_sequence,
+    saved_as,
+    with_all_recordings,
+)
 from mne_nodes.backend.selection_analysis import (
     HistoryNode,
     inspect_selection_history,
@@ -101,7 +111,7 @@ class _ConsoleCodeGenerator(CodeGenerator):
     def _call_code(self, n, node_sources, arguments, *args) -> str:
         if n["name"] != CONSOLE:
             return super()._call_code(n, node_sources, arguments, *args)
-        item = "group" if args[-1] == "group" else "recording"
+        item, _ = ITEM_LOOPS[args[-1]]
         values = ", ".join(
             f"{source.variable!r}: {arguments[source.key][0]}"
             for source in self.outputs
@@ -149,15 +159,20 @@ def _computation(controller, nodes, outputs, items, target, worker_signals) -> d
     plan = plan_run(
         controller, [*nodes, console], worker_signals=worker_signals, targets=[CONSOLE]
     )
-    unsaved = [n.name for n in nodes if n.target == "file" and n.name in plan.runs]
-    if target == "group" and unsaved:
+    if target == FILE:
+        # Not the other recordings of the participants
+        wanted = {name for _, name in items}
+        plan.runs[CONSOLE] = [i for i in plan.runs.get(CONSOLE, []) if i in wanted]
+    unsaved = [n.name for n in nodes if n.target == FILE and n.name in plan.runs]
+    subject_level = any(n.target == SUBJECT and n.name in plan.runs for n in nodes)
+    if (target == GROUP or subject_level) and unsaved:
         raise _NotLoadable(
             f"{', '.join(sorted(names))} needs up-to-date saved results of "
             f"{unsaved[-1]}, which are missing for "
             f"{', '.join(map(str, plan.runs[unsaved[-1]]))}. Turn on Save in "
             f"{unsaved[-1]} and run it for these recordings, or choose other groups."
         )
-    sequence = {"file": [], "group": []}
+    sequence = empty_sequence()
     for node in [*nodes, console]:
         if node.name in plan.runs:
             sequence[node.target].append(
@@ -217,7 +232,7 @@ def _find_saved(controller, nodes, outputs, selection, worker_signals):
     recordings = {(r.datatype, r.basename): r for r in controller.selected_recordings()}
     # Groups can be empty, e.g. subjects with anatomical data only.
     groups = {
-        (scope, name): members[0].copy().update(subject=name, check=False)
+        (scope, name): saved_as(GROUP, name, members)
         for scope, names in selection.items()
         if scope in controller.scopes
         for name, members in controller.get_group_by(scope).items()
@@ -236,7 +251,8 @@ def _find_saved(controller, nodes, outputs, selection, worker_signals):
     items = {}
     saved: dict[str, dict] = {}
     for source in outputs:
-        for_groups = not source.dataset and targets[source.node] == "group"
+        level = FILE if source.dataset else targets[source.node]
+        for_groups = level in GROUP_LEVELS
         paths = groups if for_groups else recordings
         items[source.variable] = list(paths)
         found = saved[source.variable] = {}
@@ -252,9 +268,17 @@ def _find_saved(controller, nodes, outputs, selection, worker_signals):
             controller, fields, source.node, source.port
         )
         fields = {**fields, "root": controller.deriv_root, "check": False}
+        subjects = {}
+        if level == SUBJECT:
+            subjects = with_all_recordings(
+                list(recordings.values()), controller.get_group_by
+            )
         for item, path in paths.items():
-            scope = item[0] if for_groups else None
-            report = reports.get((scope, item[1], source.node, source.port))
+            scope, name = item[0] if for_groups else None, item[1]
+            if level == SUBJECT:
+                scope, name = SUBJECT, path.subject
+                path = saved_as(SUBJECT, name, subjects[name])
+            report = reports.get((scope, name, source.node, source.port))
             if (
                 report is not None
                 and report.state != "missing"
@@ -331,6 +355,7 @@ def plan_console_data(
     dirty = {node.name for node in nodes if node.description.get("dirty")}
     plan = {
         "config_path": str(config_path),
+        "dataset": controller.dataset_key,
         "function_meta": meta,
         "outputs": [asdict(source) for source in outputs],
         "saved": [],
@@ -341,7 +366,13 @@ def plan_console_data(
     computed: dict[tuple, list[ConsoleOutput]] = {}
     for source in outputs:
         node = None if source.dataset else by_name[source.node]
-        for_groups = node is not None and node.target == "group"
+        for_groups = node is not None and node.target in GROUP_LEVELS
+        if node is not None and node.target == ALL:
+            plan["problems"][source.variable] = (
+                f"{source.node} runs once for all groups, whose results the console "
+                "can't show yet."
+            )
+            continue
         if not items[source.variable]:
             plan["problems"][source.variable] = (
                 "The checked groups contain no recordings."
@@ -364,7 +395,7 @@ def plan_console_data(
             )
         missing = [item for item in items[source.variable] if item not in found]
         if missing:
-            key = ("group" if for_groups else "file", tuple(missing))
+            key = (GROUP if for_groups else FILE, tuple(missing))
             computed.setdefault(key, []).append(source)
     for (target, missing), sources in computed.items():
         try:
@@ -399,8 +430,8 @@ def _load_saved(pipeline, entry: dict, output: dict):
     if entry["group"]:
         # Its file is named like one of the first recording, with the group's name.
         item = Recording(pipeline, entry["type"], name, is_datatype=False)
-        member = pipeline.ct.get_group_by(entry["type"])[name][0]
-        item.source = member.copy().update(subject=name, check=False)
+        members = pipeline.ct.get_group_by(entry["type"])[name]
+        item.source = saved_as(GROUP, name, members)
     else:
         item = Recording(pipeline, entry["type"], name)
     key = f"{output['node']}:{output['port']}"
@@ -464,7 +495,7 @@ def _load(plan: dict, names: list[str]) -> dict:
     outdated = set()
     # Only show what is of interest here, not the messages of a run.
     with process_log.quiet(), mne.use_log_level("warning"):
-        pipeline = Pipeline(plan["config_path"])
+        pipeline = Pipeline(plan["config_path"], dataset=plan["dataset"])
         _register(pipeline.ct, plan["function_meta"])
         saved = [entry for entry in plan["saved"] if entry["variable"] in data]
         for index, entry in enumerate(saved, 1):

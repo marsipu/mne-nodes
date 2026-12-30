@@ -70,6 +70,7 @@ DATATYPE_GROUPS: dict[str, tuple[str, ...]] = {
         "labels",
         "label",
     ),
+    "Groups": ("groups",),
 }
 
 # Muted hues of similar lightness, so that no datatype dominates.
@@ -84,6 +85,7 @@ DEFAULT_DATATYPE_COLORS: dict[str, str] = {
     "Anatomy": "#71a85b",
     "Forward and inverse": "#d6834a",
     "Source estimates": "#d0605c",
+    "Groups": "#b565c4",
 }
 
 DATATYPE_GROUP_OF: dict[str, str] = {

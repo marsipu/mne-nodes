@@ -265,6 +265,84 @@ get the first recording they run for. `current_condition()` returns the
 doesn't notice changes of files you look up this way, so the results stay up to
 date until you run the node again.
 
+### Recordings, subjects and groups
+
+The `target` of a function decides what its node runs for:
+
+| `target` | Runs | Data of an input |
+|---|---|---|
+| `"file"` | once per recording | the data of the recording |
+| `"subject"` | once per participant | a list with one item per recording |
+| `"group"` | once per group selected in the input node | a list with one item per recording |
+| `"all"` | once for all selected groups | a dict of the data by name of the group |
+
+Nodes after a node for subjects run per recording again and get the result of their
+participant. This way, e.g. an average noise covariance is used for all sessions:
+
+```python
+def average_noise_cov(noise_cov):
+    """Average the noise covariances of all recordings of a participant."""
+    average = sum(noise_cov[1:], noise_cov[0])
+    # These are only those of the first recording.
+    average["projs"] = []
+    return average
+```
+
+Results of a participant should not keep properties of a single recording. If the average
+kept the projections of the first one, MNE-Python would apply them to the other
+recordings in addition to their own.
+
+A participant always has all recordings in the dataset, also if only some of them are
+selected, so that the result doesn't depend on the selection. Selecting one of them
+therefore processes all of them. A node for groups gets one item per participant from a
+node for subjects.
+
+A function for all groups, e.g. a statistical test between them, gets the lists of the
+groups, or their single results if they come from a node for groups:
+
+```python
+import mne
+from mne_nodes import average_subjects
+
+
+def compare_groups(evoked):
+    """Compare the groups, with one evoked response per participant."""
+    subjects = {
+        group: average_subjects(data, mne.grand_average)
+        for group, data in evoked.items()
+    }
+```
+
+Nodes after nodes for groups run for groups, and those after nodes for all groups once
+for all of them, whatever their `target` is. Results used by a node of another level are
+loaded from their files, so turn on **Save** for them. Older versions of mne-nodes can't
+run pipelines with `"subject"` and `"all"`, and the standalone export doesn't support them
+yet.
+
+### Subjects of a group
+
+Functions of groups get a list with the data of each recording. If a subject has
+several recordings, e.g. repeated sessions, average these first, so that all subjects
+count equally in a grand average or statistical test:
+
+```python
+import mne
+from mne_nodes import average_subjects
+
+
+def grand_average(evoked):
+    """Average evoked responses, with the same weight for each subject."""
+    return mne.grand_average(average_subjects(evoked, mne.grand_average))
+```
+
+`average_subjects(data, average)` returns a list with one item per subject.
+`by_subject(data)` returns a dict with the list of data of each subject, e.g. to compare
+its sessions. Both need the unchanged list from mne-nodes, whose attribute
+`recordings` holds the `BIDSPath` of each item. They also work for the lists per
+condition of inputs with `all_conditions`, in which recordings without the condition are
+missing. Plain lists raise a `TypeError`, e.g. in standalone scripts. `current_group()` returns the `name` and all `recordings` of
+the group, e.g. for the title of a plot.
+
 ## Installed packages
 
 Expose configuration from the plugin's importable module, typically

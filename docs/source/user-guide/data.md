@@ -5,8 +5,8 @@ dataset. You can use an existing dataset or import original recordings into a
 new or existing dataset.
 
 **BIDS > Recordings...** contains everything about the recordings in tabs. The
-buttons at the top of the input node open its **Overview**, **Import** and
-**Relabel or remove** tabs directly.
+**Recordings** button at the top of the input node opens it, too. The buttons next to
+it open the other entries of the **BIDS** menu for the dataset of this node.
 
 ![The recordings dialog with the overview](../_static/screenshots/linux/data-overview.png#only-light)
 ![The recordings dialog with the overview](../_static/screenshots/linux/data-overview-dark.png#only-dark)
@@ -103,8 +103,8 @@ only converted to BIDS.
 
 ## Use your own dataset
 
-Click **Set BIDS root**, the folder button on the input node, or choose **BIDS >
-Dataset folders...**, and select the folder that contains
+Click **Folders** on the input node or choose **BIDS > Dataset folders...**. Next to
+**BIDS dataset**, click **Choose...** and select the folder that contains
 `dataset_description.json`.
 
 ```text
@@ -134,6 +134,9 @@ dataset/
   Its selections and groups are those stored with it. No files are moved or
   deleted.
 
+To analyze another dataset together with this one, add it as a second input node, see
+[Several datasets](pipelines.md#several-datasets).
+
 ## Select recordings
 
 Choose the recordings to process in the tab of their datatype. The same list
@@ -148,8 +151,8 @@ To check recordings by their file names, click the button with the regular
 expression, enter one, e.g. `run-0[12]`, and press Enter. This replaces the
 recordings checked before.
 
-The number of selected recordings is shown below the list, and highlighted if you
-have to select some first. Recordings added to the dataset later are not selected
+The number of selected recordings and groups is shown below the list, and highlighted
+if you have to select some first. Hover over it to see the names of the groups. Recordings added to the dataset later are not selected
 automatically.
 
 ![The input node with a checked recording](../_static/screenshots/linux/select-recordings.png#only-light)

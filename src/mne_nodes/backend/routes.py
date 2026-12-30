@@ -16,6 +16,7 @@ from mne_nodes.backend.conditions import (
     _per_condition,
     all_conditions,
 )
+from mne_nodes.backend.group_data import GroupsData
 
 
 def route_label(name: str) -> str:
@@ -135,4 +136,19 @@ def regroup_members(members: list) -> Any:
     names = dict.fromkeys(name for member in members for name in member)
     return RouteResults(
         {name: [member.get(name) for member in members] for name in names}
+    )
+
+
+def regroup_routes(groups: GroupsData) -> Any:
+    """Return the data of groups per route, if it is per route."""
+    if not any(isinstance(data, RouteResults) for data in groups.values()):
+        return groups
+    names = dict.fromkeys(name for data in groups.values() for name in data)
+    return RouteResults(
+        {
+            route: GroupsData(
+                {group: data[route] for group, data in groups.items() if route in data}
+            )
+            for route in names
+        }
     )
