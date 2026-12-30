@@ -39,6 +39,13 @@ def compute_evoked(epochs, condition=None):
 def grand_average_evoked(evoked):
     """Average evoked responses."""
     return mne.grand_average(evoked)
+
+
+def combine(responses, weights="equal", epochs=1):
+    """Combine the evoked responses of all conditions and filters."""
+    assert isinstance(responses, list) and len(responses) == 4
+    assert not isinstance(epochs, int)
+    return mne.combine_evoked(responses, weights)
 '''
 
 CONFIG = {
@@ -73,6 +80,23 @@ CONFIG = {
         "inputs": {"evoked": {"read": "read_evokeds", "read_kwargs": {"condition": 0}}},
         "outputs": {"evoked": {"write": "write_evokeds"}},
         "target": "group",
+    },
+    "combine": {
+        "inputs": {
+            "responses": {
+                "types": ["raw", "evoked"],
+                "list": True,
+                "all_routes": True,
+                "all_conditions": True,
+            },
+            # Connected data replaces the value of the parameter.
+            "epochs": {"types": ["epochs"], "optional": True, "all_routes": True},
+        },
+        "parameters": {
+            "weights": {"default": "equal", "gui": "StringGui"},
+            "epochs": {"default": 1, "gui": "IntGui"},
+        },
+        "outputs": {"result": {"types": ["raw", "evoked"], "same_as": "responses"}},
     },
 }
 
@@ -152,7 +176,16 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
             node(
                 "compute_evoked",
                 {"epochs": (["make_epochs"], ["epochs"])},
-                {"evoked": ["grand_average_evoked"]},
+                {"evoked": ["grand_average_evoked", "combine"]},
+                checked=True,
+            ),
+            node(
+                "combine",
+                {
+                    "responses": (["compute_evoked"], ["evoked"]),
+                    "epochs": (["make_epochs"], ["epochs"]),
+                },
+                {"result": []},
                 checked=True,
             ),
             node(
@@ -199,6 +232,9 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
         ],
     }
     sequence["group"][0]["condition_inputs"] = ["evoked"]
+    combine = sequence["file"][-1]
+    combine["condition_inputs"] = ["responses"]
+    combine["input_types"] = {"responses": ["evoked"], "epochs": ["epochs"]}
 
     monkeypatch.chdir(tmp_path)
     deriv_root = ct.ensure_deriv_root(False)
@@ -244,7 +280,8 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
     assert {path.name for path in expected} == {
         path.name for path in results.rglob("*ave.fif")
     }
-    assert any("grandAverageEvoked" in path.name for path in expected)
+    for name in ("grandAverageEvoked", "combine"):
+        assert any(name in path.name for path in expected), name
     for path in expected:
         relative = path.relative_to(deriv_root)
         evoked = mne.read_evokeds(path, condition=0, verbose=False)

@@ -17,6 +17,7 @@ from typing import Any
 
 from mne_nodes.backend.array_plot import ARRAY, ARRAY_META, ARRAY_VIEW
 from mne_nodes.backend.figures_3d import figures_in, is_open, scene
+from mne_nodes.backend.function_calls import call_function
 from mne_nodes.backend.function_meta import expand_function_meta, expand_plugin_config
 from mne_nodes.backend.io import type_json_hook
 from mne_nodes.backend.io_registry import resolve_function_object
@@ -246,7 +247,8 @@ def draw(meta: dict[str, Any], function, data, view=None, **arguments):
     if (argument := meta.get("argument")) is not None:
         if function is None:
             raise ValueError(f"The installed version of MNE has no view '{title}'.")
-        return function(**{argument: data}, **_known(function, arguments, meta))
+        values = {argument: data, **_known(function, arguments, meta)}
+        return call_function(function, values)
     method = getattr(data, meta["callable_name"].rsplit(".", 1)[-1], None)
     # Source spaces are lists with the method.
     if method is None and isinstance(data, list | tuple):
@@ -266,7 +268,7 @@ def draw(meta: dict[str, Any], function, data, view=None, **arguments):
         if missing:
             message += f" without {', '.join(missing)}"
         raise ValueError(f"{message}. Choose another view in the node.")
-    return method(**known)
+    return call_function(method, known)
 
 
 def _figure_to_draw_into(value, meta: dict[str, Any], arguments: dict[str, Any]):

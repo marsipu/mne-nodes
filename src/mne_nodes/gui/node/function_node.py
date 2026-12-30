@@ -24,7 +24,6 @@ from mne_nodes.backend.function_meta import (
 from mne_nodes.backend.package_utils import unload_source_modules
 from mne_nodes.backend.plot_views import VIEW
 from mne_nodes.backend.plugin_package import get_plugin_source
-from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
@@ -170,6 +169,19 @@ def create_parameter_panel(
     return panel, guis, frames
 
 
+def _accepted_ports(name: str, port_meta: dict) -> list[str]:
+    """Return the names a port can be connected to."""
+    return [name, *port_meta.get("accepted_ports", [])]
+
+
+def port_tooltip(port_meta: dict) -> str:
+    """Return the data types of a port and whether it can be left unconnected."""
+    if port_meta.get("same_as"):
+        return f"Same type as {port_meta['same_as']}"
+    types = " or ".join(port_meta.get("types") or [])
+    return f"{types} (optional)" if types and port_meta.get("optional") else types
+
+
 class ParameterDialog(QDialog):
     """Edit the parameters of a node in a window, e.g. for compact nodes."""
 
@@ -187,6 +199,7 @@ class ParameterDialog(QDialog):
         )
         for name, frame in self.frames.items():
             _set_changed(frame, bool(node.parameter_frames[name].property("changed")))
+            frame.setEnabled(node.parameter_frames[name].isEnabled())
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
         scroll_area.setWidget(content)
@@ -260,25 +273,7 @@ class FunctionNode(BaseNode):
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
         self.create_inputs(func_meta["inputs"], old_ids)
-        for output_name, output_kwargs in func_meta["outputs"].items():
-            accepted_ports = [output_name, *output_kwargs.get("accepted_ports", [])]
-            if output_name == "raw":
-                accepted_ports += [*ct.raw_datatypes]
-            optional = output_kwargs.get("optional", False)
-            port = self.add_output(
-                output_name,
-                multi_connection=True,
-                accepted_ports=accepted_ports,
-                optional=optional,
-                old_id=old_ids.get(("out", output_name)),
-            )
-            port.optional = optional
-            if ct.find_io(
-                "write",
-                [output_name, *output_kwargs["accepted_ports"]],
-                output_kwargs.get("write"),
-            ):
-                self._add_output_bar(output_name)
+        self.create_outputs(func_meta["outputs"], old_ids)
         if offers_figures(self.name, func_meta):
             port = self.add_output(
                 FIGURES,
@@ -339,7 +334,7 @@ class FunctionNode(BaseNode):
             if input_kwargs.get("shared_with"):
                 # Connected to another input, see ``split_sources``
                 continue
-            accepted_ports = [input_name, *input_kwargs.get("accepted_ports", [])]
+            accepted_ports = _accepted_ports(input_name, input_kwargs)
             if input_name == "raw":
                 accepted_ports += [*self.ct.raw_datatypes]
             if input_kwargs.get("accepts_any"):
@@ -351,7 +346,47 @@ class FunctionNode(BaseNode):
                 old_id=old_ids.get(("in", input_name)),
             )
             port.accepted_ports = accepted_ports
+            port.types = input_kwargs.get("types") or []
             port.optional = input_kwargs.get("optional", False)
+            port.setToolTip(port_tooltip(input_kwargs))
+
+    def create_outputs(self, outputs: dict, old_ids: dict | None = None) -> None:
+        """Add the ports of the outputs in their order, and remove others."""
+        old_ids = old_ids or {}
+        existing = {port.name: port for port in self.outputs}
+        for name in existing.keys() - outputs.keys():
+            self.remove_port(port=existing[name])
+            self.save_buttons.pop(name, None)
+            self.overwrite_buttons.pop(name, None)
+            if name in self.output_bars:
+                self.remove_proxy(self.output_bars.pop(name))
+        for name, meta in outputs.items():
+            if name in existing:
+                continue
+            accepted_ports = _accepted_ports(name, meta)
+            if name == "raw":
+                accepted_ports += [*self.ct.raw_datatypes]
+            optional = meta.get("optional", False)
+            port = self.add_output(
+                name,
+                multi_connection=True,
+                accepted_ports=accepted_ports,
+                optional=optional,
+                old_id=old_ids.get(("out", name)),
+                types=meta.get("types"),
+                same_as=meta.get("same_as"),
+            )
+            port.optional = optional
+            port.setToolTip(port_tooltip(meta))
+            candidates = [name, *meta["accepted_ports"], *(meta.get("types") or [])]
+            if self.ct.find_io("write", candidates, meta.get("write")):
+                self._add_output_bar(name)
+        order = list(outputs)
+        self._outputs = type(self._outputs)(
+            sorted(self._outputs.items(), key=lambda item: order.index(item[1].name))
+        )
+        if self.scene() is not None:
+            self.draw_node()
 
     def _create_parameters(self) -> None:
         """Show the parameters in the node."""
@@ -365,6 +400,8 @@ class FunctionNode(BaseNode):
         )
         self.param_proxy = self.add_widget(self.param_box)
         self._fit_parameters()
+        for port in self.inputs:
+            self._update_entered(port)
         for gui in self.parameter_guis.values():
             if isinstance(gui, MultiTypeGui):
                 gui.typeChanging.connect(self._parameter_type_changing)
@@ -546,7 +583,7 @@ class FunctionNode(BaseNode):
             return port.pos().y() + port.boundingRect().height() / 2
 
         def type_color(port, alpha=1.0):
-            color = datatype_color(port.name, port.accepted_ports)
+            color = port.datatype_color()
             color = QColor(color) if color else theme_color("text_muted")
             color.setAlphaF(alpha)
             return color
@@ -557,7 +594,7 @@ class FunctionNode(BaseNode):
         size = 5.0
         for output in outputs:
             y = center(output)
-            source = by_name.get(output.name)
+            source = by_name.get(output.same_as or output.name)
             end = QPointF(right - size, y)
             if source is not None:
                 path = QPainterPath(QPointF(left, center(source)))
@@ -871,8 +908,31 @@ class FunctionNode(BaseNode):
         node.xy_pos = node_dict["pos"]
         return node
 
+    def has_value(self, name: str) -> bool:
+        """Whether a value is entered for an input that is also a parameter."""
+        parameters = self.ct.get_function_meta(self.name)["parameters"]
+        return name in parameters and self.ct.parameter(name, self.name) is not None
+
+    def connection_changed(self, input_port) -> None:
+        """Disable the parameter of an input while connected data replaces it."""
+        self._update_entered(input_port)
+
+    def _update_entered(self, port) -> None:
+        """Enable the parameter of an input only without connected data."""
+        frames = [self.parameter_frames.get(port.name)]
+        if self._parameter_dialog is not None:
+            frames.append(self._parameter_dialog.frames.get(port.name))
+        for frame in frames:
+            if frame is not None:
+                frame.setEnabled(not port.connected_ports)
+
     def _parameter_changed(self, parameter_name):
         """Mark this parameter and its dependent nodes for rerun."""
+        for port in self.inputs:
+            if port.name == parameter_name:
+                # Its connection is not missing if a value is entered.
+                port.update()
+                self.update()
         self.set_parameter_dirty(parameter_name, True)
         if self.viewer is not None:
             self.viewer.mark_dirty(self)

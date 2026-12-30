@@ -127,7 +127,7 @@ def test_plot_node(ct, nodeviewer, spikes_plugin):
     layout = node.input(port_name="layout")
     nodeviewer.add_function_node("plot")
     events = epochs.output(port_name="epochs")
-    layout.accepted_ports.append(events.name)
+    layout.types.append("epochs")
     layout.connect_to(events)
     node.set_view("Evoked.plot_joint")
     assert layout.connected_ports and layout.isVisible()
