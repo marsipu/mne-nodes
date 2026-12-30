@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 import psutil
 from filelock import FileLock
-from mne_bids import get_bids_path_from_fname
+from mne_bids import BIDSPath, get_bids_path_from_fname
 
 from mne_nodes.backend import parallel_run, process_log
 from mne_nodes.backend.pipeline_utils import UserTime, label_plot_windows
@@ -827,24 +827,32 @@ class RunPerformance(_RunEstimates):
     def start_item(self, item) -> None:
         """Start measuring a recording or group."""
         self._item = item
-        self._size = self._item_size(item.source)
+        self._source = item.source
+        if self.pipeline.datasets and isinstance(item.source, BIDSPath):
+            root = item.ct.bids_root
+            if root is not None:
+                # Recordings of different datasets can have the same name.
+                self._source = item.source.copy().update(root=root)
+        self._size = self._item_size(self._source)
         self._records = []
         self._waited = 0.0
         self._peak = used_memory()
         self._start = time.monotonic()
         self.status.start(item.label)
-        targets = self._targets(item.target, item.source)
+        targets = self._targets(item.target, self._source)
         times = [self.measurements.predict("seconds", target) for target in targets]
         known = [seconds for seconds in times if seconds is not None]
         usual = sum(known) / len(known) if known else 1.0
         # The last one is for everything not in a node.
         self._node_times = {
             name: 0
-            if self._is_skipped(name, item.source)
+            if self._is_skipped(name, self._source)
             else usual
             if seconds is None
             else seconds
-            for name, seconds in zip(self._loop_nodes(item.source), times, strict=False)
+            for name, seconds in zip(
+                self._loop_nodes(self._source), times, strict=False
+            )
         }
 
     def show_node(self, name: str) -> None:
@@ -882,7 +890,7 @@ class RunPerformance(_RunEstimates):
                 first["memory"] = max(first["memory"], record["memory"])
         self._records = list(merged.values())
         seconds -= sum(record["seconds"] for record in self._records)
-        nodes = self._loop_nodes(item.source)
+        nodes = self._loop_nodes(self._source)
         other = self._target(OTHER, nodes, item.target, self._size)
         memory = self._peak - self._baseline
         if not failed:
@@ -912,9 +920,7 @@ class RunPerformance(_RunEstimates):
         self._update_peak()
         if self.on_window is not None:
             label_plot_windows(self._item.label)
-        target = self._node_target(
-            name, self._item.target, self._size, self._item.source
-        )
+        target = self._node_target(name, self._item.target, self._size, self._source)
         self._records.append(
             {
                 **target,

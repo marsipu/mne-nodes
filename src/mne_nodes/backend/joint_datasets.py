@@ -170,11 +170,34 @@ class JointController(DatasetController):
         return Provenance(item, sources, None, self.deriv_root)
 
     # Items ############################################################################
+    @property
+    def _prefixes(self) -> dict[str, str]:
+        """Return the start of the labels of participants by dataset.
+
+        None starts with another one, or ``Study`` + ``21`` and ``Study2`` + ``1``
+        would be the same person.
+        """
+        prefixes = {
+            key: re.sub(r"[^A-Za-z0-9]", "", label)
+            for key, label in self.labels.items()
+        }
+        if any(
+            other.startswith(prefix)
+            for key, prefix in prefixes.items()
+            for other_key, other in prefixes.items()
+            if key != other_key
+        ):
+            return {
+                key: f"{number:02}{prefix}"
+                for number, (key, prefix) in enumerate(prefixes.items(), 1)
+            }
+        return prefixes
+
     def _participant(self, key: str, name: str) -> str:
         """Return the name of a participant or their group for all datasets."""
         if self.same_participants:
             return name
-        return f"{re.sub(r'[^A-Za-z0-9]', '', self.labels[key])}-{name}"
+        return f"{self._prefixes[key]}-{name}"
 
     def subject_of(self, recording: BIDSPath) -> str:
         """Return a label of the participant, which is unique for all datasets."""

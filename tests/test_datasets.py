@@ -1,11 +1,14 @@
 """Tests of pipelines with several input nodes, one per dataset."""
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from mne_bids import get_bids_path_from_fname
+from mne_bids.copyfiles import copyfile_brainvision
 
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.controller import JOINT, OWN, SAME, SKIP
@@ -272,6 +275,10 @@ def measure(raw, scale=1):
     return log("measure", scale)
 
 
+def only_second(raw):
+    return log("only_second", 1)
+
+
 def collect(noise):
     # The recordings of a participant in both datasets are averaged.
     return log("collect", average_subjects(noise, sum))
@@ -335,6 +342,7 @@ def joint_nodes(ct, nodeviewer, second, tmp_path):
             "outputs": noise,
             "parameters": {"scale": {"gui": "IntGui", "default": 1}},
         },
+        "only_second": {"inputs": raw, "outputs": port("own")},
         "collect": {"inputs": noise, "outputs": port("summary"), "target": "group"},
         "lengths": {"inputs": raw, "outputs": port("length"), "target": "group"},
         "participant": {"inputs": noise, "outputs": port("mean"), "target": "subject"},
@@ -361,6 +369,7 @@ def joint_nodes(ct, nodeviewer, second, tmp_path):
         source = input_node.output(port_name="eeg")
         source.connect_to(nodes["measure"].input(port_name="raw"))
         source.connect_to(nodes["lengths"].input(port_name="raw"))
+        source.connect_to(nodes["only_second"].input(port_name="raw"))
     for name in ("collect", "contrast", "participant", "pair"):
         output = nodes["measure"].output(port_name="noise")
         output.connect_to(nodes[name].input(port_name="noise"))
@@ -373,10 +382,19 @@ def joint_nodes(ct, nodeviewer, second, tmp_path):
 
 def test_datasets_together(ct, nodeviewer, second, joint_nodes, monkeypatch, tmp_path):
     """One run processes all datasets, then the nodes using them together."""
-    names = second.input_widget.recordings
-    for dataset in (ct, second.ct):
-        dataset.set("selected_inputs", {"eeg": names[:1], "custom": ["all"]})
-        dataset.set("custom_groups", {"all": names[:1]})
+    # The first dataset doesn't have the recording of the second one.
+    name, *_ = second.input_widget.recordings
+    path = get_bids_path_from_fname(name).update(root=second.ct.bids_root)
+    other_path = path.copy().update(task="other")
+    copyfile_brainvision(path.fpath, other_path.fpath)
+    for suffix in ("channels.tsv", "eeg.json"):
+        file = path.fpath.with_name(path.fpath.name.replace("eeg.vhdr", suffix))
+        shutil.copy(file, file.with_name(file.name.replace("task-rest", "task-other")))
+    second.input_widget.update_widgets()
+    for dataset, names in ((ct, [name]), (second.ct, [other_path.basename])):
+        dataset.set("selected_inputs", {"eeg": names, "custom": ["all"]})
+        dataset.set("custom_groups", {"all": names})
+    ct.set_dataset_mode("only_second", SKIP)
     second.ct.set_dataset_mode("measure", OWN)
     second.ct.set_parameter("scale", 5, "measure")
     for name in ("collect", "contrast", "lengths", "participant", "pair"):
@@ -436,6 +454,7 @@ def test_datasets_together(ct, nodeviewer, second, joint_nodes, monkeypatch, tmp
     assert sorted(logged("measure")) == [1, 5]
     # Recordings of both datasets were processed in parallel.
     assert len([*(tmp_path / "plugin" / "log").glob("measure-*")]) == 2
+    assert logged("only_second") == [1]
     assert logged("participant") == [[1, 5]]
     labels = list(joint.labels.values())
     assert logged("pair") == [dict(zip(labels, (1, 5), strict=True))]
@@ -451,7 +470,11 @@ def test_datasets_together(ct, nodeviewer, second, joint_nodes, monkeypatch, tmp
     # Only what depends on a changed parameter of a dataset runs again.
     second.ct.set_parameter("scale", 7, "measure")
     planned = nodeviewer._planned_sequence(nodeviewer.joint_view)
-    assert {*_names(planned)} == joint_nodes.keys() - {"measure", "lengths"}
+    assert {*_names(planned)} == joint_nodes.keys() - {
+        "measure",
+        "lengths",
+        "only_second",
+    }
     assert not _names(nodeviewer._planned_sequence(nodeviewer.input_node))
     assert _names(nodeviewer._planned_sequence(second)) == ["measure"]
 
@@ -459,4 +482,9 @@ def test_datasets_together(ct, nodeviewer, second, joint_nodes, monkeypatch, tmp
     ct.set_same_participants(False)
     assert len(joint.participants()) == 2 and not joint.pairs()
     (paths,) = (members_of(members) for members in joint.groups().values())
+    assert len({joint.subject_of(path) for path in paths}) == 2
+    joint.labels = dict(zip(joint.labels, ("Study", "Study 2"), strict=True))
+    paths = [
+        p.copy().update(subject=s) for p, s in zip(paths, ("21", "1"), strict=True)
+    ]
     assert len({joint.subject_of(path) for path in paths}) == 2
