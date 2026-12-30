@@ -732,6 +732,8 @@ class MainWindow(QMainWindow):
             self.viewer.set_compact_nodes(bool(value))
             with QSignalBlocker(self.compact_nodes_action):
                 self.compact_nodes_action.setChecked(bool(value))
+        elif name == "shown_parameters":
+            self.viewer.update_shown_parameters()
         elif name == "snap_nodes":
             self.viewer.snap_nodes = bool(value)
             with QSignalBlocker(self.snap_nodes_action):

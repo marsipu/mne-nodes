@@ -1,8 +1,8 @@
 from typing import Any
 
-from qtpy.QtWidgets import QHBoxLayout, QLabel, QLineEdit
+from qtpy.QtWidgets import QHBoxLayout, QLabel
 
-from .param import Param
+from .param import LineEdit, Param
 
 
 class StringGui(Param):
@@ -10,7 +10,7 @@ class StringGui(Param):
 
     def __init__(self, **kwargs: Any):
         super().__init__(**kwargs)
-        self.param_widget = QLineEdit()
+        self.param_widget = LineEdit()
         self.param_widget.textChanged.connect(self._on_widget_changed)
         layout = QHBoxLayout()
         layout.addWidget(self.param_widget)

@@ -54,13 +54,12 @@ class PathGui(Param):
 
     def _set_widget_value(self, value):
         self._path = str(value)
-        show_preview(self.display_widget, Path(value).name or str(value))
-        self.display_widget.setToolTip(str(value))
+        name = Path(value).name or str(value)
+        show_preview(self.display_widget, name, tooltip=str(value))
 
     def _set_widget_none(self):
         self._path = None
         show_preview(self.display_widget, None)
-        self.display_widget.setToolTip("")
 
     def _get_widget_value(self):
         if self._path in (None, ""):

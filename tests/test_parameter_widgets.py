@@ -6,10 +6,19 @@ import mne
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose
+from qtpy.QtCore import Qt
+from qtpy.QtWidgets import (
+    QApplication,
+    QGraphicsScene,
+    QGraphicsView,
+    QLineEdit,
+    QToolButton,
+)
 
 from mne_nodes.gui import parameter
 from mne_nodes.gui.parameter import Param
 from mne_nodes.gui.parameter.callable_gui import CallableGui, evaluate_function_code
+from mne_nodes.gui.widget_registry import screen_position
 
 gui_mapping = {
     "IntGui": "int",
@@ -178,6 +187,36 @@ def test_multitype_switch_neighboring_types(qtbot, types, loaded, expected):
     assert type(data["value"]) is type(expected)
 
 
+def test_multitype_other_values(qtbot):
+    """Clearing a value in a node and values of another type don't fail."""
+    data = {"value": (1.0, 2.0)}
+    gui = parameter.MultiTypeGui(
+        data=data, name="value", types=["tuple", "dict"], none_select=True
+    )
+    view = QGraphicsView()
+    qtbot.addWidget(view)
+    scene = QGraphicsScene(view)
+    view.setScene(scene)
+    proxy = scene.addWidget(gui)
+    view.show()
+    QApplication.processEvents()
+    # Menus open at the widget, also in a zoomed view.
+    view.scale(2, 2)
+    corner = view.mapFromScene(proxy.mapToScene(gui.rect().bottomRight()))
+    corner = view.viewport().mapToGlobal(corner)
+    assert screen_position(gui, gui.rect().bottomRight()) == corner
+    # Qt crashed when its clear button was removed by its own click in a graphics view.
+    clear = gui.param_widget.findChild(QLineEdit).findChild(QToolButton)
+    center = clear.mapTo(gui, clear.rect().center())
+    position = view.mapFromScene(proxy.mapToScene(center))
+    qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    assert data["value"] == (None, 2.0)
+    gui.value = None
+    gui.change_type(1)
+    gui.value = (3.0, 4.0)
+    assert gui.param_type == "tuple" and data["value"] == (3.0, 4.0)
+
+
 def _check_param(gui, gui_name, value):
     if gui_name == "ArrayGui":
         assert_allclose(gui.value, value), f"Expected {value}, got {gui.value}"
@@ -243,6 +282,10 @@ def test_array_gui_value_conversion(qtbot):
     gui._on_expr_changed()
     assert_allclose(gui.value, np.array([[1, 2]]))
     assert gui.value.dtype == np.dtype(int)
+    for text in ("array([1, 2])", "1, 2"):
+        gui._expr_edit.setText(text)
+        gui._on_expr_changed()
+        assert gui.value.tolist() == [1, 2]
 
     gui = parameter.ArrayGui(data=data, name="arr", none_select=True)
     qtbot.addWidget(gui)

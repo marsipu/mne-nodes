@@ -6,13 +6,14 @@ import numpy as np
 
 
 def eval_param(param_exp: str) -> Any:
-    """Evaluate user expression with numpy available as np.
+    """Evaluate user expression with numpy available as np, and array, inf and nan.
 
     Returns None for invalid expressions.
     """
     try:
-        return eval(param_exp, {"__builtins__": {}, "np": np})
-    except (NameError, SyntaxError, ValueError, TypeError):
+        names = {"np": np, "array": np.array, "inf": np.inf, "nan": np.nan}
+        return eval(param_exp, {"__builtins__": {}, **names})
+    except (AttributeError, NameError, SyntaxError, ValueError, TypeError):
         return None
 
 

@@ -474,6 +474,7 @@ def test_explicit_package_api_import(
     code = (
         "# mne-nodes: selected_api:scale -> result\n"
         "# mne-nodes-category: data\n"
+        "# mne-nodes-api-url: https://example.org/api/\n"
         "# mne-nodes: selected_api:Data\n"
         "# mne-nodes: selected_api:Data.normalize -> data\n"
         "# mne-nodes: selected_api:*\n"
@@ -508,6 +509,8 @@ def test_explicit_package_api_import(
     }
     assert importer.func_config["scale"]["category"] == "custom_functions"
     assert importer.func_config["Data.shift"]["category"] == "data"
+    assert importer.func_config["Data.shift"]["api_url"] == "https://example.org/api/"
+    assert "api_url" not in config
     method = importer.func_config["Data.normalize"]
     assert set(method["inputs"]) == {"data"}
     assert set(method["outputs"]) == {"data"}

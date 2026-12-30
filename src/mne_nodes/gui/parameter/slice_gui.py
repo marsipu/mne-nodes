@@ -1,10 +1,10 @@
 from typing import Any
 
-from qtpy.QtWidgets import QHBoxLayout, QLabel, QLineEdit
+from qtpy.QtWidgets import QHBoxLayout, QLabel
 
 from mne_nodes.gui.gui_theme import set_style_property
 
-from .param import Param
+from .param import LineEdit, Param
 
 
 def _parse_slice(text: str) -> slice:
@@ -37,7 +37,7 @@ class SliceGui(Param):
 
     def __init__(self, **kwargs: Any):
         super().__init__(**kwargs)
-        self.param_widget = QLineEdit()
+        self.param_widget = LineEdit()
         self.param_widget.setPlaceholderText("start:stop:step")
         self.param_widget.setToolTip(
             "Enter a slice as 'start:stop:step', e.g. '1:10:2', ':5' or '2:'."
