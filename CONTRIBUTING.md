@@ -213,11 +213,14 @@ set a version in `pyproject.toml`. To publish through GitHub's Releases page:
    `hynek/build-and-inspect-python-package` to build the wheel and source
    distribution and validate wheel contents and PyPI metadata, then uploads
    them using PyPI trusted publishing. Versions come from the release tag.
-   It does not rerun tests or enforce CI status, branch membership, or version
+   The upload waits until a required reviewer of the `pypi` environment approves
+   it on the page of the workflow run. Before approving, check that you created
+   the release and that its tag points to the intended commit on `main`.
+   The workflow does not rerun tests or enforce CI status, branch membership, or version
    matching; checking CI before releasing is your responsibility.
    Publishing cannot be triggered manually.
    A notification job uses `dacbd/create-issue-action` to open an issue mentioning
-   `@marsipu` if building or publishing fails or is skipped. Enable GitHub
+   `@marsipu` if building or publishing fails, is rejected or is skipped. Enable GitHub
    notifications for mentions to receive the alert. A published GitHub release
    alone does not mean the package is available on PyPI.
 6. Confirm the workflow succeeded and the version appears on PyPI. Install
