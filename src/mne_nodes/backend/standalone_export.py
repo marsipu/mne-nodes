@@ -25,8 +25,10 @@ from pathlib import Path
 from mne_nodes.backend.array_plot import ARRAY_VIEW, array_plot_code
 from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, _Statement
+from mne_nodes.backend.code_node import CODE, code_function
 from mne_nodes.backend.conditions import ALL_TRIALS, Condition, condition_parameter
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.function_calls import call_arguments
 from mne_nodes.backend.function_meta import FIGURES
 from mne_nodes.backend.html_report import REPORT_SUFFIX
 from mne_nodes.backend.io_registry import resolve_function_object
@@ -147,6 +149,13 @@ def all_routes(data):
         for route, conditions in data.items()
         for name, value in conditions.items()
     }
+''',
+    "as_list": '''
+def as_list(data):
+    """Return data as a list, also that of several routes or conditions."""
+    if type(data) is dict:
+        return [item for value in data.values() for item in as_list(value)]
+    return list(data) if type(data) in (list, tuple) else [data]
 ''',
     "figure_3d": '''
 def figure_3d(plot):
@@ -393,6 +402,7 @@ class StandaloneCodeGenerator(CodeGenerator):
         self._callables: dict[str, str] = {}
         # Code of functions written into the script
         self._embedded: list[str] = []
+        self._node_code: list[str] = []
         self._tables: dict[str, dict] = {key: {} for key in TABLES}
         self._lookups: set[str] = set()
         self._renamed_events: dict[str, dict] = {}
@@ -441,6 +451,18 @@ class StandaloneCodeGenerator(CodeGenerator):
                     parameters = self.ct.func_parameters(name)
                     x = "x" if node["inputs"].get("x") else None
                     self._embedded.append(array_plot_code(function, parameters, "y", x))
+                elif meta.get("code_node"):
+                    self._callables[name] = function = f"run_{node_identifier(name)}"
+                    code = self.ct.parameter(CODE, name)
+                    try:
+                        ports = list(meta["inputs"]), list(meta["outputs"])
+                        added = code_function(function, code, *ports)
+                    except (SyntaxError, ValueError) as error:
+                        self._problems.append(
+                            f"The code of '{name}' can't be exported: {error}"
+                        )
+                    else:
+                        self._node_code.append(added)
                 elif receiver_input(meta) is None:
                     self._callables[name] = self._function_reference(name, meta)
         code = super().generate_code()
@@ -868,7 +890,7 @@ class StandaloneCodeGenerator(CodeGenerator):
         )
         if subject_level:
             self._subject_level.update((name, output) for output in n["outputs"])
-        parameters = self._parameters(name, meta, selecting)
+        parameters = self._parameters(name, meta, selecting, arguments)
         # The key of a condition in the inputs and the code of the conditions
         key, source = None, None
         if selecting is not None:
@@ -898,7 +920,7 @@ class StandaloneCodeGenerator(CodeGenerator):
                 function = f"{values.pop(receiver)}.{method.split('.')[-1]}"
             else:
                 function = self._callables[name]
-            args = [f"{k}={v}" for k, v in {**values, **parameters}.items()]
+            args = self._arguments(name, meta, {**values, **parameters})
             if subject_level:
                 self._use("once")
                 function, args = "once", [literal(name), function, *args]
@@ -1100,6 +1122,9 @@ class StandaloneCodeGenerator(CodeGenerator):
             if later or (not figures and not runs_routes and not last_route):
                 self._uses_deepcopy = True
                 code = f"deepcopy({code})"
+            if meta.get("list"):
+                self._use("as_list")
+                code = f"as_list({code})"
             return code
 
         def source(route):
@@ -1116,20 +1141,46 @@ class StandaloneCodeGenerator(CodeGenerator):
             "source": source,
         }
 
-    def _parameters(self, name: str, meta: dict, selecting) -> dict[str, str]:
-        """Return the code of the parameters that differ from their default."""
+    def _function(self, name: str, meta: dict):
+        """Return the function of a node."""
         attribute = meta.get("callable_name", self.base_func_name(name))
-        if attribute == ARRAY_VIEW:
+        plugin = self.ct.plugins.get(meta.get("plugin"))
+        return resolve_function_object(meta, attribute, plugin)
+
+    def _arguments(self, name: str, meta: dict, values: dict[str, str]) -> list[str]:
+        """Return the code of the arguments, by position if the function needs it."""
+        if meta.get("callable_name") == ARRAY_VIEW or meta.get("code_node"):
+            return [f"{key}={value}" for key, value in values.items()]
+        is_method = receiver_input(meta) is not None
+        positional, keywords = call_arguments(
+            self._function(name, meta), values, is_method
+        )
+        return [
+            *(f"{'*' * unpack}{values[key]}" for key, unpack in positional),
+            *(f"{key}={value}" for key, value in keywords.items()),
+        ]
+
+    def _parameters(
+        self, name: str, meta: dict, selecting, connected
+    ) -> dict[str, str]:
+        """Return the code of the parameters that differ from their default."""
+        if meta.get("callable_name") == ARRAY_VIEW or meta.get("code_node"):
             # They are written into its function.
             return {}
-        plugin = self.ct.plugins.get(meta.get("plugin"))
-        function = resolve_function_object(meta, attribute, plugin)
+        function = self._function(name, meta)
         try:
             signature = inspect.signature(function).parameters
         except (TypeError, ValueError):
             signature = {}
         code = {}
-        for key, value in self.ct.func_parameters(name).items():
+        parameters = self.ct.func_parameters(name, connected)
+        try:
+            positional, keywords = call_arguments(function, parameters)
+        except ValueError as error:
+            self._problems.append(f"{name}: {error}")
+            return {}
+        parameters = {**{key: parameters[key] for key, _ in positional}, **keywords}
+        for key, value in parameters.items():
             if key == selecting or (key == VIEW and meta.get("plot_node")):
                 continue
             default = getattr(signature.get(key), "default", inspect.Parameter.empty)
@@ -1233,9 +1284,11 @@ class StandaloneCodeGenerator(CodeGenerator):
             lines.append("\n# Show figures without stopping the script.\nplt.ion()\n")
         for helper in helpers:
             lines.append("\n" + HELPERS[helper])
-        lines += [f"\n\n{code}" for code in self._embedded]
+        lines += [f"\n\n{code}" for code in (*self._embedded, *self._node_code)]
         # Two blank lines follow functions.
-        return "".join(lines) + ("\n" if helpers or self._embedded else "")
+        return "".join(lines) + (
+            "\n" if helpers or self._embedded or self._node_code else ""
+        )
 
     def _needs_subjects_dir(self) -> bool:
         return bool(

@@ -34,6 +34,12 @@ Unconnected required inputs and their nodes are highlighted in red and must
 be connected before their nodes can run or be exported. Optional inputs may
 be left unconnected, in which case the function's default is used.
 
+Some inputs accept several kinds of data, e.g. raw data, epochs or evoked
+responses. Hover over a port to see its data types. If such a node returns the
+same kind of data as it gets, its output only connects to inputs accepting the
+data you connected. For inputs that also have a field in the node, either
+connect data or enter a value; the field is disabled while data is connected.
+
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports.png#only-light)
 ![A connection being dragged between two ports](../_static/screenshots/linux/connect-ports-dark.png#only-dark)
 
@@ -115,6 +121,57 @@ plugin.
 The node offers this view for outputs it knows no other type for. An array named like a
 result of MNE-Python, e.g. `power` or `evoked`, gets the views of this type, so give outputs
 of your own functions other names.
+
+### Write code in a node
+
+To create data or to try something without writing a plugin, add the node **python_code**
+from the category **Code** and write Python code in it, e.g.:
+
+```python
+import mne
+import numpy as np
+
+sfreq = 100
+_times = np.arange(10 * sfreq) / sfreq
+data = np.sin(2 * np.pi * 10 * _times)[np.newaxis]
+info = mne.create_info(["sine"], sfreq, "eeg")
+```
+
+Press **Update ports** below the code. Each name you assign becomes an output, here
+`sfreq`, `data` and `info`. Imports, functions, loop variables and names starting with an
+underscore are left out.
+
+Names your code uses without assigning them before become inputs. This code gets an input
+`epochs` and an output `data`:
+
+```python
+data = epochs.get_data() * 1e6
+```
+
+A name can be both, e.g. `raw` in `raw = raw.filter(1, 40)`. Connect all inputs before you
+run the node. If an input appears that you don't expect, check the name for a typo. With
+`from ... import *`, the node has no inputs, as it can't tell which names are imported.
+
+The button only reads the code, which runs with the pipeline. Press it again when you use
+other names. Connections of remaining names stay.
+
+Inputs and outputs can be connected to any port, as their type is only known when the code
+runs.
+To use arrays in nodes for MNE-Python data, connect them to `RawArray`, `EpochsArray` or
+`EvokedArray` of the mne-functions plugin, with the `info` from your code, from the node
+`create_info` or from your recordings. A 2D array of shape (channels, times) becomes raw or
+evoked data, a 3D array of shape (epochs, channels, times) becomes epochs.
+
+The code runs once for each selected recording, so select at least one, also if the code
+doesn't use it. After nodes running for groups, it runs for groups, too. Double-click the node to edit the code in a larger window.
+To use the name of the recording in your code, see
+[Current recording](../development/plugin_format.md#current-recording).
+An output can be saved if mne-nodes knows how to save data with its name, e.g. `info`
+or `evoked`.
+
+!!! warning
+    The code of a pipeline runs with all your permissions. Read it before you run a
+    pipeline you got from others.
 
 ### Compare analysis routes
 

@@ -37,6 +37,7 @@ from packaging.version import InvalidVersion, Version
 
 import mne_nodes
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.code_node import code_meta, code_nodes
 from mne_nodes.backend.conditions import (
     ALL_TRIALS,
     Condition,
@@ -57,6 +58,7 @@ from mne_nodes.backend.conditions import (
 )
 from mne_nodes.backend.controller_signals import ControllerSignals
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.data_types import ports_match
 from mne_nodes.backend.dataset_profile import (
     PROFILE_NAME,
     merge_legacy_config,
@@ -143,9 +145,13 @@ from mne_nodes.logger import logger
 PIPELINE_FORMAT_VERSION = 2
 
 
+# Classes of nodes named after their function in pipeline files
+NODE_CLASSES = ("FunctionNode", "CommandNode", "PlotNode", "CodeNode")
+
+
 def builtin_nodes() -> dict[str, dict[str, Any]]:
     """Return the configuration of the nodes which are part of mne-nodes."""
-    return {**freesurfer_nodes(), **report_nodes(), **plot_nodes()}
+    return {**freesurfer_nodes(), **report_nodes(), **plot_nodes(), **code_nodes()}
 
 
 # Settings stored in the dataset profile instead of the pipeline file
@@ -1059,13 +1065,15 @@ class Controller:
         """
         recordings = recordings if isinstance(recordings, list) else [recordings]
         meta = self.get_function_meta(name)
-        parameters = self.func_parameters(name)
+        inputs = node_info.get("inputs", {})
+        dataset_inputs = node_info.get("dataset_inputs", [])
+        connected = [*(name for name in inputs if inputs[name]), *dataset_inputs]
+        parameters = self.func_parameters(name, connected)
         condition = condition_parameter(meta)
         if condition is not None:
             parameters[condition] = self.selected_conditions(
                 name, condition, recordings
             )
-        dataset_inputs = node_info.get("dataset_inputs", [])
         io_keys = (
             "accepted_ports",
             "read",
@@ -1076,6 +1084,7 @@ class Controller:
             "write_kwargs",
             "all_conditions",
             "all_routes",
+            "list",
         )
         sets = self.condition_sets()
         context = {
@@ -2482,11 +2491,16 @@ class Controller:
             return self.io_meta[match.function]
         return self.get_function_meta(match.function)
 
-    def func_parameters(self, function_name):
-        """Get the parameters for a specific function from the project."""
+    def func_parameters(self, function_name, connected=()):
+        """Get the parameters for a specific function from the project.
+
+        Those also available as input are left out if they are ``connected``.
+        """
         func_meta = self.get_function_meta(function_name)
         params = {
-            pn: self.parameter(pn, function_name) for pn in func_meta["parameters"]
+            pn: self.parameter(pn, function_name)
+            for pn in func_meta["parameters"]
+            if pn not in connected
         }
         return params
 
@@ -2620,35 +2634,35 @@ class Controller:
         ]
         return associated_functions
 
-    def get_func_by_input(self, input_name: str) -> list:
-        """Get the function name(s) associated with a specific input
-        name."""
-        input_name = "raw" if input_name in self.raw_datatypes else input_name
-        associated_functions = [
-            func_name
-            for func_name, func_meta in self.function_meta.items()
-            if input_name in func_meta.get("inputs", {})
-            or any(
-                ip.get("accepts_any") or input_name in ip["accepted_ports"]
-                for ip in func_meta.get("inputs", {}).values()
-            )
-        ]
-        return associated_functions
+    def get_matching_functions(self, name: str, meta: dict, port_type: str) -> list:
+        """Return the sorted names of functions that a port can be connected to.
 
-    def get_func_by_output(self, output_name: str) -> list:
-        """Get the function name(s) associated with a specific output
-        name."""
-        output_name = "raw" if output_name in self.raw_datatypes else output_name
-        associated_functions = [
-            func_name
-            for func_name, func_meta in self.function_meta.items()
-            if output_name in func_meta.get("outputs", {})
-            or any(
-                output_name in op["accepted_ports"]
-                for op in func_meta.get("outputs", {}).values()
+        ``meta`` holds the ``types`` and ``accepted_ports`` of the port, which is
+        an input ("in") or output ("out").
+        """
+
+        def named(port, port_meta):
+            # An empty list only accepts the name of the port.
+            accepted = [port, *port_meta.get("accepted_ports", [])]
+            return {**port_meta, "accepted_ports": accepted}
+
+        if port_type == "out":
+            return sorted(
+                func
+                for func, func_meta in self.function_meta.items()
+                if any(
+                    ports_match(name, meta, port, named(port, port_meta))
+                    for port, port_meta in func_meta.get("inputs", {}).items()
+                )
             )
-        ]
-        return associated_functions
+        return sorted(
+            func
+            for func, func_meta in self.function_meta.items()
+            if any(
+                ports_match(port, named(port, port_meta), name, meta)
+                for port, port_meta in func_meta.get("outputs", {}).items()
+            )
+        )
 
     ####################################################################################
     # Plugins
@@ -3666,7 +3680,7 @@ class Controller:
             self._profile_dirty = True
         node_config = deepcopy(self.get("node_config"))
         for node in node_config.get("nodes", {}).values():
-            if node.get("class") in ("FunctionNode", "CommandNode", "PlotNode"):
+            if node.get("class") in NODE_CLASSES:
                 node["name"] = renamed(node["name"])
         self.set("node_config", node_config)
         if nodes:
@@ -3681,6 +3695,9 @@ class Controller:
                     meta = metadata[name]
                     if meta.get("plot_node"):
                         return self._plot_meta(function_name, meta)
+                    if meta.get("code_node"):
+                        values = self.get("parameters").get(function_name, {})
+                        return code_meta(meta, values)
                     return meta
         raise KeyError(f"Function '{function_name}' not found in function meta.")
 
@@ -3709,11 +3726,17 @@ class Controller:
         """Choose the view of a plot node."""
         self.set_parameter(VIEW, view, function_name)
 
-    def data_type(self, output: str, accepted_ports: list[str]) -> str | None:
-        """Return the type of data of an output for plot nodes, if it has one."""
+    def data_type(
+        self, output: str, accepted_ports: list[str], types: list[str] | None = None
+    ) -> str | None:
+        """Return the type of data of an output for plot nodes, if it has one.
+
+        The names of the port are only used if its data ``types`` tell nothing.
+        """
         if output in self.raw_types:
             return "raw"
-        return data_type([output, *accepted_ports], self.function_meta)
+        names = [*(types or []), output, *accepted_ports]
+        return data_type(names, self.function_meta)
 
     def view_type(self, view: str | None) -> str | None:
         """Return a type of data that a view of plot nodes shows, if it is known."""
@@ -3862,8 +3885,8 @@ class Controller:
         metadata = self.get_function_meta(function_name)
         if "command" in metadata:
             raise TypeError("This node runs a command, not a Python function.")
-        is_own = metadata.get("report") or metadata.get("plot_node")
-        if is_own and metadata.get("builtin"):
+        own_nodes = ("report", "plot_node", "code_node")
+        if any(metadata.get(key) for key in own_nodes) and metadata.get("builtin"):
             raise TypeError("This node is part of mne-nodes.")
         plugin_name = self.get_plugin_from_function(function_name)
         name = metadata.get(

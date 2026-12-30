@@ -18,15 +18,28 @@ from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from mne_nodes.backend import process_log
+from mne_nodes.backend.current_call import (
+    condition_call,
+    current_condition,
+    current_recording,
+    recording_call,
+)
 from mne_nodes.backend.figures_3d import figures_in
+from mne_nodes.backend.function_calls import call_function
 from mne_nodes.backend.held_plots import is_holding, set_repeated
 from mne_nodes.backend.pipeline_utils import open_plot_windows
 from mne_nodes.backend.plot_images import keep_plot
 from mne_nodes.backend.plot_windows import sync_plot_windows
 from mne_nodes.backend.report_figures import capture_labels
 from mne_nodes.backend.run_errors import describe
+
+if TYPE_CHECKING:
+    from mne_bids import BIDSPath
+
+    from mne_nodes.backend.conditions import Condition
 
 # Gets a figure or window with its labels
 Receiver = Callable[[object, dict[str, str]], None]
@@ -43,6 +56,9 @@ class PlotCall:
     id: str
     node: str
     arguments: dict
+    # What the function can ask for, see ``current_call``
+    recording: "BIDSPath | None" = None
+    condition: "Condition | None" = None
 
 
 @dataclass
@@ -144,6 +160,8 @@ class PlotCollection:
             f"{os.getpid()}-{self._n_calls}",
             node,
             {name: self._without_figures(value) for name, value in arguments.items()},
+            current_recording(),
+            current_condition(),
         )
         self._call = call
         for index, figure in enumerate(figures_in(result)):
@@ -171,7 +189,9 @@ class PlotCollection:
                 return value
 
             arguments = {name: restore(value) for name, value in call.arguments.items()}
-            self._repeated[call.id] = figures_in(self.plot(call.node, arguments))
+            with recording_call(call.recording), condition_call(call.condition):
+                figures = figures_in(self.plot(call.node, arguments))
+            self._repeated[call.id] = figures
         return self._repeated[call.id]
 
     def _collect(self, labels: dict[str, str]) -> None:
@@ -403,7 +423,7 @@ def call_plotting(function, arguments: dict, receiver: str | None = None):
     kwargs = dict(arguments)
     if receiver is not None:
         function = getattr(kwargs.pop(receiver), function)
-    result = function(**kwargs)
+    result = call_function(function, kwargs)
     if _collection is not None:
         _collection.remember_call(arguments, result)
     return result

@@ -37,6 +37,7 @@ from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.conditions import split_entry
 from mne_nodes.backend.console_data import plan_console_data, saved_outputs
+from mne_nodes.backend.data_types import ANY
 from mne_nodes.backend.exception_handling import (
     ExceptionTuple,
     get_exception_tuple,
@@ -70,6 +71,7 @@ from mne_nodes.gui.gui_theme import font_points, theme_color
 from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.base_node import BaseNode
+from mne_nodes.gui.node.code_node_widget import CodeNode
 from mne_nodes.gui.node.function_node import CommandNode, FunctionNode
 from mne_nodes.gui.node.input_node import InputNode
 from mne_nodes.gui.node.layout import (
@@ -629,6 +631,11 @@ class NodeViewer(QGraphicsView):
             if node_class is PlotNode:
                 # Not the view of an earlier node with this name
                 kwargs.setdefault("view", None)
+            elif node_class is CodeNode:
+                # Not the code of an earlier node with this name
+                parameters = self.ct.get("parameters")
+                if parameters.pop(function_name, None) is not None:
+                    self.ct.set("parameters", parameters)
             node = node_class(self.ct, name=function_name, **kwargs or {})
         else:
             function_name = node.name
@@ -636,18 +643,25 @@ class NodeViewer(QGraphicsView):
             raise ValueError("Function node name cannot be None.")
         self.function_nodes[function_name] = node
         self.add_node(node, pos=pos, connected=connected)
-        for button in (*node.save_buttons.values(), *node.overwrite_buttons.values()):
-            button.toggled.connect(self._update_run_controls)
+        self.watch_save_buttons(node, node.save_buttons)
         if node.files_button is not None:
             node.files_button.toggled.connect(self._update_run_controls)
 
         return node
+
+    def watch_save_buttons(self, node: FunctionNode, outputs) -> None:
+        """Update the run controls when saving of the given outputs is changed."""
+        for name in outputs:
+            for button in (node.save_buttons[name], node.overwrite_buttons[name]):
+                button.toggled.connect(self._update_run_controls)
 
     @staticmethod
     def _node_class(meta: dict) -> type[FunctionNode]:
         """Return the class of the nodes of a function."""
         if meta.get("plot_node"):
             return PlotNode
+        if meta.get("code_node"):
+            return CodeNode
         return CommandNode if "command" in meta else FunctionNode
 
     def open_data_console(self, output=None) -> None:
@@ -755,7 +769,7 @@ class NodeViewer(QGraphicsView):
         ]:
             message = f"Connect the required inputs of {', '.join(missing)} first."
         else:
-            connected = set(self.downstream_nodes([self.input_node]))
+            connected = set(self.downstream_nodes(self.run_starts(), True))
             if idle := [n.name for n in upstream if n not in connected]:
                 message = f"Connect {', '.join(idle)} to the input node first."
             elif conflicts := set(upstream) & set(self.node_routes()[1]):
@@ -1093,6 +1107,7 @@ class NodeViewer(QGraphicsView):
             "FunctionNode": FunctionNode,
             "CommandNode": CommandNode,
             "PlotNode": PlotNode,
+            "CodeNode": CodeNode,
         }
         # A node that cannot be loaded is reported and removed with its connections.
         for node_id, node_info in viewer_dict["nodes"].items():
@@ -1119,6 +1134,7 @@ class NodeViewer(QGraphicsView):
                 "They were removed from the pipeline.",
                 parent=self,
             )
+        unfitting = {}
         for node_id, port_id, con_node_id, con_port_id in self._saved_connections(
             viewer_dict["connections"]
         ):
@@ -1128,8 +1144,20 @@ class NodeViewer(QGraphicsView):
                 continue
             port = node.port(old_id=port_id)
             connected_port = connected_node.port(old_id=con_port_id)
-            if port is not None and isinstance(connected_port, Port):
-                port.connect_to(connected_port)
+            if port is None or not isinstance(connected_port, Port):
+                continue
+            port.connect_to(connected_port)
+            if not port.connected(connected_port):
+                # E.g. evoked data for an input that only takes epochs
+                pair = sorted((port, connected_port), key=lambda p: p.port_type)
+                ends = [f"{end.node.name}/{end.name}" for end in reversed(pair)]
+                unfitting[" to ".join(ends)] = None
+        if unfitting:
+            raise_user_attention(
+                "These connections were removed, because the data types don't fit: "
+                f"{', '.join(unfitting)}.",
+                parent=self,
+            )
         if viewer_dict.get("converging") != "routes":
             self._migrate_implicit_chains()
         self.update_route_badges()
@@ -1300,7 +1328,7 @@ class NodeViewer(QGraphicsView):
         """Dim the function nodes Run doesn't include, with the reason."""
         if self._input_node is None:
             return
-        connected = set(self.downstream_nodes([self._input_node]))
+        connected = set(self.downstream_nodes(self.run_starts(), True))
         selected = self.ct.get("selected_inputs")
         groups = any(
             names for scope, names in selected.items() if scope in self.ct.scopes
@@ -1400,8 +1428,11 @@ class NodeViewer(QGraphicsView):
         }
 
     def _datatype(self, port: Port) -> str:
-        """Return the data type of an output, ``raw`` for raw data of the dataset."""
-        return "raw" if port.name in self.ct.raw_types else port.name
+        """Return the data type of an output, its name if there isn't a single one."""
+        if port.name in self.ct.raw_types:
+            return "raw"
+        types = port.data_types()
+        return types[0] if len(types) == 1 else port.name
 
     def node_routes(self, inputs=None):
         """Return the routes of the results of each node, None if not per route.
@@ -1493,7 +1524,7 @@ class NodeViewer(QGraphicsView):
                     ):
                         datatype = "raw"
                     if datatype == output.name and (
-                        port.name == output.name or port._accepts(output)
+                        port.name == output.name or output.name in port.accepted_ports
                     ):
                         candidates.append(port)
                 if len(candidates) == 1:
@@ -1554,6 +1585,15 @@ class NodeViewer(QGraphicsView):
             for node in start_nodes:
                 collected.pop(node, None)
         return list(collected)
+
+    def run_starts(self) -> list[BaseNode]:
+        """Return the nodes a run starts from: the input node and code nodes without inputs."""
+        code_nodes = [
+            n
+            for n in self.function_nodes.values()
+            if isinstance(n, CodeNode) and not n.inputs
+        ]
+        return [self.input_node, *code_nodes]
 
     def upstream_nodes(self, nodes, include_start=False):
         """Return all nodes upstream of ``nodes`` in depth-first discovery order."""
@@ -1732,7 +1772,7 @@ class NodeViewer(QGraphicsView):
             return []
         changed = [
             node
-            for node in self.downstream_nodes([self._input_node])
+            for node in self.downstream_nodes(self.run_starts(), True)
             if isinstance(node, FunctionNode) and node.dirty
         ]
         if not self.ct.get("allow_mixed_parameters"):
@@ -1777,9 +1817,10 @@ class NodeViewer(QGraphicsView):
     def _history_nodes(self, only=None) -> list[HistoryNode]:
         """Describe the function nodes in execution order, or ``only`` some."""
         nodes = []
-        connected = self.downstream_nodes([self._input_node])
+        starts = self.run_starts()
+        connected = self.downstream_nodes(starts, True)
         routes = self.node_routes()[0]
-        for node in self.resolve_execution_order([self._input_node]):
+        for node in self.resolve_execution_order(starts):
             if not isinstance(node, FunctionNode) or (
                 only is not None and node not in only
             ):
@@ -1820,7 +1861,7 @@ class NodeViewer(QGraphicsView):
 
     def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list] | None:
         """Create missing derivatives and update changed results, reusing the rest."""
-        sequence = self._runnable_sequence([self.input_node])
+        sequence = self._runnable_sequence(self.run_starts())
         if sequence is None:
             return None
         plan = self.run_plan()
@@ -1876,7 +1917,7 @@ class NodeViewer(QGraphicsView):
             nodes=self._history_nodes(),
             dirty={
                 node.name
-                for node in self.downstream_nodes([self.input_node])
+                for node in self.downstream_nodes(self.run_starts(), True)
                 if isinstance(node, FunctionNode) and node.dirty
             },
         )
@@ -1913,6 +1954,11 @@ class NodeViewer(QGraphicsView):
         if not port.accepted_ports:
             # Each source of a report is read by its own type.
             description["input_ports"][port.name] = outputs
+            types = description["source_types"][port.name]
+            sources = zip(port.execution_connected_ports, types, strict=True)
+            description["input_types"][port.name] = next(
+                (names for source, names in sources if source.node is upstream), []
+            )
         # These inputs are loaded from the dataset, not derivatives, by codegen.
         if (
             port.name
@@ -1998,7 +2044,7 @@ class NodeViewer(QGraphicsView):
             return {"file": [], "group": []}
         selected = set(changed)
         self._include_required_dependencies(selected)
-        return self.start_nodes([self.input_node], execution_nodes=selected)
+        return self.start_nodes(self.run_starts(), execution_nodes=selected)
 
     def _runnable_sequence(self, nodes, execution_nodes=None):
         """Return the node sequence, or warn about missing inputs and return None."""
@@ -2358,7 +2404,8 @@ class NodeViewer(QGraphicsView):
 
     def _add_plot_menu(self, menu: QMenu, port: Port, connected: dict) -> None:
         """Add the views for the data of an output to its context menu."""
-        views = self.ct.type_views(self.ct.data_type(port.name, port.accepted_ports))
+        kind = None if port.type_open else port.plot_type()
+        views = self.ct.type_views(kind)
         if not views or not self.ct.is_plot_node(PLOT_NODE):
             return
         plot_menu = menu.addMenu(icon("show_plots"), "Plot")
@@ -2391,25 +2438,22 @@ class NodeViewer(QGraphicsView):
             menu.addSeparator()
 
         # Get corresponding functions for inputs/outputs
-        funcs = set()
-        possible_names = [port.name, *port.accepted_ports]
-        for p_name in possible_names:
-            if port.port_type == "in":
-                funcs.update(self.ct.get_func_by_output(p_name))
-            else:
-                funcs.update(self.ct.get_func_by_input(p_name))
+        funcs = self.ct.get_matching_functions(
+            port.name, port.port_meta(), port.port_type
+        )
         connected = (
             {port.name: {"type": "in", "port_to": port}}
             if port.port_type == "out"
             else {port.name: {"type": "out", "port_to": port}}
         )
         if port.port_type == "out":
-            funcs.discard(PLOT_NODE)
             self._add_plot_menu(menu, port, connected)
-        # Sort funcs alphabetically
-        funcs = sorted(
-            name for name in funcs if not is_view(name, self.ct.function_meta[name])
-        )
+        funcs = [
+            name
+            for name in funcs
+            if not is_view(name, self.ct.function_meta[name])
+            and not (port.port_type == "out" and name == PLOT_NODE)
+        ]
         for func_name in funcs:
             func_meta = self.ct.get_function_meta(func_name)
             cls_name = func_meta.get("class_name")
@@ -3121,7 +3165,9 @@ class NodeViewer(QGraphicsView):
                 target.type_of(port) or port.name for port in inputs[input_port]
             }
         else:
-            datatypes = {self._datatype(port) for port in inputs[input_port]}
+            datatypes = {self._datatype(port) for port in inputs[input_port]} - {ANY}
+            if len({port.name for port in inputs[input_port]}) == 1:
+                datatypes = set()
         message = None
         if self._closes_cycle(inputs, output_port.node, input_port.node):
             message = (

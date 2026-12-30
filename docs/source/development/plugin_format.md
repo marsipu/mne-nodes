@@ -80,8 +80,8 @@ node keep working. Leave out `plot_for` if you need a separate node.
 ## Names and ports
 
 Names must resolve to callables exposed by the plugin. Widget names refer to
-classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express
-connection compatibility. An input is required unless `"optional": true` is
+classes exported by `mne_nodes.gui.parameter`. What can be connected is set per
+port, see [Data types of ports](#data-types-of-ports). An input is required unless `"optional": true` is
 specified; use it for an input argument with a default value. Do not confuse
 these definitions with a pipeline's saved parameter values.
 
@@ -90,6 +90,42 @@ resolves them and saves the resulting metadata in the JSON configuration;
 the comments themselves do not execute Python code. See
 [package API placeholders](../user-guide/function_importer.md#use-an-existing-package-api)
 for syntax, metadata inference and limitations.
+
+### Data types of ports
+
+By default, an output connects to an input if one of them lists the name of the
+other in its `accepted_ports`. This isn't enough for arguments accepting several
+kinds of data, like `inst` of many MNE functions. Ports can therefore name their
+data types in `types`:
+
+```json
+"apply_cleaning": {
+    "inputs": {"inst": {"types": ["raw", "epochs", "evoked"]}},
+    "outputs": {"cleaned": {"types": ["raw", "epochs", "evoked"], "same_as": "inst"}}
+}
+```
+
+* Two ports with `types` connect if they have one in common, whatever their
+  names are. The types are class names in lower case, e.g. `raw`, `epochs`,
+  `evoked`, `covariance` or `forward`, and `array` for NumPy arrays. A port
+  without `types` is matched by its name and `accepted_ports`.
+* `same_as` names the input an output takes its type from. With epochs connected
+  to `inst`, `cleaned` is colored, connected, saved and loaded as epochs.
+* Set `"list": true` on an input to always get a list of the data, also of a
+  single one. Add `all_conditions` and `all_routes` to get the data of all
+  [conditions and routes](#conditions) in it, e.g. for `mne.combine_evoked`.
+* The type `any` fits to everything. Use `"types": ["any"]` for an input accepting any
+  data, or an output whose type isn't known. An empty list as `accepted_ports` only
+  accepts the name of the port.
+* An input named like an argument `*args` of the function gets a list, whose elements are
+  passed one by one. Set `list` and `all_routes` to connect several outputs to it.
+* A parameter named like an argument `**kwargs` with a `DictGui` holds further keyword
+  arguments, e.g. `{"n_jobs": 2}`.
+
+An argument in both `inputs` and `parameters` takes connected data or a value
+entered in the node, e.g. `trans` a transformation or `"fsaverage"`. The
+connected data takes precedence and disables the widget. If the input is
+required, either of them is enough to run the node.
 
 ### Loading and saving data
 
@@ -196,6 +232,31 @@ front of names used by several routes, e.g. `compute_evoked-1/auditory`:
     "inputs": {"evoked": {"all_conditions": true, "all_routes": true}}
 }
 ```
+
+### Current recording
+
+Functions get only their data and parameters. If one needs to know the recording,
+e.g. to look up its settings in a table, ask for it inside the function:
+
+```python
+from mne_nodes import current_recording
+
+
+def mark_bads(raw):
+    """Mark the bad channels listed for the recording."""
+    recording = current_recording()
+    raw.info["bads"] = BAD_CHANNELS.get(recording.subject, [])
+    return raw
+```
+
+`current_recording()` returns the `BIDSPath` of the recording. It is `None` for
+groups and outside of a pipeline run by mne-nodes, e.g. in
+[standalone scripts](../user-guide/sharing.md#standalone-scripts), which need
+mne-nodes installed to import it. Nodes that run once per subject
+get the first recording they run for. `current_condition()` returns the
+`Condition` of functions running per condition, otherwise `None`. mne-nodes
+doesn't notice changes of files you look up this way, so the results stay up to
+date until you run the node again.
 
 ## Installed packages
 

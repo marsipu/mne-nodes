@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mne_nodes.backend.bids_mapping import bids_label
+from mne_nodes.backend.data_types import output_types
 from mne_nodes.backend.dataset_profile import profile_path, profile_text
 from mne_nodes.backend.function_meta import FIGURES, offers_figures
 from mne_nodes.backend.function_parser import suffix_for_ports
@@ -81,6 +82,40 @@ class CodeGenerator:
     _match_port = staticmethod(match_port)
 
     @staticmethod
+    def connected_types(controller, node_info) -> dict[str, list[str]]:
+        """Return the names of the data connected to each input of a node.
+
+        These are its data types, if known, and the name of the output.
+        """
+        types = node_info.get("input_types", {})
+        return {
+            name: [
+                *types.get(name, []),
+                "raw" if ports[0] in controller.raw_types else ports[0],
+            ]
+            for name, ports in node_info.get("input_ports", {}).items()
+            if ports
+        }
+
+    @staticmethod
+    def source_ports(node_info, parameter, producer, output) -> dict[str, dict]:
+        """Return the port and data types of a single source of an input."""
+        sources = zip(
+            node_info.get("inputs", {}).get(parameter, []),
+            node_info.get("input_ports", {}).get(parameter, []),
+            node_info.get("source_types", {}).get(parameter, []),
+            strict=False,
+        )
+        types = next((t for *key, t in sources if key == [producer, output]), [])
+        return {"input_ports": {parameter: [output]}, "input_types": {parameter: types}}
+
+    @staticmethod
+    def result_types(controller, func_name, output_name, input_types) -> list[str]:
+        """Return the data types of an output, see ``data_types.output_types``."""
+        outputs = controller.get_function_meta(func_name).get("outputs", {})
+        return output_types(outputs.get(output_name, {}), input_types)
+
+    @staticmethod
     def resolve_read(controller, func_name, input_name, node_info, warn=True):
         """Resolve read function, BIDSPath fields and variable name."""
         input_meta = controller.get_input_meta(func_name, input_name)
@@ -91,10 +126,17 @@ class CodeGenerator:
             for cp in node_info.get("inputs", {}).get(input_name, [])
             if isinstance(cp, str) and not cp.startswith("Input-")
         ]
+        known_types = node_info.get("input_types", {}).get(input_name, [])
+        connected_ports = [*known_types, *connected_ports]
+        accepted_types = input_meta.get("types") or []
 
         # Prioritize input port name and connected upstream port(s)
         if connected_ports:
             candidates = [input_name] + connected_ports
+            if len(accepted_types) > 1:
+                # The name tells less than the type, e.g. epochs for "evoked".
+                known = [port for port in connected_ports if port in accepted_types]
+                candidates = known + candidates
         else:
             candidates = [input_name] + accepted_ports
 
@@ -130,17 +172,28 @@ class CodeGenerator:
     def resolve_write(
         controller, func_name, output_name, node_info, func_inputs, warn=True
     ):
-        """Resolve write function and BIDSPath fields for an output."""
+        """Resolve write function and BIDSPath fields for an output.
+
+        ``func_inputs`` holds the name of the data of each input, or a list of its
+        names starting with its data types, see ``connected_types``.
+        """
         output_meta = controller.get_output_meta(func_name, output_name)
         write_meta = output_meta.get("write")
         suffix_meta = output_meta.get("suffix")
         accepted_ports = output_meta.get("accepted_ports") or []
         connected_ports = node_info.get("output_ports", {}).get(output_name) or []
+        names = {
+            key: [value] if isinstance(value, str) else value
+            for key, value in func_inputs.items()
+            if isinstance(value, (str, list))
+        }
         input_types = [
-            "raw" if value in ("_recording_raw", "raw_er") else value
-            for value in func_inputs.values()
-            if isinstance(value, str)
+            "raw" if name in ("_recording_raw", "raw_er") else name
+            for value in names.values()
+            for name in value
         ]
+        same_as = names.get(output_meta.get("same_as"), [])
+        own_types = output_meta.get("types") or []
 
         candidates = (
             [output_name] + input_types + connected_ports
@@ -149,10 +202,12 @@ class CodeGenerator:
         )
         if write_meta is None:
             # The registry is only searched for the ports this output accepts.
-            own_ports = {output_name, *accepted_ports}
+            own_ports = {output_name, *accepted_ports, *own_types}
             candidates = [
                 c
-                for c in dict.fromkeys(candidates + accepted_ports)
+                for c in dict.fromkeys(
+                    [*same_as, *candidates, *accepted_ports, *own_types]
+                )
                 if isinstance(c, str) and own_ports & {c, c.rstrip("s"), c + "s"}
             ]
         match = controller.find_io("write", candidates, write_meta)
@@ -585,7 +640,8 @@ class CodeGenerator:
             node_sources = sources[name]
 
             arguments: dict[str, list[str]] = {}
-            input_types: dict[str, str] = {}
+            input_types: dict[str, list[str]] = {}
+            types = self.connected_types(self.ct, n)
             for parameter, members in list(node_sources.items()):
                 kept = []
                 for key, dataset in members:
@@ -601,7 +657,9 @@ class CodeGenerator:
                     continue
                 node_sources[parameter] = [(key, dataset) for key, dataset, _ in kept]
                 port = kept[0][0][1]
-                input_types[parameter] = "raw" if port in self.ct.raw_types else port
+                input_types[parameter] = types.get(parameter) or [
+                    "raw" if port in self.ct.raw_types else port
+                ]
                 arguments[parameter] = [variable for *_, variable in kept]
             used = [key for members in node_sources.values() for key, _ in members]
             for key in used:
@@ -698,7 +756,7 @@ class CodeGenerator:
             return variable
         if self.ct.get_input_meta(name, parameter).get("accepts_any"):
             # Each source is read by its own type.
-            node = {**node, "input_ports": {parameter: [key[1]]}}
+            node = {**node, **self.source_ports(node, parameter, *key)}
         match, fields, load_name = self.resolve_read(self.ct, name, parameter, node)
         if match is None:
             return None
@@ -715,7 +773,8 @@ class CodeGenerator:
                 for producer in node.get("inputs", {}).get(parameter, [])
                 if isinstance(producer, str) and not producer.startswith("Input-")
             ]
-            arguments.append(f"ports={connected!r}")
+            types = node.get("input_types", {}).get(parameter, [])
+            arguments.append(f"ports={list(dict.fromkeys([*types, *connected]))!r}")
         # Sources of a report can differ, so its data is checked when loading.
         if parameter in node.get("condition_inputs", []) and not self.ct.get_input_meta(
             name, parameter
