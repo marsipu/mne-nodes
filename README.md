@@ -1,10 +1,11 @@
-<!-- Absolute links, since PyPI shows this file too. GitHub picks the logo of its theme. -->
+# mne-nodes
+
+<!-- Absolute links, since PyPI shows this file too. GitHub picks the logo of its theme.
+     The logo follows the heading, so that the line below the heading doesn't cross it. -->
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/marsipu/mne-nodes/main/src/mne_nodes/resources/mne_nodes_logo_light.png">
   <img alt="mne-nodes logo" align="right" width="128" src="https://raw.githubusercontent.com/marsipu/mne-nodes/main/src/mne_nodes/resources/mne_nodes_logo_dark.png">
 </picture>
-
-# mne-nodes
 
 <!-- The start page of the documentation includes this section. Use absolute links. -->
 <!-- --8<-- [start:status] -->

@@ -6,7 +6,7 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
-### Compatibility
+### 🔄 Compatibility
 
 * Ports in plugin configurations can have the new keys `types`, `same_as` and
   `list`, and an argument can be both an input and a parameter, see
@@ -54,7 +54,7 @@ authors. Versions up to 0.1.1 are described on the
   so check recordings you add to the dataset later in the condition set. Older versions
   of mne-nodes read these condition sets, too.
 
-### Added
+### ✨ Added
 
 * Find nodes by typing: double-click the canvas, press `Tab`, right-click a port or drag
   a connection to the empty canvas. The nodes you add often and those used often in the
@@ -237,7 +237,7 @@ authors. Versions up to 0.1.1 are described on the
   recordings of a subject first, so that all subjects count equally, see
   [Subjects of a group](https://marsipu.github.io/mne-nodes/development/plugin_format.html#subjects-of-a-group).
 
-### Changed
+### 🔧 Changed
 
 * The menus of the canvas and of ports no longer list all functions in nested menus. The
   canvas has a short menu with **Add node...**, **Code**, **Plot**, **Report** and the
@@ -306,7 +306,7 @@ authors. Versions up to 0.1.1 are described on the
   import of recordings and **Events and conditions** also read several files at the
   same time, which saves time on slow drives, e.g. network drives.
 
-### Fixed
+### 🐛 Fixed
 
 * The overview of the recordings opens much faster for MEG datasets, as the empty-room
   recordings are found without opening every file for each recording.
@@ -397,14 +397,14 @@ authors. Versions up to 0.1.1 are described on the
 
 ## 0.2.2 (2026-12-23)
 
-### Compatibility
+### 🔄 Compatibility
 
 * Windows that plugins open without a parent no longer get the stylesheet and
   font of mne-nodes, only its light or dark palette. To style a plugin window
   like mne-nodes, give it a parent, see
   [Styling](https://marsipu.github.io/mne-nodes/development/widgets.html#styling).
 
-### Added
+### ✨ Added
 
 * **Open in console** in the menu of an output loads its data into a Python
   console, e.g. as `evoked`, where you can inspect, plot and process it. Choose
@@ -413,7 +413,7 @@ authors. Versions up to 0.1.1 are described on the
   [Work with data in the console](https://marsipu.github.io/mne-nodes/user-guide/console.html).
 * A splash screen shows the progress while MNE-Nodes starts.
 
-### Changed
+### 🔧 Changed
 
 * MNE-Nodes starts faster, because functions of MNE-Python are only imported
   when a node uses them.
@@ -427,11 +427,11 @@ authors. Versions up to 0.1.1 are described on the
   Source Code Pro. It looks the same on Windows, macOS and Linux. On macOS,
   text is as large as on the other systems.
 
-### Removed
+### 🗑️ Removed
 
 * The setting for the application font. The font size can still be changed.
 
-### Fixed
+### 🐛 Fixed
 
 * Windows of other packages opened from mne-nodes, such as the coregistration of
   MNE-Python, keep their own layout and font size. Their fields and buttons were
@@ -455,7 +455,7 @@ authors. Versions up to 0.1.1 are described on the
 
 ## 0.2.1 (2026-12-21)
 
-### Changed
+### 🔧 Changed
 
 * The standalone application is installed with an installer instead of being
   extracted from a zip archive: a setup program on Windows, a disk image on
@@ -467,7 +467,7 @@ authors. Versions up to 0.1.1 are described on the
   signed.
 * **Auto-Layout Nodes** places the nodes closer together.
 
-### Fixed
+### 🐛 Fixed
 
 * mne-nodes is on PyPI again. Version 0.2.0 could not be uploaded, so
   its changes, listed below, reach PyPI with this version.
@@ -481,7 +481,7 @@ authors. Versions up to 0.1.1 are described on the
 
 ## 0.2.0 (2026-12-20)
 
-### Compatibility
+### 🔄 Compatibility
 
 * Pipeline files now have format version 2. Input selections, conditions, the
   conditions each node selects, custom groups and FreeSurfer subject mappings
@@ -508,7 +508,7 @@ authors. Versions up to 0.1.1 are described on the
   the condition. Earlier versions passed `None` for the other members, so
   functions that skipped `None` now get shorter lists of the members' data.
 
-### Added
+### ✨ Added
 
 * Connect several outputs of the same data type to one input to compare
   analysis routes, e.g. evoked data of different conditions. Nodes after them
@@ -557,7 +557,7 @@ authors. Versions up to 0.1.1 are described on the
   small `Condition` class defined in the script. See
   [Standalone scripts](https://marsipu.github.io/mne-nodes/user-guide/sharing.html#standalone-scripts).
 
-### Changed
+### 🔧 Changed
 
 * The settings of a dataset stay the same for every pipeline you use with it
   and come back when you switch back to it. Switching to another dataset no
@@ -594,7 +594,7 @@ authors. Versions up to 0.1.1 are described on the
   top of the script. Scripts exported earlier still run; scripts exported now
   need this version of mne-nodes.
 
-### Fixed
+### 🐛 Fixed
 
 * Connections that would form a cycle are rejected with a warning, since such
   a pipeline can't run. Arranging the nodes of an older pipeline with a cycle
