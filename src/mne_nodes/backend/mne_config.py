@@ -1,10 +1,10 @@
-"""Generate the mne-functions plugin configuration and the MNE I/O registry.
+"""Generate the mne-functions plugin configuration and the MNE registries.
 
 The nodes are selected by the API placeholders in the script of the
 mne-functions plugin (``mne_functions.py``), which must match the installed mne
 version. Read/write functions are taken from the modules of the placeholders.
 Default values and descriptions are omitted, since mne-nodes fills them in when
-loading a plugin. Write the I/O registry of mne-nodes with::
+loading a plugin. Write the I/O registry and the views of the plot node with::
 
     python development/_generate_mne_config.py
 
@@ -33,12 +33,14 @@ from mne_nodes.backend.api_metadata import (
     generate_api_configs,
     parse_api_placeholders,
 )
+from mne_nodes.backend.data_types import CLASS_TYPES, NAMED_TYPES
 from mne_nodes.backend.function_meta import compact_plugin_config
 from mne_nodes.backend.function_parser import DEFAULT_TYPE_GUIS as default_type_guis
 from mne_nodes.backend.function_parser import TYPE_DEFAULTS as type_defaults
 from mne_nodes.backend.function_parser import suffix_for_ports as _suffix_for_ports
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import resolve_function_object
+from mne_nodes.backend.plot_config import plot_registry
 
 # The namespace of the plugin in generated pipelines, which outputs must not shadow
 PLUGIN_CATEGORY = "mne_functions"
@@ -54,6 +56,117 @@ always_input_names = {"event_id", "subject"}
 # Alternative port names not captured by the class aliases. List both directions.
 hard_aliases = {"surfs": ["surfaces"], "surfaces": ["surfs"]}
 
+# "SourceEstimate" is documented for all kinds of source estimates.
+loose_types = {"sourceestimate": "stc"}
+
+# Types missing or incomplete in the documentation, by argument or
+# "function:argument" (or return value). "MNE-object" is the instance of a method.
+_several_inst = "list of Raw | list of Epochs | list of Evoked"
+documented_types = {
+    # Figures are created by the nodes, which can't draw into those of others.
+    "ax": "class",
+    "axes": "class",
+    "plot_compare_evokeds:axes": "'topo' | None",
+    "add_list": _several_inst,
+    "apply_dics_epochs:stc": "list of SourceEstimate",
+    "apply_lcmv_epochs:stc": "list of SourceEstimate",
+    "compute_source_psd_epochs:out": "list of SourceEstimate",
+    "equalize_bads:insts_bads": _several_inst,
+    "equalize_channels:equalized_instances": _several_inst,
+    "GetEpochsMixin.drop:epochs": "MNE-object",
+    "BaseEpochs.drop:epochs": "MNE-object",
+    "ICA.plot_properties:fig": "list of Figure",
+    "plot_ica_properties:fig": "list of Figure",
+    "Label.get_vertices_used:label_verts": "array of int",
+    "all_inst": "list of Evoked | list of AverageTFR | list of Spectrum",
+    "concatenate_events:events": "list of events",
+    "concatenate_raws:raws": "list of Raw",
+    "epochs_list": "list of Epochs",
+    "instances": _several_inst,
+    "insts": _several_inst,
+    "fit_dipole:trans": "path-like | Transform | None",
+    "make_forward_dipole:bem": "path-like | ConductorModel",
+    "make_forward_dipole:trans": "path-like | Transform | None",
+    "pick_channels_cov:res": "Covariance",
+    "pick_channels_forward:orig": "Forward",
+    "pick_channels_forward:res": "Forward",
+    "pick_info:res": "Info",
+    "pick_types_forward:orig": "Forward",
+    "pick_types_forward:res": "Forward",
+    "plot_channel_labels_circle:labels": "dict of list of str",
+    "plot_ch_adjacency:adjacency": "array | scipy.sparse.coo_array",
+    "prepare_inverse_operator:orig": "InverseOperator",
+    "restrict_forward_to_label:fwd_out": "Forward",
+    "simulate_raw:trans": "path-like | Transform | None",
+    # MNE's decorator removes the class from the name of the method
+    "export_volume:trans": "path-like | Transform | None",
+    "unify_bad_channels:insts": _several_inst,
+}
+
+# Settings to enter rather than to connect, though outputs have the same name
+widget_names = {
+    "ch_name",
+    "ch_names",
+    "colors",
+    "conditions",
+    "contours",
+    "ids",
+    "order",
+    "reject",
+    "sel",
+    "titles",
+    "units",
+}
+
+# Computed data to connect, though it is documented as array, dict or list
+data_names = {
+    "X",
+    "a",
+    "b",
+    "brains",
+    "bridged_idx",
+    "chpi_amplitudes",
+    "chpi_locs",
+    "data",
+    "ecg_source",
+    "imdata",
+    "points",
+    "pval",
+    "pvals",
+    "qrs_times",
+    "scalars",
+    "scores",
+    "ssd_sources",
+    "surf",
+    "surf_maps",
+    "t_other",
+    "t_raw",
+    "triangles",
+    "tris",
+    "x",
+    "x0",
+    "y",
+}
+
+# Objects that can also be entered, e.g. as name of a montage or as position
+value_names = {
+    "annot",
+    "base_image",
+    "bg_img",
+    "destination",
+    "flash30",
+    "flash5",
+    "flash5_img",
+    "montage",
+    "restrict_vertices",
+    "sensors",
+    "sphere",
+    "vertices",
+}
+
+# Legacy arguments, which raise an error together with their replacement
+replaced_names = {"random_state": "rng", "seed": "rng"}
+
 # State shared by the helpers below, filled by generate().
 class_alias = {}
 io_read_entries = []
@@ -68,6 +181,12 @@ _metadata = ApiMetadataBuilder(
     always_input_names=always_input_names,
     group_functions=group_functions,
     missing_types=missing_types,
+    loose_types=loose_types,
+    documented_types=documented_types,
+    widget_names=widget_names,
+    replaced_names=replaced_names,
+    data_names=data_names,
+    value_names=value_names,
 )
 _accepted_aliases = _metadata._accepted_aliases
 _accepted_names_from_type_name = _metadata._accepted_names_from_type_name
@@ -252,9 +371,14 @@ def _io_function(port, entries, config, save_methods=None):
             }
             for name in sorted((save_methods or {}).get(port, ()))
         ]
-        # The kind of object is given by the classes among its names.
+        # The kind of object is given by the classes among its names. Classes like
+        # EvokedArray only create the data of another class.
         kinds = {
-            frozenset(n for n in e["primary_names"] + e["aliases"] if n in class_alias)
+            frozenset(
+                name.removesuffix("array") or name
+                for name in e["primary_names"] + e["aliases"]
+                if name in class_alias
+            )
             for e in candidates
         }
         objects = {
@@ -270,6 +394,13 @@ def _io_function(port, entries, config, save_methods=None):
     ]
     chosen = min(native or candidates, key=lambda e: len(e["function"]))
     return chosen["function"], chosen["primary_names"]
+
+
+def _handles_class(entry, class_name):
+    """Whether a function handles a class, e.g. not write_evokeds Epochs."""
+    data_type = CLASS_TYPES.get(class_name, class_name.removesuffix("array"))
+    types = {t for name in entry["primary_names"] for t in NAMED_TYPES.get(name, ())}
+    return not types or data_type in types
 
 
 def _build_io_ports(config, save_methods):
@@ -288,12 +419,15 @@ def _build_io_ports(config, save_methods):
             for name in names
             if not any(
                 config[name]["class_name"].lower() in e["aliases"]
+                and _handles_class(e, config[name]["class_name"].lower())
                 and set(e["primary_names"])
                 & set(_accepted_aliases(config[name]["class_name"].lower()))
                 for e in io_write_entries
             )
         }
         for alias, names in save_methods.items()
+        # A method saves a single object
+        if not alias.endswith(("_list", "_lists"))
     }
     read_ports = {e for entry in io_read_entries for e in entry["aliases"]}
     write_ports = {e for entry in io_write_entries for e in entry["aliases"]}
@@ -352,12 +486,11 @@ def _file_extension(func_name, func_config):
 # Files of the FreeSurfer subject by the functions writing them, see "Files of a
 # subject" in docs/source/development/freesurfer.md
 SUBJECT_FILES = {
+    # Only those needed by make_bem_model
     "make_watershed_bem": [
-        *(
-            f"bem/watershed/{{subject}}_{surface}_surface"
-            for surface in ("brain", "inner_skull", "outer_skull", "outer_skin")
-        ),
-        "bem/{subject}-head.fif",
+        "bem/inner_skull.surf",
+        "bem/outer_skull.surf",
+        "bem/outer_skin.surf",
     ]
 }
 
@@ -464,12 +597,12 @@ def _write_json(path, data):
 
 
 def main(*, mne_nodes_dir: Path | None = None):
-    """Write the MNE I/O registry of mne-nodes."""
+    """Write the MNE I/O registry and the views of the plot node of mne-nodes."""
     if mne_nodes_dir is None:
         mne_nodes_dir = Path(__file__).resolve().parents[3]
     repos_dir = mne_nodes_dir.parent
     parser = argparse.ArgumentParser(
-        description="Generate the MNE I/O registry of mne-nodes from mne-python."
+        description="Generate the MNE registries of mne-nodes from mne-python."
     )
     parser.add_argument(
         "--script",
@@ -481,11 +614,18 @@ def main(*, mne_nodes_dir: Path | None = None):
         / "mne_functions.py",
         help="The mne-functions plugin script with the API placeholders.",
     )
+    resources = mne_nodes_dir / "src" / "mne_nodes" / "resources"
     parser.add_argument(
         "--io-registry",
         type=Path,
-        default=mne_nodes_dir / "src" / "mne_nodes" / "resources" / "mne_io.json",
+        default=resources / "mne_io.json",
         help="Output file of the I/O registry of mne-nodes.",
+    )
+    parser.add_argument(
+        "--plot-registry",
+        type=Path,
+        default=resources / "mne_plots.json",
+        help="Output file of the views of the plot node.",
     )
     args = parser.parse_args()
 
@@ -495,6 +635,12 @@ def main(*, mne_nodes_dir: Path | None = None):
         f"Generated {len(registry['functions'])} I/O functions and "
         f"{len(registry['ports'])} I/O ports with mne {mne.__version__}, from "
         f"{len(config)} nodes (skipped {len(report['skipped'])})."
+    )
+    plots, without_view = plot_registry(config)
+    _write_json(args.plot_registry, plots)
+    print(
+        f"Generated {len(plots['views'])} views of {len(plots['types'])} types of "
+        f"data. Functions without a view: {', '.join(without_view) or 'none'}."
     )
 
 

@@ -9,6 +9,10 @@ from mne_nodes.gui.dialogs import ErrorDialog, show_error_dialog
 from mne_nodes.logger import logger
 
 
+class SetupCanceled(RuntimeError):
+    """The user did not choose a folder. This is no error, they are asked again."""
+
+
 class ExceptionTuple:
     def __init__(self, *args) -> None:
         self._data = [*args]
@@ -48,6 +52,8 @@ def gui_error_decorator(func):
 def gui_error():
     try:
         yield
+    except SetupCanceled as canceled:
+        logger.info(f"Canceled by the user. {canceled}")
     except Exception:  # noqa: BLE001
         exc_tuple = get_exception_tuple()
         ErrorDialog(exc_tuple).exec()

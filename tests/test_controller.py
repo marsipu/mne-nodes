@@ -3,6 +3,7 @@ import importlib.metadata
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -13,8 +14,10 @@ from pathlib import Path
 import mne
 import pytest
 
+import mne_nodes
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.io import TypedJSONEncoder
+from mne_nodes.backend.performance import FILE_NAME, OTHER, Measurements
 
 
 def test_condition_group_with_missing_members():
@@ -39,11 +42,14 @@ def test_condition_group_with_missing_members():
     assert len(set(labels)) == len(names) and all(labels)
 
 
-def test_recording_selection_rejects_invalid_regex():
-    from mne_nodes.backend.recording_selection import RecordingSelection
-
-    with pytest.raises(re.error):
-        RecordingSelection(mode="regex", regex="[").validate()
+def test_condition_sets_follow_renamed_recordings(ct):
+    """Condition sets with file names follow relabelled and removed recordings."""
+    rule = {"mode": "regex", "regex": "task-rest"}
+    names = {"mode": "recordings", "recordings": ["old", "removed", "kept"]}
+    ct.set("conditions", [{"recordings": names}, {"recordings": rule}])
+    ct.rename_recordings({"old": "new", "removed": None})
+    names = {"mode": "recordings", "recordings": ["new", "kept"]}
+    assert ct.get("conditions") == [{"recordings": names}, {"recordings": rule}]
 
 
 def test_datatype_items(ct, monkeypatch):
@@ -277,13 +283,24 @@ def test_codegen_conditions(ct, monkeypatch):
     pipeline_file = json.loads(ct.config_path.read_text(encoding="utf-8"))
     assert "conditions" not in pipeline_file
     assert "condition" not in pipeline_file["parameters"].get("make_evokeds", {})
-    compare = Mock()
+    calls = []
+
+    def called(node):
+        condition = mne_nodes.current_condition()
+        name = None if condition is None else condition.name
+        calls.append((node, mne_nodes.current_recording().subject, name))
+
+    def process(evoked, condition):
+        called("process")
+        return f"{evoked}!"
+
+    compare = Mock(side_effect=lambda **_kwargs: called("compare"))
     monkeypatch.setitem(
         ct.plugins,
         "cond_plugin",
         SimpleNamespace(
             make_evokeds=lambda condition: f"{condition.name}: {condition.events}",
-            process=lambda evoked, condition: f"{evoked}!",
+            process=process,
             compare=compare,
             save=lambda path, data: Path(path).write_text(data),
             load=lambda path: Path(path).read_text(),
@@ -322,6 +339,14 @@ def test_codegen_conditions(ct, monkeypatch):
 
     expected = {"a": "a: ['show_stimulus']!", "b": "b: ['start_experiment']!"}
     assert run(nodes) == expected
+    # Functions can ask what they are called for, but only during the call.
+    subject = calls[0][1]
+    assert subject and calls == [
+        ("process", subject, "a"),
+        ("process", subject, "b"),
+        ("compare", subject, None),
+    ]
+    assert mne_nodes.current_recording() is mne_nodes.current_condition() is None
     saved = sorted(deriv_root.rglob("*_desc-makeEvokeds[AB]_*"))
     assert [path.name.split("_desc-makeEvokeds")[1][0] for path in saved] == [
         "A",
@@ -773,6 +798,15 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     step.parameter_guis["gain"].value = 1
     plan = viewer.run_plan()
     assert (plan.updated, plan.created, plan.skipped) == (2, 0, 2)
+    # The time of a run is only known if all of its nodes were measured.
+    assert plan.n_recordings == 2 and plan.seconds is None
+    plugin = ct.get_plugin_from_function("history_step")
+    measured = {"parameters": "", "seconds": 10}
+    measurements = Measurements(Path(ct.settings.settings_path).with_name(FILE_NAME))
+    measurements.add([{**measured, "function": f"{plugin}.history_step"}])
+    assert viewer.run_plan().seconds is None
+    measurements.add([{**measured, "function": OTHER}])
+    assert viewer.run_plan().seconds > 0
     sequence = viewer.run_pipeline()
     assert [node["name"] for node in sequence["file"]] == ["history_step"]
     finish()
@@ -1002,6 +1036,20 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     started = len(processes)
     assert not any(viewer.run_pipeline().values())
     assert len(processes) == started
+    # A report of several nodes loads each of their saved results.
+    ct.function_meta["html_report"]["inputs"]["contents"].update(
+        {key: port[key] for key in ("read", "suffix", "extension")}
+    )
+    report = viewer.add_function_node("html_report")
+    for node, name in ((source, "epochs"), (step, "evoked")):
+        node.output(port_name=name).connect_to(report.input(port_name="contents"))
+    assert set(viewer.run_plan().runs) == {"html_report"}
+    code = CodeGenerator(ct, viewer.run_pipeline()).code
+    assert "'contents', 'history_source:epochs')" in code
+    assert "'contents', 'history_step:evoked')" in code
+    selected = {report}
+    assert viewer._include_required_dependencies(selected) == []
+    viewer.remove_node(report)
 
     ct.set("allow_mixed_parameters", True)
     ct.flush()
@@ -1014,6 +1062,92 @@ def test_recording_parameter_policy_and_saved_history(ct, qtbot, monkeypatch):
     assert [
         output(recording, "epo", "historyStep").read_text() for recording in recordings
     ] == ["8", "8", "8"]
+
+
+def test_changed_anatomy_updates_results(ct, qtbot, monkeypatch):
+    """Saved results are updated for another brain or if theirs is unknown."""
+    from types import SimpleNamespace
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.provenance import sidecar_path
+    from mne_nodes.gui.node.node_viewer import NodeViewer
+    from tests._test_utils import run_generated
+
+    def meta(inputs=None, outputs=None):
+        return {
+            "inputs": inputs or {},
+            "parameters": {},
+            "outputs": outputs or {},
+            "class_name": None,
+            "plugin": "anatomy_plugin",
+            "target": "file",
+        }
+
+    port = {
+        "accepted_ports": ["model"],
+        "suffix": "model",
+        "extension": ".txt",
+        "read": "anatomy_read",
+        "write": "anatomy_write",
+    }
+    ct.function_meta.update(
+        {
+            "anatomy_model": meta(
+                {"subject": {"accepted_ports": ["subject"]}}, {"model": port}
+            ),
+            "anatomy_read": meta(),
+            "anatomy_write": meta(),
+        }
+    )
+    ct.plugins["anatomy_plugin"] = SimpleNamespace(
+        anatomy_model=lambda subject: subject,
+        anatomy_read=lambda path: Path(path).read_text(),
+        anatomy_write=lambda path, value: Path(path).write_text(value),
+    )
+    for name in ("fsaverage", "other"):
+        for part in ("mri", "surf", "label"):
+            (ct.ensure_subjects_dir(False) / name / part).mkdir(parents=True)
+    ct.settings.set("keep_plots_open", False)
+    root = ct.ensure_deriv_root(False)
+    recording = ct.get_datatype_items("eeg")[0]
+    ct.set("selected_inputs", {"eeg": [recording]})
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    node = viewer.add_function_node("anatomy_model")
+    viewer.add_input_node().output(port_name="subject").connect_to(
+        node.input(port_name="subject")
+    )
+    node.setChecked(True)
+    monkeypatch.setattr(
+        viewer,
+        "run_sequence",
+        lambda sequence: run_generated(ct, CodeGenerator(ct, sequence)),
+    )
+
+    def run_and_check(brain):
+        plan = viewer.run_plan()
+        assert plan.updated + plan.created == 1
+        viewer.run_pipeline()
+        (result,) = root.rglob("*_model.txt")
+        assert result.read_text() == brain
+        assert viewer.run_plan().skipped == 1
+        return sidecar_path(result)
+
+    ct.assign_subject([recording], "fsaverage")
+    run_and_check("fsaverage")
+    # The input node shows that the result is outdated.
+    label = viewer.input_node.input_widget.status_labels["updated"]
+    viewer.cancel_pending_refresh()
+    viewer.input_node.update_run_controls()
+    assert label.text() == "0"
+    ct.assign_subject([recording], "other")
+    qtbot.waitUntil(lambda: label.text() == "1")
+    sidecar = run_and_check("other")
+    # Results of earlier versions do not tell which brain they used.
+    fields = json.loads(sidecar.read_text())
+    del fields["MNENodes"]["ProcessingHistory"][0]["Context"]["Subjects"]
+    sidecar.write_text(json.dumps(fields))
+    run_and_check("other")
 
 
 @pytest.mark.parametrize("converged", [False, True])
@@ -1368,6 +1502,37 @@ def test_trans_lookup_availability(ct):
     assert "trans" not in ct.input_output_availability()
     assert isinstance(ct.load_trans(path), mne.transforms.Transform)
 
+    # Results of nodes using them notice another brain or transformation.
+    def context(*ports):
+        node = {
+            "inputs": {port: ["input"] for port in ports},
+            "input_ports": {port: [port] for port in ports},
+            "dataset_inputs": list(ports),
+        }
+        return ct.processing_context("test_filter", node, path)
+
+    assert "Subjects" not in context("eeg") and "Transformations" not in context("eeg")
+    for name_ in ("fsaverage", "other"):
+        for part in ("mri", "surf", "label"):
+            (ct.ensure_subjects_dir(False) / name_ / part).mkdir(parents=True)
+    ct.assign_subject([path.basename], "fsaverage")
+    before = context("subject", "trans")
+    assert before["Subjects"] == ["fsaverage"] and before["Transformations"] != [None]
+    # Only the content of the transformation counts, not when it was written.
+    mne.write_trans(legacy, ct.load_trans(path), overwrite=True)
+    assert context("subject", "trans") == before
+    moved = mne.transforms.Transform("head", "mri", mne.transforms.translation(z=0.01))
+    mne.write_trans(legacy, moved, overwrite=True)
+    ct.assign_subject([path.basename], "other")
+    after = context("subject", "trans")
+    assert after["Subjects"] == ["other"]
+    assert after["Transformations"] != before["Transformations"]
+    # An empty file, e.g. of an interrupted run, only fails when it is loaded.
+    legacy.write_bytes(b"")
+    assert context("trans")["Transformations"] == [None]
+    mne.write_trans(legacy, moved, overwrite=True)
+    ct.assign_subject([path.basename], None)
+
     path = path.copy().update(run="99")
     path.fpath.touch()
     root = ct.ensure_deriv_root(False)
@@ -1521,7 +1686,7 @@ def test_codegen_reuses_subject_derivatives_within_run(
     monkeypatch.setattr(
         ct,
         "func_parameters",
-        lambda name: (
+        lambda name, connected=(): (
             {"ico": 5 if name.endswith("-1") else 4}
             if name.startswith("make_model")
             else {}
@@ -1747,7 +1912,7 @@ def test_codegen_raw_method_uses_connected_receiver(
             "checked": False,
         }
     )
-    monkeypatch.setattr(ct, "func_parameters", lambda _name: {})
+    monkeypatch.setattr(ct, "func_parameters", lambda *_: {})
     calls = []
 
     class Recording:
@@ -2117,7 +2282,6 @@ def test_fresh_controller_prompts(settings, tmp_path, monkeypatch):
     assert controller.config_path is None
     assert controller.bids_root is None
     assert controller.deriv_root is None
-    assert controller.plot_root is None
     assert controller.name is None
     with pytest.raises(RuntimeError):
         controller.ensure_ready(required=("config_path",), interactive=False)
@@ -2136,11 +2300,9 @@ def test_fresh_controller_prompts(settings, tmp_path, monkeypatch):
     controller.set("name", "test")
     controller.bids_root = None
     controller.deriv_root = None
-    controller.plot_root = None
     subjects_dir = controller.ensure_subjects_dir()
     assert controller.bids_root == bids_root
     assert controller.deriv_root == bids_root / "derivatives" / "mne-nodes"
-    assert controller.plot_root is None
     assert subjects_dir == bids_root / "derivatives" / "freesurfer"
 
     saved_path = Controller(settings=settings).new_config()
@@ -2162,7 +2324,6 @@ def test_config_switch_confirms_bids_and_resets_outputs(
     dataset_name = ct.get_dataset_name()
     root = ct.bids_root
     ct.ensure_deriv_root()
-    ct.plot_root = tmp_path
     new_config = tmp_path / "other_pipeline.json"
     new_config.write_text(
         json.dumps(
@@ -2191,7 +2352,6 @@ def test_config_switch_confirms_bids_and_resets_outputs(
     assert str(root) in confirmations[0]
     assert ct.bids_root == root
     assert ct.deriv_root == root / "derivatives" / "mne-nodes"
-    assert ct.plot_root is None
     if action == "load":
         assert ct.get("selected_inputs") == {"subject": ["01"]}
         assert ct.get("custom_groups") == {"group": ["01"]}
@@ -2202,7 +2362,6 @@ def test_config_switch_confirms_bids_and_resets_outputs(
 
 def test_startup_config_switch_defers_confirmation(ct, tmp_path, monkeypatch):
     ct.ensure_deriv_root()
-    ct.plot_root = tmp_path
     config_path = tmp_path / "startup_pipeline.json"
     config_path.write_text(json.dumps({"name": "startup"}), encoding="utf-8")
     confirmations = []
@@ -2214,7 +2373,6 @@ def test_startup_config_switch_defers_confirmation(ct, tmp_path, monkeypatch):
 
     assert confirmations == []
     assert controller.deriv_root == ct.bids_root / "derivatives" / "mne-nodes"
-    assert controller.plot_root is None
     with pytest.raises(RuntimeError, match="must be confirmed"):
         controller.ensure_bids_root(interactive=False)
     assert controller.ensure_bids_root() == ct.bids_root
@@ -2376,8 +2534,8 @@ def test_unwritable_dataset_asks_for_other_folders(ct, tmp_path, monkeypatch):
     assert profile["selected_inputs"] == {"eeg": ["old_file.vhdr"]}
 
 
-def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
-    """Derivatives default to the dataset; plots stay optional without prompts."""
+def test_output_roots(ct, tmp_path, monkeypatch):
+    """Derivatives default to the dataset without prompts."""
     monkeypatch.setattr(
         "mne_nodes.backend.controller.get_user_input",
         lambda *args, **kwargs: pytest.fail("Unexpected folder prompt."),
@@ -2387,34 +2545,22 @@ def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     default_root = ct.bids_root / "derivatives" / "mne-nodes"
     assert ct.deriv_root == default_root
     assert ct.deriv_root.is_dir()
-    assert ct.plot_root is None
-    with pytest.raises(RuntimeError, match="Optional plot"):
-        ct.ensure_plot_root()
-    with pytest.raises(RuntimeError, match="Optional plot"):
-        _ = ct.plot_path
 
     ct.flush()
     reloaded = Controller(config_path=ct.config_path, settings=ct.settings)
     assert reloaded.deriv_root == default_root
-    assert reloaded.plot_root is None
 
     new_config = tmp_path / "second_pipeline.json"
     new_config.write_text(json.dumps({"name": "second"}), encoding="utf-8")
     ct.load_config(new_config)
     ct.ensure_ready()
     assert ct.deriv_root == default_root
-    assert ct.plot_root is None
 
     # Explicit roots keep the legacy layout
     derivative = default_root / "custom"
     derivative.mkdir()
     ct.deriv_root = derivative
-    ct.plot_root = tmp_path
     assert ct.ensure_deriv_root(interactive=False) == derivative
-    assert ct.ensure_plot_root(interactive=False) == tmp_path
-    assert ct.plot_path == tmp_path / ct.name
-    ct.plot_root = None
-    assert ct.plot_root is None
 
     # On another device, the dataset is elsewhere and its derivatives follow it.
     moved = tmp_path / "moved_bids"
@@ -2431,8 +2577,27 @@ def test_output_roots_and_optional_plots(ct, tmp_path, monkeypatch):
     separate.rmdir()
     with pytest.raises(RuntimeError, match="derivatives root"):
         ct.ensure_ready(interactive=False)
+    # Canceled, the setup goes on, but nothing runs until a folder is chosen.
+    answers = [None, None, True]
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.ask_user_custom",
+        lambda *args, **kwargs: answers.pop(0),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        "mne_nodes.backend.controller.raise_user_attention", warnings.append
+    )
     ct.ensure_ready()
-    assert ct.deriv_root == moved / "derivatives" / "mne-nodes"
+    assert ct.deriv_root is None
+    assert ct.prepare_process() is None
+    assert len(warnings) == 1
+    assert ct.prepare_process() is not None
+    default_root = moved / "derivatives" / "mne-nodes"
+    assert ct.deriv_root == default_root
+    # The default folder is created again without a question.
+    shutil.rmtree(default_root)
+    ct.ensure_ready()
+    assert ct.deriv_root == default_root
 
     # Choosing the moved dataset from the menu keeps the selections and folders.
     ct.set("selected_inputs", {"subject": ["01"]})
@@ -2476,7 +2641,6 @@ def test_input_directory_change(ct, tmp_path, monkeypatch, action, prompt_for_pa
     if action == "unchanged":
         new_directory = old_directory
     old_derivatives = ct.ensure_deriv_root()
-    ct.plot_root = tmp_path
     selections = {
         "subject": ["old-subject"],
         "eeg": ["old_file.vhdr"],
@@ -2512,7 +2676,6 @@ def test_input_directory_change(ct, tmp_path, monkeypatch, action, prompt_for_pa
         assert ct.get("custom_groups") == {}
         assert ct.get("coreg_subjects") == {}
         assert ct.deriv_root is None
-        assert ct.plot_root is None
         assert "subject" in confirmations[0]
         ct.flush()
         ct.load()
@@ -2523,7 +2686,6 @@ def test_input_directory_change(ct, tmp_path, monkeypatch, action, prompt_for_pa
         assert ct.get("custom_groups") == groups
         assert ct.get("coreg_subjects") == {"old_file.vhdr": "old-subject"}
         assert ct.deriv_root == old_derivatives
-        assert ct.plot_root == tmp_path
     if action == "accept":
         assert ct.subjects_dir is None
         assert ct.ensure_subjects_dir(False) == (

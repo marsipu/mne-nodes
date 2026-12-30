@@ -378,6 +378,15 @@ class DataConsole(QWidget):
         console.execute(loading_code(plan))
         console.input_buffer = typed
 
+    def close_plots(self) -> None:
+        """Close the plot windows of the console, after code that is running."""
+        self.run(
+            "from mne_nodes.backend.plot_windows import close_plot_windows\n"
+            "close_plot_windows()\n"
+            "del close_plot_windows",
+            silent=True,
+        )
+
     def _close_when_executed(self, _console) -> None:
         """Close the window on "exit" or "quit()".
 

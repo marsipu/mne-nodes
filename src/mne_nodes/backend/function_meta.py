@@ -33,6 +33,60 @@ _SUBJECTS_DIR = re.compile(
 PLUGIN_FORMAT_VERSION = 1
 
 
+# Additional output of plot nodes for reports, see ``offers_figures``
+FIGURES = "figures"
+# Data types of outputs which are figures
+_FIGURE_TYPES = {"fig", "figs", "figure", "brain"}
+
+
+def _is_figure(output: str, meta: dict[str, Any]) -> bool:
+    """Whether an output is a figure by its name or an accepted port."""
+    types = {
+        data_type.lower() for data_type in (output, *meta.get("accepted_ports", []))
+    }
+    return not _FIGURE_TYPES.isdisjoint(types)
+
+
+def offers_figures(name: str, func_meta: dict[str, Any]) -> bool:
+    """Whether a node is a plot node, whose figures can be saved, hidden or reported.
+
+    Plugins decide this with ``"plot"``. Otherwise, a function plots if its name
+    contains "plot" or one of its outputs is a figure.
+    """
+    outputs = func_meta.get("outputs") or {}
+    if (
+        func_meta.get("report")
+        or "command" in func_meta
+        # It runs in another process.
+        or func_meta.get("uses_freesurfer")
+        # The output of the function itself has priority.
+        or FIGURES in outputs
+    ):
+        return False
+    if (plots := func_meta.get("plot")) is not None:
+        return plots
+    return "plot" in name.lower() or any(
+        _is_figure(output, meta) for output, meta in outputs.items()
+    )
+
+
+def figure_outputs(name: str, func_meta: dict[str, Any]) -> list[str]:
+    """Names of the outputs of a plot node which are figures, besides ``figures``."""
+    if not offers_figures(name, func_meta):
+        return []
+    outputs = func_meta.get("outputs") or {}
+    return [output for output, meta in outputs.items() if _is_figure(output, meta)]
+
+
+def returns_only_plots(name: str, returned: list[str]) -> bool:
+    """Whether a plot function returns nothing but its figures.
+
+    They need no output, as plot nodes have the output ``figures``.
+    """
+    figures = all(output.lower() in _FIGURE_TYPES for output in returned)
+    return "plot" in name.lower() and bool(returned) and figures
+
+
 def is_subjects_dir(parameter_name: str) -> bool:
     """Whether a parameter is the FreeSurfer directory set in mne-nodes."""
     return _SUBJECTS_DIR.fullmatch(parameter_name) is not None
@@ -72,7 +126,7 @@ def compact_function_meta(func_meta: dict[str, Any]) -> dict[str, Any]:
         for port_name, port_meta in func_meta.get(section, {}).items():
             _drop_defaults(port_meta, PORT_DEFAULTS)
             # Unset options, e.g. an empty suffix, are left out.
-            for option in ("all_conditions", "all_routes"):
+            for option in ("all_conditions", "all_routes", "list", "types", "same_as"):
                 if not port_meta.get(option, True):
                     port_meta.pop(option)
             for key in [key for key, value in port_meta.items() if value is None]:

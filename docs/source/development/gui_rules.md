@@ -20,6 +20,11 @@ general instructions are in `AGENTS.md` in the repository root. See
   only if the dialog has a **Cancel** button. Never create Close buttons in another
   way than with `add_close_button`. Only dialogs of running work (`run_dialogs.py`)
   turn their **Cancel** button into **Close** on all platforms.
+- Set each thing in one place. Other dialogs that need it link there with
+  `LinkLabel` (`gui/widgets/misc_widgets.py`) instead of repeating its widgets.
+  Open the linked dialog with the linking dialog as its parent: on macOS, a second
+  dialog of the main window would wait until the first is closed. Refresh the
+  linking dialog when the linked one is closed.
 
 ## Buttons and sizes
 

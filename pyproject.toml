@@ -27,7 +27,7 @@ classifiers = [
 ]
 dependencies = [
     # MNE processing, BIDS data organization, and coregistration.
-    "mne",
+    "mne>=1.13",
     "mne-bids>=0.19",
     "pybv>=0.7.5",
     "traitlets",

@@ -6,7 +6,8 @@ from io import StringIO
 from pathlib import Path
 
 import tqdm
-from qtpy.QtCore import QProcess, QTimer
+from qtpy.QtCore import QProcess, Qt, QTimer
+from qtpy.QtWidgets import QApplication
 from rich.console import Console
 from rich.progress import Progress
 
@@ -35,6 +36,11 @@ def test_console_dock_processes(main_window, qtbot, monkeypatch):
     )
     assert process.exitCode() == 0
 
+    opened = []
+    monkeypatch.setattr(
+        "mne_nodes.gui.console.QDesktopServices.openUrl",
+        lambda url: opened.append(Path(url.toLocalFile())) or True,
+    )
     # A finished run's console is reused, a running one's is not.
     code = (
         "import os; os.environ['MNE_NODES_GUI_CONSOLE'] = '1'\n"
@@ -42,6 +48,8 @@ def test_console_dock_processes(main_window, qtbot, monkeypatch):
         "status = RunStatus(); status.begin('recordings', 3, 1, 2)\n"
         "from mne_nodes.backend.run_status import send_output\n"
         "send_output(1, 'sub-02', 'live output\\n')\n"
+        "from mne_nodes.backend.run_status import send_report\n"
+        f"send_report({{'path': {__file__!r}, 'open': True}})\n"
         "status.start('sub-00'); status.finish('sub-00', memory=2**30)\n"
         "from mne_nodes.backend.run_errors import RunErrors\n"
         "errors = RunErrors(True)\n"
@@ -58,6 +66,8 @@ def test_console_dock_processes(main_window, qtbot, monkeypatch):
     status_bar = view.status_bar
     assert status_bar.label.text().startswith("2 of 3 recordings")
     assert "\x1e" not in second.console.toPlainText()
+    # Its report opens in the default browser.
+    assert opened == [Path(__file__)]
     # Its errors are listed in an overview, with their traceback.
     assert [entry["step"] for entry in status_bar.errors] == ["filter", "save"]
     status_bar.show_errors()
@@ -171,6 +181,54 @@ def test_console_stream(qtbot):
         console.push_stdout("After close\n")
         qtbot.wait(100)
         assert "After close" not in console.toPlainText()
+
+
+def test_console_copy(qtbot, settings):
+    """Text can be selected and copied, but not edited, while output arrives."""
+    clipboard = QApplication.clipboard()
+    with create_console(qtbot, main_std=False) as console:
+        console.resize(400, 200)
+        console.show()
+        console.push_stdout("".join(f"line {i}\n" for i in range(50)) + "last")
+        qtbot.waitUntil(lambda: "last" in console.toPlainText())
+        scroll_bar = console.verticalScrollBar()
+        assert scroll_bar.value() == scroll_bar.maximum() > 0
+
+        # New output neither extends, clears nor scrolls away the selection.
+        point = console.cursorRect(console._end_cursor()).center()
+        qtbot.mouseDClick(console.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        assert console.textCursor().selectedText() == "last"
+        position = scroll_bar.value()
+        console.push_stdout(" one\nmore\n10%\r20%")
+        qtbot.waitUntil(lambda: "20%" in console.toPlainText())
+        assert scroll_bar.value() == position
+        qtbot.keyClick(console, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        assert clipboard.text() == "last"
+        # Nor does it scroll back to a selection at the end.
+        console.selectAll()
+        scroll_bar.triggerAction(scroll_bar.SliderAction.SliderToMinimum)
+        console.push_stdout("\nabove")
+        qtbot.waitUntil(lambda: "above" in console.toPlainText())
+        assert scroll_bar.value() == 0
+        scroll_bar.triggerAction(scroll_bar.SliderAction.SliderToMaximum)
+        text = console.toPlainText()
+        qtbot.keyClicks(console, "typed")
+        qtbot.keyClick(console, Qt.Key.Key_Delete)
+        assert console.toPlainText() == text
+
+        # Without a selection, the output is followed unless scrolled up.
+        qtbot.mouseClick(console.viewport(), Qt.MouseButton.LeftButton)
+        console.push_stdout("\nfollowed\n")
+        qtbot.waitUntil(lambda: "followed" in console.toPlainText())
+        assert scroll_bar.value() == scroll_bar.maximum()
+        scroll_bar.triggerAction(scroll_bar.SliderAction.SliderToMinimum)
+        console.push_stdout("end\n")
+        qtbot.waitUntil(lambda: "end" in console.toPlainText())
+        assert scroll_bar.value() == 0
+
+        settings.set("console_copy_lines", 2)
+        console.copy_button.click()
+        assert clipboard.text() == "followed\nend"
 
 
 def test_formatting(qtbot, monkeypatch, settings):

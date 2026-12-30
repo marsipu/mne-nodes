@@ -14,6 +14,8 @@ from mne_bids import BIDSPath
 from mne_bids.read import events_file_to_annotation_kwargs
 from mne_bids.tsv_handler import _from_tsv
 
+from mne_nodes.backend.threads import map_threads
+
 
 def events_tsv_path(recording: BIDSPath) -> Path:
     """Return the path of the events.tsv of a recording."""
@@ -116,20 +118,16 @@ def discover_recording_event_ids(
         for datatype in controller.raw_types
         for name in controller.get_datatype_items(datatype)
     ]
-    if worker_signals is not None:
-        worker_signals.pgbar_max.emit(len(recordings))
-    result = []
-    for number, recording in enumerate(recordings, 1):
-        if worker_signals is not None:
-            if worker_signals.was_canceled:
-                break
-            worker_signals.pgbar_text.emit(f"Reading events: {recording.basename}")
-        result.append(
-            (recording, read_event_id(recording), read_event_counts(recording))
-        )
-        if worker_signals is not None:
-            worker_signals.pgbar_n.emit(number)
-    return result
+    return map_threads(
+        lambda recording: (
+            recording,
+            read_event_id(recording),
+            read_event_counts(recording),
+        ),
+        recordings,
+        worker_signals=worker_signals,
+        text=lambda recording: f"Reading events: {recording.basename}",
+    )
 
 
 def events_from_raw(raw, event_id):
