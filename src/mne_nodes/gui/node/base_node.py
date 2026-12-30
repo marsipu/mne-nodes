@@ -626,18 +626,11 @@ class BaseNode(QGraphicsItem):
         return proxy_widget
 
     def _on_proxywidget_resized(self):
-        """Update node geometry and auto-layout after embedded widget resize."""
+        """Update the node after a widget in it was resized."""
         if self.scene() is None or self._drawing:
             return
 
-        old_size = (self.width, self.height)
         self.draw_node()
-        if (self.width, self.height) == old_size:
-            return
-
-        viewer = self.viewer
-        if viewer is not None:
-            viewer.auto_layout_nodes(nodes=list(viewer.nodes.values()))
 
     @staticmethod
     def remove_proxy(proxy) -> None:
@@ -772,20 +765,29 @@ class BaseNode(QGraphicsItem):
         """Draw between the input and output labels, see _lane_width."""
 
     def mousePressEvent(self, event):
-        """Re-implemented to ignore the event when the left mouse button
-        is over the port collision area.
+        """Re-implemented to ignore the event if it started a connection.
+
+        Hovered ports don't tell this, since their labels count as hovered too.
 
         Parameters
         ----------
         event : QtWidgets.QGraphicsSceneMouseEvent
             Mouse event.
         """
-        if event.button() == Qt.MouseButton.LeftButton:
-            for p in self.inputs + self.outputs:
-                if p.hovered:
-                    event.ignore()
-                    return
+        viewer = self.viewer
+        if viewer is not None and viewer.connecting:
+            event.ignore()
+            return
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        """Re-implemented to keep dragged nodes off other nodes.
+
+        Qt would also move nodes relative to where an earlier drag started, if
+        it missed the end of that drag, which made nodes jump over the canvas.
+        """
+        if self.viewer is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.viewer.drag_nodes(self, event.scenePos())
 
     def mouseReleaseEvent(self, event):
         """Re-implemented to ignore the event when Alt is pressed.
@@ -1045,12 +1047,13 @@ class BaseNode(QGraphicsItem):
         if self.scene() is None:
             logger.warning("Node not in scene.")
             return
-        self._drawing = True
+        drawing, self._drawing = self._drawing, True
         try:
             self._update_header()
         finally:
-            self._drawing = False
+            self._drawing = drawing
         width, height, header_height = self.calc_size()
+        grown = width > self._width or height > self._height
         if (width, height, header_height) != (
             self._width,
             self._height,
@@ -1064,3 +1067,5 @@ class BaseNode(QGraphicsItem):
         self.align_ports()
         self.align_widgets()
         self.update()
+        if grown and self.viewer is not None:
+            self.viewer.make_room(self)
