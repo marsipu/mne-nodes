@@ -16,12 +16,43 @@ def _inside(x, y, rects):
     return False
 
 
+def _with_margins(rects, margin):
+    """Return the rectangles enlarged by *margin*, or up to halfway to others.
+
+    So there is always room for pipes between neighboring nodes, which are
+    closer to each other than two margins.
+    """
+    margins = [[margin] * 4 for _ in rects]
+    for index, rect in enumerate(rects):
+        for other_index in range(index):
+            other = rects[other_index]
+            # Free distances to the right, below, to the left and above
+            gaps = (
+                other[0] - rect[2],
+                other[1] - rect[3],
+                rect[0] - other[2],
+                rect[1] - other[3],
+            )
+            gap = max(gaps)
+            if not 0 <= gap < 2 * margin:
+                continue
+            side = gaps.index(gap)
+            # Sides of a rectangle are left, top, right and bottom
+            own, facing = (side + 2) % 4, side
+            margins[index][own] = min(margins[index][own], gap / 2)
+            margins[other_index][facing] = min(margins[other_index][facing], gap / 2)
+    return [
+        (left - m[0], top - m[1], right + m[2], bottom + m[3])
+        for (left, top, right, bottom), m in zip(rects, margins, strict=True)
+    ]
+
+
 def route_orthogonal(start, end, obstacles, source_rect, target_rect, margin=20.0):
     """Find an orthogonal path between an output and an input port.
 
     The path leaves ``start`` to the right and enters ``end`` from the left,
-    keeping ``margin`` distance from all obstacles. It minimizes length plus a
-    penalty for each bend.
+    keeping ``margin`` distance from all obstacles, or less between obstacles
+    close to each other. It minimizes length plus a penalty for each bend.
 
     Parameters
     ----------
@@ -41,12 +72,9 @@ def route_orthogonal(start, end, obstacles, source_rect, target_rect, margin=20.
         The path points including ``start`` and ``end`` or None, if no route
         could be found.
     """
-    rects = [
-        (left - margin, top - margin, right + margin, bottom + margin)
-        for left, top, right, bottom in [*obstacles, source_rect, target_rect]
-    ]
-    exit_point = (max(start[0], source_rect[2]) + margin, start[1])
-    entry_point = (min(end[0], target_rect[0]) - margin, end[1])
+    rects = _with_margins([*obstacles, source_rect, target_rect], margin)
+    exit_point = (max(start[0], rects[-2][2]), start[1])
+    entry_point = (min(end[0], rects[-1][0]), end[1])
     if _inside(*exit_point, rects) or _inside(*entry_point, rects):
         return None
 
@@ -65,14 +93,25 @@ def route_orthogonal(start, end, obstacles, source_rect, target_rect, margin=20.
     target = (x_index[entry_point[0]], y_index[entry_point[1]])
     bend_penalty = margin * 3
 
+    # Steps to the right of and below each grid point which cross an obstacle.
+    # All edges are grid lines, so obstacles cover whole ranges of steps.
+    columns, rows = len(xs), len(ys)
+    blocked_right = [bytearray(columns) for _ in range(rows)]
+    blocked_down = [bytearray(rows) for _ in range(columns)]
+    for left, top, right, bottom in rects:
+        first_column, last_column = x_index[left], x_index[right]
+        first_row, last_row = y_index[top], y_index[bottom]
+        for row in range(first_row + 1, last_row):
+            blocked_right[row][first_column:last_column] = b"\x01" * (
+                last_column - first_column
+            )
+        for column in range(first_column + 1, last_column):
+            blocked_down[column][first_row:last_row] = b"\x01" * (last_row - first_row)
+
     def passable(a, b):
-        # Neighboring grid lines can't enclose an obstacle edge,
-        # so testing both endpoints and the midpoint is sufficient.
-        ax, ay = xs[a[0]], ys[a[1]]
-        bx, by = xs[b[0]], ys[b[1]]
-        return not (
-            _inside(bx, by, rects) or _inside((ax + bx) / 2, (ay + by) / 2, rects)
-        )
+        if a[1] == b[1]:
+            return not blocked_right[a[1]][min(a[0], b[0])]
+        return not blocked_down[a[0]][min(a[1], b[1])]
 
     def heuristic(cell):
         return abs(xs[cell[0]] - entry_point[0]) + abs(ys[cell[1]] - entry_point[1])
@@ -94,7 +133,7 @@ def route_orthogonal(start, end, obstacles, source_rect, target_rect, margin=20.
             if new_direction == direction ^ 1:
                 continue
             nxt = (cell[0] + dx, cell[1] + dy)
-            if not (0 <= nxt[0] < len(xs) and 0 <= nxt[1] < len(ys)):
+            if not (0 <= nxt[0] < columns and 0 <= nxt[1] < rows):
                 continue
             if not passable(cell, nxt):
                 continue
@@ -178,7 +217,20 @@ def _assign_lanes(segments, padding):
     return result
 
 
-def separate_overlaps(paths, padding, max_offset=None, tol=0.5):
+def _room(line, low, high, axis, obstacles):
+    """Return the distance from a segment to the nearest obstacle beside it."""
+    other = 1 - axis
+    return min(
+        (
+            max(rect[axis] - line, line - rect[axis + 2])
+            for rect in obstacles
+            if rect[other] < high and rect[other + 2] > low
+        ),
+        default=math.inf,
+    )
+
+
+def separate_overlaps(paths, padding, max_offset=None, tol=0.5, obstacles=()):
     """Spread overlapping collinear segments of different paths into lanes.
 
     Vertical segments sharing an x-coordinate are moved apart horizontally
@@ -198,6 +250,9 @@ def separate_overlaps(paths, padding, max_offset=None, tol=0.5):
         would exceed it, the padding is reduced for this group.
     tol : float
         Tolerance to consider coordinates equal.
+    obstacles : list of tuple
+        Rectangles ``(left, top, right, bottom)`` the lanes must not reach. The
+        padding is also reduced for groups with little room next to them.
 
     Returns
     -------
@@ -225,10 +280,15 @@ def separate_overlaps(paths, padding, max_offset=None, tol=0.5):
             while stop < len(lines) and lines[stop][0] - lines[start][0] <= tol:
                 stop += 1
             segments = [(low, high, key) for _, low, high, key in lines[start:stop]]
+            limits = {
+                key: 0.8 * _room(line, low, high, axis, obstacles)
+                for line, low, high, key in lines[start:stop]
+            }
+            limit = min(limits.values())
+            if max_offset is not None:
+                limit = min(limit, max_offset)
             for (path_index, index), lane, count in _assign_lanes(segments, padding):
-                step = padding
-                if max_offset is not None and count > 1:
-                    step = min(padding, 2 * max_offset / (count - 1))
+                step = min(padding, 2 * max(limit, 0.0) / (count - 1))
                 offset = (lane - (count - 1) / 2) * step
                 path = paths[path_index]
                 for point_index in (index, index + 1):

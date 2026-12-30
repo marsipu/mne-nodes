@@ -5,6 +5,7 @@ import json
 import mne
 import numpy as np
 import pytest
+from qtpy.QtWidgets import QApplication
 
 from mne_nodes.backend.array_plot import array_plot_module, plot_array
 from mne_nodes.backend.plot_views import DATA, data_type, draw, type_views, view_meta
@@ -107,6 +108,13 @@ def test_plot_node(ct, nodeviewer, spikes_plugin):
     data.connect_to(evoked)
     assert node.view == "Evoked.plot_joint"
     assert not node.input(port_name="events").isVisible()
+    # The row of the view fits the views of the data.
+    nodeviewer.show()
+    new = nodeviewer.add_function_node("plot")
+    QApplication.processEvents()
+    new.input(port_name=DATA).connect_to(evoked)
+    assert new.view_proxy.size().width() > new.view_combo.sizeHint().width()
+    nodeviewer.remove_node(new)
     node.parameter_guis["title"].value = "Joint"
     node.set_view("Evoked.plot_topomap")
     data.disconnect_from(evoked)
