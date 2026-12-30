@@ -1045,11 +1045,11 @@ class BaseNode(QGraphicsItem):
         if self.scene() is None:
             logger.warning("Node not in scene.")
             return
-        self._drawing = True
+        drawing, self._drawing = self._drawing, True
         try:
             self._update_header()
         finally:
-            self._drawing = False
+            self._drawing = drawing
         width, height, header_height = self.calc_size()
         if (width, height, header_height) != (
             self._width,
