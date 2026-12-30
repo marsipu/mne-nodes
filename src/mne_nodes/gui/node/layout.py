@@ -344,6 +344,109 @@ def layered_layout(nodes, edges, x_gap, y_gap, down_stream=True, iterations=300)
     return positions
 
 
+def _distance(rect, other):
+    """Return the free distance between two rectangles, negative if they overlap."""
+    return max(
+        other[0] - rect[2], rect[0] - other[2], other[1] - rect[3], rect[1] - other[3]
+    )
+
+
+def _shifted(rect, dx, dy):
+    return rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy
+
+
+def free_move(rects, obstacles, dx, dy, gap):
+    """Return the part of the move ``(dx, dy)`` which keeps nodes apart.
+
+    The nodes move together. They pass others if they fit at the target.
+    Otherwise they stop next to them and slide along. Nodes which already
+    overlap can be moved apart, and nodes closer than *gap* get no closer.
+
+    Parameters
+    ----------
+    rects, obstacles : list of tuple
+        Rectangles ``(left, top, right, bottom)`` of the moved nodes and of the
+        others.
+    dx, dy : float
+        The wanted move.
+    gap : float
+        The distance to keep.
+    """
+    pairs = [
+        (rect, obstacle, min(gap, distance))
+        for rect in rects
+        for obstacle in obstacles
+        if (distance := _distance(rect, obstacle)) >= 0
+    ]
+    tolerance = 1e-6
+
+    def fits(x, y):
+        return all(
+            _distance(_shifted(rect, x, y), obstacle) >= space - tolerance
+            for rect, obstacle, space in pairs
+        )
+
+    def reach(axis, distance, other_shift):
+        """Limit a move along one axis, after moving along the other one."""
+        shift = (0, other_shift) if axis == 0 else (other_shift, 0)
+        side = 1 - axis
+        for rect, obstacle, space in pairs:
+            moved = _shifted(rect, *shift)
+            if (
+                obstacle[side] - moved[side + 2] >= space - tolerance
+                or moved[side] - obstacle[side + 2] >= space - tolerance
+            ):
+                continue
+            ahead = obstacle[axis] - moved[axis + 2] - space
+            behind = obstacle[axis + 2] - moved[axis] + space
+            if distance > 0 and ahead >= -tolerance:
+                distance = min(distance, max(ahead, 0.0))
+            elif distance < 0 and behind <= tolerance:
+                distance = max(distance, min(behind, 0.0))
+        return distance
+
+    if fits(dx, dy):
+        return dx, dy
+    x_first = reach(0, dx, 0.0)
+    y_first = reach(1, dy, 0.0)
+    moves = [(x_first, reach(1, dy, x_first)), (reach(0, dx, y_first), y_first)]
+    return min(moves, key=lambda move: abs(move[0] - dx) + abs(move[1] - dy))
+
+
+def make_room(rects, fixed, gap):
+    """Return the shifts ``{key: (dx, dy)}`` which clear the rectangle *fixed*.
+
+    Only the nodes which it covers move, down or to the right, and those in
+    their way. All others keep their place.
+
+    Parameters
+    ----------
+    rects : dict
+        Rectangles ``(left, top, right, bottom)`` of all nodes by key.
+    fixed : hashable
+        The key of the node which keeps its place, e.g. because it grew.
+    gap : float
+        The distance of moved nodes to others.
+    """
+    rects = dict(rects)
+    placed = {fixed: rects.pop(fixed)}
+    shifts = {}
+    while covered := [
+        key
+        for key, rect in rects.items()
+        if any(_distance(rect, other) < 0 for other in placed.values())
+    ]:
+        key = min(covered, key=lambda key: (rects[key][1], rects[key][0]))
+        rect = start = rects.pop(key)
+        while blocking := [o for o in placed.values() if _distance(rect, o) < 0]:
+            other = blocking[0]
+            right, down = other[2] + gap - rect[0], other[3] + gap - rect[1]
+            rect = _shifted(rect, *((right, 0) if right < down else (0, down)))
+        placed[key] = rect
+        shifts[key] = rect[0] - start[0], rect[1] - start[1]
+    return shifts
+
+
 def snap_offset(anchor, port_heights, grid, tolerance):
     """Return the shift ``(dx, dy)`` which snaps dropped nodes into place.
 
