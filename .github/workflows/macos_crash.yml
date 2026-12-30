@@ -7,7 +7,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [ dialogs, dialogs2, before, before2 ]
+        variant: [ base, trace, keep_signals, keep_task, gcoff ]
+        pyside: [ PySide6 ]
+        include:
+          - variant: base
+            pyside: PySide6==6.11.1
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -27,36 +31,27 @@ jobs:
         with:
           version: "0.13.8"
       - run: |
-          uv pip install --system --python "${{ steps.python.outputs.python-path }}" PySide6 ".[test]"
-      - name: Repeat until it crashes
-        run: |
-          case "${{ matrix.part }}" in
-            dialogs*) files="tests/test_dialogs.py" ;;
-            *) files="$(ls tests/test_*.py | sort | awk '$0 <= "tests/test_dialogs.py"')" ;;
-          esac
-          end=$((SECONDS + 1200)); n=0
-          while [ $SECONDS -lt $end ]; do
-            n=$((n + 1))
-            python -m pytest -q $files > out.txt 2>&1; code=$?
-            if [ $code -gt 1 ]; then
-              echo "Run $n ended with $code"; tail -150 out.txt; sleep 20
-              for f in ~/Library/Logs/DiagnosticReports/*.ips; do
-                python - "$f" <<'PY'
-          import json, sys
-          head, body = open(sys.argv[1]).read().split("\n", 1)
-          report = json.loads(body)
-          print(report.get("exception"), report.get("termination"), report.get("asi"))
-          images = report["usedImages"]
-          for number, thread in enumerate(report["threads"]):
-              if not (thread.get("triggered") or number == 0):
-                  continue
-              print("THREAD", number, thread.get("name"), "crashed" if thread.get("triggered") else "")
-              for frame in thread["frames"][:60]:
-                  print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("symbolLocation"))
-          PY
-              done
-              exit 1
-            fi
-          done
-          echo "No crash in $n runs"
+          uv pip install --system --python "${{ steps.python.outputs.python-path }}" "${{ matrix.pyside }}" ".[test]"
+      - name: Count the crashes
+        env:
+          VARIANT: ${{ matrix.variant }}
+          PYTHONPATH: .github
         shell: bash {0}
+        run: |
+          python -c "import PySide6; print('PySide', PySide6.__version__)"
+          count() {
+            end=$((SECONDS + $1)); n=0; crashes=0; shift
+            while [ $SECONDS -lt $end ]; do
+              n=$((n + 1))
+              python -m pytest -q -s -p macos_crash_plugin tests/test_dialogs.py "$@" > out.txt 2>&1
+              if [ $? -gt 1 ]; then
+                crashes=$((crashes + 1)); cp out.txt crash.txt
+              fi
+            done
+            echo "RESULT ${{ matrix.variant }} ${{ matrix.pyside }} repeat=$REPEAT: $crashes crashes in $n runs"
+            tail -2 out.txt
+          }
+          REPEAT=300 count 150 -k test_system_info_dialog
+          REPEAT=0 count 240
+          [ -f crash.txt ] && grep -aE "DELETE|Fatal|File|Binary" crash.txt | tail -70 | head -45
+          exit 0
