@@ -36,6 +36,8 @@ authors. Versions up to 0.1.1 are described on the
   plot nodes. Remove report nodes before you open a pipeline there.
 * Older versions of mne-nodes do not know the **plot** node and open pipelines without it.
   Saving the pipeline there removes it.
+* Older versions of mne-nodes do not know the **python_code** node and open pipelines
+  without it. Saving the pipeline there removes it.
 * Older versions of mne-nodes ignore the **Save** and **Show** buttons of plot nodes. The
   pipeline options `save_plots` and `show_plots` had no effect and are removed when a
   pipeline is saved.
@@ -54,6 +56,11 @@ authors. Versions up to 0.1.1 are described on the
 * Arguments accepting data or a setting, e.g. a transformation or `"auto"`, have
   both a port and a field in the node. The field is disabled while the port is
   connected.
+* Write Python code in the new node `python_code`, e.g. to create NumPy arrays. Each name
+  you assign becomes an output when you press **Update outputs**. With the next version
+  of mne-functions, connect arrays to `RawArray`, `EpochsArray` or `EvokedArray` to use
+  them as data of MNE-Python. See
+  [Write code in a node](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#write-code-in-a-node).
 * Functions with `*args` and `**kwargs` work as nodes: connect several outputs to `*args`
   and enter further keyword arguments in a field, e.g. `method_kw` for spectra. See
   [Data types of ports](https://marsipu.github.io/mne-nodes/development/plugin_format.html#data-types-of-ports).

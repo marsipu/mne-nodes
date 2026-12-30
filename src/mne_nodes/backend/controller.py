@@ -37,6 +37,7 @@ from packaging.version import InvalidVersion, Version
 
 import mne_nodes
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.code_node import code_meta, code_nodes
 from mne_nodes.backend.conditions import (
     ALL_TRIALS,
     Condition,
@@ -144,9 +145,13 @@ from mne_nodes.logger import logger
 PIPELINE_FORMAT_VERSION = 2
 
 
+# Classes of nodes named after their function in pipeline files
+NODE_CLASSES = ("FunctionNode", "CommandNode", "PlotNode", "CodeNode")
+
+
 def builtin_nodes() -> dict[str, dict[str, Any]]:
     """Return the configuration of the nodes which are part of mne-nodes."""
-    return {**freesurfer_nodes(), **report_nodes(), **plot_nodes()}
+    return {**freesurfer_nodes(), **report_nodes(), **plot_nodes(), **code_nodes()}
 
 
 # Settings stored in the dataset profile instead of the pipeline file
@@ -3675,7 +3680,7 @@ class Controller:
             self._profile_dirty = True
         node_config = deepcopy(self.get("node_config"))
         for node in node_config.get("nodes", {}).values():
-            if node.get("class") in ("FunctionNode", "CommandNode", "PlotNode"):
+            if node.get("class") in NODE_CLASSES:
                 node["name"] = renamed(node["name"])
         self.set("node_config", node_config)
         if nodes:
@@ -3690,6 +3695,9 @@ class Controller:
                     meta = metadata[name]
                     if meta.get("plot_node"):
                         return self._plot_meta(function_name, meta)
+                    if meta.get("code_node"):
+                        values = self.get("parameters").get(function_name, {})
+                        return code_meta(meta, values)
                     return meta
         raise KeyError(f"Function '{function_name}' not found in function meta.")
 
@@ -3877,8 +3885,8 @@ class Controller:
         metadata = self.get_function_meta(function_name)
         if "command" in metadata:
             raise TypeError("This node runs a command, not a Python function.")
-        is_own = metadata.get("report") or metadata.get("plot_node")
-        if is_own and metadata.get("builtin"):
+        own_nodes = ("report", "plot_node", "code_node")
+        if any(metadata.get(key) for key in own_nodes) and metadata.get("builtin"):
             raise TypeError("This node is part of mne-nodes.")
         plugin_name = self.get_plugin_from_function(function_name)
         name = metadata.get(

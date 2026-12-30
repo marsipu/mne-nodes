@@ -71,6 +71,7 @@ from mne_nodes.gui.gui_theme import font_points, theme_color
 from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.base_node import BaseNode
+from mne_nodes.gui.node.code_node_widget import CodeNode
 from mne_nodes.gui.node.function_node import CommandNode, FunctionNode
 from mne_nodes.gui.node.input_node import InputNode
 from mne_nodes.gui.node.layout import (
@@ -630,6 +631,11 @@ class NodeViewer(QGraphicsView):
             if node_class is PlotNode:
                 # Not the view of an earlier node with this name
                 kwargs.setdefault("view", None)
+            elif node_class is CodeNode:
+                # Not the code of an earlier node with this name
+                parameters = self.ct.get("parameters")
+                if parameters.pop(function_name, None) is not None:
+                    self.ct.set("parameters", parameters)
             node = node_class(self.ct, name=function_name, **kwargs or {})
         else:
             function_name = node.name
@@ -637,18 +643,25 @@ class NodeViewer(QGraphicsView):
             raise ValueError("Function node name cannot be None.")
         self.function_nodes[function_name] = node
         self.add_node(node, pos=pos, connected=connected)
-        for button in (*node.save_buttons.values(), *node.overwrite_buttons.values()):
-            button.toggled.connect(self._update_run_controls)
+        self.watch_save_buttons(node, node.save_buttons)
         if node.files_button is not None:
             node.files_button.toggled.connect(self._update_run_controls)
 
         return node
+
+    def watch_save_buttons(self, node: FunctionNode, outputs) -> None:
+        """Update the run controls when saving of the given outputs is changed."""
+        for name in outputs:
+            for button in (node.save_buttons[name], node.overwrite_buttons[name]):
+                button.toggled.connect(self._update_run_controls)
 
     @staticmethod
     def _node_class(meta: dict) -> type[FunctionNode]:
         """Return the class of the nodes of a function."""
         if meta.get("plot_node"):
             return PlotNode
+        if meta.get("code_node"):
+            return CodeNode
         return CommandNode if "command" in meta else FunctionNode
 
     def open_data_console(self, output=None) -> None:
@@ -756,7 +769,7 @@ class NodeViewer(QGraphicsView):
         ]:
             message = f"Connect the required inputs of {', '.join(missing)} first."
         else:
-            connected = set(self.downstream_nodes([self.input_node]))
+            connected = set(self.downstream_nodes(self.run_starts(), True))
             if idle := [n.name for n in upstream if n not in connected]:
                 message = f"Connect {', '.join(idle)} to the input node first."
             elif conflicts := set(upstream) & set(self.node_routes()[1]):
@@ -1094,6 +1107,7 @@ class NodeViewer(QGraphicsView):
             "FunctionNode": FunctionNode,
             "CommandNode": CommandNode,
             "PlotNode": PlotNode,
+            "CodeNode": CodeNode,
         }
         # A node that cannot be loaded is reported and removed with its connections.
         for node_id, node_info in viewer_dict["nodes"].items():
@@ -1314,7 +1328,7 @@ class NodeViewer(QGraphicsView):
         """Dim the function nodes Run doesn't include, with the reason."""
         if self._input_node is None:
             return
-        connected = set(self.downstream_nodes([self._input_node]))
+        connected = set(self.downstream_nodes(self.run_starts(), True))
         selected = self.ct.get("selected_inputs")
         groups = any(
             names for scope, names in selected.items() if scope in self.ct.scopes
@@ -1572,6 +1586,13 @@ class NodeViewer(QGraphicsView):
                 collected.pop(node, None)
         return list(collected)
 
+    def run_starts(self) -> list[BaseNode]:
+        """Return the nodes a run starts from: the input node and code nodes."""
+        code_nodes = [
+            n for n in self.function_nodes.values() if isinstance(n, CodeNode)
+        ]
+        return [self.input_node, *code_nodes]
+
     def upstream_nodes(self, nodes, include_start=False):
         """Return all nodes upstream of ``nodes`` in depth-first discovery order."""
         return self._collect_nodes(nodes, "in", include_start)
@@ -1749,7 +1770,7 @@ class NodeViewer(QGraphicsView):
             return []
         changed = [
             node
-            for node in self.downstream_nodes([self._input_node])
+            for node in self.downstream_nodes(self.run_starts(), True)
             if isinstance(node, FunctionNode) and node.dirty
         ]
         if not self.ct.get("allow_mixed_parameters"):
@@ -1794,9 +1815,10 @@ class NodeViewer(QGraphicsView):
     def _history_nodes(self, only=None) -> list[HistoryNode]:
         """Describe the function nodes in execution order, or ``only`` some."""
         nodes = []
-        connected = self.downstream_nodes([self._input_node])
+        starts = self.run_starts()
+        connected = self.downstream_nodes(starts, True)
         routes = self.node_routes()[0]
-        for node in self.resolve_execution_order([self._input_node]):
+        for node in self.resolve_execution_order(starts):
             if not isinstance(node, FunctionNode) or (
                 only is not None and node not in only
             ):
@@ -1837,7 +1859,7 @@ class NodeViewer(QGraphicsView):
 
     def run_pipeline(self, *, recording_only: bool = False) -> dict[str, list] | None:
         """Create missing derivatives and update changed results, reusing the rest."""
-        sequence = self._runnable_sequence([self.input_node])
+        sequence = self._runnable_sequence(self.run_starts())
         if sequence is None:
             return None
         plan = self.run_plan()
@@ -1893,7 +1915,7 @@ class NodeViewer(QGraphicsView):
             nodes=self._history_nodes(),
             dirty={
                 node.name
-                for node in self.downstream_nodes([self.input_node])
+                for node in self.downstream_nodes(self.run_starts(), True)
                 if isinstance(node, FunctionNode) and node.dirty
             },
         )
@@ -2020,7 +2042,7 @@ class NodeViewer(QGraphicsView):
             return {"file": [], "group": []}
         selected = set(changed)
         self._include_required_dependencies(selected)
-        return self.start_nodes([self.input_node], execution_nodes=selected)
+        return self.start_nodes(self.run_starts(), execution_nodes=selected)
 
     def _runnable_sequence(self, nodes, execution_nodes=None):
         """Return the node sequence, or warn about missing inputs and return None."""

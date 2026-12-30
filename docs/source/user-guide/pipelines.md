@@ -122,6 +122,42 @@ The node offers this view for outputs it knows no other type for. An array named
 result of MNE-Python, e.g. `power` or `evoked`, gets the views of this type, so give outputs
 of your own functions other names.
 
+### Write code in a node
+
+To create data or to try something without writing a plugin, add the node **python_code**
+from the category **Code** and write Python code in it, e.g.:
+
+```python
+import mne
+import numpy as np
+
+sfreq = 100
+_times = np.arange(10 * sfreq) / sfreq
+data = np.sin(2 * np.pi * 10 * _times)[np.newaxis]
+info = mne.create_info(["sine"], sfreq, "eeg")
+```
+
+Press **Update outputs** below the code. Each name you assign becomes an output, here
+`sfreq`, `data` and `info`. Imports, functions, loop variables and names starting with an
+underscore are left out. This only reads the code, it runs with the pipeline. Press the
+button again when you assign other names. Connections of names which are still assigned
+stay.
+
+The outputs can be connected to any input, as their type is only known when the code ran.
+To use arrays in nodes for MNE-Python data, connect them to `RawArray`, `EpochsArray` or
+`EvokedArray` of the mne-functions plugin, with the `info` from your code, from the node
+`create_info` or from your recordings. A 2D array of shape (channels, times) becomes raw or
+evoked data, a 3D array of shape (epochs, channels, times) becomes epochs.
+
+The code has no inputs. It runs once for each selected recording, so select at least one,
+also if the code doesn't use it. Double-click the node to edit the code in a larger window.
+An output can be saved if mne-nodes knows how to save data with its name, e.g. `info`
+or `evoked`.
+
+!!! warning
+    The code of a pipeline runs with all your permissions. Read it before you run a
+    pipeline you got from others.
+
 ### Compare analysis routes
 
 Connect several outputs of the same data type to one input to compare

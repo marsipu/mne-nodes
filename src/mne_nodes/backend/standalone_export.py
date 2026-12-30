@@ -25,6 +25,7 @@ from pathlib import Path
 from mne_nodes.backend.array_plot import ARRAY_VIEW, array_plot_code
 from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, _Statement
+from mne_nodes.backend.code_node import CODE, code_function
 from mne_nodes.backend.conditions import ALL_TRIALS, Condition, condition_parameter
 from mne_nodes.backend.coregistration import find_trans
 from mne_nodes.backend.function_calls import call_arguments
@@ -401,6 +402,7 @@ class StandaloneCodeGenerator(CodeGenerator):
         self._callables: dict[str, str] = {}
         # Code of functions written into the script
         self._embedded: list[str] = []
+        self._node_code: list[str] = []
         self._tables: dict[str, dict] = {key: {} for key in TABLES}
         self._lookups: set[str] = set()
         self._renamed_events: dict[str, dict] = {}
@@ -449,6 +451,17 @@ class StandaloneCodeGenerator(CodeGenerator):
                     parameters = self.ct.func_parameters(name)
                     x = "x" if node["inputs"].get("x") else None
                     self._embedded.append(array_plot_code(function, parameters, "y", x))
+                elif meta.get("code_node"):
+                    self._callables[name] = function = f"run_{node_identifier(name)}"
+                    code = self.ct.parameter(CODE, name)
+                    try:
+                        added = code_function(function, code, list(meta["outputs"]))
+                    except (SyntaxError, ValueError) as error:
+                        self._problems.append(
+                            f"The code of '{name}' can't be exported: {error}"
+                        )
+                    else:
+                        self._node_code.append(added)
                 elif receiver_input(meta) is None:
                     self._callables[name] = self._function_reference(name, meta)
         code = super().generate_code()
@@ -1135,7 +1148,7 @@ class StandaloneCodeGenerator(CodeGenerator):
 
     def _arguments(self, name: str, meta: dict, values: dict[str, str]) -> list[str]:
         """Return the code of the arguments, by position if the function needs it."""
-        if meta.get("callable_name") == ARRAY_VIEW:
+        if meta.get("callable_name") == ARRAY_VIEW or meta.get("code_node"):
             return [f"{key}={value}" for key, value in values.items()]
         is_method = receiver_input(meta) is not None
         positional, keywords = call_arguments(
@@ -1150,7 +1163,7 @@ class StandaloneCodeGenerator(CodeGenerator):
         self, name: str, meta: dict, selecting, connected
     ) -> dict[str, str]:
         """Return the code of the parameters that differ from their default."""
-        if meta.get("callable_name") == ARRAY_VIEW:
+        if meta.get("callable_name") == ARRAY_VIEW or meta.get("code_node"):
             # They are written into its function.
             return {}
         function = self._function(name, meta)
@@ -1270,9 +1283,11 @@ class StandaloneCodeGenerator(CodeGenerator):
             lines.append("\n# Show figures without stopping the script.\nplt.ion()\n")
         for helper in helpers:
             lines.append("\n" + HELPERS[helper])
-        lines += [f"\n\n{code}" for code in self._embedded]
+        lines += [f"\n\n{code}" for code in (*self._embedded, *self._node_code)]
         # Two blank lines follow functions.
-        return "".join(lines) + ("\n" if helpers or self._embedded else "")
+        return "".join(lines) + (
+            "\n" if helpers or self._embedded or self._node_code else ""
+        )
 
     def _needs_subjects_dir(self) -> bool:
         return bool(

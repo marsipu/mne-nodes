@@ -273,32 +273,7 @@ class FunctionNode(BaseNode):
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
         self.create_inputs(func_meta["inputs"], old_ids)
-        for output_name, output_kwargs in func_meta["outputs"].items():
-            accepted_ports = _accepted_ports(output_name, output_kwargs)
-            if output_name == "raw":
-                accepted_ports += [*ct.raw_datatypes]
-            optional = output_kwargs.get("optional", False)
-            port = self.add_output(
-                output_name,
-                multi_connection=True,
-                accepted_ports=accepted_ports,
-                optional=optional,
-                old_id=old_ids.get(("out", output_name)),
-                types=output_kwargs.get("types"),
-                same_as=output_kwargs.get("same_as"),
-            )
-            port.optional = optional
-            port.setToolTip(port_tooltip(output_kwargs))
-            if ct.find_io(
-                "write",
-                [
-                    output_name,
-                    *output_kwargs["accepted_ports"],
-                    *(output_kwargs.get("types") or []),
-                ],
-                output_kwargs.get("write"),
-            ):
-                self._add_output_bar(output_name)
+        self.create_outputs(func_meta["outputs"], old_ids)
         if offers_figures(self.name, func_meta):
             port = self.add_output(
                 FIGURES,
@@ -374,6 +349,44 @@ class FunctionNode(BaseNode):
             port.types = input_kwargs.get("types") or []
             port.optional = input_kwargs.get("optional", False)
             port.setToolTip(port_tooltip(input_kwargs))
+
+    def create_outputs(self, outputs: dict, old_ids: dict | None = None) -> None:
+        """Add the ports of the outputs in their order, and remove others."""
+        old_ids = old_ids or {}
+        existing = {port.name: port for port in self.outputs}
+        for name in existing.keys() - outputs.keys():
+            self.remove_port(port=existing[name])
+            self.save_buttons.pop(name, None)
+            self.overwrite_buttons.pop(name, None)
+            if name in self.output_bars:
+                self.remove_proxy(self.output_bars.pop(name))
+        for name, meta in outputs.items():
+            if name in existing:
+                continue
+            accepted_ports = _accepted_ports(name, meta)
+            if name == "raw":
+                accepted_ports += [*self.ct.raw_datatypes]
+            optional = meta.get("optional", False)
+            port = self.add_output(
+                name,
+                multi_connection=True,
+                accepted_ports=accepted_ports,
+                optional=optional,
+                old_id=old_ids.get(("out", name)),
+                types=meta.get("types"),
+                same_as=meta.get("same_as"),
+            )
+            port.optional = optional
+            port.setToolTip(port_tooltip(meta))
+            candidates = [name, *meta["accepted_ports"], *(meta.get("types") or [])]
+            if self.ct.find_io("write", candidates, meta.get("write")):
+                self._add_output_bar(name)
+        order = list(outputs)
+        self._outputs = type(self._outputs)(
+            sorted(self._outputs.items(), key=lambda item: order.index(item[1].name))
+        )
+        if self.scene() is not None:
+            self.draw_node()
 
     def _create_parameters(self) -> None:
         """Show the parameters in the node."""

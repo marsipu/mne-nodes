@@ -30,6 +30,7 @@ from mne_bids import get_bids_path_from_fname
 import mne_nodes
 from mne_nodes.backend import process_log, run_status
 from mne_nodes.backend.bids_mapping import bids_label
+from mne_nodes.backend.code_node import run_code
 from mne_nodes.backend.conditions import (
     ConditionResults,
     _per_condition,
@@ -558,6 +559,8 @@ class Pipeline:
         if meta.get("plot_node"):
             plugin = ct.plugins.get(meta.get("plugin"))
             return partial(draw, meta, view_function(meta, plugin))
+        if meta.get("code_node"):
+            return partial(run_code, outputs=list(meta["outputs"]))
         callable_name = meta.get("callable_name", re.sub(r"-\d+$", "", name))
         if meta.get("class_name") is not None:
             # Called on the instance passed for the class, e.g. "raw".
