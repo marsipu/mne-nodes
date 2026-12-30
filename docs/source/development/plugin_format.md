@@ -117,6 +117,10 @@ data types in `types`:
 * The type `any` fits to everything. Use `"types": ["any"]` for an input accepting any
   data, or an output whose type isn't known. An empty list as `accepted_ports` only
   accepts the name of the port.
+* An input named like an argument `*args` of the function gets a list, whose elements are
+  passed one by one. Set `list` and `all_routes` to connect several outputs to it.
+* A parameter named like an argument `**kwargs` with a `DictGui` holds further keyword
+  arguments, e.g. `{"n_jobs": 2}`.
 
 An argument in both `inputs` and `parameters` takes connected data or a value
 entered in the node, e.g. `trans` a transformation or `"fsaverage"`. The

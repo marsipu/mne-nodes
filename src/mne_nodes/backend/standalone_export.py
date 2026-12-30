@@ -27,6 +27,7 @@ from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, _Statement
 from mne_nodes.backend.conditions import ALL_TRIALS, Condition, condition_parameter
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.function_calls import call_arguments
 from mne_nodes.backend.function_meta import FIGURES
 from mne_nodes.backend.html_report import REPORT_SUFFIX
 from mne_nodes.backend.io_registry import resolve_function_object
@@ -905,7 +906,7 @@ class StandaloneCodeGenerator(CodeGenerator):
                 function = f"{values.pop(receiver)}.{method.split('.')[-1]}"
             else:
                 function = self._callables[name]
-            args = [f"{k}={v}" for k, v in {**values, **parameters}.items()]
+            args = self._arguments(name, meta, {**values, **parameters})
             if subject_level:
                 self._use("once")
                 function, args = "once", [literal(name), function, *args]
@@ -1126,22 +1127,46 @@ class StandaloneCodeGenerator(CodeGenerator):
             "source": source,
         }
 
+    def _function(self, name: str, meta: dict):
+        """Return the function of a node."""
+        attribute = meta.get("callable_name", self.base_func_name(name))
+        plugin = self.ct.plugins.get(meta.get("plugin"))
+        return resolve_function_object(meta, attribute, plugin)
+
+    def _arguments(self, name: str, meta: dict, values: dict[str, str]) -> list[str]:
+        """Return the code of the arguments, by position if the function needs it."""
+        if meta.get("callable_name") == ARRAY_VIEW:
+            return [f"{key}={value}" for key, value in values.items()]
+        is_method = receiver_input(meta) is not None
+        positional, keywords = call_arguments(
+            self._function(name, meta), values, is_method
+        )
+        return [
+            *(f"{'*' * unpack}{values[key]}" for key, unpack in positional),
+            *(f"{key}={value}" for key, value in keywords.items()),
+        ]
+
     def _parameters(
         self, name: str, meta: dict, selecting, connected
     ) -> dict[str, str]:
         """Return the code of the parameters that differ from their default."""
-        attribute = meta.get("callable_name", self.base_func_name(name))
-        if attribute == ARRAY_VIEW:
+        if meta.get("callable_name") == ARRAY_VIEW:
             # They are written into its function.
             return {}
-        plugin = self.ct.plugins.get(meta.get("plugin"))
-        function = resolve_function_object(meta, attribute, plugin)
+        function = self._function(name, meta)
         try:
             signature = inspect.signature(function).parameters
         except (TypeError, ValueError):
             signature = {}
         code = {}
-        for key, value in self.ct.func_parameters(name, connected).items():
+        parameters = self.ct.func_parameters(name, connected)
+        try:
+            positional, keywords = call_arguments(function, parameters)
+        except ValueError as error:
+            self._problems.append(f"{name}: {error}")
+            return {}
+        parameters = {**{key: parameters[key] for key, _ in positional}, **keywords}
+        for key, value in parameters.items():
             if key == selecting or (key == VIEW and meta.get("plot_node")):
                 continue
             default = getattr(signature.get(key), "default", inspect.Parameter.empty)

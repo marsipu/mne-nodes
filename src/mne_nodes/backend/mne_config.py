@@ -371,9 +371,14 @@ def _io_function(port, entries, config, save_methods=None):
             }
             for name in sorted((save_methods or {}).get(port, ()))
         ]
-        # The kind of object is given by the classes among its names.
+        # The kind of object is given by the classes among its names. Classes like
+        # EvokedArray only create the data of another class.
         kinds = {
-            frozenset(n for n in e["primary_names"] + e["aliases"] if n in class_alias)
+            frozenset(
+                name.removesuffix("array") or name
+                for name in e["primary_names"] + e["aliases"]
+                if name in class_alias
+            )
             for e in candidates
         }
         objects = {

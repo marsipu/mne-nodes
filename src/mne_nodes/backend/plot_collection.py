@@ -21,6 +21,7 @@ from pathlib import Path
 
 from mne_nodes.backend import process_log
 from mne_nodes.backend.figures_3d import figures_in
+from mne_nodes.backend.function_calls import call_function
 from mne_nodes.backend.held_plots import is_holding, set_repeated
 from mne_nodes.backend.pipeline_utils import open_plot_windows
 from mne_nodes.backend.plot_images import keep_plot
@@ -403,7 +404,7 @@ def call_plotting(function, arguments: dict, receiver: str | None = None):
     kwargs = dict(arguments)
     if receiver is not None:
         function = getattr(kwargs.pop(receiver), function)
-    result = function(**kwargs)
+    result = call_function(function, kwargs)
     if _collection is not None:
         _collection.remember_call(arguments, result)
     return result

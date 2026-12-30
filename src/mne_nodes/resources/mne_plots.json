@@ -393,6 +393,8 @@
   "contours",
   "coregistration",
   "ems",
+  "epochsarray",
+  "evokedarray",
   "evokedfield",
   "figureclosing",
   "filterestimator",
@@ -405,6 +407,7 @@
   "linearmodel",
   "playbackspeed",
   "psdestimator",
+  "rawarray",
   "receptivefield",
   "report",
   "scaler",
@@ -838,6 +841,11 @@
      "default": 1,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -1082,6 +1090,11 @@
      "default": null,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -1166,6 +1179,11 @@
      "gui": "IntGui",
      "default": null,
      "none_select": true,
+     "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
      "advanced": true
     }
    }
@@ -1994,6 +2012,11 @@
      "default": 1,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -2238,6 +2261,11 @@
      "default": null,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -2322,6 +2350,11 @@
      "gui": "IntGui",
      "default": null,
      "none_select": true,
+     "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
      "advanced": true
     }
    }
@@ -4112,6 +4145,11 @@
      "default": 1,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -4356,6 +4394,11 @@
      "default": null,
      "none_select": true,
      "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
+     "advanced": true
     }
    }
   },
@@ -4440,6 +4483,11 @@
      "gui": "IntGui",
      "default": null,
      "none_select": true,
+     "advanced": true
+    },
+    "method_kw": {
+     "gui": "DictGui",
+     "default": {},
      "advanced": true
     }
    }
@@ -7550,6 +7598,10 @@
       1,
       0.6
      ]
+    },
+    "kwargs": {
+     "gui": "DictGui",
+     "default": {}
     }
    },
    "argument": "stcs"

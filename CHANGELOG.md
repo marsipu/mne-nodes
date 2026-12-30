@@ -54,6 +54,9 @@ authors. Versions up to 0.1.1 are described on the
 * Arguments accepting data or a setting, e.g. a transformation or `"auto"`, have
   both a port and a field in the node. The field is disabled while the port is
   connected.
+* Functions with `*args` and `**kwargs` work as nodes: connect several outputs to `*args`
+  and enter further keyword arguments in a field, e.g. `method_kw` for spectra. See
+  [Data types of ports](https://marsipu.github.io/mne-nodes/development/plugin_format.html#data-types-of-ports).
 * Choose colormaps from a list of names, or type another one.
 * Plot any data with the new node `plot`. It recognizes the type of the connected data,
   offers the views for it and shows their inputs and parameters, so you no longer need to

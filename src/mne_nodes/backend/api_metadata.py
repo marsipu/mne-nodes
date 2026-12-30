@@ -388,6 +388,25 @@ class ApiMetadataBuilder:
             config["all_conditions"] = not group
         return config
 
+    def several_input(
+        self, name: str, type_name: str | None, target: str
+    ) -> dict[str, Any]:
+        """Return the input for the data of an argument like ``*args``."""
+        parsed = parse_docstring_type(type_name)
+        classes = [t for t in parsed["types"] if t not in default_type_guis]
+        types = [self._class_type(t) for t in classes]
+        arrays = [*parsed["types"], *parsed["elements"].get("list", [])]
+        if "array" in arrays and not types:
+            types = ["array"]
+        return {
+            "accepted_ports": [name],
+            "optional": False,
+            "types": types or [ANY],
+            "list": True,
+            "all_routes": True,
+            "all_conditions": target != "group",
+        }
+
     def _widget_types(self, name: str, parsed: dict[str, Any], port: bool) -> list[str]:
         """Return the types of an argument that can be entered in a widget."""
         types = [t for t in parsed["types"] if t in default_type_guis and t != "object"]
@@ -898,6 +917,14 @@ def needs_freesurfer(function: Any, _checked: set | None = None) -> bool:
     )
 
 
+def _renamed(port: dict[str, Any], name: str, new_name: str) -> dict[str, Any]:
+    """Return an output with another name, also as data type named after it."""
+    port = {**port, "accepted_ports": [new_name]}
+    if "types" in port:
+        port["types"] = [new_name if t == name.lower() else t for t in port["types"]]
+    return port
+
+
 def _build_api_config(
     builder: ApiMetadataBuilder,
     module_name: str,
@@ -969,12 +996,14 @@ def _build_api_config(
     for index, param in enumerate(parameters):
         if class_name and index == 0:
             continue
-        if param.kind in (
-            inspect.Parameter.VAR_POSITIONAL,
-            inspect.Parameter.VAR_KEYWORD,
-        ):
-            config["inputs"].pop(param.name, None)
-            config["parameters"].pop(param.name, None)
+        if param.kind is param.VAR_KEYWORD:
+            # Entered as a dict, see ``call_arguments``
+            config["parameters"][param.name] = {"gui": "DictGui", "default": {}}
+            continue
+        if param.kind is param.VAR_POSITIONAL:
+            config["inputs"][param.name] = builder.several_input(
+                param.name, documented.get(f"*{param.name}"), config["target"]
+            )
             continue
         if not documented.get(param.name):
             config["inputs"].pop(param.name, None)
@@ -997,7 +1026,19 @@ def _build_api_config(
             )
             builder.get_param_config(doc_param, signature, config)
     if outputs is not None:
-        config["outputs"] = {output: {"accepted_ports": [output]} for output in outputs}
+        # The placeholder selects or renames them, the documentation tells their type.
+        documented_outputs = config["outputs"]
+        if len(documented_outputs) == len(outputs):
+            documented_outputs = {
+                output: documented_outputs.get(output) or _renamed(port, name, output)
+                for output, (name, port) in zip(
+                    outputs, documented_outputs.items(), strict=True
+                )
+            }
+        config["outputs"] = {
+            output: documented_outputs.get(output, {"accepted_ports": [output]})
+            for output in outputs
+        }
     if class_name is None and needs_freesurfer(obj):
         config["uses_freesurfer"] = True
         if config["parameters"].pop("subject", None) is not None:
