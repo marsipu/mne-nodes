@@ -8,18 +8,18 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from qtpy.QtCore import QObject, Qt, QTimer, Signal
+from qtpy.QtCore import Qt, QTimer
 from qtpy.QtGui import QFontInfo
 from qtpy.QtWidgets import QApplication, QPushButton, QTextEdit, QWidget
 
 import mne_nodes
-from mne_nodes.backend import issue_reporting
+from mne_nodes.backend import issue_reporting, system_info
 from mne_nodes.backend.distribution_info import readme_sections
+from mne_nodes.backend.performance import Measurements, measurements_path
 from mne_nodes.gui import dialogs
 from mne_nodes.gui.dialogs import (
     ErrorDialog,
     ProgressDialog,
-    SysInfoMsg,
     error_dialog,
     issue_report_dialog,
 )
@@ -29,6 +29,7 @@ from mne_nodes.gui.dialogs.about_dialog import (
     LicensesDialog,
 )
 from mne_nodes.gui.dialogs.issue_report_dialog import ISSUE_URL, IssueReportDialog
+from mne_nodes.gui.dialogs.system_info_dialog import SystemInfoDialog
 from mne_nodes.gui.gui_theme import CODE_FONT_FAMILY, FONT_LICENSES
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
@@ -478,7 +479,6 @@ def test_apply_parameters_discovers_recordings_with_analysis_copy(qtbot, monkeyp
 
 def test_dialog_exports_and_progress(qtbot):
     assert dialogs.ErrorDialog is error_dialog.ErrorDialog
-    assert dialogs.SysInfoMsg.__module__.endswith(".sys_info_msg")
     assert dialogs.ProgressDialog.__module__.endswith(".progress_dialog")
     assert dialogs.show_error_dialog is error_dialog.show_error_dialog
     parent = QWidget()
@@ -506,17 +506,44 @@ def test_dialog_exports_and_progress(qtbot):
     assert progress.progress_bar.value() == 2
 
 
-def test_sys_info_dialog_still_receives_stdout(qtbot, monkeypatch):
-    class StreamSignal(QObject):
-        text_written = Signal(str)
+def test_system_info_dialog(qtbot, monkeypatch, tmp_path):
+    """The dialog shows mne.sys_info by section and the measurements, if any."""
 
-    stream = StreamSignal()
-    with monkeypatch.context() as context:
-        context.setattr("sys.stdout", SimpleNamespace(signal=stream))
-        dialog = SysInfoMsg(None)
-    qtbot.addWidget(dialog)
-    stream.text_written.emit("System info")
-    assert dialog.show_widget.toPlainText() == "System info"
+    def sys_info(*, fid, **_):
+        fid.write(
+            "Platform             Windows-11\n\nCore\n + mne               1.13.2\n"
+            " + numpy             2.5.5 (OpenBLAS 0.3)\n\nNumerical (optional)\n"
+            " - unavailable       python-picard, cupy\n"
+        )
+
+    monkeypatch.setattr(system_info.mne, "sys_info", sys_info)
+    settings = SimpleNamespace(settings_path=tmp_path / "settings.json")
+
+    def shown():
+        dialog = SystemInfoDialog(settings)
+        qtbot.addWidget(dialog)
+        qtbot.waitUntil(lambda: dialog._task is None)
+        return dialog
+
+    dialog = shown()
+    info = dialog.tree.model._data
+    assert info["System"]["Platform"] == "Windows-11"
+    assert info["Core"] == {"mne": "1.13.2", "numpy": "2.5.5 (OpenBLAS 0.3)"}
+    assert info["Numerical (optional)"] == {"Not installed": "python-picard, cupy"}
+    assert dialog.table.isHidden()
+
+    Measurements(measurements_path(settings)).add(
+        [
+            {"function": "plugin.step", "seconds": seconds, "memory": 1024**3}
+            for seconds in (1, 2, 6)
+        ]
+        # The start of a process has no memory.
+        + [{"function": "(start)", "seconds": 5}]
+    )
+    dialog = shown()
+    assert not dialog.table.isHidden()
+    rows = dialog.table.dataframe.set_index("Function")
+    assert list(rows.loc["plugin.step"]) == [3, 2, 1]
 
 
 def test_show_error_dialog_without_application(monkeypatch):

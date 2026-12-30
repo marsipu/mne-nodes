@@ -41,6 +41,7 @@ Check the box to add anonymized system information, the installation method
 (for example the standalone application or a conda environment), loaded
 plugins, and a dataset summary to the report. These diagnostics help to
 reproduce the error, so without them, you are asked to confirm the report.
+**About > About this system** shows your device and the installed packages.
 
 Before choosing **Copy report and open GitHub**, remove private details in the
 report preview. The issue title is the error type and message, which you can

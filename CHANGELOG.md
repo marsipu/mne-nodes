@@ -182,6 +182,8 @@ authors. Versions up to 0.1.1 are described on the
 * `recon-all` is a built-in node, so FreeSurfer reconstructions need no plugin. It is
   skipped for subjects that already have a finished reconstruction. See
   [Run FreeSurfer](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
+* **About > About this system** shows your device, the versions of the installed packages
+  and the time and memory measured for nodes in earlier runs.
 * Delete FreeSurfer subjects with **Delete selected...** in the **Reconstructions**
   tab of **BIDS > FreeSurfer and coregistration...**. See
   [Use existing reconstructions](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#use-existing-reconstructions).
@@ -196,6 +198,7 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Changed
 
+* The **Help** menu is now called **About**.
 * Recordings are selected in the same tree everywhere, also for condition sets and custom
   groups, instead of by BIDS entities in a separate view. Use **Group by** and check a
   branch, e.g. a session. If no recordings are selected, this is highlighted. A new

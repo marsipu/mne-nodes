@@ -3,7 +3,6 @@ import sys
 from functools import partial
 from pathlib import Path
 
-import mne
 from qtpy.QtCore import QMimeData, QProcess, QSignalBlocker, Qt, QTimer, QUrl, Signal
 from qtpy.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox, QWidget
@@ -32,7 +31,7 @@ from mne_nodes.backend.standalone_export import StandaloneCodeGenerator
 from mne_nodes.gui.background_task import BackgroundTask, UIProgress
 from mne_nodes.gui.colors import refresh_datatype_colors
 from mne_nodes.gui.console import ConsoleDock, ConsoleWidget
-from mne_nodes.gui.dialogs import ErrorDialog, SysInfoMsg
+from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.about_dialog import AboutDialog
 from mne_nodes.gui.dialogs.add_plugin_dialog import AddPluginDialog
 from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
@@ -43,6 +42,7 @@ from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
 from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.gui.dialogs.settings_dialog import SettingsDlg
+from mne_nodes.gui.dialogs.system_info_dialog import SystemInfoDialog
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
     get_user_input,
@@ -335,7 +335,7 @@ class MainWindow(QMainWindow):
         settings_action.triggered.connect(self.show_settings)
         single_actions.addAction(settings_action)
 
-        # Help Menu
+        # About Menu
         welcome_tour_action = QAction(
             "&Restart Welcome Tour",
             parent=self,
@@ -343,8 +343,8 @@ class MainWindow(QMainWindow):
             statusTip="Start the welcome tour again with an example dataset.",
         )
         welcome_tour_action.triggered.connect(self.restart_welcome_tour)
-        help_menu = self.menuBar().addMenu("&Help")
-        help_menu.addAction(welcome_tour_action)
+        about_menu = self.menuBar().addMenu("&About")
+        about_menu.addAction(welcome_tour_action)
         documentation_action = QAction(
             "&Documentation",
             parent=self,
@@ -352,7 +352,7 @@ class MainWindow(QMainWindow):
             statusTip="Open the mne-nodes online documentation.",
         )
         documentation_action.triggered.connect(self.open_documentation)
-        help_menu.addAction(documentation_action)
+        about_menu.addAction(documentation_action)
         about_action = QAction(
             "&About mne-nodes",
             parent=self,
@@ -361,7 +361,17 @@ class MainWindow(QMainWindow):
             menuRole=QAction.MenuRole.AboutRole,
         )
         about_action.triggered.connect(self.show_about)
-        help_menu.addAction(about_action)
+        about_menu.addAction(about_action)
+        system_action = QAction(
+            "About this &system",
+            parent=self,
+            icon=icon("system"),
+            statusTip="Show the device, installed packages and measured nodes.",
+            # On macOS, Qt would take it for the action about the application.
+            menuRole=QAction.MenuRole.NoRole,
+        )
+        system_action.triggered.connect(self.show_system_info)
+        about_menu.addAction(system_action)
 
         # Pipeline Menu
         single_actions.addAction(exit_action)
@@ -545,7 +555,7 @@ class MainWindow(QMainWindow):
         try:
             tour = start_welcome_tour(ct, self)
         except Exception:  # noqa: BLE001
-            # The tour can be restarted from the help menu.
+            # The tour can be restarted from the About menu.
             ErrorDialog(get_exception_tuple(), self, "Welcome tour failed").exec()
             # The demo pipeline may already be open.
             if ct.config_path != config_before:
@@ -1036,9 +1046,9 @@ class MainWindow(QMainWindow):
         """Open the about dialog of mne-nodes."""
         AboutDialog(self).open()
 
-    def show_sys_info(self):
-        SysInfoMsg(self).show()
-        mne.sys_info()
+    def show_system_info(self) -> None:
+        """Open the dialog about the device and the installed packages."""
+        SystemInfoDialog(self.settings, self).open()
 
     # ------------------------------------------------------------------
     # Events
