@@ -2053,8 +2053,7 @@
     "sfreq": {
      "types": [
       "float",
-      "combo",
-      "str"
+      "combo"
      ],
      "gui": "MultiTypeGui",
      "type_kwargs": {
@@ -2163,7 +2162,6 @@
     },
     "picks": {
      "types": [
-      "list",
       "list",
       "slice"
      ],
@@ -2400,6 +2398,10 @@
   },
   "read_epochs": {
    "parameters": {
+    "fname": {
+     "gui": "PathGui",
+     "default": ""
+    },
     "proj": {
      "types": [
       "bool",
@@ -2561,7 +2563,6 @@
      "types": [
       "int",
       "str",
-      "list",
       "list"
      ],
      "gui": "MultiTypeGui",
@@ -2612,7 +2613,6 @@
      "types": [
       "int",
       "str",
-      "list",
       "list"
      ],
      "gui": "MultiTypeGui",

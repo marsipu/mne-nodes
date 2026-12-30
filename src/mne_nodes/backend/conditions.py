@@ -36,6 +36,8 @@ from typing import Any
 from mne_bids import BIDSPath
 
 from mne_nodes.backend.bids_mapping import bids_label
+from mne_nodes.backend.current_call import condition_call
+from mne_nodes.backend.plot_collection import call_plotting, plot_labels
 from mne_nodes.backend.recording_selection import RecordingSelection
 from mne_nodes.logger import logger
 
@@ -236,6 +238,10 @@ def condition_label(name: str) -> str:
     return label + hashlib.sha256(name.encode("utf-8")).hexdigest()[:6]
 
 
+class RouteResults(dict):
+    """The data of converging routes by route name, see ``routes``."""
+
+
 class ConditionResults(dict):
     """The results of a node per condition name.
 
@@ -281,6 +287,17 @@ def all_conditions(value):
     return ConditionResults({name: _of_condition(value, name) for name in names})
 
 
+def as_list(value) -> list:
+    """Return data as a list, e.g. for an argument taking several evoked.
+
+    The data of routes and conditions, a dict each, is put in one list.
+    """
+    if isinstance(value, ConditionResults | RouteResults):
+        return [item for data in value.values() for item in as_list(data)]
+    # Not lists with more information, e.g. SourceSpaces
+    return list(value) if type(value) in (list, tuple) else [value]
+
+
 def call_per_condition(
     function,
     inputs: dict[str, Any],
@@ -289,6 +306,7 @@ def call_per_condition(
     condition_parameter: str | None = None,
     combined: tuple[str, ...] | list[str] = (),
     receiver: str | None = None,
+    listed: list[str] | tuple[str, ...] = (),
     n_outputs: int = 1,
 ):
     """Call a function once per condition.
@@ -311,6 +329,8 @@ def call_per_condition(
         ``ConditionResults``, e.g. for a comparison plot.
     receiver : str | None
         The input whose method ``function`` names.
+    listed : list of str
+        Inputs getting their data as a list, see ``as_list``.
     n_outputs : int
         The number of values the function returns.
 
@@ -343,12 +363,11 @@ def call_per_condition(
                     f"{len(kwargs[name])} of {len(value)} group members have the "
                     f"condition {condition.name}, the others are left out."
                 )
+        kwargs.update({name: as_list(kwargs[name]) for name in listed})
         if condition_parameter is not None:
             kwargs[condition_parameter] = condition
-        if receiver is not None:
-            result = getattr(kwargs.pop(receiver), function)(**kwargs)
-        else:
-            result = function(**kwargs)
+        with condition_call(condition), plot_labels(Condition=condition.name):
+            result = call_plotting(function, kwargs, receiver)
         values = result if n_outputs > 1 else (result,)
         for output, value in zip(results, values, strict=True):
             output[condition.name] = value

@@ -8,6 +8,22 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Compatibility
 
+* Ports in plugin configurations can have the new keys `types`, `same_as` and
+  `list`, and an argument can be both an input and a parameter, see
+  [Data types of ports](https://marsipu.github.io/mne-nodes/development/plugin_format.html#data-types-of-ports).
+  Existing configurations work as before. The type `any` marks ports for data of any
+  type. Older versions of mne-nodes ignore the
+  new keys and connect ports by their names only, so plugins using them should
+  require this version.
+* Connections in existing pipelines are kept if their data types fit. If a newer
+  version of a plugin sets data types which exclude a connection, it is removed
+  on loading and a message names it.
+* mne-nodes requires MNE-Python 1.13 or later.
+* Saved results of nodes that use the FreeSurfer subject or the head-to-MRI
+  transformation, and of the nodes after them, are computed again once, unless you
+  allow mixed parameters. Results of earlier versions don't tell which brain and
+  transformation they used. If you open the dataset with an earlier version of mne-nodes,
+  it computes these results again too.
 * The parameter `overwrite` of nodes only writing files of a FreeSurfer subject,
   e.g. `watershed_bem`, is replaced by the **Overwrite files** button. Pipelines
   with this parameter turned on open with the button turned on. Older versions of
@@ -16,17 +32,103 @@ authors. Versions up to 0.1.1 are described on the
   current `mne-functions` plugin provides `make_watershed_bem`. Pipelines keep their
   nodes and results. The plugin still works, remove it in **Plugins > Manage Plugins**.
   Older versions of mne-nodes need the plugin for the `recon-all` node.
+* Older versions of mne-nodes do not know the report node and the **figures** output of
+  plot nodes. Remove report nodes before you open a pipeline there.
+* Older versions of mne-nodes do not know the **plot** node and open pipelines without it.
+  Saving the pipeline there removes it.
+* Older versions of mne-nodes do not know the **python_code** node and open pipelines
+  without it. Saving the pipeline there removes it.
+* Older versions of mne-nodes ignore the **Save** and **Show** buttons of plot nodes. The
+  pipeline options `save_plots` and `show_plots` had no effect and are removed when a
+  pipeline is saved.
+* Condition sets store the recordings they apply to instead of a rule for BIDS entities
+  or file names. Saved rules keep working until you open **BIDS > Events and
+  conditions...** and confirm it with **OK**. They then become the recordings they select,
+  so check recordings you add to the dataset later in the condition set. Older versions
+  of mne-nodes read these condition sets, too.
 
 ### Added
 
+* Inputs that accept several kinds of data, e.g. raw data, epochs or evoked
+  responses, know which one is connected. Outputs returning the same kind of data
+  take over its color, only connect to nodes accepting it, and are saved and
+  loaded as this data.
+* Arguments accepting data or a setting, e.g. a transformation or `"auto"`, have
+  both a port and a field in the node. The field is disabled while the port is
+  connected.
+* Write Python code in the new node `python_code`, e.g. to create NumPy arrays. When you
+  press **Update ports**, each name you assign becomes an output, and each name you use
+  without assigning it an input, e.g. to change epochs in between. With the next version
+  of mne-functions, connect arrays to `RawArray`, `EpochsArray` or `EvokedArray` to use
+  them as data of MNE-Python. See
+  [Write code in a node](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#write-code-in-a-node).
+* Functions with `*args` and `**kwargs` work as nodes: connect several outputs to `*args`
+  and enter further keyword arguments in a field, e.g. `method_kw` for spectra. See
+  [Data types of ports](https://marsipu.github.io/mne-nodes/development/plugin_format.html#data-types-of-ports).
+* Choose colormaps from a list of names, or type another one.
+* Plot any data with the new node `plot`. It recognizes the type of the connected data,
+  offers the views for it and shows their inputs and parameters, so you no longer need to
+  find the plot function for each type. Right-click an output and choose a view under
+  **Plot**. The views cover the plot functions of MNE-Python. The separate nodes fully
+  covered by them are no longer listed and are removed from the next version of
+  mne-functions. Existing pipelines with these nodes work until you update it. See
+  [Plot data](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#plot-data).
+* Plot NumPy arrays with the `plot` node, with several lines for arrays with two
+  dimensions. The x-axis is another array or set by `tmin`, `tmax` and `tstep`. Save the
+  configured plot as a custom node with its Matplotlib code. See
+  [Plot arrays](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#plot-arrays).
+* Draw several plots into one 3D figure, e.g. dipoles into an alignment, by connecting the
+  figure to the `plot` node together with the data. See
+  [Combine 3D plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#combine-3d-plots).
+* Plugins can add views to the `plot` node with `"plot_for"` in the configuration of a
+  function, and hide rarely needed parameters behind a button with `"advanced"`. See
+  [Views of the plot node](https://marsipu.github.io/mne-nodes/development/plugin_format.html#views-of-the-plot-node).
+* Check recordings by a regular expression for their file names with a button below lists
+  of recordings. See
+  [Select recordings](https://marsipu.github.io/mne-nodes/user-guide/data.html#select-recordings).
+* The input node shows how many recordings are selected and how long the run is expected
+  to take, if its nodes were measured on your device before.
 * Runs continue after errors. Only nodes that need the result of a failed node are
   skipped, all others run, also for the other recordings and groups. A button below
   the console opens an overview of all errors and skipped nodes. Scripts print it at
   the end and still end with exit code 1. Disable **Continue after errors** in the
   settings to stop at the first error as before. See
   [When a node fails](https://marsipu.github.io/mne-nodes/user-guide/errors.html#when-a-node-fails).
+* The plots of a run open next to each other in one window, where you compare them e.g.
+  by route, condition, recording, task or subject. This includes Matplotlib figures, 3D
+  plots and the Qt data browser of MNE, also of recordings processed in parallel. Lines
+  and brains can get the same scale, and brains share one sidebar with their controls and
+  the labels you select.
+  Disable
+  **Compare plots in one window** in the settings to open each plot
+  in a window of its own as before. Plot windows follow the theme of mne-nodes. See
+  [Compare plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#compare-plots).
+* Plots of a run open when it is finished, as they do not respond before. Plots you have
+  to close before the run continues still open right away. Disable **Show plots when the
+  run is finished** in the settings to open plots during the run as before. See
+  [When plots open](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#when-plots-open).
+* Create an HTML report per recording or group with the new node `html_report`.
+  Connect results of any type and the new **figures** output of plot nodes. The report
+  also lists the parameters used and opens in your browser. Standalone Python scripts
+  create reports, too. See
+  [Create reports](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#create-reports).
+* Save the plots of a run as images with the new **Save** button of plot nodes, in the
+  folder `plots` of the results. Matplotlib figures can be saved as PNG, PDF or SVG, 3D
+  plots and the data browser as PNG. Choose the format and resolution in the settings.
+  Turn off the new **Show** button of the node to save plots without opening them.
+  Functions are plot nodes if they have "plot" in their name or a figure as output.
+  Plugins can change this with `"plot"` in their configuration. The function importer no
+  longer adds an output for the figure returned by new plot functions. Existing ones are
+  hidden behind **+1** in the node until you need them. See
+  [Save plots](https://marsipu.github.io/mne-nodes/user-guide/derivatives.html#save-plots).
+* Close the plot windows of a run with **Close plots** below its output, or those of
+  all runs with **Close all plots** next to the tabs or in the **View** menu. The run
+  then ends as if you closed them one by one. See
+  [Close plot windows](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#close-plot-windows).
 * Plugins can list the files a FreeSurfer node writes in `subject_files`. If they
-  exist, but were not made by mne-nodes, the node is skipped instead of failing. See
+  exist, but were not made by mne-nodes, the node is skipped instead of failing. If any
+  is missing, or `recon-all` ran later, it runs and replaces them, even if **Overwrite
+  files** is off. See
   [Files of a subject](https://marsipu.github.io/mne-nodes/development/freesurfer.html#files-of-a-subject).
 * Nodes that only write files of a FreeSurfer subject, e.g. `watershed_bem` or
   `recon-all`, are skipped if their files exist and no parameter of them or a
@@ -58,11 +160,20 @@ authors. Versions up to 0.1.1 are described on the
   [Time and memory of a run](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#time-and-memory-of-a-run).
 * Runs stop or postpone recordings before the memory is used up, which can freeze
   the system. Disable **Watch memory** in the settings to turn this off.
+* Trees, e.g. of recordings and groups, have buttons to expand and collapse all
+  branches.
 * Choose the dataset for the welcome tour: the MNE sample data, a small EEG
   dataset of three participants (about 25 MB) or the tiny BIDS dataset, which
   comes with mne-nodes and needs no download. The dialog shows which datasets
   are already on your computer. See
   [Example datasets](https://marsipu.github.io/mne-nodes/user-guide/data.html#example-datasets).
+* Select text in the console with the mouse and copy it with `Ctrl+C`. A button in
+  its upper-right corner copies the last lines of the output, 1000 unless you
+  change **Lines to copy** in the settings.
+* Assign fsaverage or another brain to participants with **Assign template
+  brain...** in the **Coregistration** tab, e.g. if they have no MRI, but also instead
+  of their own reconstruction. fsaverage is downloaded if necessary. See
+  [Participants without an MRI](https://marsipu.github.io/mne-nodes/user-guide/coregistration.html#participants-without-an-mri).
 * **Add from events...** in **BIDS > Events and conditions** turns events into
   conditions of the same name, so that you don't have to define each. See
   [Define conditions](https://marsipu.github.io/mne-nodes/user-guide/conditions.html#define-conditions).
@@ -71,28 +182,51 @@ authors. Versions up to 0.1.1 are described on the
   [Run FreeSurfer](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
 * **About > About this system** shows your device, the versions of the installed packages
   and the time and memory measured for nodes in earlier runs.
-* **BIDS > Open subject in FreeView...** shows the T1 image and surfaces of a
-  FreeSurfer subject.
+* Delete FreeSurfer subjects with **Delete selected...** in the **Reconstructions**
+  tab of **BIDS > FreeSurfer and coregistration...**. See
+  [Use existing reconstructions](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#use-existing-reconstructions).
+* **Open in FreeView** in **BIDS > FreeSurfer and coregistration...** shows the T1
+  image and surfaces of a FreeSurfer subject.
 * Functions of MNE-Python that need FreeSurfer, e.g. `make_scalp_surfaces`, are
   detected by **Add Package API...** and run in the FreeSurfer environment.
+* Plugin functions can ask for the recording and condition they are called for with
+  `current_recording()` and `current_condition()` from `mne_nodes`, e.g. to look up
+  settings of a recording. See
+  [Current recording](https://marsipu.github.io/mne-nodes/development/plugin_format.html#current-recording).
 
 ### Changed
 
 * The **Help** menu is now called **About**.
+* Recordings are selected in the same tree everywhere, also for condition sets and custom
+  groups, instead of by BIDS entities in a separate view. Use **Group by** and check a
+  branch, e.g. a session. If no recordings are selected, this is highlighted. A new
+  condition set applies to no recordings until you check some.
+* While the input node checks a changed selection, e.g. of many recordings, its lists are
+  grayed out with a spinning wheel.
+* The **BIDS** menu is shorter. **Set BIDS root**, **Derivative storage**, **Code
+  storage** and **FreeSurfer subjects directory** are now in **BIDS > Dataset
+  folders...**, which shows all folders of the dataset. **Import recordings**,
+  **Manage recordings**, **Data overview** and the example datasets are tabs of
+  **BIDS > Recordings...**. **Import FreeSurfer subjects** and **Coregistration** are
+  in **BIDS > FreeSurfer and coregistration...**.
+* The FreeSurfer setup is in **Settings > FreeSurfer**, since it belongs to your
+  computer and not to a dataset. **Check FreeSurfer** also runs a short FreeSurfer
+  command and tells you if the license is missing. The installation instructions can be
+  collapsed, and the found FreeSurfer and Python are shown in separate fields. See
+  [Run FreeSurfer from mne-nodes](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
 * A new run reuses the tab of a finished run and replaces its output. Another
   tab opens only while a run is still in progress. The tabs are named **Run 1**,
   **Run 2** and so on instead of **Process 0**.
+* The console stays where it is when you scroll up during a run, instead of
+  jumping to each new line. Scroll to the end to follow the output again.
 * The console has a close button. Show it again with **View > Console** or `C`.
-* **BIDS > Add Example Dataset...** replaces **Add Sample BIDS Data** and offers
+* The **Example datasets** tab replaces **Add Sample BIDS Data** and offers
   the same datasets. It only writes to an empty folder or an earlier copy of the
   dataset, so files of another dataset are not replaced.
-* The coregistration dialog lists the recordings of the selected group next to
+* The coregistration view lists the recordings of the selected group next to
   the groups, with a check mark for each that has a transformation, and shows the
   path of the transformation in a field of its own. Both were part of a long text
   before.
-* The FreeSurfer setup dialog shows short installation steps and the found
-  FreeSurfer and Python in separate fields. Details are in the
-  [documentation](https://marsipu.github.io/mne-nodes/user-guide/freesurfer.html#run-freesurfer-from-mne-nodes).
 * Unavailable outputs of the input node are always shown dimmed, with the reason in
   their tooltip, instead of being hidden or folded behind **+N**. See
   [Associated data](https://marsipu.github.io/mne-nodes/user-guide/data.html#associated-data).
@@ -108,18 +242,49 @@ authors. Versions up to 0.1.1 are described on the
 * Buttons keep their size instead of filling the width of dialogs and panels.
 * The Python console opens right away and tells what it is waiting for and which data
   it loads.
+* The coregistration view opens faster for datasets with many FIF recordings. It, the
+  import of recordings and **Events and conditions** also read several files at the
+  same time, which saves time on slow drives, e.g. network drives.
 
 ### Fixed
 
+* Many arguments of package functions had no widget in their nodes or a port that
+  nothing could be connected to, e.g. colormaps, channel names and arrays. More
+  argument types are now recognized in docstrings when you import functions.
+* A function entered as code for a parameter that also accepts text, e.g. `method`
+  of `Epochs.average`, is still used as a function after reopening the pipeline.
+* Nodes with a parameter of several types, e.g. `n_jobs`, are only as large as the
+  selected type needs. Before, they left space for the editors of all types.
+* If the folder for results is missing, e.g. after you emptied the dataset, canceling the
+  question for a new one neither shows an error nor locks the node graph. You are asked
+  again when you run the pipeline. The default folder is created again without asking. See
+  [Where results go](https://marsipu.github.io/mne-nodes/user-guide/derivatives.html#where-results-go).
+* Removing the last recording of a session or participant also removes it from the
+  sessions and participants tables if the dataset has a sessions table. References to
+  removed recordings in other files of the dataset, e.g. to an empty-room recording, are
+  removed too, and the calibration and crosstalk files of a session with its last MEG
+  recording.
+* Removing or relabelling recordings no longer stops halfway if a table of the dataset
+  can't be updated, e.g. while it is open in Excel. The table is kept and a warning is
+  logged.
+* Relabelling the participant or session of recordings keeps their row in the sessions
+  table and the MEG calibration and crosstalk files, and no longer leaves the previous
+  participant in the dataset. See
+  [Relabel or remove recordings](https://marsipu.github.io/mne-nodes/user-guide/data.html#relabel-or-remove-recordings).
+* Saved results are updated when you assign another FreeSurfer subject or change the
+  head-to-MRI transformation. Before, e.g. forward solutions of the previous brain
+  still counted as up to date.
 * Dialogs for installing, updating or uninstalling packages have a **Close** button
   once they are done, instead of a disabled **Cancel** button.
 * mne-nodes no longer crashes in rare cases when work in the background ends, e.g.
   loading a file.
+* Runs no longer crash at the end after you closed 3D plots and the Qt data browser,
+  and closing the data browser no longer fills the console with "Failed to disconnect".
 * Errors of FreeSurfer functions show only the traceback of the function, with the
   error in the last line, instead of a second one with the internals of mne-nodes.
 * Nodes no longer show the parameter `subjects_dir`, which had no effect. They use
-  the directory set with **BIDS > FreeSurfer subjects directory...**, also for similar
-  names like `fs_subjects_dir`.
+  the directory set with **BIDS > Dataset folders...**, also for similar names like
+  `fs_subjects_dir`.
 * Parameters named like a folder, e.g. `output_dir`, ask for a folder instead of a
   file, and canceling the dialog keeps the path.
 * A detached console can be dragged back into the main window, to its left, right
@@ -127,7 +292,7 @@ authors. Versions up to 0.1.1 are described on the
 * Long texts are wrapped instead of making dialogs wider than the screen, e.g.
   after **Add Package API...** in the function importer, when editing the code of
   a plugin or when loading a plugin from a long path.
-* The coregistration dialog reads the digitization of recordings that are not FIF
+* The coregistration view reads the digitization of recordings that are not FIF
   files, e.g. BrainVision. It showed an error for them before.
 * Adding a node no longer fails if one of its parameters has no default value,
   e.g. an argument without a default that you turned into a parameter in the
@@ -195,7 +360,8 @@ authors. Versions up to 0.1.1 are described on the
 * Parameters with a label picker (`LabelGui`) can be edited again. The picker
   reads the labels of the dataset's FreeSurfer subjects and is more compact, with
   one list to choose from, a filter and the selected labels next to it. Selected
-  labels are no longer doubled or hidden after changing the parcellation.
+  labels are no longer doubled or hidden after changing the parcellation. The 3D brain
+  shows the name of the label under the mouse and stays open when you change the surface.
 
 ## 0.2.1 (2026-12-21)
 
@@ -280,7 +446,7 @@ authors. Versions up to 0.1.1 are described on the
   members having them, and doesn't run if a member has none of them. Members of
   custom groups without these conditions are marked, see
   [Conditions of groups](https://marsipu.github.io/mne-nodes/user-guide/conditions.html#conditions-of-groups).
-* Nodes that **Run** doesn't include are dimmed, with the reason in their
+* Nodes that **Run** doesn't include have a dashed border, with the reason in their
   tooltip, e.g. a node of groups while no group is checked, see
   [Run](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#5-run).
 * The run summary lists the outputs to update, new and skipped, per recording

@@ -18,23 +18,39 @@ import sys
 import time
 import weakref
 from collections.abc import Iterator
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import partial, reduce, wraps
 from pathlib import Path
 from typing import Any
 
-from mne_bids import get_bids_path_from_fname
+from mne_bids import BIDSPath, get_bids_path_from_fname
 
 import mne_nodes
 from mne_nodes.backend import process_log, run_status
+from mne_nodes.backend.bids_mapping import bids_label
+from mne_nodes.backend.code_node import run_code
 from mne_nodes.backend.conditions import (
     ConditionResults,
     _per_condition,
     all_conditions,
+    as_list,
     call_per_condition,
     condition_parameter,
     input_conditions,
+)
+from mne_nodes.backend.current_call import recording_call
+from mne_nodes.backend.data_types import output_types
+from mne_nodes.backend.figures_3d import copy_data, figure_window, figures_in, is_open
+from mne_nodes.backend.function_meta import FIGURES, offers_figures
+from mne_nodes.backend.held_plots import hide_plots, hold_plots, start_node
+from mne_nodes.backend.html_report import (
+    REPORT_SUFFIX,
+    ReportContext,
+    ReportSection,
+    write_overview,
+    write_report,
 )
 from mne_nodes.backend.parallel_run import (
     ParallelRun,
@@ -43,7 +59,21 @@ from mne_nodes.backend.parallel_run import (
     limit_n_jobs,
 )
 from mne_nodes.backend.performance import RunPerformance, stop_process
-from mne_nodes.backend.provenance import adopt_legacy_result, route_paths
+from mne_nodes.backend.plot_collection import (
+    call_plotting,
+    plot_labels,
+    start_collection,
+    start_plot_node,
+)
+from mne_nodes.backend.plot_images import PLOT_SUFFIX, PLOTS_FOLDER, remove_plots
+from mne_nodes.backend.plot_views import draw, view_function
+from mne_nodes.backend.plot_windows import count_saved_plots, sync_plot_windows
+from mne_nodes.backend.provenance import (
+    adopt_legacy_result,
+    condition_paths,
+    route_paths,
+)
+from mne_nodes.backend.report_figures import ReportFigures, capture_figures
 from mne_nodes.backend.routes import (
     RouteResults,
     combine_routes,
@@ -70,7 +100,7 @@ def copy(value):
     Generated scripts pass a copy if a node result is used again later, so the
     next node cannot change it.
     """
-    result = deepcopy(value)
+    result = copy_data(value)
     if _active is not None:
         _active.registry.alias(result, value)
         if isinstance(value, RouteResults):
@@ -98,7 +128,9 @@ class _Origin:
     # Subject-level data, e.g. a BEM, is reused for recordings of the subject.
     subject: bool = False
     # Data types of the inputs of the producing call, which select its writer.
-    input_types: dict[str, str] = field(default_factory=dict)
+    input_types: dict[str, list[str]] = field(default_factory=dict)
+    # Data types of the value, see data_types
+    types: list[str] = field(default_factory=list)
     # The route of data computed once per route
     route: str | None = None
 
@@ -171,7 +203,7 @@ class Pipeline:
 
     def __init__(self, config, *, project_root=None):
         from mne_nodes.backend import controller as controller_module
-        from mne_nodes.backend.pipeline_utils import init_plotting
+        from mne_nodes.backend.pipeline_utils import init_plotting, theme_plot_windows
 
         script = None
         if not isinstance(config, str | os.PathLike):
@@ -204,8 +236,16 @@ class Pipeline:
             self._parallel = create_run(script, self.ct.settings)
             self._performance = None
             if script is not None:
+                theme_plot_windows()
+                if self.ct.settings.get("plot_manager"):
+                    is_worker = isinstance(self._parallel, RunWorker)
+                    start_collection(
+                        self._parallel.folder if is_worker else None, self._plot_again
+                    )
                 sys.excepthook = _show_error
                 self._measure(script)
+                if self.ct.settings.get("plots_at_end"):
+                    hold_plots()
         # In notebooks, an error stops the cell.
         self.errors = RunErrors(
             script is not None and bool(self.ct.settings.get("continue_on_error"))
@@ -216,8 +256,16 @@ class Pipeline:
         # Results of subject-level nodes, reused for all recordings of a subject
         self.subject_cache: dict[tuple, Any] = {}
         self._failed_subjects: set[tuple] = set()
+        # Reports created by the run and whether to open them
+        self.reports: list[dict] = []
         self.free_memory = bool(self.ct.settings.get("free_memory_early"))
         self._start = process_log.pipeline_start(self.ct.name)
+
+    def _plot_again(self, name: str, arguments: dict):
+        """Call a plot function as a worker did, whose windows can't be sent."""
+        meta = self.ct.get_function_meta(name)
+        receiver = meta["class_name"].lower() if meta.get("class_name") else None
+        return call_plotting(self.resolve(name), arguments, receiver)
 
     def _measure(self, script: str) -> None:
         """Measure the nodes of the run and watch its memory."""
@@ -276,13 +324,9 @@ class Pipeline:
         bids_root = bids_root.expanduser().resolve()
         bids_root.mkdir(parents=True, exist_ok=True)
         settings.set("bids_root", bids_root)
-        for key, folder in (
-            ("deriv_root", project_root / "derivatives"),
-            ("plot_root", project_root / "plots"),
-        ):
-            folder.mkdir(parents=True, exist_ok=True)
-            settings.set(key, folder)
-        settings.set("plot_root_is_config_specific", True)
+        deriv_root = project_root / "derivatives"
+        deriv_root.mkdir(parents=True, exist_ok=True)
+        settings.set("deriv_root", deriv_root)
 
     def function(self, name: str) -> "PipelineFunction":
         """Return the function of a node, which runs with its parameters."""
@@ -334,6 +378,7 @@ class Pipeline:
                 process_log.note(f"{measure.decision['reason']}.")
                 measure.begin(decision=measure.decision)
                 measure.set_workers(1)
+                measure.show_estimate("file", sources, start=False)
                 yield from self._items(
                     selection_type, items[:1], sources[:1], estimate=False
                 )
@@ -466,6 +511,7 @@ class Pipeline:
             return
         if self._performance is not None:
             self._performance.status.end()
+        self._finish_reports()
         if self.errors.entries:
             process_log.pipeline_finished(self._start, self.errors.overview())
         else:
@@ -477,6 +523,31 @@ class Pipeline:
         if self.errors.entries:
             sys.exit(1)
 
+    def add_report(self, path: Path, *, open_report: bool) -> None:
+        """Remember a report, of a worker in the run it belongs to."""
+        report = {"path": str(path), "open": open_report}
+        self.reports.append(report)
+        if isinstance(self._parallel, RunWorker):
+            run_status.send_report(report)
+
+    def _finish_reports(self) -> None:
+        """Link the reports of the run in an overview and tell the app about them."""
+        reports = list(self.reports)
+        if isinstance(self._parallel, ParallelRun):
+            reports += self._parallel.reports
+        if not reports:
+            return
+        paths = [Path(report["path"]) for report in reports]
+        path = paths[0]
+        if self.ct.deriv_root is not None:
+            overview = write_overview(self.ct.deriv_root, paths)
+            if len(set(paths)) > 1:
+                path = overview
+        process_log.save("reports", path)
+        if run_status.in_app():
+            open_report = any(report["open"] for report in reports)
+            run_status.send_report({"path": str(path), "open": open_report})
+
     def resolve(self, name: str, *, builtin: bool = False):
         """Return the callable of a node function or of an I/O function."""
         ct = self.ct
@@ -486,6 +557,11 @@ class Pipeline:
                 return name.split(".")[-1]
             return getattr(importlib.import_module(meta["module_name"]), name)
         meta = ct.get_function_meta(name)
+        if meta.get("plot_node"):
+            plugin = ct.plugins.get(meta.get("plugin"))
+            return partial(draw, meta, view_function(meta, plugin))
+        if meta.get("code_node"):
+            return partial(run_code, list(meta["outputs"]))
         callable_name = meta.get("callable_name", re.sub(r"-\d+$", "", name))
         if meta.get("class_name") is not None:
             # Called on the instance passed for the class, e.g. "raw".
@@ -508,14 +584,37 @@ class PipelineFunction:
     def __repr__(self) -> str:
         return f"<pipeline function {self.name}>"
 
-    def __call__(self, *, force: bool = False, **inputs):
-        """Run the node. With ``force``, it also replaces up-to-date files."""
+    def __call__(
+        self,
+        *,
+        force: bool = False,
+        capture_figures: bool = False,
+        save_figures: bool = False,
+        show_figures: bool = True,
+        keep_figures: bool = False,
+        **inputs,
+    ):
+        """Run the node. With ``force``, it also replaces up-to-date files.
+
+        With ``capture_figures``, a plot node also returns images of its figures. With
+        ``save_figures``, it saves them to the folder ``plots`` of the results. Without
+        ``show_figures``, they are closed instead of shown, or only hidden with
+        ``keep_figures``, as later nodes use them.
+        """
         if _active is None or _active.pipeline is not self.pipeline:
             raise RuntimeError(
                 f"Start a recording or group of the pipeline before calling "
                 f"{self.name}, e.g. with 'for recording in pipeline.recordings(...)'."
             )
-        return _active.call(self.name, inputs, force=force)
+        return _active.call(
+            self.name,
+            inputs,
+            force=force,
+            figures=capture_figures,
+            save_figures=save_figures,
+            show_figures=show_figures,
+            keep_figures=keep_figures,
+        )
 
 
 class PipelineNodes:
@@ -743,6 +842,10 @@ class PipelineItem:
         return self._dataset("anat", anat, subject=True)
 
     # Derivatives ######################################################################
+    def plot_labels(self) -> dict[str, str]:
+        """Return what tells the figures of the item from those of others."""
+        raise NotImplementedError
+
     def _path(self, fields: dict, condition=None, route=None):
         raise NotImplementedError
 
@@ -783,7 +886,11 @@ class PipelineItem:
         from the source's output. With ``conditions``, the data is read from its
         files per condition.
         """
-        producer = source.rpartition(":")[0]
+        from mne_nodes.backend.code_generation import CodeGenerator
+
+        producer, _, port = source.rpartition(":")
+        if CodeGenerator.is_figures(self.ct, producer, port):
+            return self._load_figures(producer)
         for name in self._member_names():
             cause = self.errors.cause(name, producer)
             if cause is not None:
@@ -791,9 +898,44 @@ class PipelineItem:
         try:
             return self._load_result(node, input, source, ports, conditions)
         except Exception as error:
+            if isinstance(error, FileNotFoundError) and self.ct.get_input_meta(
+                node, input
+            ).get("accepts_any"):
+                # A report shows this instead of the data.
+                return FailedResult(
+                    f"no results of {producer} are saved. Turn on Save in this node"
+                )
             if not self.errors.enabled:
                 raise
             return FailedResult(self._report(None, f"Loading {source}", error))
+
+    def _figure_fields(self, node: str) -> dict[str, str]:
+        """Return the BIDS fields of the file with the figures of a plot node."""
+        from mne_nodes.backend.code_generation import CodeGenerator
+
+        label = CodeGenerator.output_label(self.ct, node, FIGURES, FIGURES)
+        return {"suffix": FIGURES, "extension": ".zip", "description": label}
+
+    def _load_figures(self, node: str):
+        """Load the figures of a plot node, of all group members it has some for."""
+        paths = self._paths(self._figure_fields(node))
+        found = []
+        for name, path in zip(self._member_names(), paths, strict=True):
+            if self.errors.cause(name, node) is None and path.is_file():
+                found.append(path)
+        if not found:
+            cause = self.errors.cause(self.name, node)
+            return FailedResult(cause or f"{node} has not run yet")
+        with process_log.loading(FIGURES, found):
+            loaded = [ReportFigures.load(path) for path in found]
+        figures = ReportFigures(
+            [figure for member in loaded for figure in member],
+            [entry for member in loaded for entry in member.history],
+        )
+        origin = _Origin(node, FIGURES)
+        self.provenance.histories[origin.name] = figures.history
+        self.registry.add(figures, origin)
+        return figures
 
     def _load_result(self, node, input, source, ports, conditions):
         from mne_nodes.backend.code_generation import CodeGenerator
@@ -820,6 +962,8 @@ class PipelineItem:
 
         paths = self._paths(fields)
         manifests = [route_paths(path) for path in paths]
+        if self.ct.get_input_meta(node, input).get("accepts_any"):
+            conditions = any(condition_paths(path) for path in paths)
         if any(manifests):
             return self._load_routes(
                 producer, port, manifests, reader, match.function, kwargs, name
@@ -830,11 +974,20 @@ class PipelineItem:
                 if self.target == "group"
                 else read(paths[0])
             )
-        origin = _Origin(producer, port)
+        types = self._loaded_types(producer, port, name)
+        origin = _Origin(producer, port, types=types)
         paths = paths if self.target == "group" else paths[0]
         self.provenance.load(origin.name, paths, match.function, kwargs)
         self.registry.add(value, origin)
         return value
+
+    def _loaded_types(self, producer: str, port: str, name: str) -> list[str]:
+        """Return the data types of a result loaded as ``name``."""
+        from mne_nodes.backend.code_generation import CodeGenerator
+
+        if producer == DATASET:
+            return []
+        return CodeGenerator.result_types(self.ct, producer, port, {}) or [name]
 
     def _load_routes(self, producer, port, manifests, reader, function, kwargs, name):
         """Load a result saved per route, see ``Provenance.write_route_manifest``."""
@@ -860,8 +1013,9 @@ class PipelineItem:
                     RouteResults({route: read(e) for route, e in manifest.items()})
                 )
         value = regroup_members(members) if self.target == "group" else members[0]
+        types = self._loaded_types(producer, port, name)
         for route, data in value.items():
-            origin = _Origin(producer, port, route=route)
+            origin = _Origin(producer, port, route=route, types=types)
             self.provenance.load(origin.name, files[route], function, kwargs)
             self.registry.add(data, origin)
         return value
@@ -927,7 +1081,7 @@ class PipelineItem:
                 kwargs,
                 write,
                 node,
-                lambda: self.ct.func_parameters(node),
+                lambda: self.ct.func_parameters(node, origin.input_types),
                 force=force,
                 condition=condition,
                 route=route,
@@ -958,7 +1112,17 @@ class PipelineItem:
             save_one(value)
 
     # Node calls #######################################################################
-    def call(self, name: str, inputs: dict[str, Any], *, force: bool = False):
+    def call(
+        self,
+        name: str,
+        inputs: dict[str, Any],
+        *,
+        force: bool = False,
+        figures: bool = False,
+        save_figures: bool = False,
+        show_figures: bool = True,
+        keep_figures: bool = False,
+    ):
         """Run a node function with the given data and record its results.
 
         Nodes only writing files of the FreeSurfer subject are skipped if these are
@@ -969,8 +1133,16 @@ class PipelineItem:
 
         If the run continues after errors, a node that fails or misses data
         returns ``FailedResult`` for each output.
+
+        With ``figures``, images of the figures are returned after the results. With
+        ``save_figures``, they are saved as image files. Without ``show_figures``, they
+        are closed instead of shown, unless the function waits for the user, or only
+        hidden with ``keep_figures``.
         """
         meta = self.ct.get_function_meta(name)
+        if meta.get("report"):
+            run = partial(self._write_report, name, meta, inputs)
+            return self._unless_failed(name, 0, [], run)
         # Missing data of a route only affects this route.
         needed = []
         for param, value in inputs.items():
@@ -978,12 +1150,178 @@ class PipelineItem:
                 needed.append(value)
             elif meta["inputs"].get(param, {}).get("all_routes"):
                 needed += value.values()
-        return self._unless_failed(
+        start_node()
+        capture = nullcontext()
+        plots = offers_figures(name, meta)
+        start_plot_node(plots)
+        if plots:
+            settings = self.ct.settings
+            save_as = (settings.get("plot_format"), settings.get("plot_dpi"))
+            capture = capture_figures(
+                figures,
+                save_as if save_figures else None,
+                close=not show_figures,
+                keep=keep_figures,
+                drawn_into=[
+                    window
+                    for figure in figures_in(inputs)
+                    if is_open(figure) and (window := figure_window(figure)) is not None
+                ],
+            )
+        hidden = nullcontext() if show_figures else hide_plots()
+        labels = plot_labels(Node=name, **self.plot_labels())
+        with hidden, capture as captured, labels:
+            result = self._unless_failed(
+                name,
+                len(meta["outputs"]),
+                needed,
+                partial(self._call_routes, name, meta, inputs, force),
+            )
+        sync_plot_windows()
+        # Figures of routes and conditions that worked are saved, too.
+        images = captured.images if save_figures else []
+        if images or figures:
+            origin = self._figures_origin(name, inputs)
+        if images:
+            self._save_plots(origin, images)
+            sync_plot_windows()
+        if not figures:
+            return result
+        n_outputs = len(meta["outputs"])
+        results = result if n_outputs > 1 else (result,)
+        failed = next((r for r in results if isinstance(r, FailedResult)), None)
+        taken = failed or self._keep_figures(origin, captured.figures)
+        return (*results, taken) if n_outputs else taken
+
+    def _figures_origin(self, name: str, inputs: dict[str, Any]) -> _Origin:
+        """Record what the figures of a node were made from."""
+        origins = [o for value in inputs.values() for o in self._origins(value)]
+        origin = _Origin(name, FIGURES)
+        self.provenance.compute(
+            [origin.name],
             name,
-            len(meta["outputs"]),
-            needed,
-            partial(self._call_routes, name, meta, inputs, force),
+            self.ct.func_parameters(name),
+            sorted(known.name for known in origins),
         )
+        return origin
+
+    def _save_plots(self, origin: _Origin, images: list) -> None:
+        """Save images of the figures of a node, replacing those of the last run.
+
+        Figures of the same route and condition are numbered, e.g. ``_plot2.png``.
+        """
+        from mne_nodes.backend.code_generation import CodeGenerator
+
+        node = origin.node
+        label = CodeGenerator.output_label(self.ct, node, FIGURES, FIGURES)
+        fields = {
+            "root": self.ct.deriv_root / PLOTS_FOLDER,
+            "suffix": PLOT_SUFFIX,
+            "extension": ".png",
+            "description": label,
+        }
+        plots: dict[tuple, list] = {}
+        for labels, image, extension in images:
+            key = (labels.get("Route"), labels.get("Condition"))
+            plots.setdefault(key, []).append((image, extension))
+        try:
+            for (route, condition), members in plots.items():
+                first = Path(self._path(fields, condition, route))
+                remove_plots(first)
+                for number, (image, extension) in enumerate(members, 1):
+                    counter = number if number > 1 else ""
+                    path = first.with_name(f"{first.stem}{counter}.{extension}")
+                    process_log.save("plot", path)
+                    path.write_bytes(image)
+                    count_saved_plots()
+                    self.provenance.write_sidecar(
+                        origin.name,
+                        path,
+                        node,
+                        self.ct.func_parameters(node),
+                        condition=condition,
+                        route=route,
+                    )
+        except OSError as error:
+            # E.g. as the previous plot is open in another application
+            if not self.errors.enabled:
+                raise
+            self._report(node, f"Saving the plots of {node}", error)
+
+    def _keep_figures(self, origin: _Origin, figures: ReportFigures) -> ReportFigures:
+        """Save the figures of a node for the reports of later runs and groups."""
+        name = origin.node
+        figures.history = self.provenance.histories[origin.name]
+        self.registry.add(figures, origin)
+        try:
+            figures.save(Path(self._path(self._figure_fields(name))))
+        except OSError as error:
+            if not self.errors.enabled:
+                raise
+            self._report(name, f"Saving {origin.name}", error)
+        return figures
+
+    def _write_report(self, name: str, meta: dict, inputs: dict[str, Any]) -> None:
+        """Write the report of a report node."""
+        contents = inputs.get("contents", {})
+        if not isinstance(contents, RouteResults):
+            contents = {"contents": contents}
+        parameters = self.ct.func_parameters(name)
+        nodes: dict[str, dict] = {}
+        for value in contents.values():
+            for origin in self._origins(value):
+                for entry in self.provenance.histories.get(origin.name, []):
+                    nodes[entry["Node"]] = entry["Context"].get("Parameters") or {}
+
+        def first(load):
+            """Return the data of the recording, or the first one of a group."""
+            data = load()
+            if isinstance(data, FailedResult):
+                raise ValueError(data.cause)  # noqa: TRY004
+            return data[0] if self.target == "group" else data
+
+        context = ReportContext(
+            raw_psd=parameters["raw_psd"],
+            members=[Path(member).stem for member in self._member_names()]
+            if self.target == "group"
+            else [],
+            subjects_dir=self.ct.subjects_dir,
+            load_info=lambda: first(self.load_info),
+            load_subject=lambda: first(self.load_subject),
+            parameters=nodes,
+        )
+        # A group can be saved under the same entities as one of its recordings.
+        label = bids_label(f"group_{name}" if self.target == "group" else name, "node")
+        fields = {"suffix": REPORT_SUFFIX, "extension": ".html", "description": label}
+        path = Path(self._path(fields)).absolute()
+        sections = []
+        for title, data in contents.items():
+            origin = self.registry.get(data)
+            if origin is not None and origin.dataset:
+                title = f"Dataset: {origin.port}"
+            # Results of group nodes belong to the group, not to its recordings.
+            per_recording = not any(
+                not known.dataset and self.ct.function_target(known.node) == "group"
+                for known in self._origins(data)
+            )
+            sections.append(ReportSection(title, data, per_recording))
+        name_shown = Path(self.name).stem
+        if self.target == "group":
+            name_shown = f"{self.selection_type.capitalize()} {self.name}"
+
+        def run():
+            title = parameters["title"] or name_shown
+            write_report(path, title, sections, context)
+
+        measure = self.pipeline._performance
+        with process_log.function(name):
+            if measure is None:
+                run()
+            else:
+                measure.show_node(name)
+                measure.run_node(name, run, inputs, once=False)
+        process_log.save("report", path)
+        self.pipeline.add_report(path, open_report=bool(parameters["open_report"]))
 
     def _call_routes(self, name, meta, inputs, force):
         """Run a node function once, or per route if its data is per route."""
@@ -1019,16 +1357,17 @@ class PipelineItem:
                     origins[param] = self._origins(value[route])
                     continue
                 # Data shared by the routes is kept unchanged for the next route.
-                route_args[param] = deepcopy(value) if route != names[-1] else value
+                route_args[param] = copy_data(value) if route != names[-1] else value
                 origins[param] = context[param]
             call = partial(self._call, name, meta, route_args, origins, context)
-            result = self._unless_failed(
-                name,
-                len(outputs),
-                [route_args[param] for param in routed],
-                partial(call, route=route, force=force),
-                route,
-            )
+            with plot_labels(Route=route):
+                result = self._unless_failed(
+                    name,
+                    len(outputs),
+                    [route_args[param] for param in routed],
+                    partial(call, route=route, force=force),
+                    route,
+                )
             values = result if len(outputs) > 1 else (result,)
             for output, value in zip(results, values, strict=False):
                 output[route] = value
@@ -1036,8 +1375,10 @@ class PipelineItem:
             return None
         for output, value in zip(outputs, results, strict=True):
             known = [o for data in value.values() if (o := self.registry.get(data))]
-            types = known[0].input_types if known else {}
-            self.registry.add(value, _Origin(name, output, input_types=types))
+            origin = _Origin(name, output)
+            if known:
+                origin.input_types, origin.types = known[0].input_types, known[0].types
+            self.registry.add(value, origin)
         return tuple(results) if len(outputs) > 1 else results[0]
 
     def _origins(self, value) -> list[_Origin]:
@@ -1092,15 +1433,22 @@ class PipelineItem:
         # Data of the dataset is kept for later nodes, so nodes change a copy.
         # Copying it together keeps shared parts shared, e.g. raw and raw.info.
         copied = any(origin.dataset for param in origins.values() for origin in param)
-        args = deepcopy(inputs) if copied else dict(inputs)
-        parameters = ct.func_parameters(name)
+        args = copy_data(inputs) if copied else dict(inputs)
+        parameters = ct.func_parameters(name, args)
+        listed = [param for param in args if meta["inputs"].get(param, {}).get("list")]
         fingerprint_parameters = parameters
         # The cores of a run don't change results, so they are not recorded.
         parameters = limit_n_jobs(parameters)
         files = self._subject_files(name, args, origins, fingerprint_parameters)
         if files is not None and "overwrite" in parameters:
-            # Files that no run recorded, e.g. edited ones, are not replaced unasked.
-            overwrite = force or files.recorded or bool(parameters["overwrite"])
+            # Files that no run recorded, e.g. edited ones, are not replaced unasked,
+            # unless some are missing or older than a new reconstruction.
+            overwrite = (
+                force
+                or files.recorded
+                or files.outdated()
+                or bool(parameters["overwrite"])
+            )
             parameters = {**parameters, "overwrite": overwrite}
         per_condition = False
         label = name if route is None else f"{name} ({route})"
@@ -1158,24 +1506,31 @@ class PipelineItem:
                         condition_parameter=selecting,
                         combined=combined,
                         receiver=receiver,
+                        listed=listed,
                         n_outputs=max(len(outputs), 1),
                     )
 
             else:
                 for param in combined:
                     args[param] = all_conditions(args[param])
+                args.update({param: as_list(args[param]) for param in listed})
 
                 def run():
-                    if receiver is not None:
-                        kwargs = dict(args)
-                        return getattr(kwargs.pop(receiver), function)(
-                            **kwargs, **parameters
-                        )
-                    return function(**args, **parameters)
+                    return call_plotting(function, {**args, **parameters}, receiver)
+
+        call = run
+
+        def run():
+            # Groups have a list of recordings.
+            recording = self.source if isinstance(self.source, BIDSPath) else None
+            with recording_call(recording):
+                return call()
 
         subject_level = (
             not per_condition
             and (bool(outputs) or external)
+            # Each recording gets its own plots.
+            and not offers_figures(name, meta)
             and not meta.get("class_name")
             and bool(args)
             and all(
@@ -1312,7 +1667,10 @@ class PipelineItem:
             context=self.ct.processing_context(name, node_info, self.source),
         )
         input_types = {
-            param: "raw" if known[0].port in self.ct.raw_types else known[0].port
+            param: [
+                *known[0].types,
+                "raw" if known[0].port in self.ct.raw_types else known[0].port,
+            ]
             for param, known in origins.items()
             if known
         }
@@ -1325,6 +1683,7 @@ class PipelineItem:
                     output,
                     subject=subject_level,
                     input_types=input_types,
+                    types=output_types(meta["outputs"].get(output, {}), input_types),
                     route=route,
                 ),
             )
@@ -1340,12 +1699,19 @@ class Recording(PipelineItem):
         source = get_bids_path_from_fname(item) if is_datatype else None
         super().__init__(pipeline, selection_type, item, source)
 
+    def plot_labels(self) -> dict[str, str]:
+        if self.source is None:
+            return {"Recording": self.name}
+        entities = self.source.entities.items()
+        labels = {name.capitalize(): str(value) for name, value in entities if value}
+        return {**labels, "Data type": self.selection_type}
+
     def _path(self, fields, condition=None, route=None):
         if self.source is None:
             raise ValueError(f"No recording is known to save results of {self.name}.")
         updates = {
-            **self._description(fields, condition, route),
             "root": self.ct.deriv_root,
+            **self._description(fields, condition, route),
             "check": False,
         }
         path = self.source.copy().update(**updates).fpath
@@ -1365,6 +1731,9 @@ class Group(PipelineItem):
     def __init__(self, pipeline, selection_type, item, members):
         super().__init__(pipeline, selection_type, item, list(members))
 
+    def plot_labels(self) -> dict[str, str]:
+        return {"Group": self.name}
+
     def _member_names(self) -> list[str]:
         return [member.basename for member in self.source]
 
@@ -1374,9 +1743,9 @@ class Group(PipelineItem):
 
     def _path(self, fields, condition=None, route=None):
         updates = {
+            "root": self.ct.deriv_root,
             **self._description(fields, condition, route),
             "subject": self.name,
-            "root": self.ct.deriv_root,
         }
         path = self.source[0].copy().update(**updates, check=False)
         path.mkdir(exist_ok=True)

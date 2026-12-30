@@ -31,6 +31,13 @@ python development/_generate_mne_config.py
 By default, the script is taken from the mne-functions repository checked out
 next to mne-nodes; `--script` chooses another one. The registry is written to
 `src/mne_nodes/resources/mne_io.json`; `--io-registry` chooses another path.
+The script also writes the views of the [**plot** node](../user-guide/pipelines.md#plot-data)
+to `src/mne_nodes/resources/mne_plots.json`; `--plot-registry` chooses another path.
+`mne_nodes.backend.plot_config` makes them from all plot functions among the nodes. Its
+tables define the types of data, the titles and the order of the views, functions which
+show the same as another one, and corrections of inputs. The script prints plot functions
+without a view, e.g. new ones of an MNE release, to be added to these tables.
+
 The configuration of mne-functions is written by its audit,
 `tests/run_function_node_audit.py`: it generates the configuration with
 `mne_nodes.backend.mne_config.generate`, renders and executes every node with
@@ -57,6 +64,18 @@ The registry maps every port name of the scraped functions and every alias of a
 read/write function to its reader, writer, BIDS suffix and file extension. The
 extension is `.fif` or `.h5` if the `fname` parameter of the writer (or else the
 reader) documents it, otherwise the recording's extension is kept.
+
+`backend/data_types.py` decides which ports match by their data types, see
+[data types of ports](plugin_format.md#data-types-of-ports). The generator
+derives `types` from the documented classes, `same_as` from outputs documented
+like an input or named like it. Data such as a BEM solution is only an input,
+also if the function accepts the path of its file. An argument is input and
+parameter if a setting can be entered instead of the data, e.g. `"auto"`;
+`data_names` and `value_names` of `mne_config.py` list exceptions. Correct documentation that is wrong or can't be
+parsed in `documented_types` of `mne_config.py`.
+`Port.data_types` follows `same_as` through the graph, so connecting an input
+also checks the nodes after it. The node's `input_types` pass the connected
+types on to code generation.
 
 Names standing for several data types, such as `inst` or `all_inst`, get no
 entry. Code generation then takes the reader or writer from the connected port,
@@ -103,7 +122,9 @@ rename them with their sidecars, artifacts, split files and condition manifest.
 
 Sidecars also carry `MNENodes.ProcessingHistory`: per-item, per-node snapshots of
 parameters, function identity, connections, I/O configuration and condition
-definitions. Computation appends its own context to the actual histories of its
+definitions. For nodes with the dataset inputs `subject` or `trans`, they also contain the
+FreeSurfer subject and a fingerprint of the transformation matrix of each recording.
+Computation appends its own context to the actual histories of its
 inputs. Loading derivatives propagates their stored histories, not snapshots of
 the current graph; missing histories propagate through `UnverifiedSources`.
 History changes also invalidate a saved output's metadata.
@@ -170,6 +191,29 @@ can keep cooperative cancellation available without enabling conflicting edits.
 This mechanism does not generate code, launch pipeline processes or intercept
 their output. Pipeline execution keeps its separate process consoles and progress,
 and `ProcessDialog` runs external commands such as package installation.
+
+These helpers run work outside the GUI thread. All take the function or commands
+first, and functions report progress and check for cancellation through an argument
+named `worker_signals`:
+
+| Helper | Use it for |
+| --- | --- |
+| `BackgroundTask` | One function in a thread, started by the GUI |
+| `map_threads` (`backend/threads.py`) | Reading many files within such a function |
+| `Process` and `ProcessDialog` | External commands started by the GUI |
+
+Choose between Qt and Python by who needs the result. If the GUI does, use the Qt
+helpers `BackgroundTask` and `Process`, whose signals bring results and output to the
+GUI thread. Within such a task and in code that also runs without the GUI, e.g.
+pipeline scripts, use Python: `map_threads`, `subprocess` or `threading`. Python threads
+must not access widgets. Neither kind of thread speeds up computing in Python, which
+needs separate processes.
+
+`map_threads(function, items, worker_signals=worker_signals)` calls the function with
+each item in 8 threads, reports the progress and returns the results in order. It
+saves time waiting for drives, but not computing in Python. Pass complete
+paths instead of the controller, since reading its settings locks a file, and do not
+write files in the function.
 
 ## Subject-only execution
 
