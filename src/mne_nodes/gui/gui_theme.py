@@ -417,6 +417,14 @@ QToolButton::menu-indicator, QToolButton::menu-arrow {
     image: url($icon_chevron_down); width: 10px; height: 10px;
 }
 
+QFrame#nodePicker {
+    background: $surface; border: 1px solid $border_strong; border-radius: 8px;
+}
+QToolButton#nodeCard {
+    background: $button; border: 1px solid $border; border-radius: 6px; padding: 6px;
+}
+QToolButton#nodeCard:hover { background: $hover; border-color: $accent; }
+
 /* Inputs */
 QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
     background: $base; border: 1px solid $border; border-radius: 5px;

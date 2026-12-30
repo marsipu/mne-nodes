@@ -1,16 +1,19 @@
 from collections.abc import Hashable
 from typing import ClassVar
 
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import QRectF, Qt, Signal
 from qtpy.QtGui import QColor, QIcon
-from qtpy.QtWidgets import QListView, QStyledItemDelegate
+from qtpy.QtWidgets import QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
+from mne_nodes.gui.gui_theme import theme_color
 from mne_nodes.gui.widget_models.list_models import (
     BaseListModel,
     CheckDictEditModel,
     CheckListModel,
     CheckListProgressModel,
     EditListModel,
+    EntryListModel,
+    ListEntry,
     MarkListModel,
 )
 from mne_nodes.gui.widgets.base import BaseList, ItemToolBar
@@ -55,6 +58,103 @@ class SimpleList(BaseList):
             parent=parent,
             title=title,
         )
+
+
+class EntryDelegate(QStyledItemDelegate):
+    """Paint the rows of an ``EntryList``."""
+
+    def paint(self, painter, option, index):
+        """Paint the color as a stripe, the text and the detail at the right."""
+        entry: ListEntry = index.data(Qt.ItemDataRole.UserRole)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style()
+        style.drawControl(
+            QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget
+        )
+        painter.save()
+        rect = opt.rect.adjusted(6, 0, -8, 0)
+        align = Qt.AlignmentFlag.AlignVCenter
+        metrics = opt.fontMetrics
+        painter.setFont(opt.font)
+        if not entry.heading:
+            if entry.color is not None:
+                painter.setRenderHint(painter.RenderHint.Antialiasing)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(entry.color))
+                stripe = QRectF(rect.left(), rect.top() + 4, 4, rect.height() - 8)
+                painter.drawRoundedRect(stripe, 2, 2)
+            rect.setLeft(rect.left() + 12)
+        painter.setPen(theme_color("text_muted"))
+        if entry.detail:
+            # The text is more important if both don't fit.
+            free = rect.width() - metrics.horizontalAdvance(entry.text) - 12
+            detail = metrics.elidedText(
+                entry.detail, Qt.TextElideMode.ElideLeft, max(free, 0)
+            )
+            painter.drawText(rect, align | Qt.AlignmentFlag.AlignRight, detail)
+        if not entry.heading:
+            painter.setPen(theme_color("text"))
+        text = metrics.elidedText(entry.text, Qt.TextElideMode.ElideRight, rect.width())
+        painter.drawText(rect, align | Qt.AlignmentFlag.AlignLeft, text)
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setHeight(option.fontMetrics.height() + 10)
+        return size
+
+
+class EntryList(BaseList):
+    """Choose one of many rows with a color and a detail, optionally below headings.
+
+    Parameters
+    ----------
+    data : list[ListEntry] | None
+        The rows.
+    parent : QWidget | None
+        Parent Widget (QWidget or inherited) or None if there is no parent.
+    title : str | None
+        An optional title.
+    """
+
+    # The value of a row that was clicked
+    chosen = Signal(object)
+
+    def __init__(self, data=None, parent=None, title=None):
+        super().__init__(EntryListModel(data), QListView(), parent=parent, title=title)
+        self.view.setItemDelegate(EntryDelegate(self.view))
+        self.view.setUniformItemSizes(True)
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.view.clicked.connect(self._clicked)
+
+    def replace_data(self, new_data: list[ListEntry]) -> None:
+        """Show other rows and select the first one that can be chosen."""
+        self.model.beginResetModel()
+        self.model._data = new_data
+        self.model.endResetModel()
+        self.view.scrollToTop()
+        self.move_current(1)
+
+    def move_current(self, step: int) -> None:
+        """Select the next row in the direction of ``step`` that can be chosen."""
+        rows = self.model._data
+        row = self.view.currentIndex().row() + step
+        while 0 <= row < len(rows) and rows[row].heading:
+            row += 1 if step > 0 else -1
+        if not 0 <= row < len(rows):
+            # Beyond the end, e.g. with a large step
+            choices = [i for i, entry in enumerate(rows) if not entry.heading]
+            if not choices:
+                return
+            row = choices[-1] if step > 0 else choices[0]
+        self.view.setCurrentIndex(self.model.index(row, 0))
+
+    def _clicked(self, index) -> None:
+        entry = self.model.getData(index)
+        if entry is not None and not entry.heading:
+            self.chosen.emit(entry.value)
 
 
 class EditList(BaseList):

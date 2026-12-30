@@ -43,6 +43,7 @@ default_device_settings = {
     # Entities of the levels of recording trees, e.g. subject › session
     "recording_levels": ["subject", "session", "task", "run"],
     "recording_file_names": False,  # Label recordings by their full file names
+    "node_usage": {},  # How often the user added each node, to offer it earlier
     "first_start": True,  # Flag indicating if this is the first start of the application
 }
 default_device_settings.update(

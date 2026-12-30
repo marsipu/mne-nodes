@@ -358,6 +358,8 @@ def plan_console_data(
         "dataset": controller.dataset_key,
         "function_meta": meta,
         "outputs": [asdict(source) for source in outputs],
+        "selection": {kind: list(names) for kind, names in selection.items()},
+        "for_groups": not selection.keys().isdisjoint(controller.scopes),
         "saved": [],
         "computed": [],
         # The reasons why outputs can't be loaded, by variable
