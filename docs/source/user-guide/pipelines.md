@@ -252,7 +252,7 @@ With several datasets, choose at the top of the **BIDS** menu which one its entr
 to. If you select an input node before, its dataset is already chosen.
 
 Nodes connected to several datasets show a tab for each of them. Choose the tab of a
-dataset, and below it how the node processes the dataset:
+dataset, and with the icon next to the tabs how the node processes the dataset:
 
 | Choice | Effect |
 | --- | --- |

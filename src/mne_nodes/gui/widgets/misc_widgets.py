@@ -1,7 +1,8 @@
 import re
 from html import escape
 
-from qtpy.QtCore import Qt, QTimer, Signal
+from qtpy.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
+from qtpy.QtGui import QIcon
 from qtpy.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -10,6 +11,9 @@ from qtpy.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
+    QStyleOptionComboBox,
+    QStylePainter,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -32,6 +36,35 @@ class ComboBox(QComboBox):
     def wheelEvent(self, event):
         if self.scrollable:
             super().wheelEvent(event)
+
+
+class IconComboBox(ComboBox):
+    """Combo box showing only the icon of its choice, and the texts in its list."""
+
+    def sizeHint(self) -> QSize:
+        """Leave space for the icon and the arrow."""
+        height = super().sizeHint().height()
+        return QSize(self.iconSize().width() + 36, height)
+
+    minimumSizeHint = sizeHint
+
+    def showPopup(self) -> None:
+        """Open the list wide enough for the texts."""
+        view = self.view()
+        view.setMinimumWidth(view.sizeHintForColumn(0) + 2 * view.frameWidth() + 8)
+        super().showPopup()
+
+    def paintEvent(self, _event) -> None:
+        """Draw the combo box with the icon in place of the text."""
+        painter = QStylePainter(self)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        # The space the style leaves for the label is too narrow for the icon.
+        rect = QRect(QPoint(8, 0), self.iconSize())
+        rect.moveTop((self.height() - rect.height()) // 2)
+        mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
+        self.itemIcon(self.currentIndex()).paint(painter, rect, mode=mode)
 
 
 class CollapsibleSection(QWidget):

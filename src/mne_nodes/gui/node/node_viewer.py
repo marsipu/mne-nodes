@@ -38,7 +38,7 @@ from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.conditions import split_entry
 from mne_nodes.backend.console_data import plan_console_data, saved_outputs
-from mne_nodes.backend.controller import SAME, SKIP
+from mne_nodes.backend.controller import SAME
 from mne_nodes.backend.data_types import ANY
 from mne_nodes.backend.exception_handling import (
     ExceptionTuple,
@@ -372,8 +372,8 @@ class NodeViewer(QGraphicsView):
 
     @property
     def uses_datasets(self) -> bool:
-        """Whether nodes can process several datasets, or skip the only one."""
-        return bool(self._dataset_nodes) or bool(self.ct.get("dataset_nodes", {}))
+        """Whether nodes can process several datasets."""
+        return bool(self._dataset_nodes)
 
     def input_node_with(self, ct) -> InputNode | None:
         """Return the input node of the dataset of a controller."""
@@ -452,7 +452,7 @@ class NodeViewer(QGraphicsView):
         if node not in self._view_runs:
             # Guards against cycles while the node is evaluated.
             self._view_runs[node] = False
-            self._view_runs[node] = node.ct.dataset_mode(node.name) != SKIP and all(
+            self._view_runs[node] = not node.skips(node.ct) and all(
                 port.optional or not port.connected_ports or self.dataset_sources(port)
                 for port in node.inputs
             )
@@ -474,7 +474,7 @@ class NodeViewer(QGraphicsView):
                     sources[source] = None
             elif view is None or self.runs_in_view(node):
                 sources[source] = None
-            elif node.ct.dataset_mode(node.name) == SKIP:
+            elif node.skips(node.ct):
                 passed = node.passed_input(source)
                 if passed is not None:
                     sources.update(dict.fromkeys(self.dataset_sources(passed)))
@@ -495,7 +495,7 @@ class NodeViewer(QGraphicsView):
             node = target.node
             if self.dataset_view is None or self.runs_in_view(node):
                 targets[target] = None
-            elif node.ct.dataset_mode(node.name) == SKIP:
+            elif node.skips(node.ct):
                 for output in node.outputs:
                     if node.passed_input(output) is target:
                         targets.update(dict.fromkeys(self.dataset_targets(output)))
@@ -1379,13 +1379,20 @@ class NodeViewer(QGraphicsView):
         ----------
         input_node : InputNode, optional
             Only include the nodes of its dataset, as the first of a pipeline.
+            Skipped nodes are left out, and those around them connected.
 
         Returns
         -------
         dict
             Dictionary containing nodes and connections data.
         """
-        nodes = self.nodes.values() if input_node is None else self.nodes_of(input_node)
+        nodes = self.nodes.values()
+        if input_node is not None:
+            nodes = [
+                node
+                for node in self.nodes_of(input_node)
+                if not isinstance(node, FunctionNode) or not node.skips(input_node.ct)
+            ]
         viewer_dict = {}
         viewer_dict["nodes"] = {node.id: node.to_dict() for node in nodes}
         if input_node is not None:
@@ -1400,7 +1407,12 @@ class NodeViewer(QGraphicsView):
             connections[node.id] = {}
             for port in node.ports:
                 connections[node.id][port.id] = {}
-                for connected_port in port.connected_ports:
+                connected_ports = port.connected_ports
+                if input_node is not None:
+                    with self.view_dataset(input_node):
+                        around_skipped = port.execution_connected_ports
+                    connected_ports = [*connected_ports, *around_skipped]
+                for connected_port in connected_ports:
                     if connected_port.node.id not in ids:
                         continue
                     connections[node.id][port.id][connected_port.node.id] = (
@@ -1681,7 +1693,7 @@ class NodeViewer(QGraphicsView):
             if not isinstance(node, FunctionNode):
                 continue
             reasons[node] = None
-            if ct.dataset_mode(node.name) == SKIP:
+            if node.skips(ct):
                 reasons[node] = "it is skipped."
             elif not self.runs_in_view(node):
                 reasons[node] = (
@@ -1987,7 +1999,7 @@ class NodeViewer(QGraphicsView):
             if isinstance(n, CodeNode)
             and not n.inputs
             and input_node in self.input_nodes_of(n)
-            and input_node.ct.dataset_mode(n.name) != SKIP
+            and not n.skips(input_node.ct)
         ]
         return [input_node, *code_nodes]
 

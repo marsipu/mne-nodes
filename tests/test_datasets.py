@@ -95,6 +95,11 @@ def test_datasets_share_nodes(ct, nodeviewer, second, monkeypatch):
     assert _names(sequences[first]) == ["test_filter", "test_epochs"]
     assert _names(sequences[second]) == ["test_epochs"]
     assert sequences[second]["file"][0]["inputs"] == {"raw": ["Second"]}
+    exported = nodeviewer.to_dict(second)
+    assert {n["name"] for n in exported["nodes"].values()} == {"Second", "test_epochs"}
+    eeg, raw = second.output(port_name="eeg"), epochs.input(port_name="raw")
+    assert exported["connections"][second.id][eeg.id] == {epochs.id: raw.id}
+    assert exported["connections"][epochs.id][raw.id] == {second.id: eeg.id}
     evokeds = nodeviewer.add_function_node("test_evokeds")
     epochs.output(port_name="epochs").connect_to(evokeds.input(port_name="epochs"))
     second.ct.set_dataset_mode("test_epochs", SKIP)
@@ -102,6 +107,18 @@ def test_datasets_share_nodes(ct, nodeviewer, second, monkeypatch):
         nodeviewer.run_starts(second), input_node=second
     )
     assert not _names(sequence)
+
+    # The switch is hidden and nothing is skipped while one dataset reaches a node.
+    connected = second.output(port_name="eeg"), shared.input(port_name="raw")
+    ct.set_dataset_mode("test_filter", SKIP)
+    connected[0].disconnect_from(connected[1])
+    assert shared.dataset_switch is None
+    sequence = nodeviewer.get_node_sequence(
+        nodeviewer.run_starts(first), input_node=first
+    )
+    assert "test_filter" in _names(sequence)
+    connected[0].connect_to(connected[1])
+    assert shared.dataset_switch is not None
 
     # A new node with the name of a removed one processes all datasets.
     ct.set_dataset_mode("test_epochs", SKIP)
@@ -195,11 +212,15 @@ def test_save_and_load_datasets(ct, nodeviewer, second, monkeypatch, tmp_path):
     assert [n["class"] for n in exported["nodes"].values()].count("InputNode") == 1
     assert len(exported["nodes"]) == 2
 
+    ct.set_dataset_mode("test_filter", SKIP)
     nodeviewer.mark_dirty(_filter(nodeviewer), node.ct)
     nodeviewer.remove_node(node)
     assert not _filter(nodeviewer).dirty
-    assert not ct.get("datasets", {}) and not ct.get("dataset_nodes", {})
+    assert not ct.get("datasets", {}) and not ct.get("dataset_nodes", {}).get(key)
+    nodeviewer.store_graph()
+    assert nodeviewer.load_active_graph()
     assert _filter(nodeviewer).dataset_switch is None
+    assert not _filter(nodeviewer).skips(ct)
     assert nodeviewer.input_nodes == [nodeviewer.input_node]
 
 

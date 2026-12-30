@@ -1,9 +1,11 @@
 """Switch of a node for how it processes each of several datasets."""
 
 from qtpy.QtCore import QSignalBlocker, Qt, Signal
-from qtpy.QtWidgets import QComboBox, QTabBar, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QHBoxLayout, QTabBar, QWidget
 
 from mne_nodes.backend.controller import OWN, SAME, SKIP
+from mne_nodes.gui.icons import icon
+from mne_nodes.gui.widgets.misc_widgets import IconComboBox
 
 MODES = {
     SAME: ("Same parameters", "Use the parameters shared by the datasets."),
@@ -22,7 +24,7 @@ _MAX_NAME = 16
 
 
 class DatasetSwitch(QWidget):
-    """Choose the shown dataset with a tab, and how the node processes it below.
+    """Choose the shown dataset with a tab, and how the node processes it.
 
     Parameters
     ----------
@@ -41,7 +43,7 @@ class DatasetSwitch(QWidget):
         super().__init__(parent)
         self._controllers = []
         self._node_name = ""
-        layout = QVBoxLayout(self)
+        layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.tabs = QTabBar()
         self.tabs.setDrawBase(False)
@@ -50,10 +52,10 @@ class DatasetSwitch(QWidget):
         self.tabs.setUsesScrollButtons(False)
         self.tabs.currentChanged.connect(self._dataset_changed)
         layout.addWidget(self.tabs)
-        self.mode = QComboBox()
+        self.mode = IconComboBox()
         for mode, (title, tooltip) in MODES.items():
             if mode != OWN or own:
-                self.mode.addItem(title, mode)
+                self.mode.addItem(icon(f"dataset_{mode}"), title, mode)
                 index = self.mode.count() - 1
                 self.mode.setItemData(index, tooltip, Qt.ItemDataRole.ToolTipRole)
         self.mode.activated.connect(self._mode_changed)
@@ -77,7 +79,7 @@ class DatasetSwitch(QWidget):
         ct = self._controllers[self.tabs.currentIndex()]
         mode = ct.dataset_mode(self._node_name)
         self.mode.setCurrentIndex(self.mode.findData(mode))
-        self.mode.setToolTip(MODES[mode][1])
+        self._describe(mode)
 
     def _dataset_changed(self, index: int) -> None:
         self._show_mode()
@@ -85,5 +87,9 @@ class DatasetSwitch(QWidget):
 
     def _mode_changed(self) -> None:
         mode = self.mode.currentData()
-        self.mode.setToolTip(MODES[mode][1])
+        self._describe(mode)
         self.mode_chosen.emit(mode)
+
+    def _describe(self, mode: str) -> None:
+        """Name the mode in the tooltip, as only its icon is shown."""
+        self.mode.setToolTip(": ".join(MODES[mode]))

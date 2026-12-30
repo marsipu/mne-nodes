@@ -14,7 +14,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter, split_entry
-from mne_nodes.backend.controller import OWN, SAME, SKIP
+from mne_nodes.backend.controller import OWN, SKIP
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.function_meta import (
     FIGURES,
@@ -433,11 +433,9 @@ class FunctionNode(BaseNode):
         """Let the user choose how the node processes each of several datasets.
 
         ``datasets`` are the names and controllers of those reaching the node. The
-        switch is hidden for a single one, unless the node skips it.
+        switch is hidden for a single one, which the node then always processes.
         """
-        shown = len(datasets) > 1 or any(
-            ct.dataset_mode(self.name) != SAME for _, ct in datasets
-        )
+        shown = len(datasets) > 1
         if shown and self.dataset_switch is None:
             self.dataset_switch = DatasetSwitch(own=self.own_parameters)
             self.dataset_switch.dataset_chosen.connect(self.set_dataset)
@@ -464,10 +462,15 @@ class FunctionNode(BaseNode):
         if self.viewer is not None:
             self.viewer.dataset_mode_changed(self)
 
+    def skips(self, ct) -> bool:
+        """Whether the node is left out for the dataset of a controller.
+
+        The choice is kept without the switch, but only applies while it is shown.
+        """
+        return self.dataset_switch is not None and ct.dataset_mode(self.name) == SKIP
+
     def _enable_parameters(self) -> None:
-        self.param_box.setEnabled(
-            self.dataset_switch is None or self._ct.dataset_mode(self.name) != SKIP
-        )
+        self.param_box.setEnabled(not self.skips(self._ct))
 
     def passed_input(self, output):
         """Return the input an output passes on if the node is skipped, if any.
