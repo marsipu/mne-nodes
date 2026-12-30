@@ -33,6 +33,11 @@ with a value matching its widget, e.g. an empty list for a `LabelGui`. Descripti
 functions and parameters are read from the docstring, unless a `description`
 is given.
 
+If a plugin has many functions, set `usage` to tell which ones are used often, e.g. to the
+number of examples using the function. When [adding a node](../user-guide/pipelines.md#2-add-nodes),
+functions with a higher number come first, and those below 3 are only offered by searching
+or with **Show all**. Functions without `usage` are always offered.
+
 ## Plot functions
 
 Plot nodes have an additional output **figures** and buttons to

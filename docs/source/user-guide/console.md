@@ -5,13 +5,16 @@ out code before you turn it into a [function](function_importer.md).
 
 ## Open an output
 
-Right-click an output port and choose **Open in console**. The console loads its
-data into a variable named like the output, e.g. with
-`evoked = load_data("evoked")`. You can run this line again or use another name for
-the variable.
+Right-click an output port and choose **Console**. The code loading its data into a
+variable named like the output is inserted, e.g. `evoked = load_data("evoked")`. Press
+`Enter` to run it. Until then nothing is loaded, and the text next to **Interrupt** tells
+how many recordings it would load. You can check others in the sidebar before. You can
+also run the line again later or use another name for the variable.
 
-![The menu of an output port with Open in console](../_static/screenshots/linux/console-menu.png#only-light)
-![The menu of an output port with Open in console](../_static/screenshots/linux/console-menu-dark.png#only-dark)
+![The node picker of an output port with Console](../_static/screenshots/linux/console-menu.png#only-light)
+![The node picker of an output port with Console](../_static/screenshots/linux/console-menu-dark.png#only-dark)
+
+For an input port, this loads the data of the outputs connected to it.
 
 Loading can take a while. The console prints what it loads, and the text next to
 **Interrupt** tells if it is still starting or waiting for other code.
@@ -37,9 +40,9 @@ loading data, or shows it again.
 
 ## Choose recordings or groups
 
-At first, the data of the first selected recording is loaded, or of the first
-group for outputs computed for groups. To load others, check them in the sidebar
-and click **Load data**. This doesn't change the selection of the input node. The
+At first, the first selected recording is checked, or the first group for outputs
+computed for groups. To load others, check them in the sidebar and click **Load data**,
+which loads them right away. This doesn't change the selection of the input node. The
 button at the top left hides the sidebar.
 
 | Checked | The variable, e.g. `evoked`, holds |

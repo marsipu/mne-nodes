@@ -1,5 +1,7 @@
 from ast import literal_eval
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
+from dataclasses import dataclass
+from typing import Any
 
 from qtpy.QtCore import (
     QAbstractItemModel,
@@ -84,6 +86,51 @@ class BaseListModel(QAbstractListModel):
     def flags(self, index):
         default_flags = QAbstractListModel.flags(self, index)
         return default_flags
+
+
+@dataclass
+class ListEntry:
+    """A row of an ``EntryListModel``."""
+
+    text: str
+    # What the row stands for
+    value: Any = None
+    # Shown muted at the right
+    detail: str = ""
+    # Of a stripe at the left
+    color: str | None = None
+    # Called when the tooltip is shown, e.g. as it takes a moment to look up
+    tooltip: Callable[[], str] | None = None
+    # A heading of the rows below, which can't be selected
+    heading: bool = False
+
+
+class EntryListModel(BaseListModel):
+    """A Model for rows with a color and a detail, optionally below headings.
+
+    Parameters
+    ----------
+    data : list[ListEntry] | None
+        The rows.
+    """
+
+    def data(self, index, role=None):
+        entry = self.getData(index)
+        if entry is None:
+            return None
+        if role == Qt.ItemDataRole.DisplayRole:
+            return entry.text
+        if role == Qt.ItemDataRole.ToolTipRole and entry.tooltip is not None:
+            return entry.tooltip()
+        if role == Qt.ItemDataRole.UserRole:
+            return entry
+        return None
+
+    def flags(self, index):
+        entry = self.getData(index)
+        if entry is not None and entry.heading:
+            return Qt.ItemFlag.ItemIsEnabled
+        return super().flags(index)
 
 
 class EditListModel(BaseListModel):

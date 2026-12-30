@@ -106,7 +106,8 @@ Each step has one action whose value is its target.
 | `click` | `item`, `button`, `double` | Click a widget, a view item, or a graph item |
 | `hover` | `item` | Move the mouse over a target |
 | `drag` | `to` or `by`, `offset`, `release`, `moves`, `button` | Drag; `release = false` captures mid-drag |
-| `menu` | `item`, `offset` | Open a menu-bar menu, or the context menu of a widget or graph item |
+| `menu` | `item`, `offset`, `search` | Open a menu-bar menu, or the context menu of a widget or graph item. For ports, it is the node picker, in which `search` is typed |
+| `node_picker` | `offset`, `search` | Open the node picker on the canvas |
 | `select` | `item` | Select a view item, combo-box entry, tab, or node |
 | `type` | `text` | Type into a widget |
 | `key` | `target` | Press a key sequence such as `"Ctrl+S"` |
@@ -122,11 +123,11 @@ Menus stay open for the capture. `item` highlights an entry; separate nested
 entries with ` > `:
 
 ```toml
-steps = [{ menu = "viewer", item = "documentation_processing > create_epochs" }]
+steps = [{ menu = "viewer", item = "Start selected nodes" }]
 ```
 
-![The generated add-node screenshot with an open context menu](../_static/screenshots/linux/add-node.png#only-light)
-![The generated add-node screenshot with an open context menu](../_static/screenshots/linux/add-node-dark.png#only-dark)
+![The generated start-selected screenshot with an open context menu](../_static/screenshots/linux/start-selected.png#only-light)
+![The generated start-selected screenshot with an open context menu](../_static/screenshots/linux/start-selected-dark.png#only-dark)
 
 ## Targets
 

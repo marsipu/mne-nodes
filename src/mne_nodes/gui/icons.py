@@ -60,6 +60,9 @@ ICONS = {
     "apply": "mdi6.check-all",
     "console": "mdi6.console",
     "sidebar": "mdi6.dock-left",
+    "node_code": "mdi6.code-tags",
+    "node_plot": "mdi6.chart-line",
+    "node_report": "mdi6.file-chart-outline",
     "auto_layout": "mdi6.sitemap-outline",
     # Plugins and code
     "plugin_import": "mdi6.code-braces",

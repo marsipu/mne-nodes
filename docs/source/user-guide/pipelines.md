@@ -17,11 +17,24 @@ See [Datasets and recordings](data.md) for details.
 
 ## 2. Add nodes
 
-Right-click the canvas and pick a function. The functions come from
-[plugins](plugins.md).
+Double-click the empty canvas or press `Tab`, type a part of the name and press
+`Enter`. The arrow keys choose another match, and several words narrow the search,
+e.g. `raw filt`. The nodes come from [plugins](plugins.md).
 
-![The canvas menu listing the functions of each plugin](../_static/screenshots/linux/add-node.png#only-light)
-![The canvas menu listing the functions of each plugin](../_static/screenshots/linux/add-node-dark.png#only-dark)
+![The node picker with the suggested nodes](../_static/screenshots/linux/add-node.png#only-light)
+![The node picker with the suggested nodes](../_static/screenshots/linux/add-node-dark.png#only-dark)
+
+* **Code**, **Plot** and **Report** at the top are built in: write Python code,
+  [plot data](#plot-data) or collect results in an HTML report. **Console** opens the
+  [Python console](console.md).
+* Below, the nodes you add often come first, then those used often in the
+  documentation of their package. **Show all** also lists the rarely used ones by
+  category. The search always finds all of them.
+* The color at the left is that of the data the node returns, like the color of its
+  port.
+
+A right-click on the canvas offers the same with **Add node...**, next to other actions
+for the canvas.
 
 ## 3. Connect nodes
 
@@ -49,14 +62,14 @@ Nodes can't be dragged onto other nodes. When you drop a node, it snaps to the g
 the canvas. Near the height of a connected node, it snaps so that the connection
 between them is straight. Turn this off with **View > Snap Nodes**.
 
-Faster: right-click a port to add a compatible function that is connected
-right away.
+Faster: right-click a port, or drag a connection from it to the empty canvas, to add a
+compatible node that is connected right away.
 
-![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu.png#only-light)
-![The menu of an output port listing compatible functions](../_static/screenshots/linux/port-menu-dark.png#only-dark)
+![The node picker of an output port with the compatible nodes](../_static/screenshots/linux/port-menu.png#only-light)
+![The node picker of an output port with the compatible nodes](../_static/screenshots/linux/port-menu-dark.png#only-dark)
 
-**Open in console** in the menu of an output loads its data into a Python
-console, see [Work with data in the console](console.md).
+**Console** at the top opens the data of the port in a Python console, see
+[Work with data in the console](console.md).
 
 Branches keep independent data: a node changes its own copy of the data it
 gets. To process the same data in several steps, connect the nodes one after
@@ -64,8 +77,8 @@ another.
 
 ### Plot data
 
-To plot any result, right-click its output and choose a view under **Plot**, or add the
-node **plot** and connect the data. The node recognizes the type of the data and offers
+To plot any result, right-click its output and choose **Plot**, or type the name of a
+view, e.g. `topomaps`. You can also add the node **Plot** and connect the data. The node recognizes the type of the data and offers
 the views for it, e.g. **Time courses with topomaps** or **Topomaps** for evoked data. It has
 the inputs and parameters of the chosen view. Rarely needed parameters are behind a button
 below the others.
@@ -126,8 +139,8 @@ of your own functions other names.
 
 ### Write code in a node
 
-To create data or to try something without writing a plugin, add the node **python_code**
-from the category **Code** and write Python code in it, e.g.:
+To create data or to try something without writing a plugin, add the node **Code**
+and write Python code in it, e.g.:
 
 ```python
 import mne
@@ -430,7 +443,7 @@ plot in a loop of its own, since the plot would not open.
 ### Create reports
 
 A report shows the results of a recording in one HTML file, which you can open in any
-browser and share. Add the node `html_report` from the category **Report** and connect
+browser and share. Add the node **Report** and connect
 everything you want to see to its input: outputs of any type, e.g. raw data, epochs,
 evoked data or an ICA, data of the input node, and the **figures** output of plot nodes.
 Each one becomes a section, in the order of the nodes on the canvas. The last section

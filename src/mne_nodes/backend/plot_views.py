@@ -157,6 +157,11 @@ def type_label(kind: str) -> str:
     return _registry()["types"].get(kind, {}).get("label", kind)
 
 
+def type_labels() -> dict[str, str]:
+    """Return the names of the types of data with built-in views."""
+    return {kind: meta["label"] for kind, meta in _registry()["types"].items()}
+
+
 def type_views(kind: str | None, functions: dict[str, dict]) -> dict[str, str]:
     """Return the titles of the views for a type of data, the default view first."""
     views = _registry()["types"].get(kind, {}).get("views", [])
