@@ -1,9 +1,9 @@
 """Switch of a node for how it processes each of several datasets."""
 
 from qtpy.QtCore import QSignalBlocker, Qt, Signal
-from qtpy.QtWidgets import QHBoxLayout, QTabBar, QWidget
+from qtpy.QtWidgets import QHBoxLayout, QSizePolicy, QTabBar, QToolButton, QWidget
 
-from mne_nodes.backend.controller import OWN, SAME, SKIP
+from mne_nodes.backend.controller import JOINT, OWN, SAME, SKIP
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.misc_widgets import IconComboBox
 
@@ -15,6 +15,13 @@ MODES = {
         (
             "Don't run the node for this dataset. The next nodes get its input, if it "
             "is the same kind of data, and don't run otherwise."
+        ),
+    ),
+    JOINT: (
+        "Together",
+        (
+            "Run the node once with the data of all datasets, e.g. to average over or "
+            "compare them. The results are saved in a folder of their own."
         ),
     ),
 }
@@ -38,6 +45,8 @@ class DatasetSwitch(QWidget):
     dataset_chosen = Signal(object)
     # Emits the mode for the shown dataset, a key of ``MODES``.
     mode_chosen = Signal(str)
+    # Emits to show the settings of nodes using the datasets together.
+    settings_requested = Signal()
 
     def __init__(self, own: bool = True, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -59,10 +68,27 @@ class DatasetSwitch(QWidget):
                 index = self.mode.count() - 1
                 self.mode.setItemData(index, tooltip, Qt.ItemDataRole.ToolTipRole)
         self.mode.activated.connect(self._mode_changed)
+        # It doesn't fill the space of the hidden tabs.
+        self.mode.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.mode)
+        self.settings_button = QToolButton()
+        self.settings_button.setIcon(icon("parameters"))
+        self.settings_button.setToolTip(
+            "Choose the folder for the results of all datasets and whether they have "
+            "the same participants."
+        )
+        self.settings_button.clicked.connect(self.settings_requested.emit)
+        layout.addWidget(self.settings_button)
 
-    def show_datasets(self, datasets: list[tuple], shown, node_name: str) -> None:
-        """Show datasets, given by their names and controllers, as tabs."""
+    def show_datasets(
+        self, datasets: list[tuple], shown, node_name: str, joint: bool = False
+    ) -> None:
+        """Show datasets, given by their names and controllers, as tabs.
+
+        If the node uses them together (``joint``), there is one tab for all. The mode
+        is only offered at the first of such nodes, as those after it follow.
+        """
+        self.settings_button.setVisible(joint)
         self._node_name = node_name
         self._controllers = [ct for _, ct in datasets]
         with QSignalBlocker(self.tabs):
@@ -78,6 +104,7 @@ class DatasetSwitch(QWidget):
     def _show_mode(self) -> None:
         ct = self._controllers[self.tabs.currentIndex()]
         mode = ct.dataset_mode(self._node_name)
+        self.mode.setVisible(self.settings_button.isHidden() or mode == JOINT)
         self.mode.setCurrentIndex(self.mode.findData(mode))
         self._describe(mode)
 

@@ -648,7 +648,7 @@ def test_group_run_plan_preserves_scope_and_rejects_path_collisions(
             }
         ]
     }
-    batches = list(generator._execution_batches())
+    batches = [batch for _, *batch in generator._execution_batches()]
     assert {
         (
             tuple((scope, tuple(items)) for scope, items in planned_inputs.items()),

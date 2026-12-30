@@ -40,6 +40,7 @@ ICONS = {
     "events": "mdi6.timeline-text-outline",
     # Pipeline and nodes
     "run": "mdi6.play",
+    "run_all": "mdi6.play-box-multiple-outline",
     "stop": "mdi6.stop",
     "start": "mdi6.play-outline",
     "parameters": "mdi6.cog-outline",
@@ -52,6 +53,7 @@ ICONS = {
     "dataset_same": "mdi6.set-center",
     "dataset_own": "mdi6.set-right",
     "dataset_skip": "mdi6.debug-step-over",
+    "dataset_joint": "mdi6.call-merge",
     "details": "mdi6.text-box-search-outline",
     # What a run does with a saved output, see gui/dialogs/run_plan_dialog.py
     "output_created": "mdi6.plus-circle",

@@ -48,6 +48,7 @@ from mne_nodes.backend.exception_handling import (
     gui_error,
 )
 from mne_nodes.backend.function_meta import FIGURES, figure_outputs
+from mne_nodes.backend.joint_datasets import JointController
 from mne_nodes.backend.node_search import (
     BUILTIN_NODES,
     NodeEntry,
@@ -67,7 +68,13 @@ from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
 )
 from mne_nodes.backend.routes import member_names, route_names
-from mne_nodes.backend.run_levels import GROUP_LEVELS, empty_sequence, inherited_level
+from mne_nodes.backend.run_levels import (
+    FILE,
+    GROUP_LEVELS,
+    SUBJECT,
+    empty_sequence,
+    inherited_level,
+)
 from mne_nodes.backend.selection_analysis import (
     ASSOCIATED_DATA,
     HistoryNode,
@@ -81,6 +88,7 @@ from mne_nodes.backend.selection_analysis import (
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.data_console import DataConsole
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
+from mne_nodes.gui.dialogs.joint_datasets_dialog import JointDatasetsDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
 from mne_nodes.gui.gui_theme import font_points, theme_color
 from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
@@ -89,6 +97,7 @@ from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.node.code_node_widget import CodeNode
 from mne_nodes.gui.node.function_node import CommandNode, FunctionNode
 from mne_nodes.gui.node.input_node import DatasetNode, InputNode
+from mne_nodes.gui.node.joint_view import JointView, joined_sources
 from mne_nodes.gui.node.layout import (
     LayoutEdge,
     LayoutNode,
@@ -171,6 +180,10 @@ class NodeViewer(QGraphicsView):
         self._ct = None
         # The input nodes of further datasets with their connected signals
         self._dataset_nodes: dict[DatasetNode, list[tuple]] = {}
+        # The datasets seen by nodes using them together, see joint_view
+        self._joint_view: JointView | None = None
+        # Whether a run of a pipeline with several datasets is going on
+        self.run_active = False
         # The input node of the dataset looked at, see view_dataset
         self.dataset_view: InputNode | None = None
         # Whether nodes run for the dataset looked at
@@ -387,8 +400,41 @@ class NodeViewer(QGraphicsView):
         """Whether nodes can process several datasets."""
         return bool(self._dataset_nodes)
 
-    def input_node_with(self, ct) -> InputNode | None:
+    @property
+    def joint_view(self) -> JointView | None:
+        """The datasets as nodes using them together see them, None without any.
+
+        It takes the place of an input node, e.g. in ``view_dataset``.
+        """
+        names = self.ct.joint_nodes() if self._dataset_nodes else []
+        found = {
+            input_node
+            for name in names
+            if name in self.function_nodes
+            for input_node in self.input_nodes_of(self.function_nodes[name])
+        }
+        input_nodes = [
+            n for n in self.input_nodes if n in found and not n.missing_dataset
+        ]
+        if len(input_nodes) < 2:
+            return None
+        if self._joint_view is None or not self._joint_view.is_of(input_nodes):
+            self._joint_view = JointView(self.ct, input_nodes)
+        return self._joint_view
+
+    def is_joint(self, node: BaseNode) -> bool:
+        """Whether a node uses several datasets together, or one before it does."""
+        names = self.ct.joint_nodes() if self._dataset_nodes else []
+        return bool(names) and any(
+            n.name in names and len(self.input_nodes_of(n)) > 1
+            for n in self._connected_nodes(node, "in")
+            if isinstance(n, FunctionNode)
+        )
+
+    def input_node_with(self, ct) -> InputNode | JointView | None:
         """Return the input node of the dataset of a controller."""
+        if isinstance(ct, JointController) and self.joint_view is not None:
+            return self.joint_view
         return next((n for n in self.input_nodes if n.ct is ct), self._input_node)
 
     @staticmethod
@@ -464,10 +510,17 @@ class NodeViewer(QGraphicsView):
         if node not in self._view_runs:
             # Guards against cycles while the node is evaluated.
             self._view_runs[node] = False
-            self._view_runs[node] = not node.skips(node.ct) and all(
-                port.optional or not port.connected_ports or self.dataset_sources(port)
-                for port in node.inputs
-            )
+            joint_view = isinstance(self.dataset_view, JointView)
+            if joint_view and not self.is_joint(node):
+                # It provides the data of each dataset it runs for.
+                self._view_runs[node] = True
+            elif joint_view or not self.is_joint(node):
+                self._view_runs[node] = not node.skips(node.ct) and all(
+                    port.optional
+                    or not port.connected_ports
+                    or self.dataset_sources(port)
+                    for port in node.inputs
+                )
         return self._view_runs[node]
 
     def dataset_sources(self, port: Port) -> list[Port]:
@@ -478,6 +531,8 @@ class NodeViewer(QGraphicsView):
         several datasets show the connections of the first one.
         """
         view = self.dataset_view
+        if isinstance(view, JointView):
+            return list(self.joint_sources(port))
         sources: dict[Port, None] = {}
         for source in port.connected_ports:
             node = source.node
@@ -491,6 +546,25 @@ class NodeViewer(QGraphicsView):
                 if passed is not None:
                     sources.update(dict.fromkeys(self.dataset_sources(passed)))
         return list(sources) if view is not None else self._one_dataset(list(sources))
+
+    def joint_sources(self, port: Port) -> dict[Port, list[str] | None]:
+        """Return the outputs an input gets data of several datasets from.
+
+        With each are the keys of the datasets it has data of, or None if it is of a
+        node using them together.
+        """
+        sources: dict[Port, list[str] | None] = {
+            source: None
+            for source in port.connected_ports
+            if self.is_joint(source.node) and self.runs_in_view(source.node)
+        }
+        for input_node in self.joint_view.input_nodes:
+            with self.view_dataset(input_node):
+                for source in self.dataset_sources(port):
+                    sources.setdefault(source, []).append(
+                        input_node.ct.dataset_key or ""
+                    )
+        return sources
 
     def _one_dataset(self, sources: list[Port]) -> list[Port]:
         """Leave out the outputs of all input nodes but the first one."""
@@ -518,20 +592,45 @@ class NodeViewer(QGraphicsView):
         if self._restoring:
             return
         members = {n: set(self.nodes_of(n)) for n in self.input_nodes}
+        joint_view = self.joint_view
         for node in self.function_nodes.values():
             input_nodes = [n for n, nodes in members.items() if node in nodes]
-            controllers = [n.ct for n in input_nodes]
+            datasets = [(n.name, n.ct) for n in input_nodes]
+            joint = joint_view is not None and self.is_joint(node)
+            if joint:
+                datasets = [(joint_view.name, joint_view.ct)]
+            controllers = [ct for _, ct in datasets]
             if controllers and node.ct not in controllers:
                 node.set_dataset(controllers[0])
-            node.update_dataset_switch([(n.name, n.ct) for n in input_nodes])
+            node.update_dataset_switch(datasets, joint=joint)
             if self._dataset_nodes:
-                node.enable_start(any(n.run_enabled for n in input_nodes))
+                node.enable_start(
+                    any(n.run_enabled for n in input_nodes) and not self.run_active
+                )
 
     def dataset_mode_changed(self, node: FunctionNode) -> None:
         """Rerun a node and those after it for the dataset with another mode."""
+        input_node = self.input_node_with(node.ct)
+        self._update_datasets()
         for current in self._connected_nodes(node, "out"):
             if isinstance(current, FunctionNode):
-                self._set_dirty(current, self.input_node_with(node.ct))
+                view = self.joint_view if self.is_joint(current) else input_node
+                self._set_dirty(current, view)
+        self._queue_run_controls_refresh()
+
+    def show_joint_settings(self) -> None:
+        """Choose the results folder of nodes using several datasets together."""
+        if self.joint_view is not None:
+            parent = dialog_parent(self)
+            dialog = JointDatasetsDialog(self.joint_view.ct, parent)
+            dialog.changed.connect(self._joint_settings_changed)
+            dialog.open()
+
+    def _joint_settings_changed(self) -> None:
+        """Rerun nodes using the datasets together, whose items can differ now."""
+        for node in self.function_nodes.values():
+            if self.is_joint(node):
+                self._set_dirty(node, self.joint_view)
         self._queue_run_controls_refresh()
 
     @property
@@ -1390,8 +1489,11 @@ class NodeViewer(QGraphicsView):
         """
         for node in self.nodes_of(input_node or self._input_node):
             others = [n.run_enabled for n in self.input_nodes_of(node)]
-            single = isinstance(node, InputNode) or len(others) < 2
-            node.enable_start(enable=enable if single else any(others))
+            if isinstance(node, InputNode):
+                node.enable_start(enable)
+                continue
+            enabled = enable if len(others) < 2 else any(others)
+            node.enable_start(enabled and not self.run_active)
 
     def port(self, **kwargs):
         """Get a port from the node graph based on its properties.
@@ -1441,7 +1543,8 @@ class NodeViewer(QGraphicsView):
             nodes = [
                 node
                 for node in self.nodes_of(input_node)
-                if not isinstance(node, FunctionNode) or not node.skips(input_node.ct)
+                if not isinstance(node, FunctionNode)
+                or not (node.skips(input_node.ct) or self.is_joint(node))
             ]
         viewer_dict = {}
         viewer_dict["nodes"] = {node.id: node.to_dict() for node in nodes}
@@ -1725,6 +1828,11 @@ class NodeViewer(QGraphicsView):
             with self.view_dataset(input_node):
                 for node, reason in self._idle_reasons(input_node).items():
                     reasons.setdefault(node, []).append(reason)
+        if (joint_view := self.joint_view) is not None:
+            with self.view_dataset(joint_view):
+                for node in self.function_nodes.values():
+                    if self.is_joint(node):
+                        reasons[node] = [self._joint_idle_reason(node)]
         for node, found in reasons.items():
             node.set_idle_reason(None if None in found else found[0])
 
@@ -1748,7 +1856,8 @@ class NodeViewer(QGraphicsView):
             elif not self.runs_in_view(node):
                 reasons[node] = (
                     "an input has no data, since a node before it is skipped or its "
-                    "inputs come from different datasets, which isn't possible yet."
+                    "inputs come from different datasets. To use these in one node, "
+                    "choose Together next to the names of the datasets."
                 )
             elif node not in connected:
                 reasons[node] = "it isn't connected to the input node."
@@ -1760,6 +1869,31 @@ class NodeViewer(QGraphicsView):
             elif not recordings:
                 reasons[node] = "no recordings are selected in the input node."
         return reasons
+
+    def _joint_idle_reason(self, node: FunctionNode) -> str | None:
+        """Return why a node doesn't run for several datasets together, if so."""
+        ct = self.dataset_view.ct
+        level = self._node_target(node)
+        if ct.deriv_root is None:
+            return (
+                "it needs a folder for the results of all datasets. Choose it with "
+                "the button next to the names of the datasets."
+            )
+        if level in (FILE, SUBJECT) and not ct.same_participants:
+            return (
+                "it runs per recording or participant, but the datasets have "
+                "different participants. Change this with the button next to the "
+                "names of the datasets, or use a node for groups."
+            )
+        if not self.runs_in_view(node):
+            return "an input has no data, since a node before it is skipped."
+        if not ct.items(level):
+            return (
+                "it runs for groups, but no group is checked in the input nodes."
+                if level in GROUP_LEVELS
+                else "no selected recordings of the datasets belong together."
+            )
+        return None
 
     def update_group_marks(self) -> None:
         """Mark recordings of custom groups without the conditions of group nodes."""
@@ -1847,10 +1981,21 @@ class NodeViewer(QGraphicsView):
         if removed:
             self._queue_run_controls_refresh()
 
-    def run_sequence(self, node_sequence, input_node=None):
-        """Generate the pipeline code and run it in the main window's console."""
+    def run_sequence(self, node_sequence, input_node=None, others=None, joint=None):
+        """Generate the pipeline code and run it in the main window's console.
+
+        ``others`` are the sequences of further datasets by their input nodes,
+        ``joint`` that of the nodes using the datasets together.
+        """
         ct = (input_node or self.input_node).ct
-        arguments = ct.prepare_run(node_sequence)
+        if others is None:
+            arguments = ct.prepare_run(node_sequence)
+        else:
+            arguments = ct.prepare_run(
+                node_sequence,
+                [(node.ct, sequence) for node, sequence in others.items()],
+                None if joint is None else (self.joint_view.ct, joint),
+            )
         if arguments is None:
             return None
         main_window = get_widget("main_window")
@@ -1884,7 +2029,15 @@ class NodeViewer(QGraphicsView):
         inputs come from different routes, which cannot run, and the routes each
         node gets at once through inputs marked ``all_routes``.
         """
-        if self.uses_datasets and inputs is None:
+        if isinstance(self.dataset_view, JointView):
+            # Data of different datasets is joined, not a route.
+            inputs = {
+                port: [next(iter(group.values())) for group in joined]
+                for node in self.nodes.values()
+                for port in node.inputs
+                if (joined := joined_sources(self.joint_sources(port)))
+            }
+        elif self.uses_datasets and inputs is None:
             inputs = {
                 port: self.dataset_sources(port)
                 for node in self.nodes.values()
@@ -1909,17 +2062,20 @@ class NodeViewer(QGraphicsView):
             meta = self.ct.get_function_meta(node.name)["inputs"]
             found = None
             arguments = [
-                (name, route_order(sources))
+                (port, name, route_order(sources))
                 for port in node.inputs
                 for name, sources in node.split_sources(
                     port, inputs.get(port, [])
                 ).items()
             ]
-            for argument, sources in arguments:
+            for port, argument, sources in arguments:
                 if argument not in meta or not sources:
                     # Not used by the view of a plot node, or not connected
                     continue
-                if len(sources) > 1:
+                labels = self._joined_routes(node, port)
+                if labels is not None:
+                    port_routes = labels
+                elif len(sources) > 1:
                     names = member_names([(s.node.name, s.name) for s in sources])
                     members = [
                         (name, routes_of(s.node))
@@ -1942,6 +2098,21 @@ class NodeViewer(QGraphicsView):
         for node in self.nodes.values():
             routes_of(node)
         return routes, conflicts, combined
+
+    def _joined_routes(self, node: BaseNode, port: Port) -> list[str] | None:
+        """Return the datasets whose recordings are joined as routes, if they are."""
+        view = self.dataset_view
+        if (
+            not isinstance(view, JointView)
+            or not self.is_joint(node)
+            or self._node_target(node) != FILE
+        ):
+            return None
+        keys = {
+            key for found in self.joint_sources(port).values() for key in found or ()
+        }
+        labels = [label for key, label in view.ct.labels.items() if key in keys]
+        return labels if len(labels) > 1 else None
 
     def update_route_badges(self) -> None:
         """Show on each function node the routes it runs for or gets at once."""
@@ -2043,6 +2214,9 @@ class NodeViewer(QGraphicsView):
         These are its input node and code nodes without inputs.
         """
         input_node = input_node or self.input_node
+        if isinstance(input_node, JointView):
+            starts = [self.run_starts(n) for n in input_node.input_nodes]
+            return list(dict.fromkeys(node for nodes in starts for node in nodes))
         code_nodes = [
             n
             for n in self.function_nodes.values()
@@ -2161,6 +2335,9 @@ class NodeViewer(QGraphicsView):
         """
         if isinstance(nodes, BaseNode):
             nodes = [nodes]
+        if isinstance(input_node, JointView):
+            joint = {n for n in self.function_nodes.values() if self.is_joint(n)}
+            execution_nodes = joint & set(execution_nodes or joint)
         with self.view_dataset(input_node or self._input_node):
             return self._get_node_sequence(
                 self.resolve_execution_order(nodes), execution_nodes=execution_nodes
@@ -2215,11 +2392,18 @@ class NodeViewer(QGraphicsView):
             input_nodes = [
                 n for n in input_nodes if n.ct.dataset_mode(node.name) == SAME
             ]
-        for input_node in input_nodes or [None]:
+        joint_view = self.joint_view
+        if joint_view is not None:
+            joint = self.is_joint(node)
+            input_nodes = [*(() if joint else input_nodes), joint_view]
+        for input_node in dict.fromkeys(input_nodes or [None]):
             with self.view_dataset(input_node):
                 nodes = self.downstream_nodes([node], include_start=True)
             for current in nodes:
-                if isinstance(current, FunctionNode):
+                if isinstance(current, FunctionNode) and (
+                    input_node is None
+                    or self.is_joint(current) == (input_node is joint_view)
+                ):
                     self._set_dirty(current, input_node)
         if refresh:
             self._queue_run_controls_refresh()
@@ -2322,8 +2506,9 @@ class NodeViewer(QGraphicsView):
         self, only=None, input_node: InputNode | None = None
     ) -> list[HistoryNode]:
         """Describe the function nodes in execution order, or ``only`` some."""
+        joint = isinstance(input_node, JointView)
         with self.view_dataset(input_node):
-            nodes = []
+            nodes = self._dataset_history_nodes(input_node) if joint else []
             starts = self.run_starts(input_node)
             connected = self.downstream_nodes(starts, True)
             routes = self.node_routes()[0]
@@ -2332,6 +2517,8 @@ class NodeViewer(QGraphicsView):
                     only is not None and node not in only
                 ):
                     continue
+                if joint and not self.is_joint(node):
+                    continue
                 description, _ = node.get_description()
                 description["dirty"] = node.dirty
                 nodes.append(
@@ -2339,7 +2526,9 @@ class NodeViewer(QGraphicsView):
                         node.name,
                         description,
                         self._node_target(node),
-                        [
+                        self._joint_ancestors(node)
+                        if joint
+                        else [
                             ancestor.name
                             for ancestor in self.upstream_nodes(
                                 [node], include_start=True
@@ -2355,11 +2544,47 @@ class NodeViewer(QGraphicsView):
                 )
             return nodes
 
+    def _dataset_history_nodes(self, joint_view: JointView) -> list[HistoryNode]:
+        """Describe the nodes each dataset runs before those using them together."""
+        nodes = []
+        for input_node in joint_view.input_nodes:
+            key = input_node.ct.dataset_key or ""
+            for node in self._history_nodes(input_node=input_node):
+                node.ancestors = [f"{key}/{name}" for name in node.ancestors]
+                node.dataset = key
+                node.outputs = []
+                node.inspect_output = node.connected = False
+                nodes.append(node)
+        return nodes
+
+    def _joint_ancestors(self, node: FunctionNode) -> list[str]:
+        """Return the identifiers of the history nodes before a joint one."""
+        found: dict[str, None] = {}
+        for current in self.upstream_nodes([node], include_start=True):
+            if not isinstance(current, FunctionNode) or not self.is_joint(current):
+                continue
+            found[current.name] = None
+            for port in current.inputs:
+                for input_node in self.dataset_view.input_nodes:
+                    key = input_node.ct.dataset_key or ""
+                    with self.view_dataset(input_node):
+                        sources = [s.node for s in self.dataset_sources(port)]
+                        for before in self.upstream_nodes(sources, True):
+                            if isinstance(before, FunctionNode):
+                                found[f"{key}/{before.name}"] = None
+        return list(found)
+
     def run_plan(self, input_node: InputNode | None = None) -> RunPlan:
         """Preview saved derivative changes and the exact per-recording run scope."""
         input_node = input_node or self._input_node
         self._planned_order = self._converging_order()
-        if input_node is None or not any(input_node.ct.get("selected_inputs").values()):
+        if isinstance(input_node, JointView):
+            empty = input_node.ct.deriv_root is None
+        else:
+            empty = input_node is None or not any(
+                input_node.ct.get("selected_inputs").values()
+            )
+        if empty:
             return RunPlan()
         self._planning = True
         try:
@@ -2382,6 +2607,38 @@ class NodeViewer(QGraphicsView):
     ) -> dict[str, list] | None:
         """Create missing derivatives and update changed results, reusing the rest."""
         input_node = input_node or self.input_node
+        sequence = self._planned_sequence(input_node, recording_only)
+        if sequence is None:
+            return None
+        if not any(sequence.values()):
+            logger.info("All selected derivatives are unchanged; nothing to run.")
+            return sequence
+        return self._start_sequence(sequence, input_node)
+
+    def run_all(self) -> dict[InputNode | JointView, dict[str, list]] | None:
+        """Run the pipeline for all datasets at once, sharing the CPU cores.
+
+        Nodes using the datasets together run after those of each dataset. Returns the
+        sequence of each dataset, or None if the run doesn't start.
+        """
+        views = [n for n in self.input_nodes if not n.missing_dataset]
+        if self.joint_view is not None and self.joint_view.ct.deriv_root is not None:
+            views.append(self.joint_view)
+        sequences = {}
+        for view in views:
+            if not isinstance(view, JointView) and not view.run_enabled:
+                sequences[view] = empty_sequence()
+                continue
+            sequence = self._planned_sequence(view)
+            if sequence is None:
+                return None
+            sequences[view] = sequence
+        return self._start_sequences(sequences)
+
+    def _planned_sequence(
+        self, input_node: InputNode | JointView, recording_only: bool = False
+    ) -> dict[str, list] | None:
+        """Return the nodes to run for a dataset with the items that need them."""
         sequence = self._runnable_sequence(
             self.run_starts(input_node), input_node=input_node
         )
@@ -2405,10 +2662,7 @@ class NodeViewer(QGraphicsView):
                 if description["name"] in plan.runs
                 and (not recording_only or target not in GROUP_LEVELS)
             ]
-        if not any(sequence.values()):
-            logger.info("All selected derivatives are unchanged; nothing to run.")
-            return sequence
-        return self._start_sequence(sequence, input_node)
+        return sequence
 
     def parameter_conflicts(
         self, input_node: InputNode | None = None
@@ -2614,7 +2868,7 @@ class NodeViewer(QGraphicsView):
             return None
 
     def start_nodes(self, nodes, *, execution_nodes=None):
-        """Run the selected nodes and their downstream nodes, each dataset by itself."""
+        """Run the selected nodes and their downstream nodes for their datasets."""
         by_dataset: dict[InputNode, list[BaseNode]] = {}
         for input_node in self.input_nodes or [self.input_node]:
             with self.view_dataset(input_node):
@@ -2628,19 +2882,63 @@ class NodeViewer(QGraphicsView):
             by_dataset = {
                 n: found for n, found in by_dataset.items() if found and n.run_enabled
             }
-        sequences = [
-            self._start_nodes(found, input_node, execution_nodes)
-            for input_node, found in by_dataset.items()
-        ]
-        if len(sequences) == 1:
-            return sequences[0]
-        started = [sequence for sequence in sequences if sequence is not None]
+        joint = self._joint_nodes_after(nodes, execution_nodes)
+        if len(by_dataset) == 1 and not joint:
+            ((input_node, found),) = by_dataset.items()
+            return self._start_nodes(found, input_node, execution_nodes)
+        sequences = {
+            n: empty_sequence() for n in self.input_nodes if not n.missing_dataset
+        }
+        for input_node, found in by_dataset.items():
+            sequence = self._sequence_from(found, input_node, execution_nodes)
+            if sequence is None:
+                return None
+            sequences[input_node] = sequence
+        if joint:
+            if reason := self._joint_problem(joint):
+                raise_user_attention(reason, message_type="warning", parent=self)
+                return None
+            view = self.joint_view
+            sequence = self._runnable_sequence(joint, set(joint), view)
+            if sequence is None:
+                return None
+            sequences[view] = sequence
+        if self._start_sequences(sequences) is None:
+            return None
         return {
-            level: [node for sequence in started for node in sequence[level]]
+            level: [node for sequence in sequences.values() for node in sequence[level]]
             for level in empty_sequence()
         }
 
+    def _joint_nodes_after(self, nodes, execution_nodes=None) -> list[FunctionNode]:
+        """Return the nodes using datasets together among nodes and those after."""
+        if self.joint_view is None:
+            return []
+        with self.view_dataset(self.joint_view):
+            after = self.downstream_nodes(nodes, include_start=True)
+        return [
+            node
+            for node in after
+            if self.is_joint(node)
+            and (execution_nodes is None or node in execution_nodes)
+        ]
+
+    def _joint_problem(self, nodes: list[FunctionNode]) -> str | None:
+        """Return why nodes don't run for several datasets together, if so."""
+        with self.view_dataset(self.joint_view):
+            for node in nodes:
+                if reason := self._joint_idle_reason(node):
+                    return f"{node.name} doesn't run: {reason}"
+        return None
+
     def _start_nodes(self, nodes, input_node, execution_nodes=None):
+        node_sequence = self._sequence_from(nodes, input_node, execution_nodes)
+        if node_sequence is None:
+            return None
+        return self._start_sequence(node_sequence, input_node)
+
+    def _sequence_from(self, nodes, input_node, execution_nodes=None):
+        """Return the sequence from nodes, with missing results they depend on."""
         node_sequence = self._runnable_sequence(nodes, execution_nodes, input_node)
         if node_sequence is None:
             return None
@@ -2657,7 +2955,7 @@ class NodeViewer(QGraphicsView):
                 )
                 if node_sequence is None:
                     return None
-        return self._start_sequence(node_sequence, input_node)
+        return node_sequence
 
     def _unavailable_inputs(self, nodes, input_node) -> list[str]:
         """Describe inputs of nodes whose data no selected recording has."""
@@ -2690,38 +2988,87 @@ class NodeViewer(QGraphicsView):
             ]
 
     def _start_sequence(self, node_sequence, input_node=None):
+        """Run a sequence for one dataset, None if a problem prevents it."""
         input_node = input_node or self.input_node
-        ct = input_node.ct
-        executed_nodes = {
-            self.function_nodes[description["name"]]
-            for descriptions in node_sequence.values()
-            for description in descriptions
+        return self._start_sequences({input_node: node_sequence}) and node_sequence
+
+    def _start_sequences(
+        self, sequences: dict[InputNode | JointView, dict[str, list]]
+    ) -> dict[InputNode | JointView, dict[str, list]] | None:
+        """Run the sequences of datasets in one run, None if a problem prevents it."""
+        if not any(any(sequence.values()) for sequence in sequences.values()):
+            logger.info("All selected derivatives are unchanged; nothing to run.")
+            return sequences
+        executed = {
+            input_node: {
+                self.function_nodes[description["name"]]
+                for descriptions in sequence.values()
+                for description in descriptions
+            }
+            for input_node, sequence in sequences.items()
         }
-        unavailable = self._unavailable_inputs(executed_nodes, input_node)
-        if unavailable:
-            raise_user_attention(
+        for input_node, nodes in executed.items():
+            if nodes and (problem := self._start_problem(nodes, input_node)):
+                raise_user_attention(problem, message_type="warning", parent=self)
+                return None
+        revisions = {
+            input_node: {node: self._dirty_revisions.get(node, 0) for node in nodes}
+            for input_node, nodes in executed.items()
+        }
+        (first, sequence), *others = sequences.items()
+        if others:
+            others = dict(others)
+            joint = others.pop(self.joint_view, None)
+            process = self.run_sequence(sequence, first, others, joint)
+        else:
+            process = self.run_sequence(sequence, first)
+        if process is not None and hasattr(process, "allFinished"):
+            self._set_run_active(self.uses_datasets)
+            process.allFinished.connect(partial(self._run_finished, revisions))
+        return sequences
+
+    def _run_finished(self, revisions, exit_code, exit_status) -> None:
+        """Offer the next run and clear rerun indicators after a successful one."""
+        self._set_run_active(False)
+        if exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit:
+            for input_node, node_revisions in revisions.items():
+                self._mark_sequence_clean(node_revisions, input_node)
+
+    def _set_run_active(self, active: bool) -> None:
+        """Disable all buttons starting a run during one with several datasets."""
+        if active == self.run_active:
+            return
+        self.run_active = active
+        for input_node in self.input_nodes:
+            input_node.update_run_buttons()
+            self.enable_start_buttons(input_node.run_enabled, input_node)
+
+    def _start_problem(self, nodes, input_node) -> str | None:
+        """Return why nodes can't run for a dataset, None if they can."""
+        ct = input_node.ct
+        if isinstance(input_node, JointView):
+            unsaved = self._unsaved_inputs(nodes)
+            if unsaved:
+                return (
+                    "Nodes using several datasets together read the results of each "
+                    "dataset from files. Save these outputs first:\n"
+                    + "\n".join(sorted(unsaved))
+                )
+        elif unavailable := self._unavailable_inputs(nodes, input_node):
+            return (
                 "These inputs are connected to data that none of the selected "
                 "recordings has. Add the data or connect another input:\n"
-                + "\n".join(sorted(unavailable)),
-                message_type="warning",
-                parent=self,
+                + "\n".join(sorted(unavailable))
             )
-            return None
-        node_revisions = {
-            node: self._dirty_revisions.get(node, 0) for node in executed_nodes
-        }
         with self.view_dataset(input_node):
-            conflicts = executed_nodes & set(self.node_routes()[1])
-            conditions = self.group_conditions(executed_nodes)
+            conflicts = nodes & set(self.node_routes()[1])
+            conditions = self.group_conditions(nodes)
         if conflicts:
-            raise_user_attention(
+            return (
                 f"The inputs of {', '.join(sorted(n.name for n in conflicts))} come "
                 "from different routes. Connect inputs of a node to the same "
-                "routes, or combine routes in a node first.",
-                message_type="warning",
-                parent=self,
+                "routes, or combine routes in a node first."
             )
-            return node_sequence
         groups = ct.selected_groups()
         for node, names in conditions.items():
             for group, members in groups.items():
@@ -2731,26 +3078,28 @@ class NodeViewer(QGraphicsView):
                 shown = ", ".join(lacking[:3])
                 if len(lacking) > 3:
                     shown += f" and {len(lacking) - 3} more"
-                raise_user_attention(
+                return (
                     f"In the group {group}, {shown} have none of the conditions "
                     f"{', '.join(names)} of {node.name}. Each member of a group "
                     "needs at least one of them. Define them for these recordings "
                     "in BIDS > Events and conditions, or remove the recordings "
-                    "from the group.",
-                    message_type="warning",
-                    parent=self,
+                    "from the group."
                 )
-                return node_sequence
-        process = self.run_sequence(node_sequence, input_node)
-        if process is not None and hasattr(process, "allFinished"):
-            process.allFinished.connect(
-                lambda exit_code, exit_status: (
-                    self._mark_sequence_clean(node_revisions, input_node)
-                    if exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit
-                    else None
-                )
-            )
-        return node_sequence
+        return None
+
+    def _unsaved_inputs(self, nodes) -> set[str]:
+        """Return the results of datasets that joint nodes need but aren't saved."""
+        with self.view_dataset(self.joint_view):
+            return {
+                f"{source.node.name}: {source.name}"
+                for node in nodes
+                for port in node.inputs
+                for source, keys in self.joint_sources(port).items()
+                if keys is not None
+                and isinstance(source.node, FunctionNode)
+                and source.name not in source.node.saved_outputs()
+                and not CodeGenerator.is_figures(self.ct, source.node.name, source.name)
+            }
 
     def _mark_sequence_clean(self, node_revisions, input_node=None):
         """Clear rerun indicators for nodes that completed successfully."""

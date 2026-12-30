@@ -416,7 +416,7 @@ def test_performance_model(tmp_path):
     # A skipped node is never measured, so runs must not wait for that.
     run = SimpleNamespace(
         measurements=measurements,
-        _loop_nodes=lambda: ["watershed", "filter"],
+        _loop_nodes=lambda *_args: ["watershed", "filter"],
         _targets=lambda *_: [{**record(1, 1), "function": "new"}] * 3,
         _is_skipped=lambda name, _: name == "watershed",
     )

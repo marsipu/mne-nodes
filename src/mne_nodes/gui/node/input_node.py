@@ -86,6 +86,7 @@ class InputWidget(QWidget):
     """Dataset selection and pipeline run controls, exclusive to the input node."""
 
     runRequested = Signal()
+    runAllRequested = Signal()
 
     def __init__(self, ct, **kwargs):
         super().__init__(**kwargs)
@@ -223,6 +224,15 @@ class InputWidget(QWidget):
         run_row.addWidget(self.selected_label)
         run_row.addStretch()
         run_row.addWidget(self.run_button)
+        self.run_all_button = QPushButton("Run all")
+        self.run_all_button.setIcon(icon("run_all"))
+        self.run_all_button.setToolTip(
+            "Run the pipeline for all datasets at once. Recordings of all datasets are "
+            "processed in parallel, then the nodes using the datasets together."
+        )
+        self.run_all_button.clicked.connect(self.runAllRequested.emit)
+        self.run_all_button.hide()
+        run_row.addWidget(self.run_all_button)
         run_layout.addLayout(run_row)
         layout.addWidget(run_box)
 
@@ -536,6 +546,7 @@ class InputNode(BaseNode):
             self.input_widget.node = self
             self.start_button = self.input_widget.run_button
             self.input_widget.runRequested.connect(self.start_clicked)
+            self.input_widget.runAllRequested.connect(self.start_all_clicked)
             self.add_widget(self.input_widget)
         else:
             self.input_widget.update_widgets()
@@ -600,7 +611,8 @@ class InputNode(BaseNode):
         if self.viewer is None:
             self.update_run_controls()
             return
-        self.input_widget.run_button.setEnabled(enable)
+        for input_node in {self, *self.viewer.input_nodes}:
+            input_node.update_run_buttons()
         self.input_widget.history_button.setEnabled(enable)
         self.viewer._queue_run_controls_refresh()
 
@@ -612,11 +624,33 @@ class InputNode(BaseNode):
                 viewer.update_idle_nodes()
             plan = viewer.run_plan(self) if viewer is not None else RunPlan()
             self.input_widget.update_run_controls(self.run_enabled, plan)
+            self.update_run_buttons()
+
+    def update_run_buttons(self) -> None:
+        """Enable the buttons that can start a run now.
+
+        With several datasets, all of them are disabled during a run.
+        """
+        widget, viewer = self.input_widget, self.viewer
+        if widget is None or viewer is None:
+            return
+        idle = not viewer.run_active
+        widget.run_button.setEnabled(self.run_enabled and idle)
+        widget.apply_button.setEnabled(idle)
+        widget.run_all_button.setVisible(viewer.uses_datasets)
+        widget.run_all_button.setEnabled(
+            idle and any(node.run_enabled for node in viewer.input_nodes)
+        )
 
     def start_clicked(self) -> None:
         """Run the current incremental plan for the selected inputs."""
         if self.viewer is not None:
             self.viewer.run_pipeline(self)
+
+    def start_all_clicked(self) -> None:
+        """Run the current incremental plan for all datasets at once."""
+        if self.viewer is not None:
+            self.viewer.run_all()
 
     def update_output_availability(self, *, selection_only: bool = False) -> None:
         """Dim and disable unavailable outputs, which keep their connections."""

@@ -40,6 +40,18 @@ class _Statement:
     assigns: tuple[str, ...] = ()
 
 
+@dataclass
+class _Loop:
+    """The code of a loop over items, and the number of the stage it belongs to."""
+
+    stage: int
+    target: str
+    selection_type: str
+    items: list[str]
+    header: str
+    body: str
+
+
 # The variable of an item of each level and the method of the pipeline to loop over them
 ITEM_LOOPS = {
     FILE: ("recording", "recordings"),
@@ -331,9 +343,9 @@ class CodeGenerator:
 
     def _execution_batches(self):
         """Group items sharing one smart plan, so skipped values are loaded safely."""
-        for target, nodes in run_stages(self.node_sequence):
+        for stage, (target, nodes) in enumerate(run_stages(self.node_sequence)):
             if not any("run_items" in node for node in nodes):
-                yield target, nodes, None
+                yield stage, target, nodes, None
                 continue
             run_items = [set(node.get("run_items", [])) for node in nodes]
             for scope, items in self._level_inputs(target).items():
@@ -362,7 +374,27 @@ class CodeGenerator:
                         }
                         for index, outputs in signature
                     ]
-                    yield target, planned_nodes, {scope: selected}
+                    yield stage, target, planned_nodes, {scope: selected}
+
+    @staticmethod
+    def dataset_kind(controller, name: str, parameter: str, port: str) -> str | None:
+        """Return what an input gets from a port of an input node, e.g. ``"events"``.
+
+        An item loads it with the method of this name, e.g. ``load_events``.
+        """
+        if controller.get_input_meta(name, parameter).get("accepts_any"):
+            parameter = port
+        if "raw_er" in (parameter, port):
+            return "raw_er"
+        if port == "events":
+            return "events"
+        if parameter == "event_id":
+            return "event_id"
+        if parameter == "raw" or port in controller.raw_types:
+            return "raw"
+        if "anat" in (parameter, port):
+            return "anat"
+        return parameter if parameter in ("info", "subject", "trans") else None
 
     def _input_sources(self, node, parameter, descriptions):
         """Return the producer, port and whether it is dataset of each source.
@@ -419,9 +451,10 @@ class CodeGenerator:
         self._uses_copy = False
         self._uses_routes = False
         self._summaries: dict[str, str] = {}
-        loops = []
         self._notebook_items = []
-        for target, nodes, planned_inputs in self._execution_batches():
+        # The code of each loop with the nodes of its stage, see joint_code.py
+        self.loops: list[_Loop] = []
+        for stage, target, nodes, planned_inputs in self._execution_batches():
             if not nodes:
                 continue
             execution_inputs = (
@@ -450,8 +483,15 @@ class CodeGenerator:
                 header = self._loop_header(
                     target, selection_type, items, planned_inputs is not None
                 )
-                loops.append(
-                    heading + header + textwrap.indent(body or "pass\n", "    ")
+                self.loops.append(
+                    _Loop(
+                        stage,
+                        target,
+                        selection_type,
+                        list(items),
+                        heading + header,
+                        textwrap.indent(body or "pass\n", "    "),
+                    )
                 )
                 self._notebook_items.append(
                     (target, selection_type, list(items), item_var, statements)
@@ -459,7 +499,8 @@ class CodeGenerator:
         setup = self._setup()
         footer = self._footer()
         self._notebook_cells = self._build_notebook(setup, footer)
-        return setup + "".join(f"\n{loop}" for loop in loops) + "\n" + footer
+        code = "".join(f"\n{loop.header}{loop.body}" for loop in self.loops)
+        return setup + code + "\n" + footer
 
     def _begin_loop(self, target: str, selection_type: str, items: list) -> None:
         """Prepare the code of a loop over ``items``, see the standalone export."""
@@ -660,23 +701,14 @@ class CodeGenerator:
                 )
             # The port of the input node, e.g. "eeg"
             port = key[1]
-            if self.ct.get_input_meta(name, parameter).get("accepts_any"):
-                parameter = port
-            if "raw_er" in (parameter, port):
-                return load(name, "raw_er", (DATASET, "raw_er"))
-            if port == "events":
-                return load(name, "events", (DATASET, "events"))
-            if parameter == "event_id":
-                return load(name, "event_id", (DATASET, "event_id"))
-            if parameter == "raw" or port in self.ct.raw_types:
+            kind = self.dataset_kind(self.ct, name, parameter, port)
+            if kind == "raw":
                 default = target == FILE and port == selection_type
                 return load(
                     name, "raw", (DATASET, f"raw:{port}"), None if default else port
                 )
-            if "anat" in (parameter, port):
-                return load(name, "anat", (DATASET, "anat"))
-            if parameter in ("info", "subject", "trans"):
-                return load(name, parameter, (DATASET, parameter))
+            if kind is not None:
+                return load(name, kind, (DATASET, kind))
             return self._derivative_load(n, parameter, key, item, assign, statements)
 
         for n in nodes:
@@ -792,11 +824,13 @@ class CodeGenerator:
     def _derivative_load(self, node, parameter, key, item, assign, statements):
         """Return the variable of a saved result loaded for an input, if any."""
         name = node["name"]
-        source = ":".join(key)
+        source = self._source(key)
         if self.is_figures(self.ct, *key):
             variable = assign(key, FIGURES)
             level = "".join(f", {a}" for a in self._level_argument(node, key[0]))
-            code = f"{variable} = {item}.load({name!r}, {parameter!r}, {source!r}{level})\n"
+            code = (
+                f"{variable} = {item}.load({name!r}, {parameter!r}, {source}{level})\n"
+            )
             statements.append(_Statement(code, name, assigns=(variable,)))
             return variable
         if self.ct.get_input_meta(name, parameter).get("accepts_any"):
@@ -805,7 +839,7 @@ class CodeGenerator:
         match, fields, load_name = self.resolve_read(self.ct, name, parameter, node)
         if match is None:
             return None
-        arguments = [repr(name), repr(parameter), repr(source)]
+        arguments = [repr(name), repr(parameter), source]
         default = self.resolve_read(
             self.ct, name, parameter, {"input_ports": {parameter: [key[1]]}}, False
         )
@@ -835,6 +869,10 @@ class CodeGenerator:
             )
         )
         return variable
+
+    def _source(self, key: tuple[str, str]) -> str:
+        """Return the argument naming a saved result, e.g. ``'filter:raw'``."""
+        return repr(":".join(key))
 
     def _level_argument(self, node, producer: str) -> list[str]:
         """Return the argument with the level of a producer, if it differs from its own.

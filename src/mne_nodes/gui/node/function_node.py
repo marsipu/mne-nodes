@@ -14,7 +14,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter, split_entry
-from mne_nodes.backend.controller import OWN, SKIP
+from mne_nodes.backend.controller import JOINT, OWN, SKIP
 from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.function_meta import (
     FIGURES,
@@ -22,7 +22,9 @@ from mne_nodes.backend.function_meta import (
     is_subjects_dir,
     offers_figures,
 )
+from mne_nodes.backend.joint_datasets import JointController
 from mne_nodes.backend.package_utils import unload_source_modules
+from mne_nodes.backend.pipeline_script import DATASET
 from mne_nodes.backend.plot_views import VIEW
 from mne_nodes.backend.plugin_package import get_plugin_source
 from mne_nodes.backend.run_levels import GROUP_LEVELS
@@ -464,19 +466,23 @@ class FunctionNode(BaseNode):
 
     def shows(self, input_node) -> bool:
         """Whether the parameters shown are for the dataset of an input node."""
-        return input_node is None or self._ct is input_node.ct
+        return input_node is None or self._ct.dataset_key == input_node.ct.dataset_key
 
-    def update_dataset_switch(self, datasets: list[tuple]) -> None:
+    def update_dataset_switch(self, datasets: list[tuple], joint: bool = False) -> None:
         """Let the user choose how the node processes each of several datasets.
 
         ``datasets`` are the names and controllers of those reaching the node. The
-        switch is hidden for a single one, which the node then always processes.
+        switch is hidden for a single one, which the node then always processes. If
+        it is ``joint``, the only one stands for all datasets together.
         """
-        shown = len(datasets) > 1
+        shown = joint or len(datasets) > 1
         if shown and self.dataset_switch is None:
             self.dataset_switch = DatasetSwitch(own=self.own_parameters)
             self.dataset_switch.dataset_chosen.connect(self.set_dataset)
             self.dataset_switch.mode_chosen.connect(self._set_dataset_mode)
+            self.dataset_switch.settings_requested.connect(
+                self.viewer.show_joint_settings
+            )
             self.switch_proxy = self.add_widget(self.dataset_switch)
             self.widgets.remove(self.switch_proxy)
             self.widgets.insert(0, self.switch_proxy)
@@ -487,17 +493,27 @@ class FunctionNode(BaseNode):
         elif not shown:
             return
         if shown:
-            self.dataset_switch.show_datasets(datasets, self._ct, self.name)
+            self.dataset_switch.show_datasets(datasets, self._ct, self.name, joint)
         self._enable_parameters()
         if self.scene() is not None:
             self.draw_node()
 
     def _set_dataset_mode(self, mode: str) -> None:
-        """Choose how the node processes the shown dataset."""
+        """Choose how the node processes the shown dataset, or all of them."""
+        joint = JOINT in (mode, self._ct.dataset_mode(self.name))
+        if joint and mode != JOINT and self.viewer is not None:
+            # The switch shows the datasets again.
+            self._ct = self.viewer.input_nodes_of(self)[0].ct
         self._ct.set_dataset_mode(self.name, mode)
+        if joint:
+            # It has other results now.
+            self._dirty.clear()
         self.replace_parameters()
         if self.viewer is not None:
             self.viewer.dataset_mode_changed(self)
+            view = self.viewer.joint_view
+            if mode == JOINT and view is not None and view.ct.deriv_root is None:
+                self.viewer.show_joint_settings()
 
     def skips(self, ct) -> bool:
         """Whether the node is left out for the dataset of a controller.
@@ -837,6 +853,17 @@ class FunctionNode(BaseNode):
         description["overwrite_outputs"] = self.overwritten_outputs()
         description["overwrite_files"] = self.overwrite_files
         description["condition_inputs"] = self.condition_inputs()
+        if isinstance(self.ct, JointController):
+            # The datasets each source has data of, None for those of all together
+            description["input_datasets"] = {}
+            for port in self.inputs:
+                keys = self.viewer.joint_sources(port)
+                sources = port.execution_connected_ports
+                description["input_datasets"][port.name] = [keys[s] for s in sources]
+                description["inputs"][port.name] = [
+                    DATASET if s.node in self.viewer.input_nodes else s.node.name
+                    for s in sources
+                ]
         if self.figures_button is not None and not description["outputs"][FIGURES]:
             # Images of the figures are only taken for reports.
             for key in ("outputs", "output_ports"):

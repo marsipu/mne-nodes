@@ -29,7 +29,7 @@ from mne_bids import get_bids_path_from_fname
 
 from mne_nodes.backend import parallel_run, process_log
 from mne_nodes.backend.pipeline_utils import UserTime, label_plot_windows
-from mne_nodes.backend.run_levels import ALL, SUBJECT
+from mne_nodes.backend.run_levels import ALL, FILE, GROUP, SUBJECT
 from mne_nodes.backend.run_status import RunStatus
 from mne_nodes.backend.subject_files import expected_up_to_date
 
@@ -44,6 +44,15 @@ OTHER = "(other)"
 _LOADING = "loading and saving"
 # Starting a process for parallel recordings, and its seconds if never measured
 START = "(start)"
+# The pipeline for nodes using several datasets together in a script
+TOGETHER = "together"
+# The level of the items of each method of a pipeline to loop over them
+LEVEL_METHODS = {
+    "recordings": FILE,
+    "participants": SUBJECT,
+    "groups": GROUP,
+    "all_groups": ALL,
+}
 _ASSUMED_START = 5.0
 # Parallel recordings tried first, and at most twice the number measured later
 _FIRST_WORKERS = 4
@@ -145,7 +154,7 @@ def data_size(ct, sources: list) -> DataSize:
     """Return the size of the recordings with the given BIDS paths."""
     sizes = []
     for source in sources:
-        path = source.copy().update(root=ct.bids_root).fpath
+        path = source.copy().update(root=source.root or ct.bids_root).fpath
         sizes.append(_recording_size(Path(path)))
     if not sizes:
         return DataSize()
@@ -341,12 +350,60 @@ class ScriptLoop:
 
     kind: str
     nodes: list[str]
-    selection_type: str = ""
+    # None for recordings of several datasets
+    selection_type: str | None = ""
     # None for those selected in the pipeline
     items: list[str] | None = None
     sources: list | None = None
     # Whether these are participants, not groups by subject
     participants: bool = False
+    # The key of the dataset, or "together" for all, None for that of the pipeline
+    dataset: str | None = None
+    # The nodes by batch of a loop over recordings of several datasets
+    batch_nodes: dict[int, list[str]] | None = None
+    # The level of the items of a loop for all datasets together
+    level: str = GROUP
+    # The batch by controller and recording, filled when it is needed
+    batches: dict[tuple, int] | None = None
+
+
+def _called_nodes(statement: ast.stmt) -> list[str]:
+    """Return the node functions in a statement, in the order of the script."""
+    nodes = [
+        (node.lineno, node.col_offset, node.attr)
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "nodes"
+    ]
+    return [name for *_, name in sorted(nodes)]
+
+
+def _datasets_loop(statement: ast.For, call: ast.Call) -> ScriptLoop:
+    """Return a loop over recordings of datasets, whose nodes differ by batch.
+
+    See ``Pipeline.recordings_of_datasets``. Its items are pairs of the key of the
+    dataset and the recording.
+    """
+    loop = ScriptLoop("recordings", _called_nodes(statement), None, [])
+    try:
+        batches = ast.literal_eval(call.args[0])
+        loop.items = [
+            (key, name, index)
+            for index, (key, _, names) in enumerate(batches)
+            for name in names
+        ]
+        conditions = [part for part in statement.body if isinstance(part, ast.If)]
+        if conditions:
+            loop.batch_nodes = {
+                index: _called_nodes(part)
+                for part in conditions
+                for index in ast.literal_eval(part.test.comparators[0])
+            }
+    except (AttributeError, IndexError, ValueError, TypeError):
+        # In an edited script, all recordings are assumed to have the same nodes.
+        loop.batch_nodes = None
+    return loop
 
 
 def script_loops(script: str | Path) -> list[ScriptLoop]:
@@ -359,18 +416,19 @@ def script_loops(script: str | Path) -> list[ScriptLoop]:
         if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)):
             continue
         method = call.func.attr
+        if method == "recordings_of_datasets":
+            loops.append(_datasets_loop(statement, call))
+            continue
         if method not in ("recordings", "groups", "participants", "all_groups"):
             continue
-        # In the order of the script, which ast.walk does not keep
-        nodes = [
-            (node.lineno, node.col_offset, node.attr)
-            for node in ast.walk(statement)
-            if isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "nodes"
-        ]
         kind = "recordings" if method == "recordings" else "groups"
-        loop = ScriptLoop(kind, [name for *_, name in sorted(nodes)])
+        loop = ScriptLoop(kind, _called_nodes(statement))
+        source = call.func.value
+        if isinstance(source, ast.Name) and source.id == TOGETHER:
+            loop.dataset, loop.kind = TOGETHER, "groups"
+            loop.level = LEVEL_METHODS[method]
+        elif isinstance(source, ast.Call) and source.args:
+            loop.dataset = getattr(source.args[0], "value", None)
         try:
             arguments = [ast.literal_eval(argument) for argument in call.args]
             if method in ("participants", "all_groups"):
@@ -425,9 +483,16 @@ class _RunEstimates:
         self._skipped: dict[tuple[str, str], bool] = {}
         self._sizes: dict[tuple, DataSize] = {}
         self._bases: dict[tuple, list] = {}
+        # The controllers of several datasets by their BIDS root
+        self.controllers: dict[str, Any] = {}
 
-    def _loop_nodes(self) -> list[str]:
-        """Return the names of the nodes in the current loop."""
+    def _controller(self, source):
+        """Return the controller of the dataset of a recording or group."""
+        first = source[0] if isinstance(source, list) and source else source
+        return self.controllers.get(str(getattr(first, "root", None)), self.ct)
+
+    def _loop_nodes(self, source=None) -> list[str]:
+        """Return the names of the nodes in the current loop, or of a recording."""
         raise NotImplementedError
 
     def _forced_nodes(self) -> set[str]:
@@ -441,7 +506,7 @@ class _RunEstimates:
 
     def _item_size(self, source) -> DataSize:
         sources = source if isinstance(source, list) else [source] if source else []
-        key = tuple(item.basename for item in sources)
+        key = tuple((str(item.root), item.basename) for item in sources)
         if key not in self._sizes:
             self._sizes[key] = data_size(self.ct, sources)
         return self._sizes[key]
@@ -456,8 +521,8 @@ class _RunEstimates:
             "workers": self.workers,
         }
 
-    def _node_target(self, name: str, target: str, size: DataSize) -> dict:
-        parameters = self.ct.func_parameters(name)
+    def _node_target(self, name: str, target: str, size: DataSize, source) -> dict:
+        parameters = self._controller(source).func_parameters(name)
         parameters.pop("n_jobs", None)
         plugin = self.ct.get_plugin_from_function(name)
         function = re.sub(r"-\d+$", "", name)
@@ -467,7 +532,7 @@ class _RunEstimates:
         """Whether a node is expected to find the files of its subject up to date."""
         if source is None or isinstance(source, list):
             return False
-        key = (name, source.basename)
+        key = (name, str(source.root), source.basename)
         if key not in self._skipped:
             # The files last, since reading the settings per recording is slow
             self._skipped[key] = (
@@ -479,17 +544,18 @@ class _RunEstimates:
 
     def _has_subject_files(self, name: str, source) -> bool:
         """Whether the files a node writes for a subject seem up to date."""
-        root = self.ct.subjects_dir
+        ct = self._controller(source)
+        root = ct.subjects_dir
         if root is None:
             return False
-        saved = self.ct.get("coreg_subjects", {}).get(source.basename)
+        saved = ct.get("coreg_subjects", {}).get(source.basename)
         subjects = (saved,) if saved else (f"sub-{source.subject}", source.subject)
         return any(
             expected_up_to_date(
                 root / subject,
                 name,
-                self.ct.func_parameters(name),
-                self.ct.get_function_meta(name).get("subject_files", []),
+                ct.func_parameters(name),
+                ct.get_function_meta(name).get("subject_files", []),
             )
             for subject in subjects
         )
@@ -497,11 +563,11 @@ class _RunEstimates:
     def _targets(self, target: str, source) -> list[dict]:
         """Return what to estimate for a recording or group, node by node."""
         size = self._item_size(source)
-        key = (self._loop, target)
+        nodes = self._loop_nodes(source)
+        key = (self._loop, target, id(self._controller(source)), *nodes)
         if key not in self._bases:
-            nodes = self._loop_nodes()
             self._bases[key] = [
-                *(self._node_target(name, target, size) for name in nodes),
+                *(self._node_target(name, target, size, source) for name in nodes),
                 self._target(OTHER, nodes, target, size),
             ]
         data = {
@@ -546,7 +612,7 @@ class _RunEstimates:
         Like the measurements, this includes data it still has of the one before.
         """
         *nodes, other = self._targets("file", source)
-        names = self._loop_nodes()
+        names = self._loop_nodes(source)
         targets = [
             target
             for name, target in zip(names, nodes, strict=True)
@@ -592,7 +658,7 @@ class _RunEstimates:
             total = 0.0
             members = source if isinstance(source, list) else [source]
             subjects = tuple(sorted({str(member.subject) for member in members}))
-            names = [*self._loop_nodes(), OTHER]
+            names = [*self._loop_nodes(source), OTHER]
             for name, entry in zip(names, self._targets(target, source), strict=True):
                 if name != OTHER and self._is_skipped(name, source):
                     continue
@@ -622,7 +688,7 @@ class _PlannedRun(_RunEstimates):
         self._loops = loops
         self._forced = forced
 
-    def _loop_nodes(self) -> list[str]:
+    def _loop_nodes(self, source=None) -> list[str]:
         return self._loops[self._loop][1]
 
     def _forced_nodes(self) -> set[str]:
@@ -747,9 +813,9 @@ class RunPerformance(_RunEstimates):
     def _on_user_wait(self, waiting: bool) -> None:
         if self._item is None:
             return
-        self.status.update(self._item.name, waiting="plot" if waiting else None)
+        self.status.update(self._item.label, waiting="plot" if waiting else None)
         if waiting and self.on_window is not None:
-            label_plot_windows(self._item.name)
+            label_plot_windows(self._item.label)
             self.on_window()
 
     def add_start(self) -> None:
@@ -766,7 +832,7 @@ class RunPerformance(_RunEstimates):
         self._waited = 0.0
         self._peak = used_memory()
         self._start = time.monotonic()
-        self.status.start(item.name)
+        self.status.start(item.label)
         targets = self._targets(item.target, item.source)
         times = [self.measurements.predict("seconds", target) for target in targets]
         known = [seconds for seconds in times if seconds is not None]
@@ -778,7 +844,7 @@ class RunPerformance(_RunEstimates):
             else usual
             if seconds is None
             else seconds
-            for name, seconds in zip(self._loop_nodes(), times, strict=False)
+            for name, seconds in zip(self._loop_nodes(item.source), times, strict=False)
         }
 
     def show_node(self, name: str) -> None:
@@ -787,12 +853,12 @@ class RunPerformance(_RunEstimates):
             return
         nodes = list(self._node_times)
         if name not in nodes:
-            self.status.update(self._item.name, node=name, count=0)
+            self.status.update(self._item.label, node=name, count=0)
             return
         index = nodes.index(name)
         times = list(self._node_times.values())
         self.status.update(
-            self._item.name,
+            self._item.label,
             node=name,
             index=index + 1,
             count=len(nodes),
@@ -816,7 +882,7 @@ class RunPerformance(_RunEstimates):
                 first["memory"] = max(first["memory"], record["memory"])
         self._records = list(merged.values())
         seconds -= sum(record["seconds"] for record in self._records)
-        nodes = self._loop_nodes()
+        nodes = self._loop_nodes(item.source)
         other = self._target(OTHER, nodes, item.target, self._size)
         memory = self._peak - self._baseline
         if not failed:
@@ -825,7 +891,7 @@ class RunPerformance(_RunEstimates):
         for record in self._records:
             record["load"] = round(self.load, 2)
         self.measurements.add(self._records)
-        self.status.finish(item.name, failed=failed, memory=self._peak)
+        self.status.finish(item.label, failed=failed, memory=self._peak)
         return f"up to {self._peak / 1024**3:.1f} GB"
 
     def waited(self, seconds: float) -> None:
@@ -845,8 +911,10 @@ class RunPerformance(_RunEstimates):
         self._waited += waited
         self._update_peak()
         if self.on_window is not None:
-            label_plot_windows(self._item.name)
-        target = self._node_target(name, self._item.target, self._size)
+            label_plot_windows(self._item.label)
+        target = self._node_target(
+            name, self._item.target, self._size, self._item.source
+        )
         self._records.append(
             {
                 **target,
@@ -872,14 +940,25 @@ class RunPerformance(_RunEstimates):
             # The script does not run its loops in order.
             self._loops = []
 
+    def _pipeline_of(self, loop: ScriptLoop):
+        """Return the pipeline of the dataset of a loop."""
+        if loop.dataset is None:
+            return self.pipeline
+        if loop.dataset == TOGETHER:
+            return self.pipeline.together
+        return self.pipeline.dataset(loop.dataset)
+
     def _later_items(self, loop: ScriptLoop) -> list[str]:
         """Return the recordings or groups of a loop that did not start yet."""
         if loop.items is None and loop.selection_type == ALL:
             loop.items = [ALL]
+        elif loop.items is None and loop.dataset == TOGETHER:
+            loop.items = list(self.pipeline.together.ct.items(loop.level))
         elif loop.items is None and loop.kind == "groups" and loop.participants:
-            loop.items = list(self.pipeline.subjects)
+            loop.items = list(self._pipeline_of(loop).subjects)
         elif loop.items is None:
-            loop.items = self.ct.execution_inputs().get(loop.selection_type, [])
+            ct = self._pipeline_of(loop).ct
+            loop.items = ct.execution_inputs().get(loop.selection_type, [])
         return loop.items
 
     def _later_sources(self, loop: ScriptLoop) -> list:
@@ -887,13 +966,22 @@ class RunPerformance(_RunEstimates):
         if loop.sources is None:
             items = self._later_items(loop)
             loop.sources = []
-            if loop.selection_type == ALL:
-                members = self.ct.selected_groups().values()
+            ct = self._pipeline_of(loop).ct
+            if loop.dataset == TOGETHER:
+                found = ct.items(loop.level)
+                members = [found[i].values() for i in items if i in found]
+                loop.sources = [[p for _, paths in m for p in paths] for m in members]
+            elif loop.selection_type == ALL:
+                members = ct.selected_groups().values()
                 loop.sources = [[path for paths in members for path in paths]]
+            elif loop.selection_type is None:
+                loop.sources = [
+                    self.pipeline.dataset(key).source_of(name) for key, name, _ in items
+                ]
             elif loop.kind == "groups":
-                groups = self.ct.get_group_by(loop.selection_type)
+                groups = ct.get_group_by(loop.selection_type)
                 loop.sources = [list(groups.get(item, [])) for item in items]
-            elif loop.selection_type in self.ct.get_datatypes():
+            elif loop.selection_type in ct.get_datatypes():
                 loop.sources = [get_bids_path_from_fname(item) for item in items]
         return loop.sources
 
@@ -922,11 +1010,24 @@ class RunPerformance(_RunEstimates):
     def is_first_loop(self) -> bool:
         return self._loop == 0
 
-    def _loop_nodes(self) -> list[str]:
+    def _loop_nodes(self, source=None) -> list[str]:
         if not 0 <= self._loop < len(self._loops):
             return []
         nodes = self.pipeline.nodes
-        return [getattr(nodes, name).name for name in self._loops[self._loop].nodes]
+        loop = self._loops[self._loop]
+        names = loop.nodes
+        if loop.batch_nodes is not None and source is not None:
+            names = loop.batch_nodes[self._batch(loop, source)]
+        return [getattr(nodes, name).name for name in names]
+
+    def _batch(self, loop: ScriptLoop, source) -> int:
+        """Return the batch of a recording in a loop over those of datasets."""
+        if loop.batches is None:
+            loop.batches = {
+                (self.pipeline.dataset(key).ct, name): index
+                for key, name, index in loop.items
+            }
+        return loop.batches[self._controller(source), source.basename]
 
     def _forced_nodes(self) -> set[str]:
         return {getattr(self.pipeline.nodes, name).name for name in self._forced}
@@ -945,7 +1046,7 @@ class RunPerformance(_RunEstimates):
 
     def _unmeasured(self, source) -> list[str]:
         """Return the nodes a recording runs that were never measured."""
-        names = [*self._loop_nodes(), OTHER]
+        names = [*self._loop_nodes(source), OTHER]
         return [
             _LOADING if name == OTHER else name
             for name, target in zip(names, self._targets("file", source), strict=True)

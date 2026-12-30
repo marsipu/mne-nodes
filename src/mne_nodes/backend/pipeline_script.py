@@ -23,7 +23,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import cached_property, partial, partialmethod, reduce, wraps
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mne_bids import BIDSPath, get_bids_path_from_fname
 
@@ -100,6 +100,9 @@ from mne_nodes.backend.run_levels import (
 )
 from mne_nodes.backend.subject_files import SubjectFiles, file_parameters
 
+if TYPE_CHECKING:
+    from mne_nodes.backend.joint_items import JointPipeline
+
 DATASET = "dataset"
 # The item whose data the pipeline functions process, see Pipeline.recordings.
 _active: "PipelineItem | None" = None
@@ -144,10 +147,15 @@ class _Origin:
     types: list[str] = field(default_factory=list)
     # The route of data computed once per route
     route: str | None = None
+    # The recordings of a list with data of several datasets
+    recordings: list[BIDSPath] | None = None
+    # The node and port of each dataset, if the value has data of several
+    sources: tuple[tuple[str, str], ...] = ()
 
     @property
     def name(self) -> str:
-        return _result_name(self.node, self.port, self.route)
+        nodes = dict.fromkeys(node for node, _ in self.sources) or [self.node]
+        return _result_name("+".join(nodes), self.port, self.route)
 
 
 def _result_name(node: str, port: str, route: str | None = None) -> str:
@@ -187,7 +195,7 @@ def _show_error(error_type, error, traceback) -> None:
         # It stops the run, so nothing else is told apart from it.
         run_status.send_error(
             {
-                "item": "" if _active is None else _active.name,
+                "item": "" if _active is None else _active.label,
                 "node": None,
                 "step": "The run",
                 "skipped": False,
@@ -212,9 +220,12 @@ class Pipeline:
         and outputs.
     dataset : str | None
         The key of the dataset to process, None for the first of the pipeline.
+    datasets : list of str | None
+        The keys of several datasets processed in one run, ``""`` for the first one,
+        see ``Pipeline.dataset`` and ``Pipeline.join``.
     """
 
-    def __init__(self, config, *, project_root=None, dataset=None):
+    def __init__(self, config, *, project_root=None, dataset=None, datasets=None):
         from mne_nodes.backend import controller as controller_module
         from mne_nodes.backend.pipeline_utils import init_plotting, theme_plot_windows
 
@@ -276,7 +287,51 @@ class Pipeline:
         # Reports created by the run and whether to open them
         self.reports: list[dict] = []
         self.free_memory = bool(self.ct.settings.get("free_memory_early"))
+        # The pipeline of the run, which those of its datasets belong to
+        self.run = self
+        # Tells the items of several datasets apart
+        self.prefix = ""
+        self.datasets: dict[str, Pipeline] = {}
+        self.together: JointPipeline | None = None
+        if datasets is not None:
+            from mne_nodes.backend.joint_datasets import dataset_labels
+
+            controllers = [self.ct.dataset(key or None) for key in datasets]
+            for key, label in dataset_labels(controllers).items():
+                ct = self.ct.dataset(key or None)
+                self.datasets[key] = self._part(Pipeline, ct, label)
+            if self._performance is not None:
+                self._performance.controllers = {
+                    str(ct.bids_root): ct for ct in controllers
+                }
         self._start = process_log.pipeline_start(self.ct.name)
+
+    def _part(self, cls: type, ct, label: str) -> "Pipeline":
+        """Return the pipeline for a dataset of the run, which shares its state."""
+        part = object.__new__(cls)
+        shared = {
+            k: v for k, v in vars(self).items() if k not in ("subjects", "_nodes")
+        }
+        part.__dict__.update(
+            shared, ct=ct, prefix=f"{label}/", subject_cache={}, _failed_subjects=set()
+        )
+        return part
+
+    def dataset(self, key: str) -> "Pipeline":
+        """Return the pipeline for one of the ``datasets`` of the run."""
+        return self.datasets[key]
+
+    def join(self, keys: list[str]) -> "JointPipeline":
+        """Return the pipeline for nodes using the data of datasets together."""
+        from mne_nodes.backend.joint_datasets import JointController
+        from mne_nodes.backend.joint_items import JointPipeline
+
+        self.together = self._part(
+            JointPipeline,
+            JointController(self.ct, [self.datasets[key].ct for key in keys]),
+            "All datasets",
+        )
+        return self.together
 
     def _plot_again(self, name: str, arguments: dict):
         """Call a plot function as a worker did, whose windows can't be sent."""
@@ -318,7 +373,7 @@ class Pipeline:
 
         def stop():
             self._performance.status.close()
-            self.errors.out_of_memory("" if _active is None else _active.name)
+            self.errors.out_of_memory("" if _active is None else _active.label)
             stop_process(
                 "The pipeline stopped, because it needs more memory than available."
             )
@@ -363,15 +418,55 @@ class Pipeline:
         """
         if items is None:
             items = self.ct.execution_inputs()[selection_type]
-        items = list(items)
-        measure = self._performance
-        if measure is not None:
-            measure.next_loop("recordings", len(items))
         is_datatype = selection_type in self.ct.get_datatypes()
 
         def source(item):
             return get_bids_path_from_fname(item) if is_datatype else None
 
+        def start(item, index, total):
+            recording = Recording(self, selection_type, item, is_datatype)
+            return self._start_item(recording, selection_type, index, total)
+
+        yield from self._recordings(list(items), source, start, is_datatype)
+
+    def recordings_of_datasets(
+        self, batches: list[tuple[str, str, list[str]]]
+    ) -> Iterator[tuple["Recording", int]]:
+        """Iterate over recordings of several datasets, which share the CPU cores.
+
+        ``batches`` are the key of a dataset, a data type and its recordings. Also
+        returns the index of the batch of each recording.
+        """
+        found = {}
+        for index, (key, selection_type, names) in enumerate(batches):
+            part = self.dataset(key)
+            for name in names:
+                found[part.prefix + name] = (part, selection_type, name, index)
+
+        def source(item):
+            part, _, name, _ = found[item]
+            return part.source_of(name)
+
+        def start(item, index, total):
+            part, selection_type, name, _ = found[item]
+            return part.recording(selection_type, name, index, total)
+
+        for recording in self._recordings(list(found), source, start, True):
+            yield recording, found[recording.label][-1]
+
+    def source_of(self, name: str) -> BIDSPath:
+        """Return the path of a recording in the dataset."""
+        return get_bids_path_from_fname(name).update(root=self.ct.bids_root)
+
+    def _recordings(self, items: list, source, start, sized: bool):
+        """Process recordings, several in parallel if this is faster.
+
+        ``source`` returns the path of an item, ``start`` starts it. The size of its
+        data is only known if it is ``sized``.
+        """
+        measure = self._performance
+        if measure is not None:
+            measure.next_loop("recordings", len(items))
         if isinstance(self._parallel, RunWorker):
             if measure.is_first_loop:
                 measure.add_start()
@@ -382,11 +477,11 @@ class Pipeline:
                 else None,
             )
             for index, item, total in claimed:
-                recording = Recording(self, selection_type, item, is_datatype)
-                yield self._start_item(recording, selection_type, index + 1, total)
+                recording = start(item, index + 1, total)
+                yield recording
                 self._finish_item(recording)
             return
-        sources = [source(item) for item in items] if is_datatype else []
+        sources = [source(item) for item in items] if sized else []
         # Data without a data type has no known size.
         n_done = 0
         if isinstance(self._parallel, ParallelRun):
@@ -396,32 +491,29 @@ class Pipeline:
                 measure.begin(decision=measure.decision)
                 measure.set_workers(1)
                 measure.show_estimate("file", sources, start=False)
-                yield from self._items(
-                    selection_type, items[:1], sources[:1], estimate=False
-                )
+                yield from self._items(start, items[:1], sources[:1], estimate=False)
                 n_done = 1
             if self._process_parallel(items[n_done:], sources[n_done:], n_done):
                 return
         if measure is not None:
             measure.set_workers(1)
             measure.begin(n_done, decision=measure.decision)
-        yield from self._items(selection_type, items[n_done:], sources[n_done:], n_done)
+        yield from self._items(start, items[n_done:], sources[n_done:], n_done)
 
     def _count(self, n_items: int) -> tuple[int, int]:
         """Return the recordings and groups before a loop and those of the run."""
         measure = self._performance
         return (0, n_items) if measure is None else (measure.n_before, measure.n_total)
 
-    def _items(self, selection_type, items, sources, n_done=0, *, estimate=True):
+    def _items(self, start, items, sources, n_done=0, *, estimate=True):
         """Process recordings one after another in this process."""
-        is_datatype = selection_type in self.ct.get_datatypes()
         n_before, total = self._count(n_done + len(items))
         for number, item in enumerate(items, n_before + n_done + 1):
             index = number - n_before - n_done - 1
             if estimate:
                 self._show_estimate("file", sources[index:], start=index == 0)
-            recording = Recording(self, selection_type, item, is_datatype)
-            yield self._start_item(recording, selection_type, number, total)
+            recording = start(item, number, total)
+            yield recording
             self._finish_item(recording)
 
     def _process_parallel(self, items: list, sources: list, n_done: int) -> bool:
@@ -539,7 +631,7 @@ class Pipeline:
     def _finish_item(self, item) -> None:
         """Close the frame of an item and save its measurements."""
         measure = self._performance
-        failed = self.errors.affects(item.name)
+        failed = self.errors.affects(item.label)
         detail = "" if measure is None else measure.finish_item(failed=failed)
         process_log.close_item(detail, failed=failed)
 
@@ -563,8 +655,17 @@ class Pipeline:
 
     def _start_item(self, item, selection_type, index, total):
         global _active
-        process_log.item_start(selection_type, item.name, index, total)
+        kind = selection_type
+        if self.prefix and self is not self.run.together:
+            kind = f"{self.prefix[:-1]}, {selection_type}"
+        process_log.item_start(kind, item.name, index, total)
         _active = item
+        if self.prefix:
+            from mne_nodes.backend.controller import Controller
+
+            # For functions reading it from the environment
+            ct = self.run.ct if item.ct.bids_root is None else item.ct
+            Controller._update_subjects_dir_env(ct)
         if self._performance is not None:
             self._performance.start_item(item)
         return item
@@ -609,10 +710,15 @@ class Pipeline:
             return
         paths = [Path(report["path"]) for report in reports]
         path = paths[0]
-        if self.ct.deriv_root is not None:
-            overview = write_overview(self.ct.deriv_root, paths)
-            if len(set(paths)) > 1:
-                path = overview
+        parts = [*self.datasets.values(), self.together]
+        roots = [part.ct.deriv_root for part in parts if part is not None]
+        for root in roots or [self.ct.deriv_root]:
+            # Each dataset has an overview of its own.
+            saved = [p for p in paths if not roots or p.is_relative_to(root)]
+            if root is not None and saved:
+                overview = write_overview(root, saved)
+                if len(set(paths)) > 1:
+                    path = overview
         process_log.save("reports", path)
         if run_status.in_app():
             open_report = any(report["open"] for report in reports)
@@ -671,7 +777,7 @@ class PipelineFunction:
         ``show_figures``, they are closed instead of shown, or only hidden with
         ``keep_figures``, as later nodes use them.
         """
-        if _active is None or _active.pipeline is not self.pipeline:
+        if _active is None or _active.pipeline.run is not self.pipeline.run:
             raise RuntimeError(
                 f"Start a recording or group of the pipeline before calling "
                 f"{self.name}, e.g. with 'for recording in pipeline.recordings(...)'."
@@ -768,8 +874,12 @@ class PipelineItem:
         self.ct = pipeline.ct
         self.selection_type = selection_type
         self.name = name
+        # Its name in the run, which can have several datasets
+        self.label = pipeline.prefix + name
         # The bids-path of a recording or the list of those of a group
         self.source = source
+        # Those its results are made of
+        self.recordings = source
         sources = source if isinstance(source, list) else [source] if source else []
         self.provenance = self.ct.provenance(name, sources)
         self.registry = _Registry()
@@ -788,7 +898,11 @@ class PipelineItem:
         message, traceback = describe(error)
         process_log.error(traceback)
         # Data that can't be loaded affects the nodes getting it, not all of them.
-        return self.errors.fail(self.name, node or step, step, message, traceback)
+        return self.errors.fail(self.label, node or step, step, message, traceback)
+
+    def _cause(self, name: str, node: str) -> str | None:
+        """Return why a node has no result for an item of the dataset, if so."""
+        return self.errors.cause(self.pipeline.prefix + name, node)
 
     def _unless_failed(self, name: str, n_outputs: int, data: list, run, route=None):
         """Return the results of ``run``, or failed ones after an error.
@@ -810,7 +924,7 @@ class PipelineItem:
                 failed = FailedResult(self._report(name, step, error))
                 return (failed,) * n_outputs if n_outputs > 1 else failed
         process_log.function_skipped(step, cause)
-        self.errors.skip(self.name, name, step, cause)
+        self.errors.skip(self.label, name, step, cause)
         failed = FailedResult(cause)
         return (failed,) * n_outputs if n_outputs > 1 else failed
 
@@ -993,7 +1107,7 @@ class PipelineItem:
         if CodeGenerator.is_figures(self.ct, producer, port):
             return self._load_figures(producer, level)
         for name in self._results(level):
-            cause = self.errors.cause(name, producer)
+            cause = self._cause(name, producer)
             if cause is not None:
                 return FailedResult(cause if name == self.name else f"{cause}: {name}")
         try:
@@ -1022,10 +1136,10 @@ class PipelineItem:
         paths = self._paths(self._figure_fields(node), level)
         found = []
         for name, path in zip(self._results(level), paths, strict=True):
-            if self.errors.cause(name, node) is None and path.is_file():
+            if self._cause(name, node) is None and path.is_file():
                 found.append(path)
         if not found:
-            cause = self.errors.cause(self.name, node)
+            cause = self._cause(self.name, node)
             return FailedResult(cause or f"{node} has not run yet")
         with process_log.loading(FIGURES, found):
             loaded = [ReportFigures.load(path) for path in found]
@@ -1618,7 +1732,7 @@ class PipelineItem:
                         upstream.append(args[receiver])
                     available = input_conditions(upstream[0]) if upstream else None
                     conditions = ct.selected_conditions(
-                        name, selecting, self.source, available
+                        name, selecting, self.recordings, available
                     )
                     # The definitions of the conditions are part of the fingerprint.
                     fingerprint_parameters = {
@@ -1690,7 +1804,7 @@ class PipelineItem:
                 files.finish(complete=True)
                 return result
 
-        key = (self.target, name, route, *self._subject_key.values())
+        key = self._cache_key(name, route)
         if (
             files is not None
             and not force
@@ -1725,9 +1839,15 @@ class PipelineItem:
             )
         return result if outputs else None
 
+    def _cache_key(self, name: str, route: str | None) -> tuple:
+        """Return what identifies a result shared by the recordings of a subject."""
+        # Processes of a run share the results of all of its datasets.
+        dataset = (self.pipeline.prefix,) if self.pipeline.prefix else ()
+        return (self.target, name, route, *self._subject_key.values(), *dataset)
+
     def _cached(self, name: str, run, *, keep_result: bool, route=None):
         """Run a subject-level node once per subject and reuse its result."""
-        key = (self.target, name, route, *self._subject_key.values())
+        key = self._cache_key(name, route)
         cache = self.pipeline.subject_cache
         label = name if route is None else f"{name} ({route})"
         if key in cache:
@@ -1787,7 +1907,11 @@ class PipelineItem:
             ],
         }
         for param, known in context.items():
-            pairs = dict.fromkeys((origin.node, origin.port) for origin in known)
+            pairs = dict.fromkeys(
+                source
+                for origin in known
+                for source in origin.sources or [(origin.node, origin.port)]
+            )
             node_info["inputs"][param] = [node for node, _ in pairs]
             node_info["input_ports"][param] = [port for _, port in pairs]
         self.provenance.compute(
@@ -1795,7 +1919,7 @@ class PipelineItem:
             name,
             parameters,
             sorted(origin.name for known in origins.values() for origin in known),
-            context=self.ct.processing_context(name, node_info, self.source),
+            context=self.ct.processing_context(name, node_info, self.recordings),
         )
         input_types = {
             param: [
@@ -1942,6 +2066,9 @@ class AllGroups(Group):
         """Load a saved result for each group, see ``PipelineItem.load``."""
         if (kwargs.get("level") or self._level(source.rpartition(":")[0])) == ALL:
             return super().load(node, input, source, **kwargs)
+        return self._load_groups(node, input, source, **kwargs)
+
+    def _load_groups(self, node, input, source, **kwargs):
         value = GroupsData()
         for group in self._groups:
             value[group.name] = data = group.load(node, input, source, **kwargs)
