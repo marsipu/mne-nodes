@@ -23,7 +23,7 @@ from mne_nodes.backend.plot_views import (
 )
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
-from mne_nodes.gui.node.base_node import NodeProxyWidget
+from mne_nodes.gui.node.base_node import NodeProxyWidget, invalidate_layouts
 from mne_nodes.gui.node.function_node import FunctionNode
 from mne_nodes.gui.parameter.param import icon_button
 from mne_nodes.gui.widget_registry import dialog_parent
@@ -91,6 +91,8 @@ class PlotNode(FunctionNode):
         layout.addWidget(self._view_frame)
         self.view_proxy = NodeProxyWidget(self, self)
         self.view_proxy.setWidget(panel)
+        # The parameters below would be drawn over the opened list of views.
+        self.view_proxy.setZValue(1)
         self.widgets.insert(0, self.view_proxy)
         self.parameter_frames[VIEW] = self._view_frame
         # Connections of inputs which the view doesn't use
@@ -237,6 +239,19 @@ class PlotNode(FunctionNode):
     # View ########################################################################
     def _update_view_combo(self) -> None:
         """List the views for the connected data, or for data of the chosen view."""
+        drawing, self._drawing = self._drawing, True
+        try:
+            self._list_views()
+            panel = self.view_proxy.widget()
+            invalidate_layouts(panel)
+            self.view_proxy.updateGeometry()
+            self.view_proxy.resize(QSizeF(panel.sizeHint()))
+        finally:
+            self._drawing = drawing
+        if not drawing and self.scene() is not None:
+            self.draw_node()
+
+    def _list_views(self) -> None:
         combo = self.view_combo
         combo.clear()
         kind = self.connected_type() or self.ct.view_type(self.view)
@@ -254,7 +269,6 @@ class PlotNode(FunctionNode):
         tip = f"How to show {type_label(kind)}" if kind else "Connect the data to plot"
         combo.setToolTip(tip)
         self.export_button.setVisible(self.view == ARRAY_VIEW)
-        self.view_proxy.resize(QSizeF(self.view_proxy.widget().sizeHint()))
 
     def _view_chosen(self, index: int) -> None:
         if (view := self.view_combo.itemData(index)) != self.view:
