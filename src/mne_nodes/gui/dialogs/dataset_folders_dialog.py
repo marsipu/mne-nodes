@@ -14,7 +14,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.backend.exception_handling import get_exception_tuple
+from mne_nodes.backend.exception_handling import SetupCanceled, get_exception_tuple
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
@@ -136,6 +136,9 @@ class FolderRows(QWidget):
         """Use another folder, or the default inside the dataset with None."""
         try:
             setattr(self.ct, key, folder)
+        except SetupCanceled:
+            # The previous folder is kept.
+            pass
         except (OSError, ValueError, RuntimeError):
             title = f"Could not change the folder: {FOLDERS[key][0]}"
             ErrorDialog(get_exception_tuple(), self, title).open()

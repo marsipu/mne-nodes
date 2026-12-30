@@ -76,6 +76,39 @@ default = true
 alias = "Keep Plots open"
 description = "If plots are immediately closed or kept open until closed manually."
 
+[plot_manager]
+tab = "Plots"
+gui_type = "BoolGui"
+default = true
+alias = "Compare plots in one window"
+description = "Show the plots of a run next to each other in one window, where you choose what to compare, e.g. conditions or tasks. Otherwise, each plot opens in a window of its own."
+
+[plots_at_end]
+tab = "Plots"
+gui_type = "BoolGui"
+default = true
+alias = "Show plots when the run is finished"
+description = "Open the plots of a run when it is finished, because they do not respond while nodes are running. Plots you have to close before the run continues open right away. Otherwise, plots open as soon as their node is finished."
+
+[plot_format]
+tab = "Plots"
+gui_type = "ComboGui"
+default = "png"
+alias = "Format of saved plots"
+description = "The file format of plots saved with Save in a plot node. PDF and SVG only apply to Matplotlib figures. 3D plots and the data browser are always saved as PNG."
+[plot_format.gui_kwargs]
+options = ["png", "pdf", "svg"]
+
+[plot_dpi]
+tab = "Plots"
+gui_type = "IntGui"
+default = 300
+alias = "Resolution of saved plots"
+description = "The resolution of saved plots in dots per inch (dpi). 3D plots and the data browser are enlarged accordingly."
+[plot_dpi.gui_kwargs]
+min_val = 50
+max_val = 1200
+
 [free_memory_early]
 tab = "Pipeline"
 gui_type = "BoolGui"

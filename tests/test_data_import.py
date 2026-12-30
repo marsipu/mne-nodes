@@ -396,8 +396,20 @@ def test_remove_recordings_leaves_no_remnants(tiny_copy):
     with sessions.open("a", encoding="utf-8", newline="") as file:
         file.write("ses-mri\tn/a\tn/a\n")
     participants = root / "participants.tsv"
+    # Saved plots are results, too.
+    deriv_root = root / "derivatives" / "mne-nodes"
+    plot = first.copy().update(
+        root=deriv_root / "plots",
+        suffix="plot",
+        extension=".png",
+        description="plotRaw",
+        check=False,
+    )
+    plot.fpath.parent.mkdir(parents=True)
+    plot.fpath.touch()
 
-    remove_recordings(root, [first])
+    remove_recordings(root, [first], deriv_root)
+    assert not (deriv_root / "plots").exists()
     assert not first.directory.parent.exists() and image.is_file()
     text = sessions.read_text(encoding="utf-8")
     assert "ses-eeg" not in text and "ses-mri" in text

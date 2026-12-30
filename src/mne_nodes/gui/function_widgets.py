@@ -44,6 +44,7 @@ from mne_nodes.backend.function_meta import (
     docstring_descriptions,
     expand_plugin_config,
     pop_plugin_format,
+    returns_only_plots,
 )
 from mne_nodes.backend.function_parser import (
     DEFAULT_TYPE_GUIS,
@@ -1205,6 +1206,17 @@ class FunctionImporter(BaseDialog):
             else:
                 ret = returns[0]
                 new_outputs = []
+                values = ret.value.elts if isinstance(ret.value, ast.Tuple) else []
+                names = [v.id for v in values or [ret.value] if isinstance(v, ast.Name)]
+                configured = self.func_config[func.name]["outputs"]
+                # Outputs of earlier configurations are kept, as pipelines use them.
+                if (
+                    returns_only_plots(func.name, names)
+                    and len(names) == max(len(values), 1)
+                    and not set(names) & set(configured)
+                ):
+                    configured.clear()
+                    continue
                 if isinstance(ret.value, ast.Tuple):
                     for op in ret.value.elts:
                         if not isinstance(op, ast.Name):

@@ -58,6 +58,68 @@ Branches keep independent data: a node changes its own copy of the data it
 gets. To process the same data in several steps, connect the nodes one after
 another.
 
+### Plot data
+
+To plot any result, right-click its output and choose a view under **Plot**, or add the
+node **plot** and connect the data. The node recognizes the type of the data and offers
+the views for it, e.g. **Time courses with topomaps** or **Topomaps** for evoked data. It has
+the inputs and parameters of the chosen view. Rarely needed parameters are behind a button
+below the others.
+
+Choose another view at the top of the node at any time. The parameters are kept for each
+view. If you connect data of another type, the node changes to the first view for it.
+Inputs which only another view uses stay connected, but are faded and ignored. To show the
+same data in two views, add a second **plot** node.
+
+The views cover the plot functions of MNE-Python, and
+[plugins can add their own](../development/plugin_format.md#views-of-the-plot-node).
+Functions the **plot** node covers completely are no longer listed when you add nodes.
+Others are still nodes of their own, e.g. to plot several evoked data with
+`plot_evoked_topo`.
+
+#### Combine 3D plots
+
+To draw several plots into one 3D figure, e.g. dipoles, a field map and a source estimate
+into the plot of an alignment, connect the output **fig** of the first plot to the input
+**data** of the next one, next to its data. The node then only offers views which can draw
+into a 3D figure. Several plots can be drawn into the same figure.
+
+Some parameters are changed for this when you connect the figure:
+
+- Dipoles are shown as arrows or spheres.
+- Source estimates need an anatomical surface, e.g. `white` instead of `inflated`, and are
+  shown without the time viewer.
+
+A field map can also be drawn into the figure of a source estimate. For other plots, start
+with one of them and connect its figure to the plot of the source estimate.
+
+#### Plot arrays
+
+Connect a NumPy array, e.g. label time courses, to plot it with Matplotlib. An array with
+two dimensions becomes one line per row. Turn on `transpose` below the button for more
+parameters if the lines are the columns.
+
+There are two ways to set the x-axis:
+
+- Connect another array to the input **x**, e.g. times or frequencies.
+- Set it with `tmin`, `tmax` and `tstep`. `tmin` and `tstep` or `tmin` and `tmax` are
+  enough. If you set all three, the node checks that they match the number of values, and
+  the error tells you how many each side has. Without `tmax` and `tstep`, the x-axis
+  counts the values.
+
+`title`, `xlabel`, `ylabel` and `labels`, the names of the lines in the legend, describe the
+plot. Colors, line styles, markers, limits, a grid and logarithmic scales are among the
+further parameters.
+
+The button next to the view saves the configured plot as a custom node. It writes a
+function using Matplotlib with your settings as default values, and opens it in the
+[function importer](function_importer.md), where you can change it before you save it as a
+plugin.
+
+The node offers this view for outputs it knows no other type for. An array named like a
+result of MNE-Python, e.g. `power` or `evoked`, gets the views of this type, so give outputs
+of your own functions other names.
+
 ### Compare analysis routes
 
 Connect several outputs of the same data type to one input to compare
@@ -130,7 +192,7 @@ saved outputs, reusing readable upstream results rather than computing them agai
 Dependencies that cannot be loaded are rerun as needed. Each recording has its
 own plan: a stale result for one recording does not rerun other current recordings.
 
-Nodes that **Run** doesn't include are dimmed. Point at one to see why: it
+Nodes that **Run** doesn't include have a dashed border and a dimmed title. Point at one to see why: it
 isn't connected to the input node, no recordings are selected, or it runs for
 groups and no group is checked in the **Groups** tab. Nodes after a node of
 groups run for groups, too.
@@ -222,6 +284,101 @@ node waits until you close its window, e.g. to mark bad channels, only this reco
 waits, and your time is not counted in the estimates. Disable parallel recordings if
 you prefer to look at one after another.
 
+### Compare plots
+
+The plots of a run open next to each other in one window: Matplotlib figures, 3D plots,
+e.g. of source estimates on the brain, and the Qt data browser of MNE. Choose the
+node at the top and what to **Compare**, e.g. routes, conditions, tasks, sessions or
+subjects. Everything else that differs between the plots gets a selection of its
+own. For example, compare the tasks and select the subject and the condition for
+which to compare them. Choose **Recording** to see all recordings at once, whatever
+they differ in.
+
+If a node opens several plots, e.g. one per channel type, they are shown in rows.
+The toolbar and interactive functions of each plot work as usual. **Same scale** gives
+the lines in Matplotlib figures next to each other the same y-axis, and brains the same
+color limits.
+
+Brains next to each other share one sidebar. The time, playback, color limits,
+orientation, surface and all other settings there apply to all of them, also to those
+you select later, e.g. of another condition. If you choose an atlas under **Annotation**
+and click on a label, it is selected in all of them. You can still turn each brain on its
+own with the mouse.
+
+Plot windows use the theme of mne-nodes from the [settings](settings.md) when the run
+starts. The figures of Matplotlib and the background of 3D plots keep their own colors.
+
+Matplotlib figures of
+[recordings processed in parallel](#run-recordings-in-parallel) are copies.
+You can zoom in them, but not e.g. click on channels. Plots that can't be copied, e.g.
+3D plots, the data browser and figures with sliders or buttons, are plotted again when
+the recordings are finished, which takes a moment. This needs a plot node, i.e. a
+function with "plot" in its name or with a figure as output, see
+[Save plots](derivatives.md#save-plots). Such plots of other nodes open in windows of
+their own.
+
+To open each plot in a window of its own, disable **Compare plots in one window** in
+the [settings](settings.md).
+
+### When plots open
+
+Plots open when the run is finished, because they do not respond while nodes are
+running. Until then, the number of plots generated, and of those saved, is shown below the output. Some
+functions wait until you close their plot, e.g. to mark bad channels with
+`raw.plot(block=True)`. These plots open right away.
+
+To keep plots as image files, turn on [Save](derivatives.md#save-plots) in the plot node.
+Turn off **Show** there if you don't need to see them.
+
+Plot windows are lost if you stop the run, or if it stops at the first error because
+**Continue after errors** is disabled.
+
+To see each plot as soon as its node is finished, disable **Show plots when the run is
+finished** in the [settings](settings.md). Also do this for a function that waits for its
+plot in a loop of its own, since the plot would not open.
+
+### Create reports
+
+A report shows the results of a recording in one HTML file, which you can open in any
+browser and share. Add the node `html_report` from the category **Report** and connect
+everything you want to see to its input: outputs of any type, e.g. raw data, epochs,
+evoked data or an ICA, data of the input node, and the **figures** output of plot nodes.
+Each one becomes a section, in the order of the nodes on the canvas. The last section
+lists the parameters of all nodes the results depend on. If a node failed, the report
+shows the reason in its place.
+
+Set `report_per` to `group` to create one report per selected group instead, with the
+results of all its recordings, e.g. to compare the plots of all subjects. Add a second
+report node to get both. A report per group loads what the recordings saved, so turn on
+[Save](derivatives.md) for the outputs connected to it. Figures are saved automatically
+if a plot node is connected to a report.
+
+Results of nodes that run for groups, e.g. a grand average, need a selected group. If none
+is selected, a report per recording leaves them out and shows its other contents. If a
+group is selected, a report with such results is created per group.
+
+When the run is finished, its report opens in the default browser of your system. If it
+created several, an overview with links to all of them opens instead. **Open report**
+below the output and in the overview of the run opens it again. The parameters of the
+node turn this off (`open_report`), set a `title` and leave out the power spectrum of raw
+data (`raw_psd`), which takes long for large files.
+
+Reports are saved next to the other [derivatives](derivatives.md), e.g. as
+`sub-01_task-rest_desc-htmlReport_report.html`, and the overview as `reports.html` in the
+derivatives folder. Each run writes them again, using saved results where possible. Plots
+are images in the report, also 3D plots and the data browser.
+
+### Close plot windows
+
+If **Keep Plots open** is enabled in the [settings](settings.md), a run ends when all its plot
+windows are closed. **Close plots** below the output closes those of one run. With
+**Close all plots** next to the tabs, you close them for all runs.
+**View > Close All Plots** also closes those of the
+[Python console](console.md).
+
+The run then ends as usual, unlike with **Stop**. While a node is running, the windows
+stay open until it is finished. Windows it opened in the meantime are kept.
+
 Leave the parameter `n_jobs` of nodes empty. Functions then use the cores available
 to their recording. A smaller number is kept, e.g. `1` for a function that is
 faster on a single core, and a larger one is limited. Without **CPU cores** and
@@ -250,7 +407,8 @@ bar; scripts write lines with their progress to the output instead.
 mne-nodes measures the time and memory of each node on your device and uses them
 to estimate how long the next runs take. The [status bar](#follow-the-progress) shows
 the time left, and the output the memory used by each recording. The estimate needs
-one earlier run of each node.
+one earlier run of each node. Until then, it shows the time the other nodes take, e.g.
+"at least 5 min left". Point at it to see which nodes are missing.
 
 A first estimate assumes that twice the data takes twice the time. With recordings
 of different length and number of channels, or source spaces of different size,

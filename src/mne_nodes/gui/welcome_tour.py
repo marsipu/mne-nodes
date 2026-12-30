@@ -76,14 +76,7 @@ VIEW_INPUT_EVENTS = (
 PAN_BUTTONS = Qt.MouseButton.MiddleButton | Qt.MouseButton.RightButton
 WELCOME_CONFIG_PATH = Path(__file__).parents[1] / "resources" / "Welcome_pipeline.json"
 # Device-wide settings the example dataset replaces during the tour.
-WELCOME_PATH_SETTINGS = (
-    "config_path",
-    "bids_root",
-    "deriv_root",
-    "code_root",
-    "plot_root",
-    "plot_root_is_config_specific",
-)
+WELCOME_PATH_SETTINGS = ("config_path", "bids_root", "deriv_root", "code_root")
 WELCOME_CROP_CODE = (
     "def crop_raw(raw, tmin=0.0, tmax=10.0):\n"
     '    """Crop a copy; times are in seconds."""\n'

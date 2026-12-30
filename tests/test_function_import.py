@@ -173,6 +173,28 @@ def _replace(importer, old, new, count=-1):
     editor.setPlainText(editor.toPlainText().replace(old, new, count))
 
 
+def test_returned_figures_are_no_outputs(qtbot, importer_input):
+    """Figures of plot functions only become outputs if they were configured."""
+    code = (
+        "def plot_raw(raw):\n    fig = raw.plot()\n    return fig\n\n\n"
+        "def plot_mean(raw):\n    mean, fig = raw\n    return mean, fig\n\n\n"
+        "def make_fig(raw):\n    fig = raw.plot()\n    return fig\n"
+    )
+    importer = FunctionImporter(code=code)
+    qtbot.addWidget(importer)
+
+    def outputs():
+        return {name: list(c["outputs"]) for name, c in importer.func_config.items()}
+
+    others = {"plot_mean": ["mean", "fig"], "make_fig": ["fig"]}
+    assert outputs() == {"plot_raw": [], **others}
+    importer.func_config["plot_raw"]["outputs"]["fig"] = {"accepted_ports": ["fig"]}
+    importer.reanalyze()
+    assert outputs() == {"plot_raw": ["fig"], **others}
+    importer.func_config.clear()
+    importer.close()
+
+
 def test_optional_input_reanalysis(qtbot, importer_input):
     """Reanalysis keeps configured argument categories and parameter GUIs."""
     importer = FunctionImporter(code=CODE)

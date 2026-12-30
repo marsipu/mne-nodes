@@ -1,10 +1,10 @@
-"""Generate the mne-functions plugin configuration and the MNE I/O registry.
+"""Generate the mne-functions plugin configuration and the MNE registries.
 
 The nodes are selected by the API placeholders in the script of the
 mne-functions plugin (``mne_functions.py``), which must match the installed mne
 version. Read/write functions are taken from the modules of the placeholders.
 Default values and descriptions are omitted, since mne-nodes fills them in when
-loading a plugin. Write the I/O registry of mne-nodes with::
+loading a plugin. Write the I/O registry and the views of the plot node with::
 
     python development/_generate_mne_config.py
 
@@ -39,6 +39,7 @@ from mne_nodes.backend.function_parser import TYPE_DEFAULTS as type_defaults
 from mne_nodes.backend.function_parser import suffix_for_ports as _suffix_for_ports
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import resolve_function_object
+from mne_nodes.backend.plot_config import plot_registry
 
 # The namespace of the plugin in generated pipelines, which outputs must not shadow
 PLUGIN_CATEGORY = "mne_functions"
@@ -463,12 +464,12 @@ def _write_json(path, data):
 
 
 def main(*, mne_nodes_dir: Path | None = None):
-    """Write the MNE I/O registry of mne-nodes."""
+    """Write the MNE I/O registry and the views of the plot node of mne-nodes."""
     if mne_nodes_dir is None:
         mne_nodes_dir = Path(__file__).resolve().parents[3]
     repos_dir = mne_nodes_dir.parent
     parser = argparse.ArgumentParser(
-        description="Generate the MNE I/O registry of mne-nodes from mne-python."
+        description="Generate the MNE registries of mne-nodes from mne-python."
     )
     parser.add_argument(
         "--script",
@@ -480,11 +481,18 @@ def main(*, mne_nodes_dir: Path | None = None):
         / "mne_functions.py",
         help="The mne-functions plugin script with the API placeholders.",
     )
+    resources = mne_nodes_dir / "src" / "mne_nodes" / "resources"
     parser.add_argument(
         "--io-registry",
         type=Path,
-        default=mne_nodes_dir / "src" / "mne_nodes" / "resources" / "mne_io.json",
+        default=resources / "mne_io.json",
         help="Output file of the I/O registry of mne-nodes.",
+    )
+    parser.add_argument(
+        "--plot-registry",
+        type=Path,
+        default=resources / "mne_plots.json",
+        help="Output file of the views of the plot node.",
     )
     args = parser.parse_args()
 
@@ -494,6 +502,12 @@ def main(*, mne_nodes_dir: Path | None = None):
         f"Generated {len(registry['functions'])} I/O functions and "
         f"{len(registry['ports'])} I/O ports with mne {mne.__version__}, from "
         f"{len(config)} nodes (skipped {len(report['skipped'])})."
+    )
+    plots, without_view = plot_registry(config)
+    _write_json(args.plot_registry, plots)
+    print(
+        f"Generated {len(plots['views'])} views of {len(plots['types'])} types of "
+        f"data. Functions without a view: {', '.join(without_view) or 'none'}."
     )
 
 

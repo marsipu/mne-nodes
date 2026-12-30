@@ -30,6 +30,7 @@ from mne_nodes.backend.bids_conversion import (
     dataset_lock,
 )
 from mne_nodes.backend.bids_mapping import validate_bids_label
+from mne_nodes.backend.plot_images import PLOTS_FOLDER
 from mne_nodes.logger import logger
 
 RAW_DATATYPES = ("meg", "eeg", "ieeg")
@@ -241,10 +242,11 @@ def _derivative_moves(
         return []
     moves = []
     for change in changes:
-        old = change.recording.copy().update(root=deriv_root)
-        directory = change.target.copy().update(root=deriv_root).directory
-        for path in _own_files(old, old.directory, "description"):
-            moves.append((path, directory / _renamed(path.name, change.labels)))
+        for root in (deriv_root, deriv_root / PLOTS_FOLDER):
+            old = change.recording.copy().update(root=root)
+            directory = change.target.copy().update(root=root).directory
+            for path in _own_files(old, old.directory, "description"):
+                moves.append((path, directory / _renamed(path.name, change.labels)))
     targets = [target for _, target in moves]
     for target in targets:
         if target.exists() or targets.count(target) > 1:
@@ -589,10 +591,11 @@ def remove_recordings(
             _remove_calibration(recording)
             _remove_participant_rows(recording)
             if deriv_root is not None:
-                derivative = recording.copy().update(root=deriv_root)
-                for path in _own_files(derivative, derivative.directory, "description"):
-                    _delete(path)
-                _remove_empty_directories(derivative.directory, deriv_root)
+                for folder in (deriv_root, deriv_root / PLOTS_FOLDER):
+                    directory = recording.copy().update(root=folder).directory
+                    for path in _own_files(recording, directory, "description"):
+                        _delete(path)
+                    _remove_empty_directories(directory, deriv_root)
             if worker_signals is not None:
                 worker_signals.pgbar_n.emit(index + 1)
         _remove_references(root, set(removed))

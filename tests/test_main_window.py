@@ -608,7 +608,6 @@ def test_welcome_tour_initializes_demo_and_tracks_input_node(
         ct.ensure_ready()
         assert ct.name == "Welcome"
         assert ct.deriv_root == ct.bids_root / "derivatives" / "mne-nodes"
-        assert ct.plot_root is None
         if relocate_sample:
             assert conversions == [sample_root]
             assert ct.bids_root == sample_root
@@ -675,7 +674,6 @@ def test_bids_root_switch_replaces_input_dataset_information(
     ct.set("group_by", "custom")
     widget.update_widgets()
     ct.settings.set("deriv_root", tmp_path / "previous-derivatives")
-    ct.settings.set("plot_root", tmp_path / "previous-plots")
 
     root = tmp_path / "new-bids"
     meg_dir = root / "sub-01" / "ses-01" / "meg"
@@ -715,7 +713,6 @@ def test_bids_root_switch_replaces_input_dataset_information(
     assert ct.get("custom_groups") == {}
     assert not any(ct.get("selected_inputs").values())
     assert ct.settings.get("deriv_root") is None
-    assert ct.settings.get("plot_root") is None
     assert not node.start_button.isEnabled()
 
 
@@ -1012,7 +1009,6 @@ def test_welcome_sample_reuses_or_loads_data(
     sample_root = tmp_path / "sample-bids"
     ct.settings.set("sample_bids_root", sample_root)
     ct.settings.set("deriv_root", tmp_path / "old-derivatives")
-    ct.settings.set("plot_root", tmp_path / "old-plots")
     ct.set("selected_inputs", {"eeg": ["old_file.vhdr"], "subject": ["old"]})
     ct.set("custom_groups", {"old-group": ["old_file.vhdr"]})
     calls = []
@@ -1050,7 +1046,6 @@ def test_welcome_sample_reuses_or_loads_data(
         assert not any(ct.get("selected_inputs").values())
         assert ct.get("custom_groups") == {}
         assert ct.settings.get("deriv_root") is None
-        assert ct.settings.get("plot_root") is None
         assert ct.get("bids_dataset_name") == "sample-dataset"
     assert len(calls) == (
         1 if available in ("missing", "incomplete", "raw-only") else 0

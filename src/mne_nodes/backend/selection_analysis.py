@@ -280,24 +280,41 @@ def plan_run(
     root = controller.deriv_root
 
     def can_load(node, port, upstream, item, source):
+        meta = controller.get_input_meta(node.name, port)
+        outputs = node.description["input_ports"].get(port) or [port]
+        if not meta.get("accepts_any"):
+            return _can_load(node, port, upstream, item, source, outputs[0])
+        # Each source of a report is loaded on its own.
+        names = node.description["inputs"][port]
+        return all(
+            _can_load(node, port, upstream, item, source, output, single=True)
+            for name, output in zip(names, outputs, strict=True)
+            if name == upstream.name
+        )
+
+    def _can_load(node, port, upstream, item, source, output, single=False):
+        if CodeGenerator.is_figures(controller, upstream.name, output):
+            return False
         if (
             port in {"raw", "raw_er", "event_id", "info", "anat", "subject", "trans"}
             or upstream.target == "group"
             or not upstream.inspect_output
-            or len(node.description["inputs"][port]) != 1
+            or (not single and len(node.description["inputs"][port]) != 1)
         ):
             return False
-        key = (node.name, port)
+        key = (node.name, port, output if single else None)
         if key not in reads:
+            description = node.description
+            if single:
+                description = {"input_ports": {port: [output]}}
             reads[key] = CodeGenerator.resolve_read(
-                controller, node.name, port, node.description
+                controller, node.name, port, description, warn=not single
             )
         match, fields, _ = reads[key]
         if match is None or fields is None:
             return False
         if root is None:
             return False
-        output = (node.description["input_ports"].get(port) or [port])[0]
         fields = CodeGenerator.saved_fields(controller, fields, upstream.name, output)
         path = source[0].copy().update(**fields, root=root, check=False).fpath
         scope, name = item if isinstance(item, tuple) else (None, item)
@@ -343,6 +360,8 @@ def plan_run(
             continue
         items = groups if node.target == "group" else files
         terminal = node.connected and not any(node.description["outputs"].values())
+        # Plots are saved on every run, also if other results are up to date.
+        saves_plots = node.connected and node.description.get("save_figures")
         for item, source in items.items():
             if not source:
                 continue
@@ -360,8 +379,10 @@ def plan_run(
                 for output in node.outputs
             )
             scope, name = item if isinstance(item, tuple) else (None, item)
-            if needs_write or (
-                terminal and (scope, name, node.name) not in by_item_node
+            if (
+                needs_write
+                or saves_plots
+                or (terminal and (scope, name, node.name) not in by_item_node)
             ):
                 require(node.name, item, source)
     for (scope, item, name, output), status in statuses.items():

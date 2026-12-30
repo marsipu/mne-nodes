@@ -72,6 +72,10 @@ GRAPH_LOCKED_MESSAGE = (
     "The node graph is locked until setup finishes. Fix the folders with BIDS > "
     "Dataset folders..."
 )
+NO_RESULTS_FOLDER_MESSAGE = (
+    "There is no folder for results yet. You are asked for it when you run the "
+    "pipeline, or choose it with BIDS > Dataset folders..."
+)
 GRAPH_LOAD_FAILED_MESSAGE = (
     "The node graph could not be loaded and is kept unchanged in the pipeline file. "
     "Load or create another pipeline from the File menu."
@@ -315,6 +319,14 @@ class MainWindow(QMainWindow):
         console_wrap_action.toggled.connect(self.set_console_word_wrap)
         view_menu.addAction(console_wrap_action)
         self.console_wrap_action = console_wrap_action
+        close_plots_action = QAction(
+            "Close All &Plots",
+            parent=self,
+            icon=icon("close"),
+            statusTip="Close the plot windows of all runs and the Python console.",
+        )
+        close_plots_action.triggered.connect(self.close_plots)
+        view_menu.addAction(close_plots_action)
 
         # Settings Menu
         settings_action = QAction(
@@ -460,7 +472,10 @@ class MainWindow(QMainWindow):
         if reload or not self.viewer.graph_loaded:
             self.viewer.load_active_graph()
         if self.viewer.graph_loaded:
-            self.statusBar().showMessage(f"{self.controller.name} is ready.")
+            message = f"{self.controller.name} is ready."
+            if self.controller.deriv_root is None:
+                message = NO_RESULTS_FOLDER_MESSAGE
+            self.statusBar().showMessage(message)
 
     def retry_controller_setup(self) -> None:
         """Finish a failed setup once the user has repaired the folders."""
@@ -493,6 +508,12 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
+    def close_plots(self) -> None:
+        """Close the plot windows of all runs and the Python console."""
+        self.console_dock.close_plots()
+        if self.viewer.data_console is not None:
+            self.viewer.data_console.close_plots()
+
     def restart_welcome_tour(self) -> None:
         """Start the welcome tour again without restarting the application."""
         self.initialize_welcome_tour(force=True)

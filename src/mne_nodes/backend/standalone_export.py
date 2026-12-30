@@ -22,11 +22,17 @@ from functools import cached_property
 from importlib import import_module
 from pathlib import Path
 
+from mne_nodes.backend.array_plot import ARRAY_VIEW, array_plot_code
+from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, _Statement
 from mne_nodes.backend.conditions import ALL_TRIALS, Condition, condition_parameter
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.function_meta import FIGURES
+from mne_nodes.backend.html_report import REPORT_SUFFIX
 from mne_nodes.backend.io_registry import resolve_function_object
 from mne_nodes.backend.pipeline_script import DATASET, node_identifier
+from mne_nodes.backend.plot_views import DATA, VIEW, figure_input, receiver_input
+from mne_nodes.backend.report_contents import contents_code
 from mne_nodes.backend.routes import member_names, route_names
 
 # Code lines wrap at this length.
@@ -142,6 +148,16 @@ def all_routes(data):
         for name, value in conditions.items()
     }
 ''',
+    "figure_3d": '''
+def figure_3d(plot):
+    """Return the 3D figure of a plot to draw into, e.g. of a brain or field map."""
+    while isinstance(plot, list):
+        plot = plot[0]
+    # Only field maps can be drawn into brains in mm, which are passed themselves.
+    if not hasattr(plot, "_renderer") or getattr(plot, "_units", "m") == "mm":
+        return plot
+    return plot._renderer.scene()
+''',
     "unzip": '''
 def unzip(results, count):
     """Return the outputs of a node run per route or condition, a dict each."""
@@ -161,6 +177,69 @@ def once(node, function, **kwargs):
     if key not in SUBJECT_RESULTS:
         SUBJECT_RESULTS[key] = function(**kwargs)
     return deepcopy(SUBJECT_RESULTS[key])
+''',
+}
+HELPERS |= {
+    "with_images": '''
+class Images(list):
+    """Images of the figures of a plot, for reports."""
+
+
+# Images for reports of groups, by node and recording
+IMAGES = {}
+
+
+def with_images(n_results, plot, *args, **kwargs):
+    """Return the results of a plot function and images of its figures."""
+    before = plt.get_fignums()
+    result = plot(*args, **kwargs)
+    figures = [plt.figure(n) for n in plt.get_fignums() if n not in before]
+    for figure in result if isinstance(result, list | tuple) else [result]:
+        if not any(figure is known for known in figures):
+            figures.append(figure)
+    images = Images()
+    for figure in figures:
+        if hasattr(figure, "savefig"):
+            file = BytesIO()
+            figure.savefig(file, dpi=120)
+            file.seek(0)
+            images.append(plt.imread(file))
+        elif hasattr(figure, "_renderer") or hasattr(figure, "plotter"):
+            # A brain, a field map or another 3D figure
+            figure = getattr(figure, "_renderer", figure)
+            images.append(figure.plotter.screenshot())
+        elif type(figure).__name__ == "MNEQtBrowser":
+            # The report takes the image.
+            images.append(figure)
+    if n_results == 0:
+        return images
+    return (result, images) if n_results == 1 else (*result, images)
+''',
+    "add_to_report": f'''
+{contents_code()}
+
+def add_to_report(report, title, data, recordings=(), **options):
+    """Add a result to a report, per route, condition and recording of a group."""
+    if isinstance(data, dict):
+        parts = data.items()
+    elif (
+        isinstance(data, list) and recordings and len(data) == len(recordings)
+    ):
+        parts = zip([Path(recording).stem for recording in recordings], data)
+        recordings = ()
+    else:
+        try:
+            if type(data).__name__ != "Images":
+                add_data(report, title, data, **options)
+            elif data:
+                report.add_figure(data, title)
+        except Exception as error:
+            # The other contents are still shown.
+            print(f"{{title}} is missing in the report: {{error!r}}")
+            report.add_html(f"<p>This could not be shown: {{error}}</p>", title)
+        return
+    for name, part in parts:
+        add_to_report(report, f"{{title}}: {{name}}", part, recordings, **options)
 ''',
 }
 # The helpers each helper uses
@@ -312,6 +391,8 @@ class StandaloneCodeGenerator(CodeGenerator):
         self._from_imports: dict[tuple[str, str], str] = {}
         self._import_roots: dict[str, None] = {}
         self._callables: dict[str, str] = {}
+        # Code of functions written into the script
+        self._embedded: list[str] = []
         self._tables: dict[str, dict] = {key: {} for key in TABLES}
         self._lookups: set[str] = set()
         self._renamed_events: dict[str, dict] = {}
@@ -324,6 +405,10 @@ class StandaloneCodeGenerator(CodeGenerator):
         self._subject_level: set[tuple] = set()
         self._uses_deepcopy = False
         self._problems: list[str] = []
+        # Outputs saved to files and plot nodes whose images reports of groups show
+        self._saved: set[tuple[str, str]] = set()
+        self._group_images: set[str] = set()
+        self._uses_subjects_dir = False
         super().__init__(controller, node_sequence, comments=comments)
 
     @cached_property
@@ -333,6 +418,7 @@ class StandaloneCodeGenerator(CodeGenerator):
 
     def generate_code(self):
         """Convert the node sequence to the code of a standalone script."""
+        self._find_saved()
         for nodes in self.node_sequence.values():
             for node in nodes:
                 if node.get("function_meta") is None:
@@ -344,7 +430,18 @@ class StandaloneCodeGenerator(CodeGenerator):
                         f"The node '{name}' runs FreeSurfer or a command, which the "
                         "standalone export doesn't support yet."
                     )
-                elif meta.get("class_name") is None:
+                elif meta.get("report"):
+                    self._callables[name] = "add_to_report"
+                elif meta.get("plot_node") and "callable_name" not in meta:
+                    self._problems.append(f"Choose a view for the node '{name}'.")
+                elif meta.get("callable_name") == ARRAY_VIEW:
+                    # Its function is part of mne-nodes.
+                    function = f"draw_{node_identifier(name)}"
+                    self._callables[name] = function
+                    parameters = self.ct.func_parameters(name)
+                    x = "x" if node["inputs"].get("x") else None
+                    self._embedded.append(array_plot_code(function, parameters, "y", x))
+                elif receiver_input(meta) is None:
                     self._callables[name] = self._function_reference(name, meta)
         code = super().generate_code()
         if self._problems:
@@ -361,9 +458,24 @@ class StandaloneCodeGenerator(CodeGenerator):
             if self._uniform(values)
         }
         for table, single in replaced.items():
-            for variable in ("recording", "group"):
+            for variable in ("recording", "recordings[0]", "group"):
                 code = code.replace(f"{table}[{variable}]", single)
         return code
+
+    def _find_saved(self) -> None:
+        """Find what is kept for groups: saved results and images for reports."""
+        for node in self.node_sequence.get("file", []):
+            if node["checked"]:
+                outputs = node.get("save_outputs", node["outputs"])
+                self._saved |= {(node["name"], output) for output in outputs}
+        for node in self.node_sequence.get("group", []):
+            for parameter, producers in node["inputs"].items():
+                ports = node["input_ports"].get(parameter, [])
+                self._group_images |= {
+                    producer
+                    for producer, port in zip(producers, ports)
+                    if self.is_figures(self.ct, producer, port)
+                }
 
     @staticmethod
     def _uniform(values: dict) -> bool:
@@ -400,6 +512,10 @@ class StandaloneCodeGenerator(CodeGenerator):
             "GROUPS",
             "RENAMED_EVENTS",
             "SUBJECT_RESULTS",
+            "IMAGES",
+            "Images",
+            "BytesIO",
+            "report",
             "Condition",
             "Path",
             "deepcopy",
@@ -410,6 +526,7 @@ class StandaloneCodeGenerator(CodeGenerator):
             "re",
             "sys",
             "json",
+            "np",
             "plt",
             "get_bids_path_from_fname",
             "read_raw_bids",
@@ -484,6 +601,7 @@ class StandaloneCodeGenerator(CodeGenerator):
     # Loops #######################################################################
     def _begin_loop(self, target, selection_type, items):
         self._target = target
+        self._selection_type = selection_type
         if target == "group":
             groups = self.ct.get_group_by(selection_type)
             self._items = {
@@ -597,6 +715,22 @@ class StandaloneCodeGenerator(CodeGenerator):
 
     def _derivative_load(self, node, parameter, key, item, assign, statements):
         name = node["name"]
+        in_report = self.ct.get_input_meta(name, parameter).get("accepts_any")
+        if in_report:
+            if self.is_figures(self.ct, *key):
+                variable = assign(key, FIGURES)
+                images = f"IMAGES.get(({literal(key[0])}, recording), Images())"
+                code = self._assignment(variable, per_recording(images, 4))
+                statements.append(_Statement(code, name, assigns=(variable,)))
+                return variable
+            if key not in self._saved:
+                self._problems.append(
+                    f"Turn on Save for '{key[1]}' of '{key[0]}', which the report "
+                    f"'{name}' shows for groups."
+                )
+                return None
+            # Each source is read by its own type.
+            node = {**node, "input_ports": {parameter: [key[1]]}}
         match, fields, load_name = self.resolve_read(self.ct, name, parameter, node)
         if match is None:
             return None
@@ -631,7 +765,8 @@ class StandaloneCodeGenerator(CodeGenerator):
         else:
             path = format_call("result_path", arguments, indent + len(reader) + 1)
             expression = format_call(reader, [path, *options], indent)
-        if group and (shape[0] or shape[1]):
+        # Reports show the results of each recording.
+        if group and (shape[0] or shape[1]) and not in_report:
             self._use("regroup")
             expression = per_recording(expression, 4 + len(variable) + 11)
             expression = format_call("regroup", [expression], 4, f"{variable} = ")
@@ -685,7 +820,10 @@ class StandaloneCodeGenerator(CodeGenerator):
     ):
         name = n["name"]
         meta = self.ct.get_function_meta(name)
-        receiver = meta["class_name"].lower() if meta.get("class_name") else None
+        if meta.get("report"):
+            return self._report_code(name, node_sources, arguments)
+        receiver = receiver_input(meta)
+        images = any(self.is_figures(self.ct, name, output) for output in n["outputs"])
         if name not in self._callables and receiver not in arguments:
             if receiver is not None:
                 self._problems.append(
@@ -718,6 +856,7 @@ class StandaloneCodeGenerator(CodeGenerator):
             not routes
             and not conditions
             and receiver is None
+            and not images
             and bool(outputs)
             and bool(node_sources)
             and all(
@@ -745,6 +884,13 @@ class StandaloneCodeGenerator(CodeGenerator):
                 parameter: value["leaf"](route, key, last_route)
                 for parameter, value in inputs.items()
             }
+            if meta.get("plot_node") and receiver is None and DATA in values:
+                values = {meta["argument"]: values.pop(DATA), **values}
+            if (figure := figure_input(meta)) in values:
+                self._use("figure_3d")
+                values[figure] = f"figure_3d({values[figure]})"
+                for argument, value in meta.get("figure_arguments", {}).items():
+                    values[argument] = literal(value)
             if selecting is not None:
                 values[selecting] = "condition"
             if receiver is not None:
@@ -756,6 +902,9 @@ class StandaloneCodeGenerator(CodeGenerator):
             if subject_level:
                 self._use("once")
                 function, args = "once", [literal(name), function, *args]
+            if images:
+                self._use("with_images")
+                function, args = "with_images", [str(len(outputs) - 1), function, *args]
             return format_call(function, args, indent, prefix)
 
         def available(route):
@@ -792,8 +941,11 @@ class StandaloneCodeGenerator(CodeGenerator):
                     code += call(route, last, 4) + "\n"
             return code
         target_code = ", ".join(outputs)
+        keep = ""
+        if images and target == "file" and name in self._group_images:
+            keep = f"IMAGES[{literal(name)}, recording] = {outputs[-1]}\n"
         if not routes and not conditions:
-            return call(None, True, 4, f"{target_code} = ") + "\n"
+            return call(None, True, 4, f"{target_code} = ") + "\n" + keep
         if routes:
             entries = [
                 result(route, i == len(routes) - 1, 8, f"{literal(route)}: ")
@@ -805,7 +957,79 @@ class StandaloneCodeGenerator(CodeGenerator):
         if len(outputs) > 1:
             self._use("unzip")
             expression = f"unzip({expression}, {len(outputs)})"
-        return self._assignment(target_code, expression)
+        return self._assignment(target_code, expression) + keep
+
+    def _report_code(self, name, node_sources, arguments) -> str:
+        """Return the code writing a report with the contents of a report node."""
+        ct = self.ct
+        self._use("add_to_report")
+        self._modules.add("mne")
+        parameters = ct.func_parameters(name)
+        group = self._target == "group"
+        recording = "recordings[0]" if group else "recording"
+        title = "Path(recording).stem"
+        if parameters["title"]:
+            title = literal(parameters["title"])
+        elif group:
+            title = f'f"{self._selection_type.capitalize()} {{group}}"'
+        code = f'report = mne.Report(title={title}, verbose="warning")\n'
+        contents = [
+            (key, dataset, variable)
+            for parameter, variables in arguments.items()
+            for (key, dataset), variable in zip(
+                node_sources[parameter], variables, strict=True
+            )
+        ]
+        labels = member_names([key for key, *_ in contents])
+        for label, (key, dataset, variable) in zip(labels, contents, strict=True):
+            values = [
+                "report",
+                literal(f"Dataset: {key[1]}" if dataset else label),
+                variable,
+            ]
+            # Results of group nodes belong to the group, not to its recordings.
+            if group and (dataset or ct.function_target(key[0]) != "group"):
+                values.append("recordings")
+            values += self._report_options(key, dataset, recording)
+            if not parameters["raw_psd"]:
+                values.append("raw_psd=False")
+            code += format_call("add_to_report", values, 4) + "\n"
+        label = bids_label(f"group_{name}" if group else name, "node")
+        fields = {"suffix": REPORT_SUFFIX, "extension": ".html", "description": label}
+        path = format_call("result_path", self._path_arguments(fields, recording), 8)
+        # Many reports would open as many tabs.
+        opens = parameters["open_report"] and len(self._items) == 1
+        options = [path, "overwrite=True", f"open_browser={opens}"]
+        # The script contains all parameters.
+        code += 'report.add_code(Path(__file__), "Processing")\n'
+        return code + format_call("report.save", options, 4) + "\n"
+
+    def _report_options(self, key, dataset: bool, recording: str) -> list[str]:
+        """Return the arguments with what a report needs to show some types of data."""
+        if self.is_figures(self.ct, *key):
+            return []
+        types = [key[1]]
+        if not dataset:
+            meta = self.ct.get_output_meta(*key)
+            types += meta.get("accepted_ports") or []
+        types = " ".join(types).lower()
+        options = []
+        if re.search("cov|trans|event", types):
+            info = self._dataset_expression("info")
+            options.append(
+                f"info=lambda: {info.replace('(recording', f'({recording}')}"
+            )
+        if re.search("trans|stc|source|fwd|forward|inv", types):
+            self._uses_subjects_dir = True
+        if re.search("trans|stc|source", types):
+            try:
+                for member in self._members():
+                    self.ct.resolve_recording_subject(self.ct.recording_path(member))
+            except FileNotFoundError:
+                return options
+            subject = self._dataset_expression("subject")
+            options.append(f"subject=lambda: {subject.replace('recording', recording)}")
+        return options
 
     def _input(self, parameter, members, variables, meta, pending) -> dict:
         """Describe the data of an input.
@@ -816,7 +1040,9 @@ class StandaloneCodeGenerator(CodeGenerator):
         (``source``).
         """
         shapes = [self._shapes.get(key, (None, False)) for key, _ in members]
-        later = any(pending[key] > 0 for key, _ in members)
+        # 3D figures can't be copied, and plots are drawn into the same one.
+        figures = bool(meta.get("shared_with"))
+        later = not figures and any(pending[key] > 0 for key, _ in members)
         has_conditions = shapes[0][1]
         if any(conditions != has_conditions for _, conditions in shapes):
             self._problems.append(
@@ -871,7 +1097,7 @@ class StandaloneCodeGenerator(CodeGenerator):
             elif runs_conditions:
                 code = f"{code}[{condition}]"
             # Data used later, or by the next route, is passed as a copy.
-            if later or (not runs_routes and not last_route):
+            if later or (not figures and not runs_routes and not last_route):
                 self._uses_deepcopy = True
                 code = f"deepcopy({code})"
             return code
@@ -893,6 +1119,9 @@ class StandaloneCodeGenerator(CodeGenerator):
     def _parameters(self, name: str, meta: dict, selecting) -> dict[str, str]:
         """Return the code of the parameters that differ from their default."""
         attribute = meta.get("callable_name", self.base_func_name(name))
+        if attribute == ARRAY_VIEW:
+            # They are written into its function.
+            return {}
         plugin = self.ct.plugins.get(meta.get("plugin"))
         function = resolve_function_object(meta, attribute, plugin)
         try:
@@ -901,7 +1130,7 @@ class StandaloneCodeGenerator(CodeGenerator):
             signature = {}
         code = {}
         for key, value in self.ct.func_parameters(name).items():
-            if key == selecting:
+            if key == selecting or (key == VIEW and meta.get("plot_node")):
                 continue
             default = getattr(signature.get(key), "default", inspect.Parameter.empty)
             try:
@@ -955,19 +1184,22 @@ class StandaloneCodeGenerator(CodeGenerator):
         helpers = self._ordered_helpers()
         standard = [
             ("import json", {"save_each", "load_each"} & set(helpers)),
-            ("import os", self._tables["subjects"] or self._tables["anatomy"]),
+            ("import os", self._needs_subjects_dir()),
             ("import re", "label" in helpers),
             ("import sys", self._import_roots),
             ("from copy import deepcopy", self._uses_deepcopy or "once" in helpers),
             ("from dataclasses import dataclass, field", self._conditions),
+            ("from io import BytesIO", "with_images" in helpers),
             ("from pathlib import Path", True),
         ]
         lines += [f"{line}\n" for line, used in standard if used]
         lines.append("\n")
-        if self._plots():
+        if self._plots() or self._embedded or "with_images" in helpers:
             lines.append("import matplotlib.pyplot as plt\n")
         if "mne" in self._modules or {"read_event_id", "read_events"} & set(helpers):
             lines.append("import mne\n")
+        if any("np." in code for code in self._embedded):
+            lines.append("import numpy as np\n")
         bids = [
             name
             for name, helper in (
@@ -1001,8 +1233,16 @@ class StandaloneCodeGenerator(CodeGenerator):
             lines.append("\n# Show figures without stopping the script.\nplt.ion()\n")
         for helper in helpers:
             lines.append("\n" + HELPERS[helper])
+        lines += [f"\n\n{code}" for code in self._embedded]
         # Two blank lines follow functions.
-        return "".join(lines) + ("\n" if helpers else "")
+        return "".join(lines) + ("\n" if helpers or self._embedded else "")
+
+    def _needs_subjects_dir(self) -> bool:
+        return bool(
+            self._tables["subjects"]
+            or self._tables["anatomy"]
+            or self._uses_subjects_dir
+        )
 
     def _ordered_helpers(self) -> list[str]:
         """Return the helpers used, each after those it uses."""
@@ -1029,7 +1269,7 @@ class StandaloneCodeGenerator(CodeGenerator):
             "# The results of this script, apart from those of mne-nodes\n",
             f"RESULTS_ROOT = {path_literal(results)}\n",
         ]
-        if self._tables["subjects"] or self._tables["anatomy"]:
+        if self._needs_subjects_dir():
             subjects_dir = (
                 ct.subjects_dir or ct.bids_root / "derivatives" / "freesurfer"
             )

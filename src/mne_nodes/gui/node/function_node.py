@@ -1,6 +1,6 @@
 from copy import deepcopy
 
-from qtpy.QtCore import QPointF, Qt
+from qtpy.QtCore import QPointF, QSizeF, Qt
 from qtpy.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from qtpy.QtWidgets import (
     QDialog,
@@ -15,8 +15,14 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.conditions import ALL_TRIALS, condition_parameter, split_entry
 from mne_nodes.backend.exception_handling import get_exception_tuple
-from mne_nodes.backend.function_meta import is_subjects_dir
+from mne_nodes.backend.function_meta import (
+    FIGURES,
+    figure_outputs,
+    is_subjects_dir,
+    offers_figures,
+)
 from mne_nodes.backend.package_utils import unload_source_modules
+from mne_nodes.backend.plot_views import VIEW
 from mne_nodes.backend.plugin_package import get_plugin_source
 from mne_nodes.gui.colors import datatype_color
 from mne_nodes.gui.dialogs import ErrorDialog
@@ -38,17 +44,37 @@ from mne_nodes.gui.node.base_node import (
 )
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.parameter.condition_gui import ConditionGui
+from mne_nodes.gui.parameter.multitype_gui import MultiTypeGui
 from mne_nodes.gui.parameter.param import align_titles
 from mne_nodes.gui.widget_registry import dialog_parent
 
 # Nodes with more parameters scroll them, at most this high.
 _SCROLL_PARAMETERS = 8
 _MAX_PANEL_HEIGHT = 320
+# Name of the button showing rarely needed parameters
+MORE_PARAMETERS = "moreParameters"
 
 
 def _set_changed(frame: QFrame, changed: bool) -> None:
     """Mark a parameter row as changed since its node last ran."""
     set_style_property(frame, "changed", changed)
+
+
+def _more_button(frames: list[QFrame]) -> QToolButton:
+    """Return a button to show the rows of rarely needed parameters."""
+    button = QToolButton()
+    button.setObjectName(MORE_PARAMETERS)
+    button.setCheckable(True)
+    button.setText(f"{len(frames)} more parameters")
+    button.setToolTip("Show or hide the parameters which are rarely needed")
+
+    def show_frames(visible):
+        for frame in frames:
+            frame.setVisible(visible)
+
+    button.toggled.connect(show_frames)
+    show_frames(False)
+    return button
 
 
 def create_parameter_panel(
@@ -88,6 +114,8 @@ def create_parameter_panel(
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(2)
     guis, frames = {}, {}
+    # Rarely needed parameters, shown with a button unless they are changed
+    hidden = []
     for param_name, param_kwargs in func_meta["parameters"].items():
         if is_subjects_dir(param_name):
             # Set for the dataset in the BIDS menu
@@ -95,7 +123,16 @@ def create_parameter_panel(
         if param_name == "overwrite" and ct.writes_subject_files(node_name):
             # Replaced by the overwrite button of the node
             continue
+        if param_name == VIEW and func_meta.get("plot_node"):
+            # Chosen at the top of the node
+            continue
         param_kwargs = deepcopy(param_kwargs)
+        # An input can replace the parameter, see PlotNode.
+        param_kwargs.pop("replaced_by", None)
+        if param_kwargs.pop("advanced", False):
+            value = ct.parameter(param_name, node_name)
+            if repr(value) == repr(ct.get_default(param_name, node_name)):
+                hidden.append(param_name)
         param_kwargs["groupbox_layout"] = False
         param_kwargs["description"] = ct.get_description(node_name, param_name)
         gui = getattr(parameter, param_kwargs.pop("gui"))
@@ -118,6 +155,11 @@ def create_parameter_panel(
             lambda _value, name=param_name: on_changed(name)
         )
     parameter.align_titles(guis.values())
+    if hidden:
+        layout.addWidget(
+            _more_button([frames[name] for name in hidden]),
+            alignment=Qt.AlignmentFlag.AlignLeft,
+        )
     if not scroll or len(guis) <= _SCROLL_PARAMETERS:
         return content, guis, frames
     panel = QScrollArea()
@@ -172,6 +214,11 @@ class ParameterDialog(QDialog):
         self.node._parameter_changed(name)
 
 
+# Marks plot nodes not showing their figures in ``save_outputs`` of pipeline files.
+# Older versions ignore it there, but drop nodes with unknown keys.
+HIDDEN_FIGURES = "hidden_figures"
+
+
 class FunctionNode(BaseNode):
     """Node for functions with inputs, outputs and parameters."""
 
@@ -194,6 +241,13 @@ class FunctionNode(BaseNode):
         # Buttons to save and overwrite outputs which can be saved, by name
         self.save_buttons = {}
         self.overwrite_buttons = {}
+        # Buttons to show the figures of plot nodes and to save images of them
+        self.show_button = None
+        self.figures_button = None
+        # Figure outputs of plot nodes, which are hidden until they are needed, and
+        # the button to show them, see update_hidden_outputs
+        self.extra_outputs = []
+        self.extra_button = None
         # Button of nodes which only write files of the FreeSurfer subject
         self.files_button = None
         if ct.writes_subject_files(self.name):
@@ -202,24 +256,10 @@ class FunctionNode(BaseNode):
         self.route_badge = QLabel()
         self.route_badge.setVisible(False)
         self.header_bar.layout().addWidget(self.route_badge)
-        # Why Run doesn't include the node, see set_idle_reason
-        self.idle_reason = None
         # Set Tooltip
         self.setToolTip(ct.get_description(kwargs["name"]))
         # Initialize inputs and outputs
-        for input_name, input_kwargs in func_meta["inputs"].items():
-            accepted_ports = [input_name, *input_kwargs.get("accepted_ports", [])]
-            if input_name == "raw":
-                accepted_ports += [*ct.raw_datatypes]
-            optional = input_kwargs.get("optional", False)
-            port = self.add_input(
-                input_name,
-                multi_connection=True,
-                accepted_ports=accepted_ports,
-                optional=optional,
-                old_id=old_ids.get(("in", input_name)),
-            )
-            port.optional = optional
+        self.create_inputs(func_meta["inputs"], old_ids)
         for output_name, output_kwargs in func_meta["outputs"].items():
             accepted_ports = [output_name, *output_kwargs.get("accepted_ports", [])]
             if output_name == "raw":
@@ -239,6 +279,39 @@ class FunctionNode(BaseNode):
                 output_kwargs.get("write"),
             ):
                 self._add_output_bar(output_name)
+        if offers_figures(self.name, func_meta):
+            port = self.add_output(
+                FIGURES,
+                multi_connection=True,
+                accepted_ports=[FIGURES],
+                old_id=old_ids.get(("out", FIGURES)),
+            )
+            port.setToolTip("The figures of this node, to connect to a report")
+            self.figures_button = icon_toggle(
+                "save_results",
+                "Save plots: Store an image of each figure in the folder 'plots' of "
+                "the results on every run. The settings define the file format.",
+            )
+            self.show_button = icon_toggle(
+                "show_plots",
+                "Show plots: Open the figures in a window. Otherwise, they are only "
+                "saved or added to a report, if this is on.",
+            )
+            self.show_button.setChecked(True)
+            buttons = [self.show_button, self.figures_button]
+            # Others, e.g. Brain, are made to pass on their figure.
+            if "plot" in self.name.lower():
+                names = figure_outputs(self.name, func_meta)
+                self.extra_outputs = [p for p in self.outputs if p.name in names]
+            if self.extra_outputs:
+                self.extra_button = QToolButton()
+                self.extra_button.setCheckable(True)
+                self.extra_button.toggled.connect(
+                    lambda _checked: self.update_hidden_outputs()
+                )
+                buttons.insert(0, self.extra_button)
+            self._add_bar(FIGURES, *buttons)
+            self.update_hidden_outputs()
         if overwrite_outputs is None:
             overwrite_outputs = list(self.overwrite_buttons) * bool(force_overwrite)
         for name, button in self.overwrite_buttons.items():
@@ -246,17 +319,8 @@ class FunctionNode(BaseNode):
         if save_outputs is not None:
             self.set_saved_outputs(save_outputs)
         # Initialize the parameters
-        self.param_box, self.parameter_guis, self.parameter_frames = (
-            create_parameter_panel(
-                ct,
-                self.name,
-                self._parameter_changed,
-                available_conditions=self.available_conditions,
-            )
-        )
         self._parameter_dialog = None
-        self.param_proxy = self.add_widget(self.param_box)
-        self._fit_parameters()
+        self._create_parameters()
         # In compact nodes, this button in the upper-right corner replaces the
         # parameters in the node and opens them in a window.
         self.parameter_button = QToolButton()
@@ -267,6 +331,53 @@ class FunctionNode(BaseNode):
         self.header_bar.layout().addWidget(self.parameter_button)
         settings = getattr(ct, "settings", None)
         self.set_compact(bool(settings and settings.get("compact_nodes")))
+
+    def create_inputs(self, inputs: dict, old_ids: dict | None = None) -> None:
+        """Add the ports of the inputs, or update those which exist."""
+        old_ids = old_ids or {}
+        for input_name, input_kwargs in inputs.items():
+            if input_kwargs.get("shared_with"):
+                # Connected to another input, see ``split_sources``
+                continue
+            accepted_ports = [input_name, *input_kwargs.get("accepted_ports", [])]
+            if input_name == "raw":
+                accepted_ports += [*self.ct.raw_datatypes]
+            if input_kwargs.get("accepts_any"):
+                accepted_ports = []
+            port = self.add_input(
+                input_name,
+                multi_connection=True,
+                accepted_ports=accepted_ports,
+                old_id=old_ids.get(("in", input_name)),
+            )
+            port.accepted_ports = accepted_ports
+            port.optional = input_kwargs.get("optional", False)
+
+    def _create_parameters(self) -> None:
+        """Show the parameters in the node."""
+        self.param_box, self.parameter_guis, self.parameter_frames = (
+            create_parameter_panel(
+                self.ct,
+                self.name,
+                self._parameter_changed,
+                available_conditions=self.available_conditions,
+            )
+        )
+        self.param_proxy = self.add_widget(self.param_box)
+        self._fit_parameters()
+        for gui in self.parameter_guis.values():
+            if isinstance(gui, MultiTypeGui):
+                gui.typeChanging.connect(self._parameter_type_changing)
+        more = self.param_box.findChild(QToolButton, MORE_PARAMETERS)
+        if more is not None:
+            more.toggled.connect(lambda: self._parameter_type_changing(False))
+
+    def replace_parameters(self) -> None:
+        """Show the parameters of the current metadata instead of the previous ones."""
+        self.widgets.remove(self.param_proxy)
+        self.remove_proxy(self.param_proxy)
+        self._create_parameters()
+        self.set_compact(self._compact)
 
     def _add_files_button(self, checked: bool) -> None:
         """Add a button to run a node again whose files are up to date."""
@@ -303,12 +414,18 @@ class FunctionNode(BaseNode):
         )
         overwrite.setEnabled(False)
         save.toggled.connect(overwrite.setEnabled)
+        self._add_bar(name, overwrite, save)
+        self.save_buttons[name] = save
+        self.overwrite_buttons[name] = overwrite
+
+    def _add_bar(self, name: str, *buttons) -> None:
+        """Show buttons next to the label of an output."""
         bar = QWidget()
         theme_window(bar)
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        for button in (overwrite, save):
+        for button in buttons:
             layout.addWidget(button)
             # Shown buttons count for the size of the bar before it is shown.
             button.show()
@@ -316,8 +433,49 @@ class FunctionNode(BaseNode):
         proxy = NodeProxyWidget(self, self)
         proxy.setWidget(bar)
         self.output_bars[name] = proxy
-        self.save_buttons[name] = save
-        self.overwrite_buttons[name] = overwrite
+
+    def update_hidden_outputs(self, dragged_input=None) -> None:
+        """Hide the figure outputs of a plot node unless they are needed.
+
+        They are easily confused with the output ``figures``. They are shown if they
+        are connected, fit to *dragged_input*, or if the user wants to see them.
+        """
+        if self.extra_button is None:
+            return
+        unused = [port for port in self.extra_outputs if not port.connected_ports]
+        changed = self.extra_button.isHidden() == bool(unused)
+        for port in self.extra_outputs:
+            visible = (
+                port not in unused
+                or self.extra_button.isChecked()
+                or (dragged_input is not None and port.compatible(dragged_input, False))
+            )
+            changed |= visible != port.isVisible()
+            port.setVisible(visible)
+        self.extra_button.setVisible(bool(unused))
+        text = f"+{len(unused)}"
+        changed |= text != self.extra_button.text()
+        self.extra_button.setText(text)
+        self.extra_button.setToolTip(
+            f"Show or hide: {', '.join(port.name for port in unused)}\n"
+            f"Use {FIGURES} for reports. Only nodes that change the plot, e.g. to add "
+            "labels, need the figure itself."
+        )
+        if not changed:
+            return
+        bar = self.output_bars[FIGURES]
+        invalidate_layouts(bar.widget())
+        # Otherwise, the bar keeps the minimum size of its previous buttons.
+        bar.widget().layout().activate()
+        bar.updateGeometry()
+        bar.resize(QSizeF(bar.widget().sizeHint()))
+        if self.scene() is not None:
+            self.draw_node()
+
+    @property
+    def saves_figures(self) -> bool:
+        """Whether images of the figures of a plot node are saved."""
+        return self.figures_button is not None and self.figures_button.isChecked()
 
     def saved_outputs(self) -> list[str]:
         """Names of the outputs which are saved."""
@@ -332,8 +490,24 @@ class FunctionNode(BaseNode):
             if button.isChecked() and name in saved
         ]
 
+    @property
+    def shows_figures(self) -> bool:
+        """Whether the figures of a plot node are shown."""
+        return self.show_button is None or self.show_button.isChecked()
+
+    def save_settings(self) -> list[str]:
+        """Names of the saved outputs, including the settings of plot nodes."""
+        return [
+            *self.saved_outputs(),
+            *[FIGURES] * self.saves_figures,
+            *[HIDDEN_FIGURES] * (not self.shows_figures),
+        ]
+
     def set_saved_outputs(self, names) -> None:
-        """Save exactly the outputs in *names*."""
+        """Save exactly the outputs in *names*, see ``save_settings``."""
+        if self.figures_button is not None:
+            self.figures_button.setChecked(FIGURES in names)
+            self.show_button.setChecked(HIDDEN_FIGURES not in names)
         for name, button in self.save_buttons.items():
             button.setChecked(name in names)
 
@@ -436,6 +610,21 @@ class FunctionNode(BaseNode):
                 hint.width() + scrollbar, min(hint.height(), _MAX_PANEL_HEIGHT)
             )
 
+    def _parameter_type_changing(self, changing: bool) -> None:
+        """Fit the node to a parameter of another type without moving other nodes."""
+        self._drawing = True
+        if changing:
+            return
+        try:
+            self._fit_parameters()
+            invalidate_layouts(self.param_box)
+            self.param_proxy.updateGeometry()
+            self.param_proxy.resize(QSizeF(self.param_box.sizeHint()))
+        finally:
+            self._drawing = False
+        if self.scene() is not None:
+            self.draw_node()
+
     def apply_font(self) -> None:
         """Take over a changed application font."""
         self.parameter_button.setIconSize(icon_size(font=title_font()))
@@ -444,6 +633,7 @@ class FunctionNode(BaseNode):
 
     def set_compact(self, compact: bool) -> None:
         """Hide the parameters in the node and edit them in a window instead."""
+        self._compact = compact
         has_parameters = bool(self.parameter_guis)
         self.param_proxy.setVisible(has_parameters and not compact)
         self.parameter_button.setVisible(has_parameters and compact)
@@ -479,9 +669,19 @@ class FunctionNode(BaseNode):
         description, target = super().get_description()
         description["force_overwrite"] = self.force_overwrite
         description["save_outputs"] = self.saved_outputs()
+        description["save_figures"] = self.saves_figures
+        description["show_figures"] = self.shows_figures
         description["overwrite_outputs"] = self.overwritten_outputs()
         description["overwrite_files"] = self.overwrite_files
         description["condition_inputs"] = self.condition_inputs()
+        if self.figures_button is not None and not description["outputs"][FIGURES]:
+            # Images of the figures are only taken for reports.
+            for key in ("outputs", "output_ports"):
+                description[key] = {
+                    name: value
+                    for name, value in description[key].items()
+                    if name != FIGURES
+                }
         return description, target
 
     def set_routes(
@@ -510,15 +710,53 @@ class FunctionNode(BaseNode):
             self.draw_node()
 
     def set_idle_reason(self, reason: str | None) -> None:
-        """Dim the node if Run doesn't include it, with the reason as tooltip."""
+        """Mark the node if Run doesn't include it, with the reason as tooltip.
+
+        Its title and ports are dimmed. The widgets are not, as their popups, e.g. of
+        combo boxes, would be transparent, too.
+        """
         if reason == self.idle_reason:
             return
         self.idle_reason = reason
-        self.setOpacity(0.45 if reason else 1.0)
+        for item in (self._title_item, *self.ports):
+            item.setOpacity(0.45 if reason else 1.0)
+        self.update()
         description = self.ct.get_description(self.name)
         if reason:
             description = f"Doesn't run: {reason}\n\n{description}".strip()
         self.setToolTip(description)
+
+    def runs_for_groups(self) -> bool:
+        """Whether the node or one it depends on runs for groups."""
+        return self.ct.function_target(self.name) == "group" or any(
+            port.node.runs_for_groups()
+            for connected in self.inputs
+            for port in connected.connected_ports
+            if isinstance(port.node, FunctionNode)
+        )
+
+    def used_sources(self, ports: list, input_port) -> list:
+        """Leave out results of groups in a report per recording without groups.
+
+        If no group is selected, the report shows its other contents.
+        """
+        if (
+            len(ports) < 2
+            or not self.ct.get_function_meta(self.name).get("report")
+            or self.ct.function_target(self.name) == "group"
+            or any(
+                names
+                for scope, names in self.ct.get("selected_inputs").items()
+                if scope in self.ct.scopes
+            )
+        ):
+            return ports
+        used = [
+            port
+            for port in ports
+            if not (isinstance(port.node, FunctionNode) and port.node.runs_for_groups())
+        ]
+        return used or ports
 
     def condition_inputs(self, memo=None) -> list[str]:
         """Return the inputs connected to results per condition.
@@ -527,11 +765,14 @@ class FunctionNode(BaseNode):
         """
         memo = {} if memo is None else memo
         return [
-            port.name
+            name
             for port in self.inputs
+            for name, sources in self.split_sources(
+                port, port.execution_connected_ports
+            ).items()
             if any(
                 getattr(cp.node, "produces_conditions", lambda _memo: False)(memo)
-                for cp in port.execution_connected_ports
+                for cp in sources
             )
         ]
 
@@ -612,7 +853,7 @@ class FunctionNode(BaseNode):
         # before per-output saving, which save all outputs or none.
         node_dict = super().to_dict()
         node_dict["force_overwrite"] = self.force_overwrite
-        node_dict["save_outputs"] = self.saved_outputs()
+        node_dict["save_outputs"] = self.save_settings()
         node_dict["overwrite_outputs"] = self.overwritten_outputs()
         return node_dict
 
@@ -637,6 +878,8 @@ class FunctionNode(BaseNode):
             self.viewer.mark_dirty(self)
             if isinstance(self.parameter_guis.get(parameter_name), ConditionGui):
                 self.viewer.narrow_conditions(self)
+            elif parameter_name == "report_per":
+                self.viewer._queue_run_controls_refresh()
         else:
             self.dirty = True
 
@@ -646,8 +889,9 @@ class FunctionNode(BaseNode):
         if frame is None:
             return
         _set_changed(frame, dirty)
-        if self._parameter_dialog is not None:
-            _set_changed(self._parameter_dialog.frames[parameter_name], dirty)
+        frames = getattr(self._parameter_dialog, "frames", {})
+        if parameter_name in frames:
+            _set_changed(frames[parameter_name], dirty)
 
     def mouseDoubleClickEvent(self, event):
         """Open the function in its plugin, editable for local plugin sources."""

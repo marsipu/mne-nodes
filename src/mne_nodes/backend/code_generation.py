@@ -11,6 +11,7 @@ from pathlib import Path
 
 from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.dataset_profile import profile_path, profile_text
+from mne_nodes.backend.function_meta import FIGURES, offers_figures
 from mne_nodes.backend.function_parser import suffix_for_ports
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import match_port
@@ -181,6 +182,13 @@ class CodeGenerator:
             controller, func_name, output_name, fields["suffix"]
         )
         return match, fields
+
+    @staticmethod
+    def is_figures(controller, producer, output):
+        """Whether an output is the images of the figures a node shows."""
+        if output != FIGURES or producer == DATASET:
+            return False
+        return offers_figures(producer, controller.get_function_meta(producer))
 
     @staticmethod
     def saved_fields(controller, fields, producer, output):
@@ -469,15 +477,6 @@ class CodeGenerator:
 
     def _item_statements(self, target, nodes, descriptions, selection_type, item):
         """Return the statements processing one item with the given nodes."""
-        # How many of the following nodes use a node's results, which are kept
-        # unchanged for them by passing copies.
-        remaining = Counter(
-            producer
-            for node in nodes
-            for producer in {
-                source for sources in node["inputs"].values() for source in sources
-            }
-        )
         sources = {
             node["name"]: {
                 parameter: self._input_sources(node, parameter, descriptions)
@@ -486,6 +485,20 @@ class CodeGenerator:
             }
             for node in nodes
         }
+
+        def producers(keys):
+            """Return the nodes with these results, without images of figures."""
+            return {key[0] for key in keys if not self.is_figures(self.ct, *key)}
+
+        # How many of the following nodes use a node's results, which are kept
+        # unchanged for them by passing copies.
+        remaining = Counter(
+            producer
+            for node_sources in sources.values()
+            for producer in producers(
+                key for members in node_sources.values() for key, _ in members
+            )
+        )
         # Later uses of each result or dataset value, which keep its variable
         pending = Counter(
             key
@@ -548,6 +561,8 @@ class CodeGenerator:
                 )
             # The port of the input node, e.g. "eeg"
             port = key[1]
+            if self.ct.get_input_meta(name, parameter).get("accepts_any"):
+                parameter = port
             if "raw_er" in (parameter, port):
                 return load(name, "raw_er", (DATASET, "raw_er"))
             if port == "events":
@@ -591,7 +606,7 @@ class CodeGenerator:
             used = [key for members in node_sources.values() for key, _ in members]
             for key in used:
                 pending[key] -= 1
-            for producer in {key[0] for key in used}:
+            for producer in producers(used):
                 remaining[producer] -= 1
             outputs = [assign((name, output), output) for output in n["outputs"]]
             code = self._call_code(
@@ -642,7 +657,11 @@ class CodeGenerator:
                     self._uses_copy = True
                     variable = f"copy({variable})"
                 values.append(variable)
-            if len(values) == 1:
+            # Reports name even a single source.
+            accepts_any = self.ct.get_input_meta(n["name"], parameter).get(
+                "accepts_any"
+            )
+            if len(values) == 1 and not accepts_any:
                 calls.append(f"{parameter}={values[0]}")
                 continue
             self._uses_routes = True
@@ -654,16 +673,35 @@ class CodeGenerator:
             calls.append(f"{parameter}=routes({{{entries}}})")
         if n.get("overwrite_files"):
             calls.append("force=True")
+        # Of plot nodes, it is only part of the outputs while it is connected.
+        if any(self.is_figures(self.ct, n["name"], output) for output in n["outputs"]):
+            calls.append("capture_figures=True")
+        if n.get("save_figures"):
+            calls.append("save_figures=True")
+        if not n.get("show_figures", True):
+            calls.append("show_figures=False")
+            connected = [o for o, nodes in n["outputs"].items() if nodes]
+            if set(connected) - {FIGURES}:
+                # Later nodes may use the figures.
+                calls.append("keep_figures=True")
         call = f"nodes.{self._functions[n['name']]}({', '.join(calls)})"
         return f"{', '.join(outputs)} = {call}\n" if outputs else f"{call}\n"
 
     def _derivative_load(self, node, parameter, key, item, assign, statements):
         """Return the variable of a saved result loaded for an input, if any."""
         name = node["name"]
+        source = ":".join(key)
+        if self.is_figures(self.ct, *key):
+            variable = assign(key, FIGURES)
+            code = f"{variable} = {item}.load({name!r}, {parameter!r}, {source!r})\n"
+            statements.append(_Statement(code, name, assigns=(variable,)))
+            return variable
+        if self.ct.get_input_meta(name, parameter).get("accepts_any"):
+            # Each source is read by its own type.
+            node = {**node, "input_ports": {parameter: [key[1]]}}
         match, fields, load_name = self.resolve_read(self.ct, name, parameter, node)
         if match is None:
             return None
-        source = ":".join(key)
         arguments = [repr(name), repr(parameter), repr(source)]
         default = self.resolve_read(
             self.ct, name, parameter, {"input_ports": {parameter: [key[1]]}}, False
@@ -678,7 +716,10 @@ class CodeGenerator:
                 if isinstance(producer, str) and not producer.startswith("Input-")
             ]
             arguments.append(f"ports={connected!r}")
-        if parameter in node.get("condition_inputs", []):
+        # Sources of a report can differ, so its data is checked when loading.
+        if parameter in node.get("condition_inputs", []) and not self.ct.get_input_meta(
+            name, parameter
+        ).get("accepts_any"):
             arguments.append("conditions=True")
         variable = assign(key, load_name)
         statements.append(
