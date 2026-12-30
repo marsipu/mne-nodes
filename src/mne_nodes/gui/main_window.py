@@ -843,7 +843,8 @@ class MainWindow(QMainWindow):
         if not added:
             raise_user_attention(
                 f"{repository_url} was installed, but it contains no new MNE-Nodes "
-                "plugin. See Plugins > Manage Plugins for errors.",
+                "plugin. See Plugins > Manage Plugins for errors, or to add a plugin "
+                "again that you removed from this pipeline.",
                 parent=self,
             )
             return

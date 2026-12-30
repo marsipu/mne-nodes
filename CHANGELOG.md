@@ -32,6 +32,8 @@ authors. Versions up to 0.1.1 are described on the
   current `mne-functions` plugin provides `make_watershed_bem`. Pipelines keep their
   nodes and results. The plugin still works, remove it in **Plugins > Manage Plugins**.
   Older versions of mne-nodes need the plugin for the `recon-all` node.
+* Pipelines store which plugins you removed from them. Older versions of mne-nodes
+  ignore this and add these plugins again if they are installed.
 * Older versions of mne-nodes do not know the report node and the **figures** output of
   plot nodes. Remove report nodes before you open a pipeline there.
 * Older versions of mne-nodes do not know the **plot** node and open pipelines without it.
@@ -315,6 +317,10 @@ authors. Versions up to 0.1.1 are described on the
   a dataset without empty-room recordings, are no longer hidden while still being
   used. If none of the selected recordings has the data, **Run** shows a warning that
   names the inputs instead of starting.
+* **Remove** in the plugin manager also works for installed plugins, and the plugin
+  stays removed from the pipeline instead of being added again at the next start. Add
+  it again with **Add** in the plugin manager. See
+  [Manage plugins](https://marsipu.github.io/mne-nodes/user-guide/plugins.html#manage-plugins).
 
 ## 0.2.2 (2026-12-23)
 

@@ -35,6 +35,7 @@ from mne_nodes.logger import logger
 _STATUS_COLORS = {
     "enabled": "#16a34a",
     "disabled": "#64748b",
+    "removed": "#64748b",
     "not loaded": "#d97706",
     "error": "#dc2626",
 }
@@ -55,6 +56,7 @@ class PluginManagerDlg(QDialog):
       sessions of this device without removing it from the project config.
     * **Remove** – unregisters the plugin from the project without deleting
         its files or uninstalling its distribution.
+    * **Add** – registers a removed plugin again whose distribution is installed.
     * **Edit** opens local source and configuration; installed distributions
       without editable source offer **Copy to edit** instead.
     * **Make Package** turns a plugin folder into an installable project.
@@ -82,8 +84,8 @@ class PluginManagerDlg(QDialog):
         outer_layout.setSpacing(10)
         header = QHBoxLayout()
         description = QLabel(
-            "Installed plugins are discovered and enabled automatically. "
-            "Plugins you disable stay disabled."
+            "Installed plugins are discovered and enabled automatically, except "
+            "those you disabled or removed."
         )
         description.setWordWrap(True)
         header.addWidget(description, stretch=1)
@@ -127,8 +129,28 @@ class PluginManagerDlg(QDialog):
             self._rows_layout.addWidget(
                 self._make_row(plugin_name, meta, plugin_name in disabled_plugins)
             )
+        removed_plugins = self.ct.get("removed_plugins", [])
         for record in self.ct.installed_plugins.values():
-            if "error" in record and record.get("plugin_name") not in plugin_meta:
+            name = record.get("plugin_name")
+            if name in plugin_meta:
+                continue
+            if name in removed_plugins:
+                card, actions = self._card(
+                    name,
+                    "removed",
+                    "",
+                    f"{record['distribution_name']} {record.get('version', '')}".strip(),
+                    [],
+                )
+                add_bt = QPushButton(icon("enable"), "Add", card)
+                add_bt.setToolTip("Add this plugin to the pipeline again.")
+                add_bt.clicked.connect(
+                    lambda _checked, pn=name: self._restore_plugin(pn)
+                )
+                actions.addWidget(add_bt)
+                self._add_uninstall_button(card, actions, record["distribution_name"])
+                self._rows_layout.addWidget(card)
+            elif "error" in record:
                 card, actions = self._card(
                     record["entry_point_name"],
                     "error",
@@ -300,11 +322,6 @@ class PluginManagerDlg(QDialog):
         actions.addWidget(toggle_bt)
 
         remove_bt = QPushButton(icon("delete"), "Remove", card)
-        remove_bt.setEnabled(not installed)
-        if installed:
-            remove_bt.setToolTip(
-                "Installed plugins remain discoverable. Disable or uninstall instead."
-            )
         remove_bt.clicked.connect(
             lambda _checked, pn=plugin_name: self._remove_plugin(pn)
         )
@@ -362,7 +379,8 @@ class PluginManagerDlg(QDialog):
                 plugins_to_remove.add(name)
             uninstall_pip_packages([distribution_name], parent=self)
             for name in plugins_to_remove:
-                self.ct.remove_plugin(name)
+                # Installing the package again adds the plugin again.
+                self.ct.remove_plugin(name, remember=False)
             for identity in registrations:
                 self.ct.installed_plugins.pop(identity, None)
             self.ct.discover_installed_plugins()
@@ -509,9 +527,17 @@ class PluginManagerDlg(QDialog):
     def _remove_plugin(self, plugin_name: str):
         question = (
             f"Remove plugin '{plugin_name}' from this project?\n"
-            "The plugin files and installed package will not be changed."
+            "The plugin files and installed package will not be changed. The "
+            "plugin stays removed until you add it again."
         )
         if not ask_user(question):
             return
         self.ct.remove_plugin(plugin_name)
+        self._refresh_rows()
+
+    def _restore_plugin(self, plugin_name: str) -> None:
+        try:
+            self.ct.restore_plugin(plugin_name)
+        except Exception:  # noqa: BLE001
+            ErrorDialog(get_exception_tuple(), self, "Could not add the plugin.").open()
         self._refresh_rows()
