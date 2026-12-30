@@ -289,6 +289,10 @@ def pair(noise):
     return log("pair", dict(noise))
 
 
+def contrast(noise):
+    return log("contrast", {name: list(data) for name, data in noise.items()})
+
+
 def compare(summary):
     return log("compare", dict(summary))
 
@@ -335,6 +339,7 @@ def joint_nodes(ct, nodeviewer, second, tmp_path):
         "lengths": {"inputs": raw, "outputs": port("length"), "target": "group"},
         "participant": {"inputs": noise, "outputs": port("mean"), "target": "subject"},
         "pair": {"inputs": port("noise", all_routes=True), "outputs": port("both")},
+        "contrast": {"inputs": noise, "outputs": port("contrast"), "target": "all"},
         "compare": {
             "inputs": port("summary"),
             "outputs": port("test"),
@@ -349,13 +354,14 @@ def joint_nodes(ct, nodeviewer, second, tmp_path):
     nodeviewer.remove_node(_filter(nodeviewer))
     nodes = {
         name: nodeviewer.add_function_node(name)
-        for name in ("measure", "collect", "lengths", "participant", "pair", "compare")
+        for name in config
+        if not name.endswith("_value")
     }
     for input_node in (nodeviewer.input_node, second):
         source = input_node.output(port_name="eeg")
         source.connect_to(nodes["measure"].input(port_name="raw"))
         source.connect_to(nodes["lengths"].input(port_name="raw"))
-    for name in ("collect", "participant", "pair"):
+    for name in ("collect", "contrast", "participant", "pair"):
         output = nodes["measure"].output(port_name="noise")
         output.connect_to(nodes[name].input(port_name="noise"))
     output = nodes["collect"].output(port_name="summary")
@@ -373,7 +379,7 @@ def test_datasets_together(ct, nodeviewer, second, joint_nodes, monkeypatch, tmp
         dataset.set("custom_groups", {"all": names[:1]})
     second.ct.set_dataset_mode("measure", OWN)
     second.ct.set_parameter("scale", 5, "measure")
-    for name in ("collect", "lengths", "participant", "pair"):
+    for name in ("collect", "contrast", "lengths", "participant", "pair"):
         ct.set_dataset_mode(name, JOINT)
     nodeviewer._update_datasets()
     joint = nodeviewer.joint_view.ct
@@ -434,6 +440,9 @@ def test_datasets_together(ct, nodeviewer, second, joint_nodes, monkeypatch, tmp
     labels = list(joint.labels.values())
     assert logged("pair") == [dict(zip(labels, (1, 5), strict=True))]
     assert len(logged("lengths")[0]) == 2
+    # Groups with the same name are compared, not mixed.
+    first, other = (f"all ({label})" for label in labels)
+    assert logged("contrast") == [{first: [1], other: [5]}]
     assert logged("compare") == [{"all": [6]}]
     # Nothing has to run again.
     assert not any(any(s.values()) for s in nodeviewer.run_all().values())

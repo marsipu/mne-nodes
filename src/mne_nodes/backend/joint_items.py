@@ -9,7 +9,7 @@ from collections.abc import Iterator
 
 from mne_bids import BIDSPath
 
-from mne_nodes.backend.group_data import GroupData
+from mne_nodes.backend.group_data import GroupData, GroupsData
 from mne_nodes.backend.joint_datasets import ALL_DATASETS, Members, members_of
 from mne_nodes.backend.pipeline_script import (
     DATASET,
@@ -291,6 +291,8 @@ class JointAllGroups(_JointItem, AllGroups):
         # Recordings of different datasets can have the same name.
         self.source = self.recordings = members_of(members)
         self._groups = [JointGroup(pipeline, name, m) for name, m in groups.items()]
+        # The groups of single datasets by the name nodes get them with
+        self._dataset_groups: dict[str, Group] = {}
         self._join_members(
             {
                 key: AllGroups(
@@ -302,8 +304,34 @@ class JointAllGroups(_JointItem, AllGroups):
 
     def load(self, node, input, source, **kwargs):
         """Load data for each group, or the results of all groups of each dataset."""
-        name = source if isinstance(source, str) else next(iter(source.values()))
-        producer = name.rpartition(":")[0]
-        if (kwargs.get("level") or self._level(producer)) != ALL:
-            return self._load_groups(node, input, source, **kwargs)
+        if isinstance(source, str):
+            return AllGroups.load(self, node, input, source, **kwargs)
         return super().load(node, input, source, **kwargs)
+
+    def _combined(self, source, loaded, level) -> tuple:
+        """Return the data by group, telling those with the same name apart."""
+        if not all(isinstance(value, GroupsData) for value in loaded.values()):
+            return super()._combined(source, loaded, level)
+        names = [name for value in loaded.values() for name in value]
+        result = GroupsData()
+        for key, value in loaded.items():
+            for name, data in value.items():
+                label = name
+                if names.count(name) > 1:
+                    label = f"{name} ({self.ct.labels[key]})"
+                result[label] = data
+                self._dataset_groups[label] = next(
+                    group for group in self.members[key]._groups if group.name == name
+                )
+        return result, None
+
+    def _with_recordings(self, value, origins):
+        if not isinstance(value, GroupsData):
+            return super()._with_recordings(value, origins)
+        groups = {group.name: group for group in self._groups} | self._dataset_groups
+        return GroupsData(
+            {
+                name: groups[name]._with_recordings(data, origins)
+                for name, data in value.items()
+            }
+        )

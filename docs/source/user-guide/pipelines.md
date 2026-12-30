@@ -307,6 +307,7 @@ What the node gets depends on what it runs for:
 | Runs for | Data of the node |
 | --- | --- |
 | Groups | The groups with the same name in the datasets become one group. |
+| All groups | The data by group. Groups with the same name are told apart by the dataset, e.g. to compare the controls of two studies. After a node that already used the datasets together, there is one result per joined group. |
 | Participants | The recordings of a participant in all datasets, if they have the same participants. |
 | Recordings | The recordings of a participant that belong together by task, session, run etc. Each is a [route](#compare-analysis-routes) named after its dataset. Recordings without a match are left out. The datasets must have the same participants, too. |
 
