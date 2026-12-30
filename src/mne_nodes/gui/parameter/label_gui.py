@@ -153,7 +153,8 @@ class LabelDialog(SimpleDialog):
         self.parcellation_cmbx.blockSignals(False)
         self.pick_bt.setEnabled(bool(self.labels))
         self._update_available()
-        self._surface_changed()
+        if self._picker_open():
+            self._open_picker()
 
     def _current_labels(self):
         return self.labels.get(self.parcellation_cmbx.currentData(), [])
@@ -164,10 +165,14 @@ class LabelDialog(SimpleDialog):
     def _parcellation_changed(self):
         self._update_available()
         if self._picker_open():
-            self.picker.set_labels(
-                self.parcellation_cmbx.currentText(), self._current_labels()
-            )
-            self.picker.show_selected(self.selected)
+            self._show_labels()
+
+    def _show_labels(self):
+        """Show the parcellation and its selected labels in the brain."""
+        self.picker.set_labels(
+            self.parcellation_cmbx.currentText(), self._current_labels()
+        )
+        self.picker.show_selected(self.selected)
 
     def _update_available(self):
         """List the labels of the parcellation which match the filter."""
@@ -192,16 +197,12 @@ class LabelDialog(SimpleDialog):
         self._show_selected()
 
     def _surface_changed(self):
-        if self._picker_open():
-            self._open_picker()
+        if self._picker_open() and self._surface_exists():
+            self.picker.show_surface(self.surface_cmbx.currentText())
+            self._show_labels()
 
-    def _open_picker(self):
-        """Open the brain window, replacing an open one, or tell why it can't."""
-        # Imports the 3D visualization of MNE-Python, which is slow.
-        from .label_picker import LabelPicker
-
-        if self._picker_open():
-            self.picker.close()
+    def _surface_exists(self):
+        """Whether the subject has the chosen surface, else tell the user."""
         surface = self.surface_cmbx.currentText()
         surf_dir = self.ct.subjects_dir / self.subject / "surf"
         files = [f"{hemi}.{surface}" for hemi in ("lh", "rh")]
@@ -211,11 +212,24 @@ class LabelDialog(SimpleDialog):
                 f"The surface files {', '.join(missing)} are missing in {surf_dir}.",
                 parent=self,
             )
+        return not missing
+
+    def _open_picker(self):
+        """Open the brain window, replacing an open one."""
+        # Imports the 3D visualization of MNE-Python, which is slow.
+        from .label_picker import LabelPicker
+
+        if self._picker_open():
+            self.picker.close()
+        if not self._surface_exists():
             return
         self.picker = LabelPicker(
-            self.subject, self.ct.subjects_dir, surface, self._toggle_label
+            self.subject,
+            self.ct.subjects_dir,
+            self.surface_cmbx.currentText(),
+            self._toggle_label,
         )
-        self._parcellation_changed()
+        self._show_labels()
 
     def done(self, result):
         """Apply the selected labels, however the dialog is closed."""

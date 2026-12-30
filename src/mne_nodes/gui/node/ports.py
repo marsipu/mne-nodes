@@ -168,8 +168,10 @@ class Port(QGraphicsItem):
 
     @property
     def missing_connection(self) -> bool:
-        """Whether a required input has no connection."""
-        return self.port_type == "in" and not self.optional and not self.connected_ports
+        """Whether a required input has no connection with its data."""
+        if self.port_type != "in" or self.optional:
+            return False
+        return not self.node.split_sources(self, self.connected_ports)[self.name]
 
     # --------------------------------------------------------------------------------------
     # Qt methods
@@ -330,6 +332,16 @@ class Port(QGraphicsItem):
             return True
         return port.name in self.accepted_ports
 
+    def _matches(self, port) -> bool:
+        """Whether the node of the input or one of the ports accepts the other."""
+        input_port, output_port = (self, port)
+        if self.port_type == "out":
+            input_port, output_port = (port, self)
+        accepted = input_port.node.accepts(input_port, output_port)
+        if accepted is None:
+            return self._accepts(port) or port._accepts(self)
+        return accepted
+
     def compatible(self, port, verbose=True):
         """Check whether the specified port is compatible with this port.
 
@@ -361,8 +373,8 @@ class Port(QGraphicsItem):
         elif self.connected(port):
             if verbose:
                 logger.debug("Ports are already connected.")
-        # check if the ports are compatible (either side accepting the other's name).
-        elif not self._accepts(port) and not port._accepts(self):
+        # check if the ports are compatible.
+        elif not self._matches(port):
             if verbose:
                 logger.debug("Ports are not compatible.")
         else:
@@ -412,6 +424,7 @@ class Port(QGraphicsItem):
         else:
             input_port = target_port
             output_port = self
+        output_port.node.update_hidden_outputs()
         # Draw pipe
         if self.scene():
             pipe = Pipe(input_port, output_port)
@@ -428,6 +441,7 @@ class Port(QGraphicsItem):
                 f"Scene not found, could not draw pipe from "
                 f"{self.name} to {target_port.name}."
             )
+        input_port.node.connection_changed(input_port)
 
         # Emit Signal
         self.node.viewer.PortConnected.emit(input_port, output_port)
@@ -444,11 +458,17 @@ class Port(QGraphicsItem):
     def execution_connected_ports(self):
         """Return the connected ports, outputs converging on an input in route order.
 
-        See ``route_order``.
+        See ``route_order``. Outputs a report doesn't use now are left out, see
+        ``FunctionNode.used_sources``.
         """
-        if self.port_type == "in" and len(self.connected_ports) > 1:
-            return route_order(self.connected_ports)
-        return self.connected_ports
+        if self.port_type == "out":
+            return [
+                port
+                for port in self.connected_ports
+                if self in port.node.used_sources(port.connected_ports, port)
+            ]
+        sources = self.node.used_sources(self.connected_ports, self)
+        return route_order(sources) if len(sources) > 1 else sources
 
     def disconnect_from(self, target_port=None):
         """Disconnect from the specified port.
@@ -474,6 +494,9 @@ class Port(QGraphicsItem):
         rm_pipe = self.connected_pipes.pop(target_port.id, None)
         if rm_pipe is not None:
             rm_pipe.delete()
+        (self if self.port_type == "out" else target_port).node.update_hidden_outputs()
+        input_port = self if self.port_type == "in" else target_port
+        input_port.node.connection_changed(input_port)
 
         # emit signal
         if self.port_type == "in":

@@ -8,6 +8,7 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Compatibility
 
+* mne-nodes requires MNE-Python 1.13 or later.
 * Saved results of nodes that use the FreeSurfer subject or the head-to-MRI
   transformation, and of the nodes after them, are computed again once, unless you
   allow mixed parameters. Results of earlier versions don't tell which brain and
@@ -21,6 +22,13 @@ authors. Versions up to 0.1.1 are described on the
   current `mne-functions` plugin provides `make_watershed_bem`. Pipelines keep their
   nodes and results. The plugin still works, remove it in **Plugins > Manage Plugins**.
   Older versions of mne-nodes need the plugin for the `recon-all` node.
+* Older versions of mne-nodes do not know the report node and the **figures** output of
+  plot nodes. Remove report nodes before you open a pipeline there.
+* Older versions of mne-nodes do not know the **plot** node and open pipelines without it.
+  Saving the pipeline there removes it.
+* Older versions of mne-nodes ignore the **Save** and **Show** buttons of plot nodes. The
+  pipeline options `save_plots` and `show_plots` had no effect and are removed when a
+  pipeline is saved.
 * Condition sets store the recordings they apply to instead of a rule for BIDS entities
   or file names. Saved rules keep working until you open **BIDS > Events and
   conditions...** and confirm it with **OK**. They then become the recordings they select,
@@ -29,6 +37,23 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Added
 
+* Plot any data with the new node `plot`. It recognizes the type of the connected data,
+  offers the views for it and shows their inputs and parameters, so you no longer need to
+  find the plot function for each type. Right-click an output and choose a view under
+  **Plot**. The views cover the plot functions of MNE-Python. The separate nodes fully
+  covered by them are no longer listed and are removed from the next version of
+  mne-functions. Existing pipelines with these nodes work until you update it. See
+  [Plot data](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#plot-data).
+* Plot NumPy arrays with the `plot` node, with several lines for arrays with two
+  dimensions. The x-axis is another array or set by `tmin`, `tmax` and `tstep`. Save the
+  configured plot as a custom node with its Matplotlib code. See
+  [Plot arrays](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#plot-arrays).
+* Draw several plots into one 3D figure, e.g. dipoles into an alignment, by connecting the
+  figure to the `plot` node together with the data. See
+  [Combine 3D plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#combine-3d-plots).
+* Plugins can add views to the `plot` node with `"plot_for"` in the configuration of a
+  function, and hide rarely needed parameters behind a button with `"advanced"`. See
+  [Views of the plot node](https://marsipu.github.io/mne-nodes/development/plugin_format.html#views-of-the-plot-node).
 * Check recordings by a regular expression for their file names with a button below lists
   of recordings. See
   [Select recordings](https://marsipu.github.io/mne-nodes/user-guide/data.html#select-recordings).
@@ -40,6 +65,37 @@ authors. Versions up to 0.1.1 are described on the
   the end and still end with exit code 1. Disable **Continue after errors** in the
   settings to stop at the first error as before. See
   [When a node fails](https://marsipu.github.io/mne-nodes/user-guide/errors.html#when-a-node-fails).
+* The plots of a run open next to each other in one window, where you compare them e.g.
+  by route, condition, recording, task or subject. This includes Matplotlib figures, 3D
+  plots and the Qt data browser of MNE, also of recordings processed in parallel. Lines
+  and brains can get the same scale, and brains share one sidebar with their controls and
+  the labels you select.
+  Disable
+  **Compare plots in one window** in the settings to open each plot
+  in a window of its own as before. Plot windows follow the theme of mne-nodes. See
+  [Compare plots](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#compare-plots).
+* Plots of a run open when it is finished, as they do not respond before. Plots you have
+  to close before the run continues still open right away. Disable **Show plots when the
+  run is finished** in the settings to open plots during the run as before. See
+  [When plots open](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#when-plots-open).
+* Create an HTML report per recording or group with the new node `html_report`.
+  Connect results of any type and the new **figures** output of plot nodes. The report
+  also lists the parameters used and opens in your browser. Standalone Python scripts
+  create reports, too. See
+  [Create reports](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#create-reports).
+* Save the plots of a run as images with the new **Save** button of plot nodes, in the
+  folder `plots` of the results. Matplotlib figures can be saved as PNG, PDF or SVG, 3D
+  plots and the data browser as PNG. Choose the format and resolution in the settings.
+  Turn off the new **Show** button of the node to save plots without opening them.
+  Functions are plot nodes if they have "plot" in their name or a figure as output.
+  Plugins can change this with `"plot"` in their configuration. The function importer no
+  longer adds an output for the figure returned by new plot functions. Existing ones are
+  hidden behind **+1** in the node until you need them. See
+  [Save plots](https://marsipu.github.io/mne-nodes/user-guide/derivatives.html#save-plots).
+* Close the plot windows of a run with **Close plots** below its output, or those of
+  all runs with **Close all plots** next to the tabs or in the **View** menu. The run
+  then ends as if you closed them one by one. See
+  [Close plot windows](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#close-plot-windows).
 * Plugins can list the files a FreeSurfer node writes in `subject_files`. If they
   exist, but were not made by mne-nodes, the node is skipped instead of failing. If any
   is missing, or `recon-all` ran later, it runs and replaces them, even if **Overwrite
@@ -151,6 +207,12 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* Nodes with a parameter of several types, e.g. `n_jobs`, are only as large as the
+  selected type needs. Before, they left space for the editors of all types.
+* If the folder for results is missing, e.g. after you emptied the dataset, canceling the
+  question for a new one neither shows an error nor locks the node graph. You are asked
+  again when you run the pipeline. The default folder is created again without asking. See
+  [Where results go](https://marsipu.github.io/mne-nodes/user-guide/derivatives.html#where-results-go).
 * Removing the last recording of a session or participant also removes it from the
   sessions and participants tables if the dataset has a sessions table. References to
   removed recordings in other files of the dataset, e.g. to an empty-room recording, are
@@ -170,6 +232,8 @@ authors. Versions up to 0.1.1 are described on the
   once they are done, instead of a disabled **Cancel** button.
 * mne-nodes no longer crashes in rare cases when work in the background ends, e.g.
   loading a file.
+* Runs no longer crash at the end after you closed 3D plots and the Qt data browser,
+  and closing the data browser no longer fills the console with "Failed to disconnect".
 * Errors of FreeSurfer functions show only the traceback of the function, with the
   error in the last line, instead of a second one with the internals of mne-nodes.
 * Nodes no longer show the parameter `subjects_dir`, which had no effect. They use
@@ -250,7 +314,8 @@ authors. Versions up to 0.1.1 are described on the
 * Parameters with a label picker (`LabelGui`) can be edited again. The picker
   reads the labels of the dataset's FreeSurfer subjects and is more compact, with
   one list to choose from, a filter and the selected labels next to it. Selected
-  labels are no longer doubled or hidden after changing the parcellation.
+  labels are no longer doubled or hidden after changing the parcellation. The 3D brain
+  shows the name of the label under the mouse and stays open when you change the surface.
 
 ## 0.2.1 (2026-12-21)
 
@@ -335,7 +400,7 @@ authors. Versions up to 0.1.1 are described on the
   members having them, and doesn't run if a member has none of them. Members of
   custom groups without these conditions are marked, see
   [Conditions of groups](https://marsipu.github.io/mne-nodes/user-guide/conditions.html#conditions-of-groups).
-* Nodes that **Run** doesn't include are dimmed, with the reason in their
+* Nodes that **Run** doesn't include have a dashed border, with the reason in their
   tooltip, e.g. a node of groups while no group is checked, see
   [Run](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#5-run).
 * The run summary lists the outputs to update, new and skipped, per recording

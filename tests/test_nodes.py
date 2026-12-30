@@ -85,9 +85,30 @@ def test_input_outputs_require_selection(nodeviewer):
     assert file_node.idle_reason and group_node.idle_reason
     ct.input_selection_changed([eeg.basename], "eeg")
     assert file_node.idle_reason is None
-    assert group_node.idle_reason and group_node.opacity() < 1
+    assert group_node.idle_reason
+    # Without groups, a report per recording leaves out their results.
+    report = nodeviewer.add_function_node("html_report")
+    contents = report.input(port_name="contents")
+    ct.function_meta["idle_group"]["outputs"] = {"evoked": {"accepted_ports": []}}
+    mean_node = nodeviewer.add_function_node("idle_group")
+    raw_port, mean_port = (
+        node.output(port_name="eeg"),
+        mean_node.output(port_name="evoked"),
+    )
+    raw_port.connect_to(mean_node.input(port_name="raw"))
+    mean_port.connect_to(contents)
+    nodeviewer.update_idle_nodes()
+    assert report.idle_reason
+    raw_port.connect_to(contents)
+    nodeviewer.update_idle_nodes()
+    assert report.idle_reason is None
+    assert contents.execution_connected_ports == [raw_port]
+    assert mean_port.execution_connected_ports == []
+    assert nodeviewer._node_target(report) == "file"
     ct.input_selection_changed([eeg.subject], "subject")
-    assert group_node.idle_reason is None and group_node.opacity() == 1
+    assert group_node.idle_reason is None and report.idle_reason is None
+    assert mean_port in contents.execution_connected_ports
+    assert nodeviewer._node_target(report) == "group"
 
 
 def test_same_root_refresh_preserves_selections_connections_and_output_settings(

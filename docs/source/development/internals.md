@@ -31,6 +31,13 @@ python development/_generate_mne_config.py
 By default, the script is taken from the mne-functions repository checked out
 next to mne-nodes; `--script` chooses another one. The registry is written to
 `src/mne_nodes/resources/mne_io.json`; `--io-registry` chooses another path.
+The script also writes the views of the [**plot** node](../user-guide/pipelines.md#plot-data)
+to `src/mne_nodes/resources/mne_plots.json`; `--plot-registry` chooses another path.
+`mne_nodes.backend.plot_config` makes them from all plot functions among the nodes. Its
+tables define the types of data, the titles and the order of the views, functions which
+show the same as another one, and corrections of inputs. The script prints plot functions
+without a view, e.g. new ones of an MNE release, to be added to these tables.
+
 The configuration of mne-functions is written by its audit,
 `tests/run_function_node_audit.py`: it generates the configuration with
 `mne_nodes.backend.mne_config.generate`, renders and executes every node with

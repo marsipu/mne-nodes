@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import mne
 import numpy as np
@@ -21,6 +22,11 @@ def make_epochs(raw, events, event_id, tmin=-0.2, tmax=0.5):
     return mne.Epochs(
         raw, events, event_id, tmin=tmin, tmax=tmax, preload=True, verbose=False
     )
+
+
+def get_array(evoked):
+    """Return the data of evoked responses."""
+    return evoked.data
 
 
 def compute_evoked(epochs, condition=None):
@@ -59,6 +65,10 @@ CONFIG = {
         },
         "outputs": {"evoked": {"write": "write_evokeds"}},
     },
+    "get_array": {
+        "inputs": {"evoked": {"read": "read_evokeds"}},
+        "outputs": {"array": {}},
+    },
     "grand_average_evoked": {
         "inputs": {"evoked": {"read": "read_evokeds", "read_kwargs": {"condition": 0}}},
         "outputs": {"evoked": {"write": "write_evokeds"}},
@@ -67,7 +77,7 @@ CONFIG = {
 }
 
 
-def test_standalone_export(ct, tmp_path, monkeypatch):
+def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
     """The standalone script gives the results of mne-nodes, without it."""
     from mne_nodes.backend.code_generation import CodeGenerator
     from mne_nodes.backend.standalone_export import StandaloneCodeGenerator
@@ -99,6 +109,15 @@ def test_standalone_export(ct, tmp_path, monkeypatch):
     ct.set_parameter("h_freq", 20.0, "filter_raw-1")
     ct.set_parameter("tmax", 0.4, "make_epochs")
     ct.set_parameter("condition", ["auditory", "visual"], "compute_evoked")
+
+    ct.set_parameter("open_report", False, "html_report")
+    ct.set_parameter("open_report", False, "html_report-1")
+    ct.set_view("plot", "Evoked.plot_joint")
+    ct.set_parameter("title", "Joint plot", "plot")
+    ct.set_view("plot-1", "plot_compare_evokeds")
+    ct.set_view("plot-2", "plot_array")
+    ct.set_parameter("title", "Array", "plot-2")
+    ct.set_parameter("tstep", 0.1, "plot-2")
 
     def node(name, inputs, outputs, checked=False, dataset=()):
         return {
@@ -136,6 +155,34 @@ def test_standalone_export(ct, tmp_path, monkeypatch):
                 {"evoked": ["grand_average_evoked"]},
                 checked=True,
             ),
+            node(
+                "get_array",
+                {"evoked": (["compute_evoked"], ["evoked"])},
+                {"array": ["plot-2"]},
+            )
+            | {"condition_inputs": ["evoked"]},
+            node("plot-2", {"data": (["get_array"], ["array"])}, {})
+            | {"condition_inputs": ["data"], "output_ports": {}},
+            # Views calling a method of the data and a function
+            *(
+                node(
+                    name,
+                    {"data": (["compute_evoked"], ["evoked"])},
+                    {"figures": ["html_report"]},
+                )
+                | {"condition_inputs": ["data"]}
+                for name in ("plot", "plot-1")
+            ),
+            node(
+                "html_report",
+                {
+                    "contents": (
+                        ["tiny_bids", "make_epochs", "plot", "plot-1"],
+                        ["events", "epochs", "figures", "figures"],
+                    )
+                },
+                {},
+            ),
         ],
         "group": [
             node(
@@ -143,7 +190,12 @@ def test_standalone_export(ct, tmp_path, monkeypatch):
                 {"evoked": (["compute_evoked"], ["evoked"])},
                 {"evoked": []},
                 checked=True,
-            )
+            ),
+            node(
+                "html_report-1",
+                {"contents": (["compute_evoked", "plot"], ["evoked", "figures"])},
+                {},
+            ),
         ],
     }
     sequence["group"][0]["condition_inputs"] = ["evoked"]
@@ -154,6 +206,10 @@ def test_standalone_export(ct, tmp_path, monkeypatch):
     results = tmp_path / "standalone"
     code = StandaloneCodeGenerator(ct, sequence, results_root=results).code
     assert "mne_nodes" not in code
+    assert ".plot_joint," in code and 'title="Joint plot"' in code
+    assert "mne.viz.plot_compare_evokeds," in code
+    # The plot of arrays is written into the script.
+    assert 'def draw_plot_2(y, title="Array", tstep=0.1):' in code
     script = tmp_path / "standalone_pipeline.py"
     script.write_text(code, encoding="utf-8")
     # The script runs with mne-nodes not importable.
@@ -170,6 +226,19 @@ def test_standalone_export(ct, tmp_path, monkeypatch):
         check=False,
     )
     assert process.returncode == 0, process.stderr + "\n\n" + code
+    # Reports show the results per route and condition, and of each recording.
+    title = Path(recording).stem
+    for label, contents in {
+        "htmlReport": ("Dataset: events", "make_epochs: ", "plot-1"),
+        "groupHtmlReport1": (
+            f"compute_evoked: filter_raw: auditory: {title}",
+            f"plot: {title}: filter_raw: auditory",
+        ),
+    }.items():
+        report = next(results.rglob(f"*_desc-{label}_report.html"))
+        text = report.read_text(encoding="utf-8")
+        assert all(content in text for content in contents)
+    assert "is missing in the report" not in process.stdout
     # Its results match those of mne-nodes, saved under the same names.
     expected = sorted(deriv_root.rglob("*ave.fif"))
     assert {path.name for path in expected} == {

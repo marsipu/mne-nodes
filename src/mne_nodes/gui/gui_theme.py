@@ -722,6 +722,16 @@ def set_app_theme() -> None:
     app.setWindowIcon(QIcon(logo_path("icon")))
 
 
+def set_plot_theme() -> None:
+    """Apply the colors of the theme to the plot windows of a run.
+
+    They belong to other packages, so they keep their fonts and layout.
+    """
+    app = QApplication.instance()
+    app.setStyle("Fusion")
+    app.setPalette(get_palette(resolve_theme_name()))
+
+
 @cache
 def _load_fonts() -> None:
     """Make the font files shipped with mne-nodes available to Qt."""

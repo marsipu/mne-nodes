@@ -6,7 +6,8 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from qtpy.QtWidgets import QComboBox, QHBoxLayout, QSizePolicy, QStackedLayout
+from qtpy.QtCore import Signal
+from qtpy.QtWidgets import QComboBox, QHBoxLayout, QSizePolicy
 
 from .array_gui import ArrayGui
 from .bool_gui import BoolGui
@@ -30,6 +31,12 @@ from .tuple_gui import TupleGui
 
 
 class MultiTypeGui(Param):
+    """Parameter GUI for values of several types, with a widget for each type."""
+
+    # Emitted with True before and False after showing the widget of another type,
+    # which has another size
+    typeChanging = Signal(bool)
+
     def __init__(
         self,
         types: Sequence[str] | None = None,
@@ -167,8 +174,9 @@ class MultiTypeGui(Param):
         self.type_cmbx.activated.connect(self.change_type)
         self.type_cmbx.setCurrentText(self.param_type)
         self.type_layout.addWidget(self.type_cmbx)
-        self.stack_layout = QStackedLayout()
-        self.type_layout.addLayout(self.stack_layout)
+        # Hidden widgets take no space, unlike in a QStackedLayout.
+        self.widget_layout = QHBoxLayout()
+        self.type_layout.addLayout(self.widget_layout)
         self._init_type_guis()
         self.init_ui(self.type_layout)
 
@@ -207,18 +215,25 @@ class MultiTypeGui(Param):
             gui_instance.data = self.data
             gui_instance.paramChanged.connect(lambda x: self.paramChanged.emit(x))
             self.gui_widgets[type_name] = gui_instance
-            self.stack_layout.addWidget(gui_instance)
+            self.widget_layout.addWidget(gui_instance)
         if self.param_type not in self.gui_widgets:
             self.param_widget = self.gui_widgets[self.types[0]]
         else:
             self.param_widget = self.gui_widgets[self.param_type]
-        self.stack_layout.setCurrentWidget(self.param_widget)
+        for gui in self.gui_widgets.values():
+            if gui is not self.param_widget:
+                gui.hide()
 
     def change_type(self, type_idx):
-        self.param_type = self.types[type_idx]
-        self.param_widget = self.gui_widgets[self.param_type]
-        self.stack_layout.setCurrentWidget(self.param_widget)
-        self.value = self.param_widget._load_from_data(self.name)
+        self.typeChanging.emit(True)
+        try:
+            self.param_type = self.types[type_idx]
+            self.param_widget.hide()
+            self.param_widget = self.gui_widgets[self.param_type]
+            self.param_widget.show()
+            self.value = self.param_widget._load_from_data(self.name)
+        finally:
+            self.typeChanging.emit(False)
 
     def _set_widget_value(self, value):
         if not isinstance(value, self.param_widget.data_type):
