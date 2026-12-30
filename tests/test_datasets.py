@@ -110,6 +110,43 @@ def test_datasets_share_nodes(ct, nodeviewer, second, monkeypatch):
     assert {c.dataset_mode("test_epochs") for c in (ct, second.ct)} == {SAME}
 
 
+def test_bids_menu_dataset(ct, main_window, tmp_path):
+    """The BIDS menu applies to the dataset chosen in it."""
+    viewer = main_window.viewer
+    viewer._set_graph_state(type(viewer.graph_state).LOADED)
+    copy_tiny_bids(tmp_path / "second")
+    second = viewer.add_dataset(tmp_path / "second")
+    chosen = []
+    entry = main_window._dataset_action(lambda controller: chosen.append(controller))
+    main_window._update_dataset_choice()
+    assert main_window.dataset_combo.count() == 2
+    main_window.dataset_combo.setCurrentIndex(
+        main_window.dataset_combo.findData(second.ct)
+    )
+    entry()
+    # The choice is kept, unless input nodes are selected.
+    main_window._update_dataset_choice()
+    entry()
+    viewer.scene().clearSelection()
+    viewer.input_node.setSelected(True)
+    main_window._update_dataset_choice()
+    entry()
+    assert chosen == [second.ct, second.ct, ct]
+
+
+def test_opened_list_on_top(nodeviewer, second, qtbot):
+    """Nothing in the node or the scene is drawn over an opened list."""
+    shared = _filter(nodeviewer)
+    nodeviewer.show()
+    proxy = shared.switch_proxy
+    others = [item for item in shared.childItems() if item is not proxy]
+    shared.dataset_switch.mode.showPopup()
+    qtbot.waitUntil(lambda: proxy.zValue() > max(i.zValue() for i in others))
+    assert shared.zValue() > second.zValue()
+    shared.dataset_switch.mode.hidePopup()
+    qtbot.waitUntil(lambda: shared.zValue() == second.zValue())
+
+
 def test_save_and_load_datasets(ct, nodeviewer, second, monkeypatch, tmp_path):
     messages = []
     monkeypatch.setattr(

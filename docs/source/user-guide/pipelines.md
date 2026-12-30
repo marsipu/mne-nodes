@@ -6,9 +6,7 @@ through the function nodes you connect to it.
 ## 1. Select recordings
 
 Create a pipeline file with **File > New Pipeline**. On the input node, click
-the folder button (**Set BIDS root**), choose your BIDS dataset, and check the
-recordings to process. The buttons at the top of the input node show their
-names when you hover over them.
+**Folders**, choose your BIDS dataset, and check the recordings to process.
 
 ![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings.png#only-light)
 ![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings-dark.png#only-dark)
@@ -249,6 +247,9 @@ new input node to the nodes that should process it, next to the first input node
 Each dataset runs by itself with the **Run** button of its input node. Its selection,
 groups, [conditions](conditions.md) and FreeSurfer subjects are its own, and its results
 are saved in its own [derivatives](derivatives.md).
+
+With several datasets, choose at the top of the **BIDS** menu which one its entries apply
+to. If you select an input node before, its dataset is already chosen.
 
 Nodes connected to several datasets show a tab for each of them. Choose the tab of a
 dataset, and below it how the node processes the dataset:

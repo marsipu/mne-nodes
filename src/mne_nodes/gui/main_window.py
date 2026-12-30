@@ -6,7 +6,17 @@ from pathlib import Path
 
 from qtpy.QtCore import QMimeData, QProcess, QSignalBlocker, Qt, QTimer, QUrl, Signal
 from qtpy.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
-from qtpy.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox, QWidget
+from qtpy.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QWidget,
+    QWidgetAction,
+)
 
 import mne_nodes
 from mne_nodes import ismac, iswin
@@ -187,6 +197,17 @@ class MainWindow(QMainWindow):
         file_menu.addAction(export_action)
         # BIDS Menu
         bids_menu = self.menuBar().addMenu("&BIDS")
+        # Shown if there are several datasets
+        dataset_row = QWidget()
+        row_layout = QHBoxLayout(dataset_row)
+        row_layout.addWidget(QLabel("Dataset"))
+        self.dataset_combo = QComboBox()
+        row_layout.addWidget(self.dataset_combo, 1)
+        self.dataset_choice = QWidgetAction(self)
+        self.dataset_choice.setDefaultWidget(dataset_row)
+        bids_menu.addAction(self.dataset_choice)
+        bids_menu.aboutToShow.connect(self._update_dataset_choice)
+        self._update_dataset_choice()
         folders_action = QAction(
             "Dataset &folders...",
             parent=self,
@@ -394,30 +415,48 @@ class MainWindow(QMainWindow):
         selected = self.viewer.selected_input_node()
         if selected is not None or len(nodes) < 2:
             return selected or self.viewer.input_node
-        names = [node.name for node in nodes]
-        labels = {
-            node.name
-            if names.count(node.name) == 1
-            else f"{node.name} ({node.ct.settings.get('bids_root')})": node
-            for node in nodes
-        }
+        labels = self._dataset_labels(nodes)
         answer = ask_user_custom("Which dataset?", buttons=list(labels), parent=self)
         if isinstance(answer, bool):
             # Of two buttons, the answer is whether it is the first one.
             return nodes[0 if answer else 1]
         return labels.get(answer)
 
+    @staticmethod
+    def _dataset_labels(nodes: list) -> dict:
+        """Return input nodes by the names of their datasets, which are unique."""
+        names = [node.name for node in nodes]
+        return {
+            node.name
+            if names.count(node.name) == 1
+            else f"{node.name} ({node.ct.settings.get('bids_root')})": node
+            for node in nodes
+        }
+
+    def _update_dataset_choice(self) -> None:
+        """List the datasets in the BIDS menu, from top to bottom of the canvas.
+
+        A selected input node is the default, otherwise the last choice is kept.
+        """
+        # A locked canvas has no input nodes.
+        nodes = self.viewer.input_nodes if self.viewer.graph_loaded else []
+        nodes = sorted(nodes, key=lambda node: node.scenePos().y())
+        controllers = [node.ct for node in nodes]
+        chosen = [node.ct for node in nodes if node.isSelected()]
+        if self.dataset_combo.currentData() in controllers:
+            chosen.append(self.dataset_combo.currentData())
+        self.dataset_combo.clear()
+        for label, node in self._dataset_labels(nodes).items():
+            self.dataset_combo.addItem(label, node.ct)
+        if chosen:
+            self.dataset_combo.setCurrentIndex(controllers.index(chosen[0]))
+        self.dataset_choice.setVisible(len(nodes) > 1)
+
     def _dataset_action(self, action: Callable) -> Callable:
-        """Return a function calling a menu action with the controller of a dataset."""
+        """Return a function calling a menu action for the dataset chosen in it."""
 
         def run(*_args) -> None:
-            # A locked canvas has no input nodes.
-            if not self.viewer.graph_loaded:
-                action(controller=self.controller)
-                return
-            input_node = self._choose_input_node()
-            if input_node is not None:
-                action(controller=input_node.ct)
+            action(controller=self.dataset_combo.currentData() or self.controller)
 
         return run
 

@@ -92,8 +92,6 @@ class PlotNode(FunctionNode):
         layout.addWidget(self._view_frame)
         self.view_proxy = NodeProxyWidget(self, self)
         self.view_proxy.setWidget(panel)
-        # The parameters below would be drawn over the opened list of views.
-        self.view_proxy.setZValue(1)
         self.widgets.insert(0, self.view_proxy)
         self.parameter_frames[VIEW] = self._view_frame
         # Connections of inputs which the view doesn't use

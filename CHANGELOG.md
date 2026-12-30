@@ -59,7 +59,8 @@ authors. Versions up to 0.1.1 are described on the
 * Analyze several datasets with one pipeline: right-click the canvas, choose **Add
   dataset...** and connect the new input node to the same nodes. Each dataset has its own
   selection, groups, conditions and results, and runs by itself. A switch on each node sets
-  whether it uses the same parameters for a dataset, its own ones, or skips it. See
+  whether it uses the same parameters for a dataset, its own ones, or skips it. Choose at
+  the top of the **BIDS** menu which dataset its entries apply to. See
   [Several datasets](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#several-datasets).
 * Inputs that accept several kinds of data, e.g. raw data, epochs or evoked
   responses, know which one is connected. Outputs returning the same kind of data
@@ -217,6 +218,10 @@ authors. Versions up to 0.1.1 are described on the
 ### Changed
 
 * The **Help** menu is now called **About**.
+* The buttons at the top of the input node open the entries of the **BIDS** menu for its
+  dataset: **Folders**, **Recordings**, **FreeSurfer** and **Conditions**. Choose the
+  dataset itself in **Folders**. The **Groups** tab has a color, and the number of
+  selected groups is shown with that of the recordings.
 * Recordings are selected in the same tree everywhere, also for condition sets and custom
   groups, instead of by BIDS entities in a separate view. Use **Group by** and check a
   branch, e.g. a session. If no recordings are selected, this is highlighted. A new
@@ -269,6 +274,9 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Fixed
 
+* The overview of the recordings opens much faster for MEG datasets, as the empty-room
+  recordings are found without opening every file for each recording.
+* Opened lists in nodes are no longer covered by the parameters below them.
 * Custom groups can have names with `-`, `_` or `/`, e.g. `A_loud`. Before, nodes for such
   groups failed. The names of their files contain a short code instead of these characters.
 * A clicked node no longer jumps to a place far away on the canvas, e.g. after another

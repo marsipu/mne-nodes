@@ -1,6 +1,6 @@
 from collections import OrderedDict
 
-from qtpy.QtCore import QRectF, QSizeF, Qt
+from qtpy.QtCore import QRectF, QSizeF, Qt, QTimer
 from qtpy.QtGui import QColor, QFont, QPainterPath, QPen
 from qtpy.QtWidgets import (
     QApplication,
@@ -56,6 +56,10 @@ class NodeTextItem(QGraphicsTextItem):
         self.setFont(title_font())
 
 
+# Above the ports in a node, and above selected nodes and pipes in the scene
+_POPUP_Z = 10
+
+
 class NodeProxyWidget(QGraphicsProxyWidget):
     """Proxy widget that notifies its node when its own size changes."""
 
@@ -70,6 +74,33 @@ class NodeProxyWidget(QGraphicsProxyWidget):
             # Show the node body behind the widget instead of a window color.
             widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         super().setWidget(widget)
+
+    def itemChange(self, change, value):
+        """Notice a popup of the widget, e.g. the opened list of a combo box."""
+        if change == self.GraphicsItemChange.ItemChildAddedChange:
+            # The popup is still being created.
+            QTimer.singleShot(0, self, self._watch_popups)
+        return super().itemChange(change, value)
+
+    def _watch_popups(self) -> None:
+        for item in self.childItems():
+            popup = item.toGraphicsObject()
+            if popup is not None:
+                popup.visibleChanged.connect(
+                    self._raise_popup, Qt.ConnectionType.UniqueConnection
+                )
+        self._raise_popup()
+
+    def _raise_popup(self) -> None:
+        """Draw an opened popup over the other widgets of its node and other nodes.
+
+        Popups belong to the item of their widget, so everything drawn after this
+        item, like the parameters below it, would cover them.
+        """
+        opened = any(item.isVisible() for item in self.childItems())
+        self.setZValue(_POPUP_Z if opened else 0)
+        if self._node is not None:
+            self._node.raise_popup(opened)
 
     def setGeometry(self, rect):
         old_size = self.size()
@@ -651,6 +682,10 @@ class BaseNode(QGraphicsItem):
         proxy_widget.setWidget(widget)
         self.widgets.append(proxy_widget)
         return proxy_widget
+
+    def raise_popup(self, opened: bool) -> None:
+        """Draw the node over the others while a popup in it is open."""
+        self.setZValue(_POPUP_Z if opened else 2 if self.isSelected() else 1)
 
     def _on_proxywidget_resized(self):
         """Update the node after a widget in it was resized."""
