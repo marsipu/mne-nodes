@@ -7,11 +7,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [ base, trace, keep_signals, keep_task, gcoff ]
+        variant: [ base ]
         pyside: [ PySide6 ]
-        include:
-          - variant: base
-            pyside: PySide6==6.11.1
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
