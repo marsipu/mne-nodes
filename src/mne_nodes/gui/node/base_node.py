@@ -13,6 +13,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from mne_nodes.backend.data_types import known_types
 from mne_nodes.gui.gui_theme import theme_color, theme_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.node_defaults import defaults
@@ -575,10 +576,14 @@ class BaseNode(QGraphicsItem):
             "class": self.__class__.__name__,
             "inputs": self.connected_inputs(),
             "input_ports": self.connected_input_ports(),
-            "input_types": {port.name: port.connected_types() for port in self.inputs},
+            "input_types": {
+                port.name: known_types(port.connected_types()) for port in self.inputs
+            },
             # Of each output connected to an input, as those of a report can differ
             "source_types": {
-                port.name: [p.data_types() for p in port.execution_connected_ports]
+                port.name: [
+                    known_types(p.data_types()) for p in port.execution_connected_ports
+                ]
                 for port in self.inputs
             },
             "dataset_inputs": [

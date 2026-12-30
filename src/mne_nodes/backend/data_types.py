@@ -5,13 +5,16 @@ A port can name the data types it provides or accepts in ``types``, e.g.
 classes in lower case, ``array`` for NumPy arrays and the port name for other
 values, e.g. ``chpi_locs`` for a dict. Two ports with types can be connected if
 they have one in common. Ports without types are matched by their names and
-``accepted_ports``.
+``accepted_ports``. The type ``any`` fits to everything.
 
 An output can be ``same_as`` an input, e.g. of a function returning the kind of
 data it gets. Its type is then the type of the data connected to this input.
 """
 
 from typing import Any
+
+# The type of ports for data of any type
+ANY = "any"
 
 # Classes with the same kind of data, named after their most common one
 CLASS_TYPES = {
@@ -74,6 +77,8 @@ def ports_match(
     """
     ports = [(output, output_meta), (input_, input_meta)]
     typed = [(name, meta) for name, meta in ports if meta.get("types")]
+    if any(ANY in meta["types"] for _, meta in typed):
+        return True
     if len(typed) == 2:
         return not set(output_meta["types"]).isdisjoint(input_meta["types"])
     if input_meta.get("accepts_any"):
@@ -112,7 +117,12 @@ def output_types(meta: dict[str, Any], input_types: dict[str, list]) -> list[str
     """
     if meta.get("same_as"):
         return list(input_types.get(meta["same_as"]) or [])
-    return list(meta.get("types") or [])
+    return known_types(meta.get("types") or [])
+
+
+def known_types(types: list[str]) -> list[str]:
+    """Return data types without ``any``, which tells nothing about the data."""
+    return [kind for kind in types if kind != ANY]
 
 
 def list_type(data_type: str) -> str:

@@ -37,6 +37,7 @@ from mne_nodes import debug_mode
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.conditions import split_entry
 from mne_nodes.backend.console_data import plan_console_data, saved_outputs
+from mne_nodes.backend.data_types import ANY
 from mne_nodes.backend.exception_handling import (
     ExceptionTuple,
     get_exception_tuple,
@@ -1413,8 +1414,11 @@ class NodeViewer(QGraphicsView):
         }
 
     def _datatype(self, port: Port) -> str:
-        """Return the data type of an output, ``raw`` for raw data of the dataset."""
-        return "raw" if port.name in self.ct.raw_types else port.name
+        """Return the data type of an output, its name if there isn't a single one."""
+        if port.name in self.ct.raw_types:
+            return "raw"
+        types = port.data_types()
+        return types[0] if len(types) == 1 else port.name
 
     def node_routes(self, inputs=None):
         """Return the routes of the results of each node, None if not per route.
@@ -3137,7 +3141,9 @@ class NodeViewer(QGraphicsView):
                 target.type_of(port) or port.name for port in inputs[input_port]
             }
         else:
-            datatypes = {self._datatype(port) for port in inputs[input_port]}
+            datatypes = {self._datatype(port) for port in inputs[input_port]} - {ANY}
+            if len({port.name for port in inputs[input_port]}) == 1:
+                datatypes = set()
         message = None
         if self._closes_cycle(inputs, output_port.node, input_port.node):
             message = (

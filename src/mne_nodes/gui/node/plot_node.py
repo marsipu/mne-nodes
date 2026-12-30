@@ -12,6 +12,7 @@ from mne_nodes.backend.array_plot import (
     custom_node_config,
     used_parameters,
 )
+from mne_nodes.backend.data_types import known_types
 from mne_nodes.backend.function_meta import expand_function_meta
 from mne_nodes.backend.plot_views import (
     DATA,
@@ -389,7 +390,7 @@ class PlotNode(FunctionNode):
         for name, outputs in sources.items():
             description["inputs"][name] = [output.node.name for output in outputs]
             description["input_ports"][name] = [output.name for output in outputs]
-            types = [output.data_types() for output in outputs]
+            types = [known_types(output.data_types()) for output in outputs]
             description["source_types"][name] = types
             description["input_types"][name] = types[0] if types else []
         # The figure is no data of the dataset, unlike maybe the data next to it.

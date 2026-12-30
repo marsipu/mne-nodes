@@ -2635,12 +2635,18 @@ class Controller:
         ``meta`` holds the ``types`` and ``accepted_ports`` of the port, which is
         an input ("in") or output ("out").
         """
+
+        def named(port, port_meta):
+            # An empty list only accepts the name of the port.
+            accepted = [port, *port_meta.get("accepted_ports", [])]
+            return {**port_meta, "accepted_ports": accepted}
+
         if port_type == "out":
             return sorted(
                 func
                 for func, func_meta in self.function_meta.items()
                 if any(
-                    ports_match(name, meta, port, port_meta)
+                    ports_match(name, meta, port, named(port, port_meta))
                     for port, port_meta in func_meta.get("inputs", {}).items()
                 )
             )
@@ -2648,7 +2654,7 @@ class Controller:
             func
             for func, func_meta in self.function_meta.items()
             if any(
-                ports_match(port, port_meta, name, meta)
+                ports_match(port, named(port, port_meta), name, meta)
                 for port, port_meta in func_meta.get("outputs", {}).items()
             )
         )

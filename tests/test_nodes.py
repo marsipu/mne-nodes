@@ -416,7 +416,7 @@ def test_port_types(nodeviewer, monkeypatch):
             "parameters": {"noise": cov},
         },
         "use_evoked": {"inputs": {"response": {"types": ["evoked"]}}},
-        "any": {"inputs": {"thing": {"accepted_ports": []}}},
+        "any": {"inputs": {"thing": {"types": ["any"]}}},
     }
     for name, meta in functions.items():
         ct.function_meta[name] = expand_function_meta({**meta, "plugin": "test"})

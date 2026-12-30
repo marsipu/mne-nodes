@@ -114,7 +114,9 @@ data types in `types`:
 * Set `"list": true` on an input to always get a list of the data, also of a
   single one. Add `all_conditions` and `all_routes` to get the data of all
   [conditions and routes](#conditions) in it, e.g. for `mne.combine_evoked`.
-* An input with an empty list as `accepted_ports` and no `types` accepts anything.
+* The type `any` fits to everything. Use `"types": ["any"]` for an input accepting any
+  data, or an output whose type isn't known. An empty list as `accepted_ports` only
+  accepts the name of the port.
 
 An argument in both `inputs` and `parameters` takes connected data or a value
 entered in the node, e.g. `trans` a transformation or `"fsaverage"`. The

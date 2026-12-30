@@ -17,7 +17,7 @@ from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 import docstring_parser
 
-from mne_nodes.backend.data_types import CLASS_TYPES, NAMED_TYPES, list_type
+from mne_nodes.backend.data_types import ANY, CLASS_TYPES, NAMED_TYPES, list_type
 from mne_nodes.backend.function_parser import DEFAULT_TYPE_GUIS as default_type_guis
 from mne_nodes.backend.function_parser import TYPE_DEFAULTS as type_defaults
 from mne_nodes.backend.function_parser import (
@@ -373,17 +373,14 @@ class ApiMetadataBuilder:
             if t.lower() not in self.class_types:
                 self.missing_types.setdefault(t, set()).add(name)
         config = {
-            "accepted_ports": []
-            if anything
-            else _accepted_names(
+            "accepted_ports": _accepted_names(
                 name,
                 *self.hard_aliases.get(name.lower(), []),
                 *self._accepted_names_from_types([*single, *contained]),
             ),
             "optional": optional,
+            "types": [ANY] if anything else list(dict.fromkeys(data_types)),
         }
-        if not anything:
-            config["types"] = list(dict.fromkeys(data_types))
         if as_list:
             # Connected data is passed as list, e.g. several evoked
             config.update({"list": True, "all_routes": True})
@@ -1097,6 +1094,7 @@ def _match_ports(
     for objects that no node provides, e.g. Matplotlib axes, are removed.
     """
     provided = {kind for kinds in NAMED_TYPES.values() for kind in kinds}
+    provided.add(ANY)
     containers = {}
     for config in configs.values():
         for name, port in config["outputs"].items():

@@ -170,9 +170,8 @@ def create_parameter_panel(
 
 
 def _accepted_ports(name: str, port_meta: dict) -> list[str]:
-    """Return the names a port can be connected to, an empty list for any."""
-    accepted = port_meta.get("accepted_ports", [name])
-    return [name, *accepted] if accepted else []
+    """Return the names a port can be connected to."""
+    return [name, *port_meta.get("accepted_ports", [])]
 
 
 def port_tooltip(port_meta: dict) -> str:
