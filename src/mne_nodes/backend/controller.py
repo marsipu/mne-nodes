@@ -86,7 +86,9 @@ from mne_nodes.backend.function_conflicts import (
     resolve_function_conflicts,
 )
 from mne_nodes.backend.function_meta import (
+    api_url,
     docstring_descriptions,
+    docstring_overview,
     docstring_summary,
     expand_function_meta,
     is_subjects_dir,
@@ -120,7 +122,9 @@ from mne_nodes.backend.plot_views import (
     is_view,
     plot_nodes,
     type_views,
+    view_function,
     view_meta,
+    view_title,
     view_types,
 )
 from mne_nodes.backend.plugin_package import (
@@ -3923,8 +3927,32 @@ class Controller:
         return next(iter(kinds), None)
 
     def type_views(self, kind: str | None) -> dict[str, str]:
-        """Return the titles of the views of a plot node for a type of data."""
+        """Return the names of the views of a plot node for a type of data."""
         return type_views(kind, self.function_meta)
+
+    def view_title(self, view: str) -> str:
+        """Return a short description of what a view of plot nodes shows."""
+        return view_title(view, self.function_meta)
+
+    def view_tooltip(self, view: str) -> str:
+        """Return the title of a view and the documentation of its function."""
+        meta = view_meta(view, self.function_meta)
+        title = f"<b>{html.escape(self.view_title(view))}</b>"
+        if meta is None:
+            return title
+        function = view_function(meta, self.plugins.get(meta.get("plugin")))
+        name = html.escape(f"{meta.get('module_name') or ''}.{meta['callable_name']}")
+        overview = docstring_overview(function) if function is not None else ""
+        # Qt only limits the width of tooltips by the screen.
+        return (
+            f'<table width="560"><tr><td>{title}<br/><code>{name.lstrip(".")}</code>'
+            f"{overview}</td></tr></table>"
+        )
+
+    def api_url(self, function_name: str) -> str | None:
+        """Return the online documentation of a node made from a package API."""
+        name = CodeGenerator.base_func_name(function_name)
+        return api_url(name, self.get_function_meta(function_name))
 
     def get_description(
         self, function_name: str, parameter_name: str | None = None

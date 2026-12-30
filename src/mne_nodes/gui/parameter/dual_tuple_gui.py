@@ -1,6 +1,8 @@
 from math import log10
 from typing import Any
 
+from qtpy.QtWidgets import QAbstractSpinBox
+
 from mne_nodes.gui.widgets.optional_spinbox import OptionalDoubleSpinBox
 
 from .param import Param, number_row
@@ -31,6 +33,8 @@ class DualTupleGui(Param):
     def _number_field(self, min_val, max_val, step) -> OptionalDoubleSpinBox:
         widget = OptionalDoubleSpinBox(optional=True)
         widget.setDecimals(int(-log10(step)))
+        # The arrow keys still work, but two fields with buttons are too wide.
+        widget.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         widget.setToolTip(
             f"MinValue = {min_val}\nMaxVal = {max_val}\nStep = {step}\nEmpty = None"
         )

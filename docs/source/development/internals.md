@@ -34,7 +34,7 @@ next to mne-nodes; `--script` chooses another one. The registry is written to
 The script also writes the views of the [**plot** node](../user-guide/pipelines.md#plot-data)
 to `src/mne_nodes/resources/mne_plots.json`; `--plot-registry` chooses another path.
 `mne_nodes.backend.plot_config` makes them from all plot functions among the nodes. Its
-tables define the types of data, the titles and the order of the views, functions which
+tables define the types of data, the descriptions and the order of the views, functions which
 show the same as another one, and corrections of inputs. The script prints plot functions
 without a view, e.g. new ones of an MNE release, to be added to these tables.
 

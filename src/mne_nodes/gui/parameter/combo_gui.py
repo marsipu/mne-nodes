@@ -1,12 +1,31 @@
 from collections.abc import Sequence
 from typing import Any
 
+from qtpy.QtCore import QSize
 from qtpy.QtWidgets import QComboBox, QHBoxLayout, QLabel
 
 from mne_nodes.gui.widgets.misc_widgets import ComboBox
 from mne_nodes.logger import logger
 
-from .param import Param, mark_none
+from .param import Param, field_width, mark_none
+
+
+class _ComboField(ComboBox):
+    """Combo box which does not get wider for long options, only its list does."""
+
+    def sizeHint(self) -> QSize:
+        """Return the size of the longest option up to a limit."""
+        hint = super().sizeHint()
+        return QSize(min(hint.width(), field_width(self, 18) + 16), hint.height())
+
+    minimumSizeHint = sizeHint
+
+    def showPopup(self) -> None:
+        """Open the list wide enough for the options."""
+        view = self.view()
+        margin = view.verticalScrollBar().sizeHint().width() + 8
+        view.setMinimumWidth(max(view.sizeHintForColumn(0) + margin, self.width()))
+        super().showPopup()
 
 
 class ComboGui(Param):
@@ -16,7 +35,7 @@ class ComboGui(Param):
     def __init__(self, options: Sequence[str], editable: bool = False, **kwargs: Any):
         super().__init__(**kwargs)
         self.options = list(options)
-        self.param_widget = ComboBox(scrollable=False)
+        self.param_widget = _ComboField(scrollable=False)
         self.param_widget.setEditable(editable)
         self.param_widget.setInsertPolicy(QComboBox.InsertPolicy.InsertAtBottom)
         placeholder = "None" if self.none_select else "Select an option"

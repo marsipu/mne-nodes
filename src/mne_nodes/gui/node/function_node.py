@@ -1,7 +1,7 @@
 from copy import deepcopy
 
-from qtpy.QtCore import QPointF, QSizeF, Qt
-from qtpy.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
+from qtpy.QtCore import QPointF, QSizeF, Qt, QUrl
+from qtpy.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen, QPolygonF
 from qtpy.QtWidgets import (
     QDialog,
     QFrame,
@@ -46,14 +46,14 @@ from mne_nodes.gui.node.base_node import (
 from mne_nodes.gui.node.dataset_switch import DatasetSwitch
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.parameter.condition_gui import ConditionGui
-from mne_nodes.gui.parameter.multitype_gui import MultiTypeGui
 from mne_nodes.gui.parameter.param import align_titles
 from mne_nodes.gui.widget_registry import dialog_parent
 
-# Nodes with more parameters scroll them, at most this high.
+# Nodes showing more parameters scroll them, at most this high.
 _SCROLL_PARAMETERS = 8
 _MAX_PANEL_HEIGHT = 320
-# Name of the button showing rarely needed parameters
+# Names of the scrolled parameters and the button showing more of them
+SCROLLED_PARAMETERS = "scrolledParameters"
 MORE_PARAMETERS = "moreParameters"
 
 
@@ -63,20 +63,46 @@ def _set_changed(frame: QFrame, changed: bool) -> None:
 
 
 def _more_button(frames: list[QFrame]) -> QToolButton:
-    """Return a button to show the rows of rarely needed parameters."""
+    """Return a button to show and hide the rows of further parameters."""
     button = QToolButton()
     button.setObjectName(MORE_PARAMETERS)
     button.setCheckable(True)
-    button.setText(f"{len(frames)} more parameters")
-    button.setToolTip("Show or hide the parameters which are rarely needed")
+    button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    button.setToolTip(
+        "Settings > Node Editor defines how many parameters a node shows at first."
+    )
 
     def show_frames(visible):
+        button.setText("Show fewer" if visible else f"Show {len(frames)} more")
+        button.setArrowType(Qt.ArrowType.UpArrow if visible else Qt.ArrowType.DownArrow)
         for frame in frames:
             frame.setVisible(visible)
 
     button.toggled.connect(show_frames)
     show_frames(False)
     return button
+
+
+def _further_parameters(ct, node_name: str, parameters: dict) -> list[str]:
+    """Return the parameters to hide behind a button.
+
+    The first parameters are shown up to the number in the settings, without those
+    marked as ``advanced``. Changed parameters are always shown.
+    """
+    settings = getattr(ct, "settings", None)
+    limit = settings.get("shown_parameters") if settings else "all"
+    if limit == "all":
+        return []
+    names = [name for name, meta in parameters.items() if not meta.get("advanced")]
+    first = names[: int(limit)]
+    hidden = [
+        name
+        for name in parameters
+        if name not in first
+        and repr(ct.parameter(name, node_name)) == repr(ct.get_default(name, node_name))
+    ]
+    # The button needs as much space as a single parameter.
+    return hidden if len(hidden) > 1 else []
 
 
 def create_parameter_panel(
@@ -116,8 +142,7 @@ def create_parameter_panel(
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(2)
     guis, frames = {}, {}
-    # Rarely needed parameters, shown with a button unless they are changed
-    hidden = []
+    parameters = {}
     for param_name, param_kwargs in func_meta["parameters"].items():
         if is_subjects_dir(param_name):
             # Set for the dataset in the BIDS menu
@@ -128,13 +153,13 @@ def create_parameter_panel(
         if param_name == VIEW and func_meta.get("plot_node"):
             # Chosen at the top of the node
             continue
+        parameters[param_name] = param_kwargs
+    hidden = _further_parameters(ct, node_name, parameters)
+    for param_name, param_kwargs in parameters.items():
         param_kwargs = deepcopy(param_kwargs)
         # An input can replace the parameter, see PlotNode.
         param_kwargs.pop("replaced_by", None)
-        if param_kwargs.pop("advanced", False):
-            value = ct.parameter(param_name, node_name)
-            if repr(value) == repr(ct.get_default(param_name, node_name)):
-                hidden.append(param_name)
+        param_kwargs.pop("advanced", None)
         param_kwargs["groupbox_layout"] = False
         param_kwargs["description"] = ct.get_description(node_name, param_name)
         gui = getattr(parameter, param_kwargs.pop("gui"))
@@ -157,18 +182,29 @@ def create_parameter_panel(
             lambda _value, name=param_name: on_changed(name)
         )
     parameter.align_titles(guis.values())
+    scroll = scroll and len(guis) > _SCROLL_PARAMETERS
+    if not scroll and not hidden:
+        return content, guis, frames
+    panel = QWidget()
+    panel.setObjectName("parameterPanel")
+    panel_layout = QVBoxLayout(panel)
+    panel_layout.setContentsMargins(0, 0, 0, 0)
+    panel_layout.setSpacing(2)
+    if scroll:
+        scroll_area = QScrollArea()
+        scroll_area.setObjectName(SCROLLED_PARAMETERS)
+        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll_area.setWidget(content)
+        content = scroll_area
+    panel_layout.addWidget(content)
     if hidden:
-        layout.addWidget(
+        # Below the scrolled parameters, so that it can always be reached
+        panel_layout.addWidget(
             _more_button([frames[name] for name in hidden]),
             alignment=Qt.AlignmentFlag.AlignLeft,
         )
-    if not scroll or len(guis) <= _SCROLL_PARAMETERS:
-        return content, guis, frames
-    panel = QScrollArea()
-    panel.setObjectName("parameterPanel")
-    panel.setWidgetResizable(True)
-    panel.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    panel.setWidget(content)
     return panel, guis, frames
 
 
@@ -412,11 +448,12 @@ class FunctionNode(BaseNode):
         for port in self.inputs:
             self._update_entered(port)
         for gui in self.parameter_guis.values():
-            if isinstance(gui, MultiTypeGui):
-                gui.typeChanging.connect(self._parameter_type_changing)
-        more = self.param_box.findChild(QToolButton, MORE_PARAMETERS)
-        if more is not None:
-            more.toggled.connect(lambda: self._parameter_type_changing(False))
+            gui.sizeChanging.connect(self._parameters_resizing)
+        if (more := self._more_button()) is not None:
+            more.toggled.connect(lambda: self._parameters_resizing(False))
+
+    def _more_button(self) -> QToolButton | None:
+        return self.param_box.findChild(QToolButton, MORE_PARAMETERS)
 
     def set_dataset(self, ct) -> None:
         """Show the parameters for another dataset, given by its controller."""
@@ -482,11 +519,26 @@ class FunctionNode(BaseNode):
 
     def replace_parameters(self) -> None:
         """Show the parameters of the current metadata instead of the previous ones."""
+        previous = self._more_button()
+        expanded = previous is not None and previous.isChecked()
         self.widgets.remove(self.param_proxy)
         self.remove_proxy(self.param_proxy)
         self._create_parameters()
         self._enable_parameters()
+        if expanded and (more := self._more_button()) is not None:
+            more.setChecked(True)
         self.set_compact(self._compact)
+
+    def update_shown_parameters(self) -> None:
+        """Show as many parameters as the settings define."""
+        changed = [
+            name
+            for name, frame in self.parameter_frames.items()
+            if frame.property("changed")
+        ]
+        self.replace_parameters()
+        for name in changed:
+            self.set_parameter_dirty(name, True)
 
     def _add_files_button(self, checked: bool) -> None:
         """Add a button to run a node again whose files are up to date."""
@@ -710,23 +762,25 @@ class FunctionNode(BaseNode):
     def _fit_parameters(self) -> None:
         """Size the parameters to their contents in the current style and font."""
         align_titles(self.parameter_guis.values())
-        panel = self.param_box
-        if isinstance(panel, QScrollArea):
-            invalidate_layouts(panel)
-            hint = panel.widget().sizeHint()
-            scrollbar = panel.verticalScrollBar().sizeHint().width()
-            panel.setFixedSize(
+        scroll_area = self.param_box.findChild(QScrollArea, SCROLLED_PARAMETERS)
+        if scroll_area is not None:
+            invalidate_layouts(scroll_area)
+            hint = scroll_area.widget().sizeHint()
+            scrollbar = scroll_area.verticalScrollBar().sizeHint().width()
+            scroll_area.setFixedSize(
                 hint.width() + scrollbar, min(hint.height(), _MAX_PANEL_HEIGHT)
             )
 
-    def _parameter_type_changing(self, changing: bool) -> None:
-        """Fit the node to a parameter of another type without moving other nodes."""
+    def _parameters_resizing(self, changing: bool) -> None:
+        """Fit the node to changed parameter widgets without moving other nodes."""
         self._drawing = True
         if changing:
             return
         try:
             self._fit_parameters()
             invalidate_layouts(self.param_box)
+            # Otherwise, the previous minimum size keeps the node from shrinking.
+            self.param_box.layout().activate()
             self.param_proxy.updateGeometry()
             self.param_proxy.resize(QSizeF(self.param_box.sizeHint()))
         finally:
@@ -1044,8 +1098,16 @@ class FunctionNode(BaseNode):
             _set_changed(frames[parameter_name], dirty)
 
     def mouseDoubleClickEvent(self, event):
-        """Open the function in its plugin, editable for local plugin sources."""
+        """Open the documentation or the code of the function.
+
+        Functions of a package open in its online documentation if its address is known,
+        others in their plugin, editable for local plugin sources.
+        """
         super().mouseDoubleClickEvent(event)
+        if url := self.ct.api_url(self.name):
+            if not QDesktopServices.openUrl(QUrl(url)):
+                raise_user_attention(f"Could not open {url}.", message_type="info")
+            return
         plugin_name = self.ct.get_plugin_from_function(self.name)
         try:
             function = self.ct.get_function_source(self.name)
