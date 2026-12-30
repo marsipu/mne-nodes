@@ -1,7 +1,33 @@
-# Report a problem
+# Errors
 
-When something fails, a dialog shows the error. Errors of a running pipeline
-appear in the console.
+## When a node fails
+
+A run continues after an error with everything the error doesn't affect:
+
+* Nodes that need the result of the failed node are skipped. Other branches of the
+  pipeline run for the same recording.
+* The other recordings are processed.
+* Nodes of a group are skipped if they need a missing result of one of its
+  recordings. They are not computed with fewer recordings.
+
+The console shows each error where it occurs. As soon as there is one, a button in
+the status bar below the output, e.g. **1 error, 2 skipped**, opens the error
+overview, which is also part of the
+[overview of the run](pipelines.md#see-the-results-of-a-run) when it ended. It lists
+all failed and skipped nodes with their recording and the reason.
+Select a row to see the full traceback. If you run the pipeline script in a terminal,
+the overview is printed at the end and the script ends with exit code 1.
+
+Fix the problem and choose **Run** again: results that were saved are up to date, so
+only what is missing runs.
+
+To stop at the first error instead, disable **Continue after errors** in the
+**Pipeline** tab of the [settings](settings.md). Notebooks always stop at the cell with
+the error.
+
+## Report a problem
+
+When something fails in mne-nodes itself, a dialog shows the error.
 
 ![The error dialog with a traceback and the report buttons](../_static/screenshots/linux/error-dialog.png#only-light)
 ![The error dialog with a traceback and the report buttons](../_static/screenshots/linux/error-dialog-dark.png#only-dark)

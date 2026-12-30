@@ -1,5 +1,6 @@
 """FreeSurfer subject import and isolated native/WSL execution."""
 
+import json
 import os
 import pickle
 import re
@@ -13,13 +14,43 @@ from contextlib import suppress
 from dataclasses import dataclass
 from inspect import getmodule, unwrap
 from pathlib import Path, PureWindowsPath
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from typing import Any
 
 from mne_nodes import iswin
 from mne_nodes.backend.execution import WorkerSignals
+from mne_nodes.backend.function_meta import expand_plugin_config
 from mne_nodes.backend.plugin_package import plugin_source_is_installed
 from mne_nodes.logger import logger
+
+NODES_PATH = Path(__file__).parents[1] / "resources" / "freesurfer_nodes.json"
+# Images and surfaces shown in FreeView, with their options
+_FREEVIEW_VOLUMES = {
+    "mri/T1.mgz": "",
+    "mri/aseg.mgz": ":colormap=lut:opacity=0.4:visible=0",
+}
+_FREEVIEW_SURFACES = {
+    "surf/lh.white": ":edgecolor=yellow",
+    "surf/rh.white": ":edgecolor=yellow",
+    "surf/lh.pial": ":edgecolor=red",
+    "surf/rh.pial": ":edgecolor=red",
+    "bem/inner_skull.surf": ":color=blue:edgecolor=blue",
+    "bem/outer_skull.surf": ":color=cyan:edgecolor=cyan",
+    "bem/outer_skin.surf": ":color=255,170,127:edgecolor=255,170,127",
+}
+
+
+def freesurfer_nodes() -> dict[str, dict]:
+    """Return the metadata of the built-in FreeSurfer nodes.
+
+    They keep the name of the former plugin ``freesurfer``, so results saved with
+    it stay valid.
+    """
+    nodes = expand_plugin_config(json.loads(NODES_PATH.read_text(encoding="utf-8")))
+    return {
+        name: {**meta, "plugin": "freesurfer", "builtin": True}
+        for name, meta in nodes.items()
+    }
 
 
 def is_freesurfer_subject(path: Path) -> bool:
@@ -114,6 +145,30 @@ def import_freesurfer_subjects(
     return imported
 
 
+def delete_freesurfer_subjects(
+    subjects: list[str],
+    subjects_dir: Path,
+    *,
+    worker_signals: WorkerSignals | None = None,
+) -> None:
+    """Delete subjects from a subjects directory, but not the targets of links.
+
+    Each subject is moved away first, so that a subject with files in use is kept
+    as a whole and no partial subject is left behind.
+    """
+    paths = [subjects_dir / subject for subject in subjects]
+    for path in paths:
+        if path.parent != subjects_dir or not is_freesurfer_subject(path):
+            raise ValueError(f"Not a FreeSurfer subject: {path}")
+    worker_signals = worker_signals or WorkerSignals()
+    worker_signals.pgbar_max.emit(len(paths))
+    for number, path in enumerate(paths, 1):
+        worker_signals.pgbar_text.emit(f"Deleting FreeSurfer subject: {path.name}")
+        with TemporaryDirectory(prefix=".mne-nodes-delete-", dir=subjects_dir) as trash:
+            path.rename(Path(trash) / path.name)
+        worker_signals.pgbar_n.emit(number)
+
+
 _DISCOVER = r"""
 set -e
 python=$1
@@ -165,6 +220,20 @@ fi
 printf 'MNE_NODES_PYTHON=%s\n' "$python"
 """
 
+# mri_convert needs a valid license, unlike e.g. mri_info or recon-all -version.
+_TEST = r"""
+export FREESURFER_HOME=$1
+source "$FREESURFER_HOME/SetUpFreeSurfer.sh" >/dev/null 2>&1
+for volume in "$FREESURFER_HOME"/subjects/sample-001.mgz \
+    "$FREESURFER_HOME"/average/mni305.cor.mgz \
+    "$FREESURFER_HOME"/subjects/fsaverage/mri/brainmask.mgz; do
+    if [ -f "$volume" ]; then break; fi
+done
+folder=$(mktemp -d) || exit 1
+trap 'rm -rf "$folder"' EXIT
+mri_convert "$volume" "$folder/test.mgz" >&2
+"""
+
 _SETUP = r"""
 set -e
 export FREESURFER_HOME=$1
@@ -183,6 +252,14 @@ class FreeSurferRuntime:
     fs_path: str
     python: str | None
     distribution: str | None = None
+
+
+@dataclass(frozen=True)
+class FreeSurferCheck:
+    """A found FreeSurfer and the error of a test command, empty if it works."""
+
+    runtime: FreeSurferRuntime
+    error: str = ""
 
 
 def _wsl_prefix(distribution: str | None) -> list[str]:
@@ -230,11 +307,38 @@ def discover_freesurfer(distribution: str | None = None) -> FreeSurferRuntime:
     return FreeSurferRuntime(fields["FS"], fields.get("PYTHON") or None, distribution)
 
 
+def check_freesurfer(distribution: str | None = None) -> FreeSurferCheck:
+    """Find FreeSurfer and run a short command, which fails without a license.
+
+    The command converts a volume of FreeSurfer to a temporary file.
+    """
+    runtime = discover_freesurfer(distribution)
+    prefix = _wsl_prefix(distribution) if iswin else []
+    try:
+        _capture([*prefix, "bash", "-lic", _TEST, "mne-nodes", runtime.fs_path])
+    except RuntimeError as error:
+        return FreeSurferCheck(runtime, str(error))
+    return FreeSurferCheck(runtime)
+
+
 def _linux_path(value: str | Path, distribution: str | None) -> str:
     text = str(value)
     if PureWindowsPath(text).is_absolute():
         return _capture([*_wsl_prefix(distribution), "wslpath", "-a", "-u", text])
     return text
+
+
+class ExternalError(RuntimeError):
+    """An error of a function or command that ran in its own process.
+
+    ``traceback`` is that of the other process. The traceback of this process only
+    shows how mne-nodes started it.
+    """
+
+    def __init__(self, error: str, traceback: str = ""):
+        super().__init__(f"{traceback}{error}".rstrip())
+        self.error = error.rstrip()
+        self.traceback = traceback
 
 
 def stream_subprocess(command: Sequence[str], *, new_session: bool = False) -> None:
@@ -289,6 +393,15 @@ def run_freesurfer_subprocess(
     if isinstance(command, (str, bytes)) or not command:
         raise ValueError("Command must be a nonempty argument sequence, not a string.")
     runtime = runtime or discover_freesurfer(distribution=distribution)
+    stream_subprocess(
+        _freesurfer_command(command, subjects_dir, runtime), new_session=True
+    )
+
+
+def _freesurfer_command(
+    command: Sequence[str | Path], subjects_dir: str | Path, runtime: FreeSurferRuntime
+) -> list[str]:
+    """Return the argv running a command after FreeSurfer was set up."""
     argv = [str(arg) for arg in command]
     directory = str(subjects_dir)
     prefix = []
@@ -296,19 +409,65 @@ def run_freesurfer_subprocess(
         prefix = _wsl_prefix(runtime.distribution)
         directory = _linux_path(directory, runtime.distribution)
         argv = [_linux_path(arg, runtime.distribution) for arg in argv]
-    stream_subprocess(
-        [
-            *prefix,
-            "bash",
-            "-lic",
-            _SETUP,
-            "mne-nodes",
-            runtime.fs_path,
-            directory,
-            *argv,
-        ],
-        new_session=True,
+    return [
+        *prefix,
+        "bash",
+        "-lic",
+        _SETUP,
+        "mne-nodes",
+        runtime.fs_path,
+        directory,
+        *argv,
+    ]
+
+
+def freeview_command(
+    subject: str, subjects_dir: Path, distribution: str | None = None
+) -> list[str]:
+    """Return the FreeView command for the existing images of a subject."""
+    folder = subjects_dir / subject
+    root = _linux_path(subjects_dir, distribution) if iswin else subjects_dir
+    command = ["freeview"]
+    for flag, files in (("-v", _FREEVIEW_VOLUMES), ("-f", _FREEVIEW_SURFACES)):
+        found = [
+            f"{root}/{subject}/{name}{options}"
+            for name, options in files.items()
+            if (folder / name).is_file()
+        ]
+        if found:
+            command += [flag, *found]
+    if len(command) == 1:
+        raise FileNotFoundError(f"The subject {subject} has no images to show.")
+    return command
+
+
+def start_freeview(
+    subject: str, subjects_dir: Path, distribution: str | None = None
+) -> subprocess.Popen:
+    """Open a subject in FreeView without waiting until its window is closed.
+
+    Raises a RuntimeError with the output if FreeView ends with an error at once.
+    """
+    runtime = discover_freesurfer(distribution)
+    command = _freesurfer_command(
+        freeview_command(subject, subjects_dir, distribution), subjects_dir, runtime
     )
+    with TemporaryFile("w+", encoding="utf-8", errors="replace") as output:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=not iswin,
+            creationflags=subprocess.CREATE_NO_WINDOW if iswin else 0,
+        )
+        with suppress(subprocess.TimeoutExpired):
+            if process.wait(timeout=5):
+                output.seek(0)
+                raise RuntimeError(
+                    f"FreeView could not be opened:\n{output.read().strip()}"
+                )
+    return process
 
 
 def run_freesurfer_function(
@@ -325,7 +484,7 @@ def run_freesurfer_function(
     require compatible child dependencies. Qt objects, closures and live GUI
     state must not be passed.
     """
-    from mne_nodes.backend._freesurfer_worker import PathPickler
+    from mne_nodes.backend._freesurfer_worker import ERROR_FILE, PathPickler
 
     function = unwrap(function)
     if "<locals>" in function.__qualname__:
@@ -371,18 +530,23 @@ def run_freesurfer_function(
             PathPickler(stream, translate).dump(
                 (function.__module__, function.__qualname__, translate_values(kwargs))
             )
-        run_freesurfer_subprocess(
-            [
-                runtime.python,
-                "-u",
-                worker,
-                request,
-                response,
-                "wsl" if iswin else "native",
-                import_root,
-            ],
-            subjects_dir,
-            runtime=runtime,
-        )
+        command = [
+            runtime.python,
+            "-u",
+            worker,
+            request,
+            response,
+            "wsl" if iswin else "native",
+            import_root,
+        ]
+        try:
+            run_freesurfer_subprocess(command, subjects_dir, runtime=runtime)
+        except subprocess.CalledProcessError:
+            error_path = response.with_name(ERROR_FILE)
+            if not error_path.is_file():
+                # E.g. the environment could not be set up or Python crashed.
+                raise
+            error = json.loads(error_path.read_text(encoding="utf-8"))
+            raise ExternalError(**error) from None
         with response.open("rb") as stream:
             return pickle.load(stream)

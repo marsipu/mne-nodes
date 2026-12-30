@@ -1,5 +1,6 @@
 import builtins
 import keyword
+from typing import ClassVar
 
 import darkdetect
 from qtpy.QtCore import QEvent, QRect, QRegularExpression, QSize, Qt, Signal
@@ -16,7 +17,8 @@ from qtpy.QtGui import (
 from qtpy.QtWidgets import QPlainTextEdit, QTextEdit, QToolTip, QWidget
 
 from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.gui_theme import code_font
+from mne_nodes.backend.traceback_parts import traceback_parts
+from mne_nodes.gui.gui_theme import code_font, theme_color
 
 # Color palettes for the syntax highlighter, inspired by common editor themes.
 HIGHLIGHT_COLORS = {
@@ -190,6 +192,33 @@ class PythonHighlighter(QSyntaxHighlighter):
             skip = next_match.capturedLength()
 
         return self.currentBlockState() == state
+
+
+class TracebackHighlighter(PythonHighlighter):
+    """Highlights the files, lines, code and message of a Python traceback."""
+
+    _COLORS: ClassVar = {
+        "file": "string",
+        "line": "number",
+        "function": "definition",
+        "header": "comment",
+    }
+
+    def highlightBlock(self, text):
+        parts = traceback_parts(text)
+        if not parts:
+            super().highlightBlock(text)
+        # Code is only shown in part, so strings don't continue in the next line.
+        self.setCurrentBlockState(self._STATE_NONE)
+        for start, end, kind in parts:
+            if kind in self._COLORS:
+                fmt = self._format(self._COLORS[kind])
+            else:
+                fmt = QTextCharFormat()
+                fmt.setForeground(QColor(theme_color("danger")))
+                if kind == "error":
+                    fmt.setFontWeight(QFont.Weight.Bold)
+            self.setFormat(start, end - start, fmt)
 
 
 class _LineNumberArea(QWidget):

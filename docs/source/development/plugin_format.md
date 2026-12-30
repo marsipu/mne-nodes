@@ -33,6 +33,52 @@ with a value matching its widget, e.g. an empty list for a `LabelGui`. Descripti
 functions and parameters are read from the docstring, unless a `description`
 is given.
 
+## Plot functions
+
+Plot nodes have an additional output **figures** and buttons to
+[save and show their plots](../user-guide/derivatives.md#save-plots). mne-nodes adds them
+if the name of the function contains "plot", or if the name or an accepted port of one of
+its outputs is `fig`, `figs`, `figure` or `brain`. If this is wrong for a function, set
+`"plot"` to `true` or `false` in its configuration. The function needs no parameters for
+saving and showing its plots. Commands, functions with `uses_freesurfer` and functions
+with an own output `figures` are never plot nodes.
+
+A plot function can return its figure, but should not list it in `outputs`. The output
+**figures** works for reports of recordings and groups and for all kinds of plots, while a
+figure as an output of its own can't be saved for later runs. Only add one if later nodes
+change the plot, e.g. add labels to a `brain`. If "plot" is in the name of the function,
+its node [hides such outputs](../user-guide/derivatives.md#figure-outputs) until they are
+needed. If you remove it from an existing plugin,
+pipelines lose the connections to it.
+
+### Views of the plot node
+
+Instead of adding a plot node of its own, a plot function should become a view of the
+[**plot** node](../user-guide/pipelines.md#plot-data), so users find it with their data:
+
+```json
+"plot_spikes": {
+    "inputs": {"evoked": {}, "spikes": {"optional": true}},
+    "parameters": {"color": {"gui": "StringGui", "default": "red"}},
+    "plot_for": "evoked",
+    "view": "Spikes"
+}
+```
+
+`plot_for` is the name of a port, or a list of names, whose data the view shows. This can
+be data of MNE-Python, e.g. `evoked` or `stc`, or the name of an output of the plugin,
+which the **plot** node then accepts as a new type of data. The data is passed to the
+input with this name, or to the first input if none has it. `view` is the title of the
+view, by default the name of the function.
+
+Parameters with `"advanced": true` are behind a button in the node until they are
+changed. This works for all nodes.
+
+A function with `plot_for` is not listed as a node of its own. Existing pipelines with its
+node keep working. Leave out `plot_for` if you need a separate node.
+
+## Names and ports
+
 Names must resolve to callables exposed by the plugin. Widget names refer to
 classes exported by `mne_nodes.gui.parameter`. Accepted port aliases express
 connection compatibility. An input is required unless `"optional": true` is
@@ -69,6 +115,39 @@ to the file path (and the data for writing). Plugin functions used this way are
 not offered as nodes. `suffix` and `extension` set the BIDS suffix and file
 extension of the saved file. Suffixes are alphanumeric following BIDS, so
 `noise_cov` becomes `noisecov`.
+
+### Files and folders
+
+`PathGui` lets the user choose a folder if the name of the parameter ends with
+`dir`, `directory` or `folder`, e.g. `output_dir`, and a file otherwise. Set
+`"pick_mode"` to `"directory"` or `"file"` to change this.
+
+A parameter for the FreeSurfer directory, `subjects_dir` or e.g.
+`fs_subjects_dir`, is not shown in the node. mne-nodes passes the
+[directory of the dataset](../user-guide/freesurfer.md#use-existing-reconstructions).
+
+### Use several CPU cores
+
+If a function can use several cores, give it the parameter `n_jobs` with the
+default `None` and pass it on, instead of setting a number in the code:
+
+```python
+def filter_raw(raw, highpass=1, lowpass=30, n_jobs=None):
+    """Filter the recording."""
+    return raw.filter(highpass, lowpass, n_jobs=n_jobs)
+```
+
+```json
+"n_jobs": {"gui": "IntGui", "default": null, "none_select": true}
+```
+
+mne-nodes replaces `None` with the cores available to the recording if
+[recordings run in parallel](../user-guide/pipelines.md#run-recordings-in-parallel)
+or the CPU cores are limited. That number is not recorded with the results, so
+they stay up to date when it changes. An `n_jobs` set in the code is limited to
+the same cores if the function uses joblib, like those of MNE-Python and
+scikit-learn, but it can't use more cores when they are free. Other ways to
+start processes or threads are only limited through the parameter.
 
 ### Conditions
 

@@ -173,6 +173,28 @@ def _replace(importer, old, new, count=-1):
     editor.setPlainText(editor.toPlainText().replace(old, new, count))
 
 
+def test_returned_figures_are_no_outputs(qtbot, importer_input):
+    """Figures of plot functions only become outputs if they were configured."""
+    code = (
+        "def plot_raw(raw):\n    fig = raw.plot()\n    return fig\n\n\n"
+        "def plot_mean(raw):\n    mean, fig = raw\n    return mean, fig\n\n\n"
+        "def make_fig(raw):\n    fig = raw.plot()\n    return fig\n"
+    )
+    importer = FunctionImporter(code=code)
+    qtbot.addWidget(importer)
+
+    def outputs():
+        return {name: list(c["outputs"]) for name, c in importer.func_config.items()}
+
+    others = {"plot_mean": ["mean", "fig"], "make_fig": ["fig"]}
+    assert outputs() == {"plot_raw": [], **others}
+    importer.func_config["plot_raw"]["outputs"]["fig"] = {"accepted_ports": ["fig"]}
+    importer.reanalyze()
+    assert outputs() == {"plot_raw": ["fig"], **others}
+    importer.func_config.clear()
+    importer.close()
+
+
 def test_optional_input_reanalysis(qtbot, importer_input):
     """Reanalysis keeps configured argument categories and parameter GUIs."""
     importer = FunctionImporter(code=CODE)
@@ -654,6 +676,29 @@ def test_explicit_package_api_import(
         parse_api_placeholders("# mne-nodes: selected_api:Data.*\n"), "x"
     )
     assert set(skipped) == {"selected_api:Data.create"}
+
+
+def test_functions_needing_freesurfer_are_detected():
+    """Only functions that never work without FreeSurfer run in its environment."""
+    configs, _ = generate_api_configs(
+        parse_api_placeholders(
+            "# mne-nodes: mne.bem:make_watershed_bem\n"
+            "# mne-nodes: mne.bem:make_scalp_surfaces\n"
+            "# mne-nodes: mne:create_default_subject\n"
+            # Needs it for one of its methods
+            "# mne-nodes: mne:decimate_surface\n"
+            "# mne-nodes: mne:make_bem_model\n"
+        ),
+        "x",
+    )
+    assert {name for name in configs if configs[name].get("uses_freesurfer")} == {
+        "make_watershed_bem",
+        "make_scalp_surfaces",
+        "create_default_subject",
+    }
+    # Following nodes get the subject.
+    assert list(configs["make_watershed_bem"]["outputs"]) == ["subject"]
+    assert "subject" in configs["make_watershed_bem"]["inputs"]
 
 
 def test_mne_api_generation_keeps_io_registry(tmp_path):

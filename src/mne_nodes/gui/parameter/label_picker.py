@@ -2,10 +2,14 @@
 
 import mne
 import numpy as np
+from mne.viz.ui_events import subscribe
 
 
 class LabelPicker(mne.viz.Brain):
     """Show the labels of a subject on the brain and report clicks on them.
+
+    The labels are an annotation of the brain, which shows their names under the
+    mouse. Clicks are the same ``vertex_select`` events as in brains with data.
 
     Parameters
     ----------
@@ -33,95 +37,86 @@ class LabelPicker(mne.viz.Brain):
         # Labels which can be picked and those shown as selected, by name
         self._pickable = {}
         self._shown = set()
-        self.add_text(0, 0.9, "", color="w", font_size=14, name="title")
+        self.add_text(0, 0.9, "", name="title")
         self._init_picking()
+
+    def _init_picking(self):
+        """Publish clicks as events. MNE only does this for brains with data."""
+        self.show_traces = True
+        self._picked_points = {}
+        self.act_data_smooth = {hemi: (True, None) for hemi in self._hemis}
+        self._mouse_no_mvt = -1
+        self._renderer._update_picking_callback(
+            self._on_mouse_move,
+            self._on_button_press,
+            self._on_button_release,
+            self._on_pick,
+        )
+        subscribe(self, "vertex_select", self._vertex_selected)
+
+    def _vertex_selected(self, event):
+        """Report the label at a vertex, the smallest of overlapping ones."""
+        labels = [
+            label
+            for label in self._pickable.values()
+            if label.hemi == event.hemi and event.vertex_id in label.vertices
+        ]
+        if labels:
+            self.clicked(min(labels, key=lambda label: len(label.vertices)).name)
 
     def set_labels(self, title, labels):
         """Show the borders of *labels*, none of them selected."""
-        self.remove_labels()
-        self._shown.clear()
+        self.show_selected(())
         self._pickable = {label.name: label for label in labels}
-        for hemi in self._hemis:
-            # A click picks the smallest of overlapping labels.
-            hemi_labels = sorted(
-                (label for label in labels if label.hemi == hemi),
-                key=lambda label: len(label.vertices),
-                reverse=True,
-            )
-            self._vertex_to_label_id[hemi] = np.full(len(self.geo[hemi].coords), -1)
-            self._annotation_labels[hemi] = hemi_labels
-            for idx, label in enumerate(hemi_labels):
-                self._vertex_to_label_id[hemi][label.vertices] = idx
-            self._add_borders(hemi, hemi_labels)
-        self._actors["text"]["title"].SetInput(
-            f"Subject={self.subject}, {title}\nClick on labels to select them"
+        # The last of overlapping labels is on top.
+        shown = sorted(labels, key=lambda label: len(label.vertices), reverse=True)
+        shown = [self._annotation_label(label) for label in shown]
+        shown += [self._remaining_vertices(hemi, labels) for hemi in self._hemis]
+        self.add_annotation(
+            [label for label in shown if len(label.vertices)], color="k", alpha=0.75
         )
-        self._renderer._update()
+        self.remove_text("title")
+        text = f"Subject={self.subject}, {title}\nClick on labels to select them"
+        self.add_text(0, 0.9, text, color="w", font_size=14, name="title")
 
-    def _add_borders(self, hemi, labels):
-        """Draw all borders as one overlay, since each overlay slows down others."""
-        faces = self.geo[hemi].faces
-        is_border = np.zeros(len(self.geo[hemi].coords), dtype=bool)
-        for label in labels:
-            inside = np.zeros(len(is_border), dtype=bool)
-            inside[label.vertices] = True
-            corners = inside[faces].sum(axis=1)
-            is_border[faces[(corners > 0) & (corners < 3)]] = True
-        vertices = np.flatnonzero(is_border)
-        if len(vertices):
-            borders = mne.Label(vertices, hemi=hemi, name=f"borders-{hemi}")
-            self.add_label(borders, color="k", alpha=0.75)
+    def _annotation_label(self, label):
+        """Return a copy with a color, as annotations need one and change labels."""
+        return mne.Label(
+            label.vertices,
+            hemi=label.hemi,
+            name=label.name,
+            subject=self.subject,
+            color=label.color or "crimson",
+        )
+
+    def _remaining_vertices(self, hemi, labels):
+        """Return a label of all other vertices, which can't be picked.
+
+        The annotation would show the name of another label there.
+        """
+        used = [label.vertices for label in labels if label.hemi == hemi]
+        vertices = np.arange(len(self.geo[hemi].coords))
+        if used:
+            vertices = np.setdiff1d(vertices, np.concatenate(used))
+        return mne.Label(
+            vertices, hemi=hemi, name="No label", subject=self.subject, color="black"
+        )
 
     def show_selected(self, names):
         """Fill the labels in *names* and no others."""
         names = self._pickable.keys() & set(names)
-        # Private before MNE 1.13
-        meshes = getattr(self, "layered_meshes", None) or self._layered_meshes
-        for name in self._shown - names:
-            meshes[self._pickable[name].hemi].remove_overlay(name)
+        if self._shown - names:
+            self.remove_labels()
+            self._shown = set()
         for name in names - self._shown:
             self.add_label(self._pickable[name], borders=False)
         self._shown = names
-        self._renderer._update()
 
-    def _init_picking(self):
-        from vtkmodules.vtkCommonCore import vtkCommand
-        from vtkmodules.vtkRenderingCore import vtkCellPicker
-
-        self._label_picker = vtkCellPicker()
-        self._press_position = None
-        add_obs = self._renderer.plotter.iren.add_observer
-        add_obs(vtkCommand.LeftButtonPressEvent, self._mouse_pressed)
-        add_obs(vtkCommand.EndInteractionEvent, self._mouse_released)
-
-    def _mouse_pressed(self, interactor, _event):
-        self._press_position = interactor.GetEventPosition()
-
-    def _mouse_released(self, interactor, _event):
-        """Pick a label by a click, but not by rotating the brain."""
-        position = interactor.GetEventPosition()
-        if position != self._press_position:
-            return
-        renderer = self.plotter.iren.interactor.FindPokedRenderer(*position)
-        if self._label_picker.Pick(*position, 0, renderer):
-            self._pick_label(np.array(self._label_picker.GetPickPosition()))
-
-    def _pick_label(self, position):
-        """Report the label at a position on the surface and show its name."""
-        distances = {
-            hemi: np.linalg.norm(self.geo[hemi].coords - position, axis=1)
-            for hemi in self._hemis
-        }
-        hemi = min(distances, key=lambda name: distances[name].min())
-        label_id = self._vertex_to_label_id[hemi][distances[hemi].argmin()]
-        if label_id == -1:
-            return
-        label = self._annotation_labels[hemi][label_id]
-        self.clicked(label.name)
-
-        if "label" in self._actors["text"]:
-            self.remove_text("label")
-        self.add_text(0, 0.05, label.name, color="w", font_size=12, name="label")
+    def show_surface(self, surface):
+        """Show another surface. The labels need to be set again."""
+        # MNE warns that labels could be misplaced afterwards.
+        self.show_selected(())
+        self.set_surf(surface)
 
     def isclosed(self):
         """Whether the window was closed, also by the user."""

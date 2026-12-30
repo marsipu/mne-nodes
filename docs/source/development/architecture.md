@@ -82,6 +82,112 @@ flowchart LR
 4. `backend.execution` also provides workers for background GUI operations;
    their signals report results, errors, progress, and cooperative cancellation.
 
+### Parallel recordings
+
+With parallel recordings enabled, `backend.parallel_run` starts worker
+processes that execute the same generated script. `Pipeline.recordings` lets each
+worker claim recordings one by one, while the run itself waits and shows their
+output. `Pipeline.groups` yields groups only in the run itself. The processes
+communicate through a temporary folder, which also holds the results of
+subject-level nodes, computed once and shared. Workers end with the run, also if it
+is killed.
+
+### Run status
+
+`backend.run_status.RunStatus` describes the progress of a run. It sends each change
+as a line of JSON between `\x1e` characters if the output is read by the app, which
+`gui.console` takes out of the output and shows in a `RunStatusBar`. Workers send
+theirs to the run in the same way. In a terminal, `rich` shows progress bars instead.
+
+Further messages of this kind have a single key: `run_item` is the result of a finished
+recording or group, `run_error` an [error](#errors) and `run_output` new output of a
+worker, which the app shows in a `ProcessOutputDialog`. A `RunView` collects them for each
+run and shows them in a `RunOverview` when its process ended.
+
+### Errors
+
+If a node fails, `backend.pipeline_script` returns a `FailedResult` in place of its
+data. Calls that get one as an input are skipped and return one, too, so the generated
+script needs no code for errors. `backend.run_errors.RunErrors` collects the failed and
+skipped nodes. They are sent like the status, from workers to the run and from there to
+the app, where `RunStatusBar` opens the `RunErrorsDialog`. Groups look up there whether
+a result of their recordings is missing, since an older file may still exist.
+
+### Measurements
+
+`backend.performance` measures each node call of a run and appends it to
+`performance.jsonl` in the settings folder. Estimates are a regression of the
+logarithm of time or memory on those of channels, samples, sources, cores and
+parallel recordings. It is pulled towards proportional growth, so that it works
+with a single measurement. `RunPerformance.choose_workers` compares the estimates for
+different numbers of parallel recordings and limits them by their memory. It passes the
+compared numbers and its reasons to `decide`, which the status sends to the
+`RunDecisionDialog`. Time spent
+in event loops of Qt, i.e. by the user at a window, is not measured. Workers use the memory estimate before claiming a
+recording, and the run stops workers if the memory is almost used up.
+
+### Plots of a run
+
+While a node runs, `backend.plot_collection` holds back the windows of its Matplotlib
+figures and labels the figures with the node, route, condition and the BIDS entities
+of the recording. Other plot windows, e.g. of PyVista or the data browser of MNE, are
+taken over with the same labels after the function returned.
+`gui.plot_manager.PlotManager` shows all of them in the process of the run, embedding
+the original windows. Workers for parallel recordings send pickled copies of their
+Matplotlib figures to it. Other windows can't be copied, so workers send the arguments
+of the plot function and the run calls it again. `gui.brain_controls` moves the controls
+of one brain next to the plots and applies its changes, also of the selected labels, to all brains shown. With
+`backend.plot_windows`, the app counts and closes the windows of all processes of a
+run through a temporary folder.
+
+`backend.held_plots` keeps all plot windows off the screen until the run is finished, as
+they do not respond while a node computes. Windows count as visible for Qt, so functions
+and images for reports work as usual. When a function waits in an event loop of Qt, the
+windows it opened are shown.
+
+### Images of plots
+
+`backend.report_figures.FigureCapture` takes images of the figures a plot node opened when
+its function returns, before they are handed to the comparison window.
+`backend.plot_images` has a helper for each kind of plot: Matplotlib, PyVista and other Qt
+windows. If **Save** is on, the generated script calls the node with `save_figures=True`,
+and `PipelineItem` saves the images in the folder `plots` of the derivatives. In pipeline
+files, this is `"figures"` in the `save_outputs` of the node. If **Show** is off, this has
+`"hidden_figures"` and the node is called with `show_figures=False`: `FigureCapture` then
+closes the figures before they are handed over. If another output of the node is connected,
+`keep_figures=True` keeps them hidden for later nodes until the run is finished.
+
+### Reports
+
+`backend.html_report` defines the built-in report node, which the controller adds to the
+functions of plugins, and writes `mne.Report` files. Its parameter `report_per` decides
+whether it runs per recording or group, see `Controller.function_target`. Its input has
+`"accepts_any": true` in its metadata: it accepts outputs of all types and reads each source by the type of its
+output. Plot nodes (see `function_meta.offers_figures`) offer an additional output `figures`, which is only part of the pipeline while it
+is connected. The generated script then calls them with `capture_figures=True` and
+`backend.report_figures` takes images of their figures, saved in a zip file for later runs
+and groups. Paths of reports are sent like the status, from workers to the run and from
+there to the app, which opens them. `backend.report_contents` adds data by its type with
+MNE-Python only, so standalone scripts contain its code and create the same sections.
+
+### Plot node
+
+`backend.plot_views` defines the built-in node `plot`. Its parameter `view` is the name of a
+function, and `Controller.get_function_meta` returns the inputs and parameters of this
+view for the node, so runs, exports and the GUI need no special handling. The other
+parameters are stored per view, in `parameters[node][view]`. The views and types of data
+are in `resources/mne_plots.json`, see
+[implementation notes](internals.md#mne-port-aliases), and those of plugins in their
+configuration. The view for arrays is `backend.array_plot`, which also writes its code
+for custom nodes and standalone scripts. The pipeline calls `plot_views.draw`, which calls the function, or the method
+of the data. `gui.node.plot_node.PlotNode` updates its ports and parameters when the
+view or the type of the connected data changes.
+
+A 3D figure to draw into is connected to the same input as the data.
+`PlotNode.split_sources` tells them apart and passes the figure to the argument marked with
+`"shared_with"` in the view. `backend.figures_3d` recognizes these figures at runtime.
+They are never copied, and workers send the calls that made them.
+
 ### Python console
 
 `gui.data_console.DataConsole` shows the data of outputs in a console
@@ -100,7 +206,13 @@ assume an in-process object is available in a child process.
 `backend.io` handles typed JSON and data I/O. `backend.data_import` prepares
 sample BIDS data and `backend.example_datasets` lists all example datasets. `backend.coregistration` discovers digitization groups,
 fits transformations, and saves them; `gui.dialogs.coreg_dialog` manages
-interaction and the manual MNE window.
+interaction and the manual MNE window. `backend.template_brain` lists the
+participants with their brains and provides fsaverage. The controller saves which FreeSurfer
+subject each recording uses (`Controller.assign_subject`).
+`gui.dialogs.recordings_dialog` combines the overview, import and editor of recordings
+and the example datasets. `gui.dialogs.freesurfer_coregistration_dialog` contains
+reconstructions and coregistration as tabs. It stays open while a coregistration is
+running. The FreeSurfer setup is part of the settings.
 
 `backend.function_parser` and `gui.function_widgets` interpret Python
 functions and configure their node definitions. `backend.package_utils`

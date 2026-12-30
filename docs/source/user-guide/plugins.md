@@ -26,7 +26,8 @@ folder.
 
 The functions of a loaded plugin appear in the menu that opens with a
 right-click on the canvas. If two plugins define a function with the same name,
-a dialog asks which one to use. Without the GUI (`--nogui`), the terminal asks
+a dialog asks which plugin's version to use. The choice is saved in the pipeline.
+To use both, rename one of them in the [editor](#edit-a-plugin). Without the GUI (`--nogui`), the terminal asks
 instead. A pipeline running in the background stops with an error, so resolve
 such conflicts before you start it.
 
@@ -41,7 +42,7 @@ such conflicts before you start it.
 | --- | --- |
 | **Disable** / **Enable** | Switches the plugin off or on for this device. Nothing is deleted. |
 | **Remove** | Removes the plugin from the pipeline. Its files and package stay. |
-| **Edit...** | Opens the source and node definitions of a local plugin. |
+| **Edit...** | Opens the functions and node definitions of a local plugin, see [below](#edit-a-plugin). |
 | **Copy to edit...** | Creates an editable local copy of an installed plugin. |
 | **Make Package...** | Turns a plugin folder into an installable package project; see [share a plugin](sharing.md#share-a-plugin). |
 | **Uninstall...** | Uninstalls the plugin package with uv, or pip if uv is unavailable. |
@@ -49,6 +50,28 @@ such conflicts before you start it.
 
 The standalone application cannot install or uninstall packages; see
 [installation](../installation.md#standalone-application).
+
+## Edit a plugin
+
+**Edit...** shows the code and node definition of one function at a time. Choose the
+function above the code, or type a part of its name to search for it. For a function
+of a [package API](function_importer.md#use-an-existing-package-api), the line
+selecting it is shown. Commands and functions imported from elsewhere have no code.
+
+Everything outside of the functions is kept, but not shown. Import packages within
+the function that needs them:
+
+```python
+def compute_noise(raw):
+    from mne import compute_raw_covariance
+
+    noise_cov = compute_raw_covariance(raw)
+    return noise_cov
+```
+
+This way, each function works on its own, and the plugin loads faster. To change code
+shared by functions or files of the package, e.g. `pyproject.toml`, use another
+editor.
 
 ## View and edit the code of a node
 

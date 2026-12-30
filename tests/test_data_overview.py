@@ -189,45 +189,33 @@ def test_conditional_associated_ports_preserve_connections(nodeviewer, monkeypat
     ct.refresh_input_outputs()
     subject = node.output(port_name="subject")
     empty_room = node.output(port_name="raw_er")
-    assert not subject.isVisible()
-    assert not empty_room.isVisible()
+    assert subject.isVisible() and not subject.isEnabled()
+    assert empty_room.isVisible() and not empty_room.isEnabled()
     assert "raw" in empty_room.accepted_ports
     function = nodeviewer.node(node_name="test_filter")
     target = function.input(port_name="raw")
     empty_room.connect_to(target)
     available = True
     ct.refresh_input_outputs()
-    # Unavailable outputs are folded behind "+N", unless they are connected
     assert not subject.isEnabled()
-    assert subject in node.folded_ports
-    assert not subject.isVisible()
-    node.ports_unfolded = True
-    node.fold_ports(node.folded_ports)
-    assert subject.isVisible()
-    assert empty_room.isVisible()
-    assert empty_room not in node.folded_ports
     assert not empty_room.isEnabled()  # Dataset presence is not a recording selection.
     available = False
     ct.refresh_input_outputs()
-    assert subject not in node.folded_ports
-    assert not subject.isVisible()
-    assert not empty_room.isVisible()
     assert empty_room.connected(target)
+    assert all(pipe.isVisible() for pipe in empty_room.connected_pipes.values())
     assert node.output(port_name="raw_er") is empty_room
     config = nodeviewer.to_dict()
     nodeviewer.load_nodes(config)
     restored = nodeviewer.input_node.output(port_name="raw_er")
-    assert not restored.isVisible()
-    assert not restored.isEnabled()
+    assert restored.isVisible() and not restored.isEnabled()
     assert len(restored.connected_ports) == 1
     available = True
     ct.refresh_input_outputs()
-    assert restored.isVisible()
     assert len(restored.connected_ports) == 1
 
 
-def test_empty_room_output_connects_as_raw(nodeviewer, meg_associations):
-    first, _second, _empty_room = meg_associations
+def test_empty_room_output_connects_as_raw(nodeviewer, meg_associations, monkeypatch):
+    first, second, _empty_room = meg_associations
     ct = nodeviewer.ct
     node = nodeviewer.input_node
     node.update_widgets()
@@ -237,6 +225,19 @@ def test_empty_room_output_connects_as_raw(nodeviewer, meg_associations):
     assert output.isEnabled()
     raw_input = nodeviewer.node(node_name="test_filter").input(port_name="raw")
     assert nodeviewer._ports_can_connect(output, raw_input)
+    # A run needs the data for at least one of the selected recordings.
+    raw_input.clear_connections()
+    output.connect_to(raw_input)
+    started = []
+    monkeypatch.setattr(nodeviewer, "run_sequence", started.append)
+    first.copy().update(extension=".json").fpath.unlink()
+    ct.input_selection_changed([first.basename, second.basename], "meg")
+    assert not output.isEnabled()
+    assert nodeviewer.start_nodes([raw_input.node])
+    assert len(started) == 1
+    ct.input_selection_changed([first.basename], "meg")
+    assert nodeviewer.start_nodes([raw_input.node]) is None
+    assert len(started) == 1
 
 
 def test_data_overview_inventory_and_association_errors(

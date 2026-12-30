@@ -13,7 +13,7 @@ names when you hover over them.
 ![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings.png#only-light)
 ![The input node with the dataset button and the list of recordings](../_static/screenshots/linux/select-recordings-dark.png#only-dark)
 
-No data at hand? **BIDS > Add Example Dataset...** offers
+No data at hand? The **Example datasets** tab of **BIDS > Recordings...** offers
 [example datasets](data.md#example-datasets).
 See [Datasets and recordings](data.md) for details.
 
@@ -53,6 +53,68 @@ console, see [Work with data in the console](console.md).
 Branches keep independent data: a node changes its own copy of the data it
 gets. To process the same data in several steps, connect the nodes one after
 another.
+
+### Plot data
+
+To plot any result, right-click its output and choose a view under **Plot**, or add the
+node **plot** and connect the data. The node recognizes the type of the data and offers
+the views for it, e.g. **Time courses with topomaps** or **Topomaps** for evoked data. It has
+the inputs and parameters of the chosen view. Rarely needed parameters are behind a button
+below the others.
+
+Choose another view at the top of the node at any time. The parameters are kept for each
+view. If you connect data of another type, the node changes to the first view for it.
+Inputs which only another view uses stay connected, but are faded and ignored. To show the
+same data in two views, add a second **plot** node.
+
+The views cover the plot functions of MNE-Python, and
+[plugins can add their own](../development/plugin_format.md#views-of-the-plot-node).
+Functions the **plot** node covers completely are no longer listed when you add nodes.
+Others are still nodes of their own, e.g. to plot several evoked data with
+`plot_evoked_topo`.
+
+#### Combine 3D plots
+
+To draw several plots into one 3D figure, e.g. dipoles, a field map and a source estimate
+into the plot of an alignment, connect the output **fig** of the first plot to the input
+**data** of the next one, next to its data. The node then only offers views which can draw
+into a 3D figure. Several plots can be drawn into the same figure.
+
+Some parameters are changed for this when you connect the figure:
+
+- Dipoles are shown as arrows or spheres.
+- Source estimates need an anatomical surface, e.g. `white` instead of `inflated`, and are
+  shown without the time viewer.
+
+A field map can also be drawn into the figure of a source estimate. For other plots, start
+with one of them and connect its figure to the plot of the source estimate.
+
+#### Plot arrays
+
+Connect a NumPy array, e.g. label time courses, to plot it with Matplotlib. An array with
+two dimensions becomes one line per row. Turn on `transpose` below the button for more
+parameters if the lines are the columns.
+
+There are two ways to set the x-axis:
+
+- Connect another array to the input **x**, e.g. times or frequencies.
+- Set it with `tmin`, `tmax` and `tstep`. `tmin` and `tstep` or `tmin` and `tmax` are
+  enough. If you set all three, the node checks that they match the number of values, and
+  the error tells you how many each side has. Without `tmax` and `tstep`, the x-axis
+  counts the values.
+
+`title`, `xlabel`, `ylabel` and `labels`, the names of the lines in the legend, describe the
+plot. Colors, line styles, markers, limits, a grid and logarithmic scales are among the
+further parameters.
+
+The button next to the view saves the configured plot as a custom node. It writes a
+function using Matplotlib with your settings as default values, and opens it in the
+[function importer](function_importer.md), where you can change it before you save it as a
+plugin.
+
+The node offers this view for outputs it knows no other type for. An array named like a
+result of MNE-Python, e.g. `power` or `evoked`, gets the views of this type, so give outputs
+of your own functions other names.
 
 ### Compare analysis routes
 
@@ -126,13 +188,15 @@ saved outputs, reusing readable upstream results rather than computing them agai
 Dependencies that cannot be loaded are rerun as needed. Each recording has its
 own plan: a stale result for one recording does not rerun other current recordings.
 
-Nodes that **Run** doesn't include are dimmed. Point at one to see why: it
+Nodes that **Run** doesn't include have a dashed border and a dimmed title. Point at one to see why: it
 isn't connected to the input node, no recordings are selected, or it runs for
 groups and no group is checked in the **Groups** tab. Nodes after a node of
 groups run for groups, too.
 
 The line above **Run** counts the saved outputs **to update** (orange arrows),
-**new** (green plus) and **skipped** (gray check). Counts
+**new** (green plus) and **skipped** (gray check). Next to **Run**, you see the
+number of selected recordings and, if all nodes to run were measured on your device
+in earlier runs, how long the run is expected to take. Counts
 are per recording and saved output. **Details** lists them per recording, with
 the node, output and file of each, nested like the
 [recordings of the input node](data.md#select-recordings). Group
@@ -147,20 +211,234 @@ mne-nodes, use the overwrite box on the first affected node.
 
 When selections or parameters change, the plan and input-data availability are
 checked in background workers, keeping the interface responsive. Their progress
-appears in the dedicated **UI** area at the right end of the status bar, without
+appears in the dedicated **UI** area on the right of the status bar, without
 opening progress dialogs. This is separate from generated pipeline execution:
 the console continues to show progress and errors from processing subprocesses.
 Run checks the plan again before starting.
 
 Run requires selected inputs. The console shows progress and errors;
-press `C` to show or hide it. Indicators clear only after a successful run;
-changes made during a run remain pending.
+press `C` or use **View > Console** to show or hide it. Drag its title bar to
+detach it from the main window or to dock it at the left, right or bottom edge.
+Each run has a tab, e.g. **Run 1**, which replaces the one of the previous run; a
+second tab opens only while another run is still in progress. **Stop** below the
+output ends the run with all its processes. Results already saved are kept. Indicators clear only after a successful
+run; changes made during a run remain pending.
 
 To copy output of the console, select it with the mouse and press `Ctrl+C`. While
 text is selected or you scrolled up, the console doesn't move to new output. Click
 into it or scroll to the end to follow the output again. The copy button, shown in
 the upper-right corner while the mouse is over the console, copies the last 1000
 lines. Change this number in the [settings](settings.md).
+
+### See the results of a run
+
+When a run ends or you stop it, its tab shows an overview instead of the output:
+
+* what was processed in which time, or how far the run got,
+* why recordings were processed in parallel or one after another,
+* the result, time and memory of each recording and group,
+* all [errors](errors.md#when-a-node-fails) and skipped nodes with their traceback.
+
+**Show console** opens the whole output again and **Show overview** leads back. If a
+run ends before it starts to process anything, its output stays open, as it tells the
+reason.
+
+### Run recordings in parallel
+
+By default, a run processes one recording after another. To process several at
+the same time, enable **Process recordings in parallel** in the **Pipeline** tab of
+the [settings](settings.md). Each recording then runs through all its nodes in a
+process of its own.
+
+mne-nodes chooses the number of recordings for each run. It estimates from
+[earlier runs](#time-and-memory-of-a-run) how long different numbers would take and
+uses the smallest that is almost as fast as the fastest, as far as the recordings
+fit into the available memory. If this saves less than 10 % of the time, e.g. with
+short recordings, they are processed one after another. If a node was never measured,
+the first recording is processed alone to measure it, and the others are divided
+afterwards. So a run with new nodes never starts in parallel. The first runs use up to 4
+recordings in parallel, later ones at most twice the number measured before.
+
+To see how a run was decided, click **One at a time** or e.g. **4 in parallel** in
+the status bar, or **Why?** in the overview of the run. A dialog explains the choice and
+lists the expected time for each number of recordings that was compared.
+
+**CPU cores** limits the cores of the whole run, which are
+divided among these processes: with 16 cores and 4 recordings in parallel, each
+gets 4. A single recording gets all of them. **Automatic** uses the physical
+cores detected on your device, shown in parentheses.
+
+* Nodes for groups wait for all recordings and then run one after another with
+  all cores.
+* Steps that only depend on the FreeSurfer subject, e.g. the watershed BEM
+  surfaces, run once per run and subject. Other recordings of the subject wait for
+  the result and reuse it.
+* The console shows the output of each recording when it is finished. To follow one
+  while it is processed, click the console button next to its progress bar below. This
+  opens the output of its process in a window, which you can leave open.
+* If a node fails, only what needs its result is skipped, see
+  [When a node fails](errors.md#when-a-node-fails). If **Continue after errors** is
+  disabled, recordings already started are finished, but no others and no groups run.
+
+Interactive plots work as well. Each recording opens its windows when it gets there,
+so several can be open at once; their titles contain the name of the recording. If a
+node waits until you close its window, e.g. to mark bad channels, only this recording
+waits, and your time is not counted in the estimates. Disable parallel recordings if
+you prefer to look at one after another.
+
+### Compare plots
+
+The plots of a run open next to each other in one window: Matplotlib figures, 3D plots,
+e.g. of source estimates on the brain, and the Qt data browser of MNE. Choose the
+node at the top and what to **Compare**, e.g. routes, conditions, tasks, sessions or
+subjects. Everything else that differs between the plots gets a selection of its
+own. For example, compare the tasks and select the subject and the condition for
+which to compare them. Choose **Recording** to see all recordings at once, whatever
+they differ in.
+
+If a node opens several plots, e.g. one per channel type, they are shown in rows.
+The toolbar and interactive functions of each plot work as usual. **Same scale** gives
+the lines in Matplotlib figures next to each other the same y-axis, and brains the same
+color limits.
+
+Brains next to each other share one sidebar. The time, playback, color limits,
+orientation, surface and all other settings there apply to all of them, also to those
+you select later, e.g. of another condition. If you choose an atlas under **Annotation**
+and click on a label, it is selected in all of them. You can still turn each brain on its
+own with the mouse.
+
+Plot windows use the theme of mne-nodes from the [settings](settings.md) when the run
+starts. The figures of Matplotlib and the background of 3D plots keep their own colors.
+
+Matplotlib figures of
+[recordings processed in parallel](#run-recordings-in-parallel) are copies.
+You can zoom in them, but not e.g. click on channels. Plots that can't be copied, e.g.
+3D plots, the data browser and figures with sliders or buttons, are plotted again when
+the recordings are finished, which takes a moment. This needs a plot node, i.e. a
+function with "plot" in its name or with a figure as output, see
+[Save plots](derivatives.md#save-plots). Such plots of other nodes open in windows of
+their own.
+
+To open each plot in a window of its own, disable **Compare plots in one window** in
+the [settings](settings.md).
+
+### When plots open
+
+Plots open when the run is finished, because they do not respond while nodes are
+running. Until then, the number of plots generated, and of those saved, is shown below the output. Some
+functions wait until you close their plot, e.g. to mark bad channels with
+`raw.plot(block=True)`. These plots open right away.
+
+To keep plots as image files, turn on [Save](derivatives.md#save-plots) in the plot node.
+Turn off **Show** there if you don't need to see them.
+
+Plot windows are lost if you stop the run, or if it stops at the first error because
+**Continue after errors** is disabled.
+
+To see each plot as soon as its node is finished, disable **Show plots when the run is
+finished** in the [settings](settings.md). Also do this for a function that waits for its
+plot in a loop of its own, since the plot would not open.
+
+### Create reports
+
+A report shows the results of a recording in one HTML file, which you can open in any
+browser and share. Add the node `html_report` from the category **Report** and connect
+everything you want to see to its input: outputs of any type, e.g. raw data, epochs,
+evoked data or an ICA, data of the input node, and the **figures** output of plot nodes.
+Each one becomes a section, in the order of the nodes on the canvas. The last section
+lists the parameters of all nodes the results depend on. If a node failed, the report
+shows the reason in its place.
+
+Set `report_per` to `group` to create one report per selected group instead, with the
+results of all its recordings, e.g. to compare the plots of all subjects. Add a second
+report node to get both. A report per group loads what the recordings saved, so turn on
+[Save](derivatives.md) for the outputs connected to it. Figures are saved automatically
+if a plot node is connected to a report.
+
+Results of nodes that run for groups, e.g. a grand average, need a selected group. If none
+is selected, a report per recording leaves them out and shows its other contents. If a
+group is selected, a report with such results is created per group.
+
+When the run is finished, its report opens in the default browser of your system. If it
+created several, an overview with links to all of them opens instead. **Open report**
+below the output and in the overview of the run opens it again. The parameters of the
+node turn this off (`open_report`), set a `title` and leave out the power spectrum of raw
+data (`raw_psd`), which takes long for large files.
+
+Reports are saved next to the other [derivatives](derivatives.md), e.g. as
+`sub-01_task-rest_desc-htmlReport_report.html`, and the overview as `reports.html` in the
+derivatives folder. Each run writes them again, using saved results where possible. Plots
+are images in the report, also 3D plots and the data browser.
+
+### Close plot windows
+
+If **Keep Plots open** is enabled in the [settings](settings.md), a run ends when all its plot
+windows are closed. **Close plots** below the output closes those of one run. With
+**Close all plots** next to the tabs, you close them for all runs.
+**View > Close All Plots** also closes those of the
+[Python console](console.md).
+
+The run then ends as usual, unlike with **Stop**. While a node is running, the windows
+stay open until it is finished. Windows it opened in the meantime are kept.
+
+Leave the parameter `n_jobs` of nodes empty. Functions then use the cores available
+to their recording. A smaller number is kept, e.g. `1` for a function that is
+faster on a single core, and a larger one is limited. Without **CPU cores** and
+parallel recordings, `n_jobs` is passed to the function unchanged.
+
+### Follow the progress
+
+The status bar below the output shows how many recordings and groups of the whole run
+are finished, the estimated time left and how many are processed in parallel. Click on the number in parallel to see why it was chosen. The arrow
+next to it shows or hides the recordings being processed, with their current node.
+There you also see if one waits for you to close a plot or for memory. The bar of a
+recording moves on with each finished node, so it stands still during long ones.
+The CPU and memory in use on your device are at the right end of the status bar of the
+main window.
+
+Recordings that need different nodes, e.g. because some already have results, are
+processed in sets, one after another. The progress and the estimated time include all
+of them, but whether to process recordings in parallel is decided for each set.
+
+If you run the pipeline script in a terminal, the same status stays below the output
+there. In log files, e.g. of a computing cluster, and in notebooks there is no status
+bar; scripts write lines with their progress to the output instead.
+
+### Time and memory of a run
+
+mne-nodes measures the time and memory of each node on your device and uses them
+to estimate how long the next runs take. The [status bar](#follow-the-progress) shows
+the time left, and the output the memory used by each recording. The estimate needs
+one earlier run of each node. Until then, it shows the time the other nodes take, e.g.
+"at least 5 min left". Point at it to see which nodes are missing.
+
+A first estimate assumes that twice the data takes twice the time. With recordings
+of different length and number of channels, or source spaces of different size,
+mne-nodes learns how each node really behaves. Measurements with the current
+parameters count most. Those taken while other applications kept the processor busy
+count less, so for a good start run your pipeline for one or two recordings while
+nothing else is running.
+
+The memory a recording is expected to need comes from earlier recordings with the same
+nodes. If there are none, it comes from the single nodes, which can be too high if they
+were part of larger pipelines before. It is that of the whole process, including data
+kept from the recording before. The overview shows the memory a recording really used,
+which is less if nodes failed or were skipped.
+
+Runs also watch the memory, unless you disable **Watch memory** in the settings:
+
+* A recording only starts next to others if the memory it is expected to need is
+  available. Otherwise it waits.
+* If the memory is still almost used up, the recording started last is stopped and
+  processed again later in the run. Recordings with open plot windows are stopped
+  only if there is no other.
+* If a single recording doesn't fit into the memory, the run stops with a message
+  before the system freezes.
+
+The measurements are in `performance.jsonl` next to the
+[settings file](settings.md). They contain names of functions and the size of the
+data, but not of recordings, and never leave your device. Delete the file to start
+over, e.g. after changing the hardware.
 
 ### Parameter policy
 

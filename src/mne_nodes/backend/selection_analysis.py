@@ -7,11 +7,17 @@ from typing import Literal
 from mne_bids import BIDSPath
 
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.performance import estimate_run
 from mne_nodes.backend.provenance import (
     SavedParameterHistory,
     inspect_parameter_history,
     legacy_moves,
 )
+
+# Data of the input node that nodes can't run without, unlike events, which are
+# also read from the annotations of a recording
+ASSOCIATED_DATA = ("raw_er", "subject", "anat", "trans")
 
 
 @dataclass
@@ -57,6 +63,8 @@ def inspect_selection_history(
                 groups.extend(((scope, name), name, available[name]) for name in names)
     by_name = {node.name: node for node in nodes}
     contexts = {}
+    # FreeSurfer subjects and transformations, looked up once per recording
+    anatomy = {}
     reports = {}
     report_owners = {}
     total = sum(
@@ -115,7 +123,10 @@ def inspect_selection_history(
                             "Item": entry_item,
                             "Node": name,
                             "Context": controller.processing_context(
-                                name, ancestor.description, recordings_for_entry
+                                name,
+                                ancestor.description,
+                                recordings_for_entry,
+                                anatomy,
                             ),
                         }
                     expected.append(contexts[key])
@@ -189,10 +200,16 @@ class RunPlan:
     updated: int = 0
     created: int = 0
     skipped: int = 0
+    # The selected recordings, also through groups
+    n_recordings: int = 0
+    # The expected time, None if not estimated or a node was never measured
+    seconds: float | None = None
 
 
 def _overwrites(description: dict, output: str | None = None) -> bool:
     """Whether a node saves *output*, or any output, on every run."""
+    if description.get("overwrite_files"):
+        return True
     if not (description["checked"] and description.get("force_overwrite")):
         return False
     # Pipelines before per-output saving overwrite all outputs.
@@ -207,10 +224,12 @@ def plan_run(
     nodes: list[HistoryNode],
     worker_signals=None,
     targets: list[str] | None = None,
+    estimate: bool = False,
 ) -> RunPlan:
     """Plan only needed work, preserving unchanged saved outputs per recording.
 
-    With ``targets``, only these nodes and what they depend on are planned.
+    With ``targets``, only these nodes and what they depend on are planned. With
+    ``estimate``, the plan has the expected time of the run, if it is known.
     """
     reports = inspect_selection_history(
         controller, nodes, worker_signals=worker_signals
@@ -261,24 +280,41 @@ def plan_run(
     root = controller.deriv_root
 
     def can_load(node, port, upstream, item, source):
+        meta = controller.get_input_meta(node.name, port)
+        outputs = node.description["input_ports"].get(port) or [port]
+        if not meta.get("accepts_any"):
+            return _can_load(node, port, upstream, item, source, outputs[0])
+        # Each source of a report is loaded on its own.
+        names = node.description["inputs"][port]
+        return all(
+            _can_load(node, port, upstream, item, source, output, single=True)
+            for name, output in zip(names, outputs, strict=True)
+            if name == upstream.name
+        )
+
+    def _can_load(node, port, upstream, item, source, output, single=False):
+        if CodeGenerator.is_figures(controller, upstream.name, output):
+            return False
         if (
             port in {"raw", "raw_er", "event_id", "info", "anat", "subject", "trans"}
             or upstream.target == "group"
             or not upstream.inspect_output
-            or len(node.description["inputs"][port]) != 1
+            or (not single and len(node.description["inputs"][port]) != 1)
         ):
             return False
-        key = (node.name, port)
+        key = (node.name, port, output if single else None)
         if key not in reads:
+            description = node.description
+            if single:
+                description = {"input_ports": {port: [output]}}
             reads[key] = CodeGenerator.resolve_read(
-                controller, node.name, port, node.description
+                controller, node.name, port, description, warn=not single
             )
         match, fields, _ = reads[key]
         if match is None or fields is None:
             return False
         if root is None:
             return False
-        output = (node.description["input_ports"].get(port) or [port])[0]
         fields = CodeGenerator.saved_fields(controller, fields, upstream.name, output)
         path = source[0].copy().update(**fields, root=root, check=False).fpath
         scope, name = item if isinstance(item, tuple) else (None, item)
@@ -324,6 +360,8 @@ def plan_run(
             continue
         items = groups if node.target == "group" else files
         terminal = node.connected and not any(node.description["outputs"].values())
+        # Plots are saved on every run, also if other results are up to date.
+        saves_plots = node.connected and node.description.get("save_figures")
         for item, source in items.items():
             if not source:
                 continue
@@ -341,8 +379,10 @@ def plan_run(
                 for output in node.outputs
             )
             scope, name = item if isinstance(item, tuple) else (None, item)
-            if needs_write or (
-                terminal and (scope, name, node.name) not in by_item_node
+            if (
+                needs_write
+                or saves_plots
+                or (terminal and (scope, name, node.name) not in by_item_node)
             ):
                 require(node.name, item, source)
     for (scope, item, name, output), status in statuses.items():
@@ -366,6 +406,23 @@ def plan_run(
     plan.updated = sum(status == "updated" for status in statuses.values())
     plan.created = sum(status == "created" for status in statuses.values())
     plan.skipped = sum(status == "skipped" for status in statuses.values())
+    plan.n_recordings = len(recordings)
+    if estimate:
+        # Items with the same nodes run in the same loop.
+        item_nodes = {}
+        for name, items in plan.runs.items():
+            for item in items:
+                item_nodes.setdefault((by_name[name].target, item), []).append(name)
+        loops = {}
+        for (target, item), names in item_nodes.items():
+            source = groups[item] if target == "group" else files[item][0]
+            loops.setdefault((target, *names), []).append(source)
+        forced = {node.name for node in nodes if _overwrites(node.description)}
+        plan.seconds = estimate_run(
+            controller,
+            [(target, names, sources) for (target, *names), sources in loops.items()],
+            forced,
+        )
     return plan
 
 
@@ -383,6 +440,48 @@ def stale_recordings(controller, nodes, dirty, worker_signals=None) -> list[BIDS
         return recordings
     stale = {report.item for report in reports if report.state != "current"}
     return [recording for recording in recordings if recording.basename in stale]
+
+
+def missing_associated_data(
+    controller, datatypes: list[str], worker_signals=None
+) -> dict[str, str]:
+    """Map associated data that no selected recording has to the reason.
+
+    Data missing for some recordings only is left out, as a run continues with
+    the others.
+    """
+    recordings = controller.selected_recordings()
+    if worker_signals is not None:
+        worker_signals.pgbar_max.emit(0)
+        worker_signals.pgbar_text.emit("Checking the data of connected inputs...")
+    deriv_root = controller.deriv_root
+    other_roots = controller.other_derivative_roots()
+
+    def find_transformation(recording):
+        if find_trans(recording, deriv_root, other_roots) is None:
+            raise FileNotFoundError(f"No transformation for {recording.basename}.")
+
+    finders = {
+        "raw_er": controller.resolve_empty_room,
+        "subject": controller.resolve_recording_subject,
+        "anat": controller.find_recording_anat,
+        "trans": find_transformation,
+    }
+    missing = {}
+    for datatype in datatypes:
+        reason = None
+        for recording in recordings:
+            try:
+                finders[datatype](recording)
+            except (OSError, ValueError, RuntimeError) as error:
+                # MNE-BIDS appends its search patterns in further lines
+                reason = reason or str(error).partition("\n")[0]
+            else:
+                break
+        else:
+            if reason is not None:
+                missing[datatype] = reason
+    return missing
 
 
 def inspect_input_availability(
