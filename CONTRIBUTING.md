@@ -108,7 +108,8 @@ remain unchanged.
 * Keep processing logic in plugins. Reuse shared widgets, state services,
   datatype aliases, and semantic colors.
 * Surface errors through the existing logging/dialog mechanisms. Do not
-  swallow broad exceptions unless presenting the captured error to the user.
+  swallow broad exceptions unless presenting the captured error to the user or
+  for a deliberate fallback with a comment giving the reason.
 * Update the relevant [documentation](https://marsipu.github.io/mne-nodes/)
   page when behavior changes. The
   [screenshot guide](https://marsipu.github.io/mne-nodes/development/screenshots.html) explains how to
