@@ -66,6 +66,7 @@ from mne_nodes.backend.plugin_package import (
     plugin_source_is_installed,
     validate_plugin_name,
 )
+from mne_nodes.backend.run_levels import LEVELS
 from mne_nodes.gui import parameter
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.base_dialog import BaseDialog
@@ -691,7 +692,13 @@ class FunctionImporter(BaseDialog):
         self.config_layout = config_layout
         # Add target combobox
         self.target_cmbx = QComboBox()
-        self.target_cmbx.addItems(["file", "group"])
+        self.target_cmbx.addItems(LEVELS)
+        self.target_cmbx.setToolTip(
+            "file: once per recording\n"
+            "subject: once per participant, with a list of the data of all recordings\n"
+            "group: once per selected group, with a list of the data of its recordings\n"
+            "all: once for all selected groups, with a dict of their data by group"
+        )
         self.target_cmbx.currentTextChanged.connect(self.target_cmbx_changed)
         config_layout.addRow("target", self.target_cmbx)
         self.freesurfer_checkbox = QCheckBox("Run in FreeSurfer environment")

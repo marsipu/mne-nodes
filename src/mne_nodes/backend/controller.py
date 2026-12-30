@@ -1595,9 +1595,10 @@ class Controller:
 
     def get_group_by(self, group_by):
         if group_by == "custom":
+            root = self.bids_root
             data = {
                 k: [
-                    path
+                    path.update(root=root)
                     for i in v
                     if not self.is_empty_room(path := get_bids_path_from_fname(i))
                 ]
@@ -2506,7 +2507,7 @@ class Controller:
         return params
 
     def function_target(self, function_name: str) -> str | None:
-        """Return whether a node runs per recording ("file") or per "group"."""
+        """Return what a node runs for, one of ``run_levels.LEVELS``."""
         meta = self.get_function_meta(function_name)
         if meta.get("report"):
             per_group = self.parameter("report_per", function_name) == "group"

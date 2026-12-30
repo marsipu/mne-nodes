@@ -82,12 +82,21 @@ flowchart LR
 4. `backend.execution` also provides workers for background GUI operations;
    their signals report results, errors, progress, and cooperative cancellation.
 
+### Levels
+
+`backend.run_levels` defines what nodes run for: recordings, subjects, groups or all
+groups (`Controller.function_target`). `run_stages` orders the nodes in loops, since
+recordings can need results of their subject and the other way round. Between loops, data
+is passed on through saved files. `selection_analysis.RunItems` finds the items of each
+level and those whose results they need, and `saved_as` decides where results are saved.
+
 ### Parallel recordings
 
 With parallel recordings enabled, `backend.parallel_run` starts worker
 processes that execute the same generated script. `Pipeline.recordings` lets each
 worker claim recordings one by one, while the run itself waits and shows their
-output. `Pipeline.groups` yields groups only in the run itself. The processes
+output. `Pipeline.participants`, `Pipeline.groups` and `Pipeline.all_groups` yield only in
+the run itself, and workers wait for them before the next loop over recordings. The processes
 communicate through a temporary folder, which also holds the results of
 subject-level nodes, computed once and shared. Workers end with the run, also if it
 is killed.

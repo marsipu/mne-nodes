@@ -54,9 +54,11 @@ from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
 )
 from mne_nodes.backend.routes import member_names, route_names
+from mne_nodes.backend.run_levels import GROUP_LEVELS, empty_sequence, inherited_level
 from mne_nodes.backend.selection_analysis import (
     ASSOCIATED_DATA,
     HistoryNode,
+    RunItems,
     RunPlan,
     inspect_selection_history,
     missing_associated_data,
@@ -718,7 +720,7 @@ class NodeViewer(QGraphicsView):
         sidebar = self.data_console.sidebar
         for_groups = (
             isinstance(output.node, FunctionNode)
-            and output.node.get_description()[1] == "group"
+            and output.node.get_description()[1] in GROUP_LEVELS
         )
         if sidebar.selection() and (sidebar.scope is not None or not for_groups):
             return
@@ -1330,7 +1332,7 @@ class NodeViewer(QGraphicsView):
         conditions = {}
         for node in self.function_nodes.values() if nodes is None else nodes:
             target = self.ct.function_target(node.name)
-            if not isinstance(node, FunctionNode) or target != "group":
+            if not isinstance(node, FunctionNode) or target not in GROUP_LEVELS:
                 continue
             names = node.output_conditions(memo)
             if names is not None:
@@ -1356,7 +1358,7 @@ class NodeViewer(QGraphicsView):
             reason = None
             if node not in connected:
                 reason = "it isn't connected to the input node."
-            elif self._node_target(node) == "group" and not groups:
+            elif self._node_target(node) in GROUP_LEVELS and not groups:
                 reason = (
                     "it runs for groups, but no group is checked in the Groups "
                     "tab of the input node."
@@ -1706,12 +1708,9 @@ class NodeViewer(QGraphicsView):
         """Create the execution sequence when starting from ``nodes``.
 
         See :meth:`resolve_execution_order` for which nodes are executed in
-        which order. The nodes are split by their target ("file" or
-        "group"). A node gets the "group" target if its own target is
-        "group" or if any of its upstream nodes is executed on group-level.
-        Since group-level nodes can only depend on file-level nodes (and
-        not vice versa), all file-level nodes can be executed before the
-        group-level nodes. Handling of different node types and
+        which order. The nodes are split by what they run for, see
+        ``backend.run_levels``. Nodes after those for groups run for groups, too.
+        ``run_levels.run_stages`` orders the nodes of different levels. Handling of different node types and
         activated/deactivated nodes should be done in Controller.
         If ``execution_nodes`` is supplied, only those nodes are emitted, while
         execution order and inherited group targets are resolved for the graph.
@@ -1734,17 +1733,17 @@ class NodeViewer(QGraphicsView):
                 "Connect the required input ports before running or exporting:\n"
                 + "\n".join(missing)
             )
-        node_sequence = {"file": [], "group": []}
+        node_sequence = empty_sequence()
         targets = {}
         for node in execution_order:
             description, target = node.get_description()
             # Nodes outside the execution order contribute their own target.
-            upstream_targets = (
-                targets[up] if up in targets else up.get_description()[1]
+            upstream_targets = {
+                up.name: targets[up] if up in targets else up.get_description()[1]
                 for up in self._neighbor_nodes(node, "in")
-            )
-            if target and "group" in upstream_targets:
-                target = "group"
+            }
+            target = inherited_level(target, upstream_targets.values())
+            description["upstream_levels"] = upstream_targets
             targets[node] = target
             if target and (execution_nodes is None or node in execution_nodes):
                 node_sequence[target].append(description)
@@ -1801,13 +1800,10 @@ class NodeViewer(QGraphicsView):
         ]
 
     def _node_target(self, node: FunctionNode) -> str:
-        target = node.get_description()[1]
-        if any(
-            ancestor.get_description()[1] == "group"
-            for ancestor in self.upstream_nodes([node])
-        ):
-            target = "group"
-        return target
+        return inherited_level(
+            node.get_description()[1],
+            [up.get_description()[1] for up in self.upstream_nodes([node])],
+        )
 
     def parameter_history(
         self, recordings: list[BIDSPath] | None = None
@@ -1893,7 +1889,7 @@ class NodeViewer(QGraphicsView):
                 }
                 for description in descriptions
                 if description["name"] in plan.runs
-                and (not recording_only or target == "file")
+                and (not recording_only or target not in GROUP_LEVELS)
             ]
         if not any(sequence.values()):
             logger.info("All selected derivatives are unchanged; nothing to run.")
@@ -1944,7 +1940,10 @@ class NodeViewer(QGraphicsView):
         self._update_run_controls()
 
     def apply_parameters(self, recordings: list[BIDSPath]) -> dict[str, list] | None:
-        """Apply current parameters to exactly the chosen recording-level results."""
+        """Apply current parameters to the chosen recordings, but not to groups.
+
+        With nodes for subjects, this includes all recordings of their participants.
+        """
         if self.ct.get("allow_mixed_parameters"):
             raise ValueError("Enable parameter enforcement before applying parameters.")
         if not recordings:
@@ -1988,7 +1987,7 @@ class NodeViewer(QGraphicsView):
             )
             or upstream.get_description()[1] != "file"
             or any(
-                ancestor.get_description()[1] == "group"
+                ancestor.get_description()[1] in GROUP_LEVELS
                 for ancestor in self.upstream_nodes([upstream])
             )
         ):
@@ -2028,7 +2027,9 @@ class NodeViewer(QGraphicsView):
     def _include_required_dependencies(
         self, selected: set[FunctionNode]
     ) -> list[FunctionNode]:
-        recordings = self.ct.selected_recordings()
+        recordings = RunItems(
+            self.ct, [node for node in self._history_nodes() if node.connected]
+        ).recordings
         history_reports = self.parameter_history(recordings) if recordings else []
         pending = list(selected)
         added = []
@@ -2054,7 +2055,7 @@ class NodeViewer(QGraphicsView):
         changed = self.changed_nodes()
         if not changed:
             logger.info("No parameter changes pending; no update started.")
-            return {"file": [], "group": []}
+            return empty_sequence()
         selected = set(changed)
         self._include_required_dependencies(selected)
         return self.start_nodes(self.run_starts(), execution_nodes=selected)

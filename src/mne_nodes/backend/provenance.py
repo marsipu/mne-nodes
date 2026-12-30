@@ -667,6 +667,22 @@ class Provenance(dict):
             )
         self[name] = (data_fingerprint, files)
 
+    def combine(self, name, members: list["Provenance"]):
+        """Record data that each of several items loaded under the same name."""
+        known = [member._get(name) for member in members]
+        sources = list(dict.fromkeys(path for _, paths in known for path in paths))
+        self[name] = ([data_fingerprint for data_fingerprint, _ in known], sources)
+        self.histories[name] = _unique_history(
+            [entry for member in members for entry in member.histories.get(name, [])]
+        )
+        self.unverified_sources[name] = list(
+            dict.fromkeys(
+                path
+                for member in members
+                for path in member.unverified_sources.get(name, [])
+            )
+        )
+
     def compute(self, outputs, function_name, parameters, inputs, *, context=None):
         """Record the outputs of a function called with the named inputs."""
         known = [self._get(name) for name in inputs]

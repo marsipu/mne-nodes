@@ -29,6 +29,7 @@ from mne_bids import get_bids_path_from_fname
 
 from mne_nodes.backend import parallel_run, process_log
 from mne_nodes.backend.pipeline_utils import UserTime, label_plot_windows
+from mne_nodes.backend.run_levels import ALL, SUBJECT
 from mne_nodes.backend.run_status import RunStatus
 from mne_nodes.backend.subject_files import expected_up_to_date
 
@@ -344,6 +345,8 @@ class ScriptLoop:
     # None for those selected in the pipeline
     items: list[str] | None = None
     sources: list | None = None
+    # Whether these are participants, not groups by subject
+    participants: bool = False
 
 
 def script_loops(script: str | Path) -> list[ScriptLoop]:
@@ -355,7 +358,8 @@ def script_loops(script: str | Path) -> list[ScriptLoop]:
         call = statement.iter
         if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)):
             continue
-        if call.func.attr not in ("recordings", "groups"):
+        method = call.func.attr
+        if method not in ("recordings", "groups", "participants", "all_groups"):
             continue
         # In the order of the script, which ast.walk does not keep
         nodes = [
@@ -365,13 +369,19 @@ def script_loops(script: str | Path) -> list[ScriptLoop]:
             and isinstance(node.value, ast.Name)
             and node.value.id == "nodes"
         ]
-        loop = ScriptLoop(call.func.attr, [name for *_, name in sorted(nodes)])
+        kind = "recordings" if method == "recordings" else "groups"
+        loop = ScriptLoop(kind, [name for *_, name in sorted(nodes)])
         try:
-            loop.selection_type, *items = map(ast.literal_eval, call.args)
+            arguments = [ast.literal_eval(argument) for argument in call.args]
+            if method in ("participants", "all_groups"):
+                level = SUBJECT if method == "participants" else ALL
+                arguments = [level, *arguments]
+            loop.selection_type, *items = arguments
             loop.items = list(items[0]) if items and items[0] is not None else None
         except (ValueError, TypeError):
             # In an edited script, they may only be known when the loop starts.
             loop.items = []
+        loop.participants = method == "participants"
         loops.append(loop)
     return loops
 
@@ -864,7 +874,11 @@ class RunPerformance(_RunEstimates):
 
     def _later_items(self, loop: ScriptLoop) -> list[str]:
         """Return the recordings or groups of a loop that did not start yet."""
-        if loop.items is None:
+        if loop.items is None and loop.selection_type == ALL:
+            loop.items = [ALL]
+        elif loop.items is None and loop.kind == "groups" and loop.participants:
+            loop.items = list(self.pipeline.subjects)
+        elif loop.items is None:
             loop.items = self.ct.execution_inputs().get(loop.selection_type, [])
         return loop.items
 
@@ -873,7 +887,10 @@ class RunPerformance(_RunEstimates):
         if loop.sources is None:
             items = self._later_items(loop)
             loop.sources = []
-            if loop.kind == "groups":
+            if loop.selection_type == ALL:
+                members = self.ct.selected_groups().values()
+                loop.sources = [[path for paths in members for path in paths]]
+            elif loop.kind == "groups":
                 groups = self.ct.get_group_by(loop.selection_type)
                 loop.sources = [list(groups.get(item, [])) for item in items]
             elif loop.selection_type in self.ct.get_datatypes():

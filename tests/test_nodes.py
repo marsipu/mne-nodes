@@ -758,7 +758,7 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     unrelated = viewer.add_function_node("test_filter")
     viewer.input_node.output(port_idx=0).connect_to(unrelated.input(port_name="raw"))
 
-    assert viewer.update_changed_nodes() == {"file": [], "group": []}
+    assert not any(viewer.update_changed_nodes().values())
     assert not sequences
 
     filter_node.parameter_guis["l_freq"].value = 0.5

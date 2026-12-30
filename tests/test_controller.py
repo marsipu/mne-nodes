@@ -12,9 +12,12 @@ from copy import deepcopy
 from pathlib import Path
 
 import mne
+import numpy as np
 import pytest
+from mne_bids import BIDSPath
 
 import mne_nodes
+from mne_nodes import average_subjects, by_subject
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.performance import FILE_NAME, OTHER, Measurements
@@ -27,6 +30,7 @@ def test_condition_group_with_missing_members():
         call_per_condition,
         condition_label,
     )
+    from mne_nodes.backend.group_data import GroupData, GroupsData
 
     # Members without a condition are left out of it.
     grouped = [ConditionResults({"a": 1}), ConditionResults({"a": 3, "b": 2})]
@@ -35,6 +39,18 @@ def test_condition_group_with_missing_members():
         "a": [1, 3],
         "b": [2],
     }
+    # The data of each condition still tells the subjects of its members.
+    paths = [BIDSPath(subject=subject) for subject in ("01", "01", "02")]
+    members = [*grouped, ConditionResults({"a": 6})]
+    data = all_conditions(GroupData(members, paths))
+    assert by_subject(data["a"]) == {"01": [1, 3], "02": [6]}
+    assert average_subjects(data["a"], np.mean) == [2, 6]
+    assert by_subject(data["b"]) == {"01": [2]}
+    # Several groups are regrouped per condition, without those lacking it.
+    data = all_conditions(GroupsData(x=GroupData(members, paths), y=[grouped[0]]))
+    assert data == {"a": {"x": [1, 3, 6], "y": [1]}, "b": {"x": [2]}}
+    with pytest.raises(TypeError, match="unchanged list"):
+        by_subject([1, 2])
     # Plain names stay readable; others never share a file, even ignoring case.
     assert condition_label("auditory") == "Auditory"
     names = ["left", "Left", "left-right", "left_right", "leftRight", "", "Ö"]
@@ -1808,7 +1824,8 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
         "plugin": "metadata_plugin",
     }
     ct.function_meta["consume_metadata"] = metadata
-    consumer = Mock()
+    groups = []
+    consumer = Mock(side_effect=lambda **_: groups.append(mne_nodes.current_group()))
     load_raw = Mock(wraps=ct.load_raw)
     monkeypatch.setattr(ct, "load_raw", load_raw)
     monkeypatch.setitem(
@@ -1832,6 +1849,11 @@ def test_codegen_bids_metadata_inputs(ct, monkeypatch, target, inputs):
     consumer.assert_called_once()
     values = consumer.call_args.kwargs
     assert set(values) == set(inputs)
+    if target == "group":
+        for value in values.values():
+            assert list(by_subject(value)) == [path.subject]
+        assert groups == [(path.subject, [path])]
+        assert mne_nodes.current_group() is None
     assert load_raw.call_count == int(bool({"raw", "event_id", "events"} & {*inputs}))
     if "trans" in inputs:
         trans = values["trans"][0] if target == "group" else values["trans"]

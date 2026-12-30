@@ -8,6 +8,7 @@ from qtpy.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from mne_nodes.backend.conditions import condition_entry, condition_names, split_entry
 from mne_nodes.backend.controller import Controller
+from mne_nodes.backend.run_levels import GROUP_LEVELS
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
@@ -69,7 +70,7 @@ class ConditionGui(CheckListGui):
     def _of_groups(self) -> bool:
         """Whether the node runs for groups, whose members pair conditions by name."""
         meta = self.data.get_function_meta(self.function_name)
-        return meta.get("target") == "group"
+        return meta.get("target") in GROUP_LEVELS
 
     def _set_names(self):
         return {condition_set.name for condition_set in self.data.condition_sets()}
