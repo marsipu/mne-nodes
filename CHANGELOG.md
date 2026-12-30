@@ -8,6 +8,7 @@ authors. Versions up to 0.1.1 are described on the
 
 ### Compatibility
 
+* mne-nodes requires MNE-Python 1.13 or later.
 * Saved results of nodes that use the FreeSurfer subject or the head-to-MRI
   transformation, and of the nodes after them, are computed again once, unless you
   allow mixed parameters. Results of earlier versions don't tell which brain and
@@ -311,7 +312,8 @@ authors. Versions up to 0.1.1 are described on the
 * Parameters with a label picker (`LabelGui`) can be edited again. The picker
   reads the labels of the dataset's FreeSurfer subjects and is more compact, with
   one list to choose from, a filter and the selected labels next to it. Selected
-  labels are no longer doubled or hidden after changing the parcellation.
+  labels are no longer doubled or hidden after changing the parcellation. The 3D brain
+  shows the name of the label under the mouse and stays open when you change the surface.
 
 ## 0.2.1 (2026-12-21)
 
