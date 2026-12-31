@@ -21,9 +21,9 @@ Pushing a version tag starts the release and sets the package version.
 
 4. Once the tests and the package build pass, approve the upload to PyPI on the page of the
    **Release** workflow run. Check that you pushed the tag yourself.
-5. The workflow then creates the GitHub release with the changelog section and the list of
-   merged pull requests, builds the installers and adds them with download links. Only then
-   it becomes the latest release. Do not create the release by hand.
+5. The workflow then builds the installers and creates the GitHub release with download
+   links, the changelog section and the list of merged pull requests. It stays a draft until
+   all installers are uploaded. Do not create the release by hand.
 6. Install the version from PyPI in a clean environment and smoke-test it.
 
 ## If the release fails

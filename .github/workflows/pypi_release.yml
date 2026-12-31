@@ -1,8 +1,8 @@
 name: Release
 
 # Pushing a version tag such as v0.3.0 tests mne-nodes, uploads it to PyPI after
-# approval, creates the GitHub release, builds the installers and adds them to the
-# release, see development/releasing.md.
+# approval, builds the installers and creates the GitHub release, see
+# development/releasing.md.
 # PyPI trusts this workflow by its file name, so do not rename the file.
 
 on:
@@ -27,7 +27,7 @@ jobs:
             echo "::error::The tag $GITHUB_REF_NAME is not on main."
             exit 1
           fi
-      - name: Get release notes from the changelog
+      - name: Get release notes with download links and the changelog
         run: python3 development/release_notes.py "$GITHUB_REF_NAME" > release_notes.md
       - uses: actions/upload-artifact@v7
         with:
@@ -57,38 +57,15 @@ jobs:
       - name: Publish package to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
 
-  github-release:
-    name: Create GitHub release
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-notes
-      # The list of pull requests is added below the changelog. The previous release
-      # stays the latest one until the installers are added, since the download links
-      # in the documentation point to the installers of the latest release.
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          options=(--latest=false)
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9.]+$ ]]; then
-            options+=(--prerelease)
-          fi
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
-            --notes-file release_notes.md --generate-notes "${options[@]}"
-
   # Takes long, so it only runs once everything else succeeded.
   installers:
-    needs: github-release
+    needs: publish
     uses: ./.github/workflows/build_executable.yml
 
-  attach-installers:
-    name: Add installers to the GitHub release
+  # Created last, since the download links in the documentation point to the
+  # installers of the latest release.
+  github-release:
+    name: Create GitHub release
     needs: installers
     runs-on: ubuntu-latest
     permissions:
@@ -96,16 +73,27 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-    defaults:
-      run:
-        shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
       - uses: actions/download-artifact@v8
         with:
           pattern: mne-nodes-*
           path: installers
           merge-multiple: true
+      # Stays a draft until all installers are uploaded. A re-run continues with it.
+      # The list of pull requests is added below the changelog.
+      - name: Create draft release
+        run: |
+          options=()
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9.]+$ ]]; then
+            options+=(--prerelease)
+          fi
+          gh release view "$GITHUB_REF_NAME" ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "$GITHUB_REF_NAME" --notes-file release_notes.md \
+              --generate-notes "${options[@]}"
       # Uploads of these large files can time out, so upload one at a time and retry.
       - name: Upload installers
         run: |
@@ -120,22 +108,14 @@ jobs:
             echo "::error::Could not upload $file."
             exit 1
           done
-      - name: Add download links and mark as latest release
-        run: |
-          gh release view "$GITHUB_REF_NAME" --json body --jq .body > notes.md
-          python3 development/release_notes.py "$GITHUB_REF_NAME" --downloads notes.md \
-            > release_notes.md
-          options=()
-          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9.]+$ ]]; then
-            options+=(--latest)
-          fi
-          gh release edit "$GITHUB_REF_NAME" --notes-file release_notes.md "${options[@]}"
+      - name: Publish release
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false
 
   notify-failure:
     name: Notify on release failure
-    # The last job is skipped if an earlier one failed.
-    if: ${{ always() && needs.attach-installers.result != 'success' }}
-    needs: [publish, github-release, installers, attach-installers]
+    # The GitHub release is skipped if an earlier job failed.
+    if: ${{ always() && needs.github-release.result != 'success' }}
+    needs: [publish, installers, github-release]
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -150,8 +130,7 @@ jobs:
 
             Workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (attempt ${{ github.run_attempt }})
             PyPI: ${{ needs.publish.result }}
-            GitHub release: ${{ needs.github-release.result }}
             Installers: ${{ needs.installers.result }}
-            Upload of installers: ${{ needs.attach-installers.result }}
+            GitHub release: ${{ needs.github-release.result }}
 
             Inspect the workflow logs and check PyPI for any partial upload before retrying.
