@@ -104,6 +104,11 @@ def license_name(dist: Distribution) -> str:
     return _conda_record(dist).get("license") or "Unknown"
 
 
+def _included_text(name: str) -> str:
+    """Return a license text shipped with mne-nodes."""
+    return (files(resources) / "licenses" / name).read_text(encoding="utf-8")
+
+
 def license_texts(dist: Distribution) -> dict[str, str]:
     """Return the texts of a distribution's license files by their path."""
     paths = dist.metadata.get_all("License-File") or [
@@ -134,11 +139,14 @@ def license_texts(dist: Distribution) -> dict[str, str]:
                 )
     if re.search(r"LGPL(-|v)3", license_name(dist)):
         missing = {
-            name: (files(resources) / "licenses" / name).read_text(encoding="utf-8")
+            name: _included_text(name)
             for name, title in _LGPL_TEXTS.items()
             if not any(title in text for text in texts.values())
         }
         texts = missing | texts
+    elif canonicalize_name(dist.metadata["Name"]) == "imageio-ffmpeg":
+        # Its metadata does not tell that it contains a program under the GPL.
+        texts |= {name: _included_text(name) for name in ("ffmpeg.txt", "GPL-3.0.txt")}
     return texts
 
 

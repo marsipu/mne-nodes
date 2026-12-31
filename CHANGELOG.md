@@ -307,6 +307,15 @@ authors. Versions up to 0.1.1 are described on the
   same time, which saves time on slow drives, e.g. network drives.
 * **About mne-nodes** is now the last entry of the **About** menu.
 
+### 🗑️ Removed
+
+* The standalone application no longer contains the package `snirf`, the parts of Qt
+  that are only available under the GPL, e.g. Qt Charts and Qt Quick 3D, and the
+  developer tools of Qt. mne-nodes does not use them, and MNE-Python still reads SNIRF
+  files. Install mne-nodes into a
+  [Python environment](https://marsipu.github.io/mne-nodes/installation.html#python-environment)
+  if a plugin needs them.
+
 ### 🐛 Fixed
 
 * The overview of the recordings opens much faster for MEG datasets, as the empty-room
