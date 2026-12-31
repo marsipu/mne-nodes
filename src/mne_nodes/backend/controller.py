@@ -1787,6 +1787,8 @@ class Controller:
                     path.datatype in self.raw_types
                     and path.suffix == path.datatype
                     and path.extension in ALLOWED_DATATYPE_EXTENSIONS[path.datatype]
+                    # Files for the Maxwell filter are no recordings.
+                    and path.acquisition not in ("calibration", "crosstalk")
                     and not self.is_empty_room(path)
                     and (value := getattr(path, group_by)) in data
                 ):
