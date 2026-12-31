@@ -2,7 +2,7 @@
 
 from functools import partial
 
-from qtpy.QtCore import Qt, QTimer
+from qtpy.QtCore import QSize, Qt, QTimer
 from qtpy.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -120,6 +120,11 @@ class ErrorDialog(QDialog):
         actions.addWidget(self.issue_bt)
         add_close_button(self, actions)
         layout.addLayout(actions)
+
+    def sizeHint(self) -> QSize:
+        """Prefer room for lines of about 95 characters."""
+        width = self.fontMetrics().averageCharWidth() * 95
+        return super().sizeHint().expandedTo(QSize(width, 0))
 
     def _report_help(self) -> str:
         """Explain where the error can be reported."""
