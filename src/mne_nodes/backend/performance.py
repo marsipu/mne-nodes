@@ -972,7 +972,8 @@ class RunPerformance(_RunEstimates):
         if loop.sources is None:
             items = self._later_items(loop)
             loop.sources = []
-            ct = self._pipeline_of(loop).ct
+            pipeline = self._pipeline_of(loop)
+            ct = pipeline.ct
             if loop.dataset == TOGETHER:
                 found = ct.items(loop.level)
                 members = [found[i].values() for i in items if i in found]
@@ -988,7 +989,7 @@ class RunPerformance(_RunEstimates):
                 groups = ct.get_group_by(loop.selection_type)
                 loop.sources = [list(groups.get(item, [])) for item in items]
             elif loop.selection_type in ct.get_datatypes():
-                loop.sources = [self.pipeline.source_of(item) for item in items]
+                loop.sources = [pipeline.source_of(item) for item in items]
         return loop.sources
 
     @property
