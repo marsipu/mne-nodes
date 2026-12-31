@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from mne_nodes import average_subjects
+from mne_nodes import average_subjects, by_subject
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError
 from mne_nodes.backend.group_data import GroupData, GroupsData
 from mne_nodes.backend.standalone_export import StandaloneCodeGenerator
@@ -55,6 +55,7 @@ def test_run_levels(ct, qtbot, monkeypatch, notebook):
         apply=meta(raw | port("mean"), port("result")),
         collect=meta(port("result"), port("summary"), "group"),
         compare=meta(port("summary") | port("mean"), port("test"), "all"),
+        pool=meta({"noise": port("noise")["noise"] | {"all_routes": True}}, {}, "all"),
         read_value=meta({}, {}),
         write_value=meta({}, {}),
     )
@@ -76,6 +77,12 @@ def test_run_levels(ct, qtbot, monkeypatch, notebook):
         apply=lambda raw, mean: log("apply", values[raw] + mean),
         collect=lambda result: sum(average_subjects(result, np.mean)),
         compare=compare,
+        pool=lambda noise: calls.append(
+            {
+                route: {name: by_subject(data) for name, data in groups.items()}
+                for route, groups in noise.items()
+            }
+        ),
         read_value=lambda path: json.loads(Path(path).read_text()),
         write_value=lambda path, value: Path(path).write_text(json.dumps(value)),
     )
@@ -157,3 +164,17 @@ def test_run_levels(ct, qtbot, monkeypatch, notebook):
     with pytest.raises(ExportError, match="average, compare"):
         sequence = viewer.get_node_sequence([viewer.input_node])
         _ = StandaloneCodeGenerator(ct, sequence).code
+
+    # A node getting all routes at once still knows the subjects of the data.
+    nodes = [viewer.add_function_node(name) for name in ("measure", "pool")]
+    dataset.connect_to(nodes[0].input(port_name="raw"))
+    for name in ("measure", "measure-1"):
+        output = viewer.node(node_name=name).output(port_name="noise")
+        output.connect_to(nodes[1].input(port_name="noise"))
+    for node in nodes:
+        node.setChecked(True)
+    viewer.run_pipeline()
+    assert calls[-1] == {
+        "measure": {"one_a": {"01": [4, 8]}, "two": {"03": [20]}},
+        "measure-1": {"one_a": {"01": [2, 4]}, "two": {"03": [10]}},
+    }
