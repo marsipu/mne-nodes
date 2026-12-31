@@ -1857,12 +1857,19 @@ class NodeViewer(QGraphicsView):
         for node, found in reasons.items():
             node.set_idle_reason(None if None in found else found[0])
 
+    @staticmethod
+    def _has_groups(input_node: InputNode) -> bool:
+        """Whether any group of the dataset is selected."""
+        ct = input_node.ct
+        selected = ct.get("selected_inputs")
+        return any(names for scope, names in selected.items() if scope in ct.scopes)
+
     def _idle_reasons(self, input_node: InputNode) -> dict[FunctionNode, str | None]:
         """Return why nodes don't run for the dataset looked at, None if they do."""
         ct = input_node.ct
         connected = set(self.downstream_nodes(self.run_starts(input_node), True))
         selected = ct.get("selected_inputs")
-        groups = any(names for scope, names in selected.items() if scope in ct.scopes)
+        groups = self._has_groups(input_node)
         # Members of selected groups run per recording, too.
         recordings = groups or any(
             names for datatype, names in selected.items() if datatype in ct.raw_types
@@ -2377,7 +2384,9 @@ class NodeViewer(QGraphicsView):
 
         return list(order)
 
-    def get_node_sequence(self, nodes, *, execution_nodes=None, input_node=None):
+    def get_node_sequence(
+        self, nodes, *, execution_nodes=None, input_node=None, only_runnable=False
+    ):
         """Create the execution sequence when starting from ``nodes``.
 
         See :meth:`resolve_execution_order` for which nodes are executed in
@@ -2388,22 +2397,38 @@ class NodeViewer(QGraphicsView):
         If ``execution_nodes`` is supplied, only those nodes are emitted, while
         execution order and inherited group targets are resolved for the graph.
         ``input_node`` is that of the dataset to run, by default of the first one.
+        With ``only_runnable``, nodes for groups after ``nodes`` are left out if no
+        group is selected and their required inputs aren't connected.
         """
         if isinstance(nodes, BaseNode):
             nodes = [nodes]
         if isinstance(input_node, JointView):
             joint = {n for n in self.function_nodes.values() if self.is_joint(n)}
             execution_nodes = joint & set(execution_nodes or joint)
-        with self.view_dataset(input_node or self._input_node):
-            return self._get_node_sequence(
-                self.resolve_execution_order(nodes), execution_nodes=execution_nodes
-            )
+        input_node = input_node or self._input_node
+        with self.view_dataset(input_node):
+            order = self.resolve_execution_order(nodes)
+            if (
+                only_runnable
+                and isinstance(input_node, InputNode)
+                and not self._has_groups(input_node)
+            ):
+                incomplete = {
+                    node
+                    for node in order
+                    if node not in nodes
+                    and any(port.missing_connection for port in node.inputs)
+                    and self._node_target(node) in GROUP_LEVELS
+                }
+                execution_nodes = set(execution_nodes or order) - incomplete
+            return self._get_node_sequence(order, execution_nodes=execution_nodes)
 
     def _get_node_sequence(self, execution_order, *, execution_nodes=None):
         missing = [
-            f"{node.name}: {port.name}"
+            f"{node.title}: {port.name}"
             for node in execution_order
             if isinstance(node, FunctionNode)
+            and (execution_nodes is None or node in execution_nodes)
             for port in node.inputs
             if port.missing_connection
         ]
@@ -2942,7 +2967,10 @@ class NodeViewer(QGraphicsView):
         """Return the node sequence, or warn about missing inputs and return None."""
         try:
             return self.get_node_sequence(
-                nodes, execution_nodes=execution_nodes, input_node=input_node
+                nodes,
+                execution_nodes=execution_nodes,
+                input_node=input_node,
+                only_runnable=True,
             )
         except MissingInputError as error:
             raise_user_attention(str(error), message_type="warning", parent=self)

@@ -338,6 +338,8 @@ authors. Versions up to 0.1.1 are described on the
 * Connections routed around nodes no longer run across nodes if some of them are close
   to each other, and are spread apart right after connecting nodes. Nodes that aren't
   in their way no longer change their route.
+* Nodes for groups with an unconnected required input no longer prevent a run if no group
+  is selected. The message about such inputs names nodes by their shown titles.
 * Adding or removing a node without connections no longer checks again which results
   are up to date.
 * A node which changes its size, e.g. when a pipeline is opened, no longer re-arranges

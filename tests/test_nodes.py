@@ -668,6 +668,17 @@ def test_required_and_optional_inputs(qtbot, ct, monkeypatch):
     source = viewer.input_node.output(port_idx=0)
     source.connect_to(raw)
     assert viewer.get_selected_node_sequence([node])["file"]
+    # Nodes for groups don't block a run without groups, which leaves them out.
+    ct.function_meta["test_group"] = {**deepcopy(meta), "target": "group"}
+    group = viewer.add_function_node("test_group")
+    node.output(port_name="raw").connect_to(group.input(port_name="raw"))
+    recordings = {"eeg": ct.get_datatype_items("eeg")[:1]}
+    ct.set("selected_inputs", recordings)
+    sequence = viewer._runnable_sequence([viewer.input_node])
+    assert sequence["file"] and not sequence["group"]
+    assert viewer._runnable_sequence([group]) is None
+    ct.set("selected_inputs", {**recordings, "subject": ["01"]})
+    assert viewer._runnable_sequence([viewer.input_node]) is None
 
 
 def test_exec_order(qtbot, ct, monkeypatch):

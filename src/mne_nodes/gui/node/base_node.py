@@ -215,6 +215,11 @@ class BaseNode(QGraphicsItem):
         )
 
     @property
+    def title(self) -> str:
+        """The name shown on the node, which can differ from its name."""
+        return self._title_item.toPlainText()
+
+    @property
     def name(self):
         return self._name
 
