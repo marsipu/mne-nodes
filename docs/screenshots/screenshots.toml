@@ -432,3 +432,169 @@ size = [760, 460]
 steps = [
     { create = "mne_nodes.gui.dialogs.error_dialog.ErrorDialog", args = [["ValueError", "lowpass must be higher than highpass", "Traceback (most recent call last):\n  File \"pipeline.py\", line 42, in <module>\n    raw = example_filter(raw, highpass=40, lowpass=30)\n  File \"example_plugin.py\", line 5, in example_filter\n    raw = raw.filter(highpass, lowpass)\nValueError: lowpass must be higher than highpass"], "@window"], store = "error" },
 ]
+
+[[screenshots]]
+name = "compare-routes"
+capture = "viewer"
+window_size = [1200, 520]
+font_size = 14
+project = { nodes = [
+    { function = "example_filter", parameters = { lowpass = 20 } },
+    { function = "example_filter", parameters = { lowpass = 40 } },
+    { function = "create_epochs" },
+    { function = "average_epochs" },
+    { function = "plot", view = "plot_compare_evokeds" },
+], connections = [
+    "input.eeg -> example_filter.raw",
+    "input.eeg -> example_filter-1.raw",
+    "example_filter.raw -> create_epochs.raw",
+    "example_filter-1.raw -> create_epochs.raw",
+    "create_epochs.epochs -> average_epochs.epochs",
+    "average_epochs.evoked -> plot.data",
+] }
+steps = [
+    { call = "window.console_dock.hide" },
+    { call = "node:input.input_widget.set_closed_sections", args = [["options"]] },
+    { call = "viewer.auto_layout_nodes" },
+    { call = "viewer.zoom_to_nodes" },
+]
+
+[[screenshots]]
+name = "datasets-groups"
+capture = "viewer"
+window_size = [1000, 680]
+font_size = 14
+project = { dataset_name = "study_a", participants = 12, groups = { patients = ["sub-1[1-6]*"], controls = ["sub-01*", "sub-1[7-9]*", "sub-2*"] }, further_datasets = [
+    { dataset_name = "study_b", participants = 20 },
+], imports = [
+    { file = "documentation_processing.py", plugin_name = "documentation_processing", functions = { grand_average = { target = "group" } } },
+], nodes = [
+    { function = "example_filter" },
+    { function = "create_epochs" },
+    { function = "average_epochs" },
+    { function = "grand_average" },
+], connections = [
+    "input.eeg -> example_filter.raw",
+    "input-1.eeg -> example_filter.raw",
+    "example_filter.raw -> create_epochs.raw",
+    "create_epochs.epochs -> average_epochs.epochs",
+    "average_epochs.evoked -> grand_average.evoked",
+] }
+steps = [
+    { call = "window.console_dock.hide" },
+    { call = "node:input.input_widget.set_closed_sections", args = [["options"]] },
+    { call = "node:input-1.input_widget.set_closed_sections", args = [["options"]] },
+    { select = "node:input.input_widget.tab_widget", item = "Groups" },
+    { call = "node:input.input_widget.group_tree.view.collapseAll" },
+    { call = "viewer.auto_layout_nodes" },
+    { call = "viewer.zoom_to_nodes" },
+]
+
+# Animations: the steps are recorded from the first "hold" on
+
+[[screenshots]]
+name = "build-pipeline"
+animation = true
+capture = "viewer"
+window_size = [1000, 560]
+project = { nodes = [
+    { function = "create_epochs" },
+    { function = "average_epochs" },
+    { function = "plot", view = "Evoked.plot_joint" },
+], connections = [
+    "input.eeg -> create_epochs.raw",
+    "create_epochs.epochs -> average_epochs.epochs",
+    "average_epochs.evoked -> plot.data",
+] }
+steps = [
+    { call = "window.console_dock.hide" },
+    { call = "node:input.input_widget.set_closed_sections", args = [["options"]] },
+    { call = "viewer.auto_layout_nodes" },
+    # Show the place of the nodes, which are then added again.
+    { call = "viewer.zoom_to_nodes" },
+    { call = "viewer.remove_node", args = ["@node:plot"], kwargs = { force = true } },
+    { call = "viewer.remove_node", args = ["@node:average_epochs"], kwargs = { force = true } },
+    { call = "viewer.remove_node", args = ["@node:create_epochs"], kwargs = { force = true } },
+    { hold = 1500, caption = "Drag a connection to the empty canvas" },
+    { drag = "output:input.eeg", by = [55, -30], moves = 12 },
+    { hold = 700, caption = "Type to find a node that fits" },
+    { type = "popup.search", text = "epochs" },
+    { hold = 600 },
+    { key = "Return", target = "popup.search" },
+    { hold = 1200, caption = "It is connected right away" },
+    { drag = "output:create_epochs.epochs", by = [55, -30], moves = 12 },
+    { hold = 300 },
+    { type = "popup.search", text = "average" },
+    { hold = 500 },
+    { key = "Return", target = "popup.search" },
+    { hold = 800 },
+    { drag = "output:average_epochs.evoked", by = [55, -30], moves = 12 },
+    { hold = 300, caption = "Plot any result with the views of MNE-Python" },
+    { type = "popup.search", text = "joint" },
+    { hold = 800 },
+    { key = "Return", target = "popup.search" },
+    { hold = 3000, caption = "A pipeline from the recording to the plot" },
+]
+
+[[screenshots]]
+name = "change-parameter"
+animation = true
+capture = "viewer"
+window_size = [1000, 560]
+project = { nodes = [
+    { function = "example_filter" },
+    { function = "create_epochs" },
+    { function = "average_epochs" },
+], connections = [
+    "input.eeg -> example_filter.raw",
+    "example_filter.raw -> create_epochs.raw",
+    "create_epochs.epochs -> average_epochs.epochs",
+] }
+steps = [
+    { call = "node:example_filter.setChecked", args = [true] },
+    { call = "node:create_epochs.setChecked", args = [true] },
+    { call = "node:average_epochs.setChecked", args = [true] },
+    { run = ["input"], timeout = 120 },
+    { call = "window.console_dock.hide" },
+    { call = "node:input.input_widget.set_closed_sections", args = [["selection"]] },
+    { call = "viewer.auto_layout_nodes" },
+    { call = "viewer.zoom_to_nodes" },
+    { hold = 2000, caption = "All results are up to date" },
+    { click = "node:create_epochs.parameter_frames.duration" },
+    { set = "node:create_epochs.parameter_guis.duration.value", value = 0.6 },
+    { hold = 3500, caption = "Change a parameter: the results depending on it are outdated" },
+    { run = ["input"], timeout = 120 },
+    { call = "window.console_dock.hide" },
+    { hold = 3000, caption = "Run computes only these again" },
+]
+
+[[screenshots]]
+name = "function-to-node"
+animation = true
+capture = "viewer"
+window_size = [1000, 600]
+project = { nodes = [
+    { function = "example_filter" },
+    { function = "average_epochs" },
+], connections = ["input.eeg -> example_filter.raw"] }
+steps = [
+    { call = "window.console_dock.hide" },
+    { call = "node:input.input_widget.set_closed_sections", args = [["options"]] },
+    { call = "viewer.auto_layout_nodes" },
+    { call = "viewer.zoom_to_nodes" },
+    { call = "viewer.remove_node", args = ["@node:example_filter"], kwargs = { force = true } },
+    { call = "viewer.remove_node", args = ["@node:average_epochs"], kwargs = { force = true } },
+    { create = "mne_nodes.gui.function_widgets.FunctionImporter", kwargs = { file_path = "path:noisy_channels.py", parent = "@window", on_saved = "@window._load_saved_plugin", plugin_name = "my_nodes", destination_dir = "@workdir" }, store = "importer" },
+    { resize = "importer", size = [960, 480] },
+    { call = "importer.show" },
+    { hold = 4000, caption = "Write a function: arguments become inputs and parameters" },
+    { click = "importer.save_button" },
+    { call = "importer.close" },
+    { hold = 700, caption = "Now it is a node like any other" },
+    { drag = "output:input.eeg", by = [60, -30], moves = 12 },
+    { hold = 300 },
+    { type = "popup.search", text = "noisy" },
+    { hold = 700 },
+    { key = "Return", target = "popup.search" },
+    { hold = 3500, caption = "Set its parameters and run it for all recordings" },
+]

@@ -23,7 +23,8 @@ Pushing a version tag starts the release and sets the package version.
    **Release** workflow run. Check that you pushed the tag yourself.
 5. The workflow then creates the GitHub release with the changelog section and the list of
    merged pull requests, builds the installers and adds them with download links. Only then
-   it becomes the latest release. Do not create the release by hand.
+   it becomes the latest release, and the documentation is deployed again to update the
+   bundled MNE version shown in the README. Do not create the release by hand.
 6. Install the version from PyPI in a clean environment and smoke-test it.
 
 ## If the release fails

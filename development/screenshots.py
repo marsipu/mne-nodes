@@ -1,10 +1,10 @@
-"""Generate documentation screenshots from TOML-configured scenarios.
+"""Generate documentation screenshots and GIFs from TOML-configured scenarios.
 
 Every screenshot starts from a fresh, disposable project described by the
 ``[project]`` table of the configuration file. Its ``steps`` then click, drag,
 select or call into widgets before the capture is saved, optionally with
 highlight rectangles and labels drawn on top. Every screenshot is taken once
-per theme in ``themes``. See
+per theme in ``themes``. With ``animation = true``, the steps are recorded as GIF. See
 ``docs/source/development/screenshots.md`` for the configuration format.
 
 Run from the repository root::
@@ -20,6 +20,7 @@ import sys
 import time
 import tomllib
 import traceback
+from collections import Counter
 from collections.abc import Callable, Mapping
 from fnmatch import fnmatch
 from importlib.resources import files
@@ -28,6 +29,7 @@ from shutil import copytree, ignore_patterns
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from PIL import Image
 from qtpy.QtCore import QEventLoop, QObject, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer
 from qtpy.QtGui import (
     QAction,
@@ -38,6 +40,7 @@ from qtpy.QtGui import (
     QKeySequence,
     QPainter,
     QPen,
+    QPolygonF,
 )
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import (
@@ -51,6 +54,7 @@ from qtpy.QtWidgets import (
     QTabWidget,
     QWidget,
 )
+from shiboken6 import isValid
 
 import mne_nodes
 from mne_nodes.backend import controller as controller_module
@@ -82,6 +86,7 @@ ACTIONS = {
     "key": {"target"},
     "resize": {"size", "width", "height"},
     "wait": {"timeout"},
+    "hold": {"caption"},
     "run": {"timeout"},
     "recipe": {"kwargs"},
 }
@@ -105,7 +110,13 @@ SCREENSHOT_KEYS = {
     "font_size",
     "steps",
     "highlights",
+    "animation",
+    "project",
 }
+# Milliseconds per frame of an animation while the mouse moves or text is typed
+FRAME = 50
+TYPE_FRAME = 90
+CAPTION_HEIGHT = 44
 RECIPES: dict[str, Callable[..., Any]] = {}
 
 
@@ -166,6 +177,21 @@ def item_rect(view: QAbstractItemView, text: str) -> QRectF:
     return rect
 
 
+def copy_participant(bids_root: Path, source: str, target: str) -> None:
+    """Add a participant to a BIDS dataset with the recordings of another one."""
+    copytree(bids_root / source, bids_root / target)
+    for path in sorted((bids_root / target).rglob(f"{source}*")):
+        if path.suffix in (".json", ".tsv", ".vhdr", ".vmrk"):
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text.replace(source, target), encoding="utf-8")
+        path.rename(path.with_name(path.name.replace(source, target)))
+    participants = bids_root / "participants.tsv"
+    lines = participants.read_text(encoding="utf-8").splitlines()
+    row = next(line for line in lines if line.startswith(source))
+    lines.append(row.replace(source, target))
+    participants.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 class PopupMenu(QMenu):
     """A context menu that stays open for the capture instead of blocking."""
 
@@ -194,7 +220,7 @@ class Scenario:
     def __init__(
         self, project: dict, shot: dict, base: Path, workdir: Path, theme: str = "light"
     ):
-        self.project = project
+        self.project = {**project, **shot.get("project", {})}
         self.theme = theme
         self.shot = shot
         self.base = base
@@ -204,6 +230,12 @@ class Scenario:
         self.menu_actions: list[QAction] = []
         self.window = None
         self.controller = None
+        # Images of an animation with their duration in ms, recorded from the first
+        # "hold" step on.
+        self.frames: list[tuple[QImage, int]] = []
+        self.caption = ""
+        self.cursor: QPoint | None = None
+        self.pressed = False
 
     # ------------------------------------------------------------------
     # Project setup
@@ -219,13 +251,7 @@ class Scenario:
         settings.set("app_theme", self.theme)
         settings.set("keep_plots_open", False)
         settings.set("log_file_path", self.workdir / "mne_nodes.log")
-        bids_root = self.workdir / "bids"
-        copytree(
-            resolve_path(project["dataset"], self.base),
-            bids_root,
-            # Test derivatives of tiny_bids are not shown
-            ignore=ignore_patterns("test-data"),
-        )
+        bids_root = self._copy_dataset("bids", project)
         settings.set("bids_root", bids_root)
         set_app_theme()
         set_app_font_size(self.shot.get("font_size", project.get("font_size", 12)))
@@ -237,12 +263,7 @@ class Scenario:
             self.controller.load_plugin_path(resolve_path(plugin, self.base))
         for spec in project.get("imports", []):
             self._import_functions(spec)
-        for datatype, patterns in project.get("inputs", {}).items():
-            items = self.controller.get_datatype_items(datatype)
-            selected = [i for i in items if any(fnmatch(i, p) for p in patterns)]
-            if not selected:
-                raise ScreenshotError(f"No {datatype} recordings match {patterns}.")
-            self.controller.input_selection_changed(selected, data_type=datatype)
+        self._select_inputs(self.controller)
         self.window = MainWindow(self.controller)
         size = self.shot.get("window_size", project.get("window_size", [1800, 900]))
         self.window.setFixedSize(*size)
@@ -256,6 +277,43 @@ class Scenario:
         viewer.zoom_to_nodes()
         viewer.ensure_visible(viewer._combined_rect(viewer.nodes.values()))
 
+    def _copy_dataset(self, folder: str, spec: dict) -> Path:
+        """Copy the dataset, optionally with another name and more participants."""
+        bids_root = self.workdir / folder
+        copytree(
+            resolve_path(self.project["dataset"], self.base),
+            bids_root,
+            # Test derivatives of tiny_bids are not shown
+            ignore=ignore_patterns("test-data"),
+        )
+        if "dataset_name" in spec:
+            path = bids_root / "dataset_description.json"
+            description = json.loads(path.read_text(encoding="utf-8"))
+            description["Name"] = spec["dataset_name"]
+            path.write_text(json.dumps(description), encoding="utf-8")
+        for number in range(11, 10 + spec.get("participants", 1)):
+            copy_participant(bids_root, "sub-01", f"sub-{number}")
+        return bids_root
+
+    def _select_inputs(self, controller: Controller) -> None:
+        for datatype, patterns in self.project.get("inputs", {}).items():
+            items = controller.get_datatype_items(datatype)
+            selected = [i for i in items if any(fnmatch(i, p) for p in patterns)]
+            if not selected:
+                raise ScreenshotError(f"No {datatype} recordings match {patterns}.")
+            controller.input_selection_changed(selected, data_type=datatype)
+        if groups := self.project.get("groups"):
+            names = controller.get_all_datatype_items()["eeg"]
+            controller.set(
+                "custom_groups",
+                {
+                    group: [n for n in names if any(fnmatch(n, p) for p in patterns)]
+                    for group, patterns in groups.items()
+                },
+            )
+            controller.set("group_by", "custom")
+            controller.input_selection_changed(list(groups), data_type="custom")
+
     def _import_functions(self, spec: dict) -> None:
         from mne_nodes.gui.function_widgets import FunctionImporter
 
@@ -266,14 +324,21 @@ class Scenario:
             destination_dir=self.workdir,
             on_saved=self.controller.load_plugin_path,
         )
+        for function, changes in spec.get("functions", {}).items():
+            importer.func_config[function].update(changes)
         if not importer.save():
             raise ScreenshotError(f"Could not import functions from {spec['file']}.")
         importer.deleteLater()
 
     def _build_nodes(self) -> None:
         viewer = self.window.viewer
+        for index, spec in enumerate(self.project.get("further_datasets", [])):
+            dataset = viewer.add_dataset(self._copy_dataset(f"bids-{index}", spec))
+            self._select_inputs(dataset.ct)
+            dataset.input_widget.update_widgets()
         for spec in self.project.get("nodes", []):
-            node = viewer.add_function_node(spec["function"])
+            view = {"view": spec["view"]} if "view" in spec else {}
+            node = viewer.add_function_node(spec["function"], **view)
             for name, value in spec.get("parameters", {}).items():
                 node.parameter_guis[name].value = self.value(value)
             if "position" in spec:
@@ -287,7 +352,8 @@ class Scenario:
     def close(self) -> None:
         """Close all windows created by the scenario."""
         for popup in reversed(self.popups):
-            popup.close()
+            if isValid(popup):
+                popup.close()
         for value in self.aliases.values():
             if isinstance(value, QWidget) and value.isWindow():
                 value.close()
@@ -307,10 +373,15 @@ class Scenario:
     # Target resolution
     # ------------------------------------------------------------------
     def node(self, name: str):
-        """Return the input node for ``input`` or a function node by name."""
+        """Return a function node by name or an input node.
+
+        ``input`` is that of the first dataset, ``input-1`` that of the next one.
+        """
         viewer = self.window.viewer
         if name == "input":
             return viewer.input_node
+        if name.startswith("input-"):
+            return viewer.input_nodes[int(name.removeprefix("input-"))]
         if name not in viewer.function_nodes:
             raise ScreenshotError(f"No node '{name}' in the project.")
         return viewer.function_nodes[name]
@@ -330,6 +401,8 @@ class Scenario:
             "window": self.window,
             "controller": self.controller,
             "viewer": self.window.viewer,
+            "popup": QApplication.activePopupWidget(),
+            "workdir": self.workdir,
             **self.aliases,
         }
 
@@ -506,6 +579,7 @@ class Scenario:
     def _click(self, target: str, step: dict) -> None:
         widget, position = self.event_position(self.resolve(target), step.get("item"))
         button = BUTTONS[step.get("button", "left")]
+        self._show_click(widget, position)
         mouseMove(widget=widget, pos=position)
         if step.get("double", False):
             QTest.mouseDClick(widget, button, pos=position)
@@ -515,6 +589,7 @@ class Scenario:
 
     def _hover(self, target: str, step: dict) -> None:
         widget, position = self.event_position(self.resolve(target), step.get("item"))
+        self._move_cursor(widget, position)
         mouseMove(widget=widget, pos=position)
 
     def _drag(self, target: str, step: dict) -> None:
@@ -528,14 +603,19 @@ class Scenario:
             raise ScreenshotError("'drag' requires 'to' or 'by'.")
         end += QPoint(*step.get("offset", [0, 0]))
         button = BUTTONS[step.get("button", "left")]
+        self._move_cursor(widget, start)
         mouseMove(widget=widget, pos=start)
+        self.pressed = True
         mousePress(widget=widget, pos=start, button=button)
         moves = max(1, step.get("moves", 10))
         for index in range(1, moves + 1):
             position = start + (end - start) * (index / moves)
             mouseMove(widget=widget, pos=position, button=button)
+            self.cursor = widget.mapToGlobal(position)
+            self._add_frame(FRAME)
         if step.get("release", True):
             mouseRelease(widget=widget, pos=end, button=button)
+            self.pressed = False
 
     def _select(self, target: str, step: dict) -> None:
         obj = self.resolve(target)
@@ -563,6 +643,7 @@ class Scenario:
         viewer = self.resolve(target)
         widget, position = self.event_position(viewer)
         position += QPoint(*step.get("offset", [0, 0]))
+        self._show_click(widget, position)
         picker = viewer.open_node_picker(widget.mapToGlobal(position))
         picker.search.setText(step.get("search", ""))
         self.popups.append(picker)
@@ -629,7 +710,9 @@ class Scenario:
     def _type(self, target: str, step: dict) -> None:
         widget = self.resolve(target)
         widget.setFocus()
-        QTest.keyClicks(widget, step["text"])
+        for character in step["text"]:
+            QTest.keyClicks(widget, character)
+            self._add_frame(TYPE_FRAME)
 
     def _key(self, sequence: str, step: dict) -> None:
         combination = QKeySequence(sequence)[0]
@@ -639,6 +722,8 @@ class Scenario:
             else QApplication.focusWidget() or self.window
         )
         QTest.keyClick(widget, combination.key(), combination.keyboardModifiers())
+        # The mouse is not used here and would cover what the key changed.
+        self.cursor = None
 
     def _resize(self, target: str, step: dict) -> None:
         widget = self.resolve(target)
@@ -658,13 +743,29 @@ class Scenario:
         else:
             QTest.qWait(duration)
 
+    def _hold(self, duration: int, step: dict) -> None:
+        """Show the current state of an animation for milliseconds."""
+        if not self.shot.get("animation"):
+            raise ScreenshotError("'hold' requires 'animation = true'.")
+        self.caption = step.get("caption", self.caption)
+        # Let layouts and background checks settle.
+        QTest.qWait(300)
+        self._add_frame(duration, start=True)
+
     def _run(self, nodes: list[str], step: dict) -> None:
         self.controller.ensure_deriv_root(interactive=False)
         self.controller.ensure_subjects_dir(interactive=False)
         self.controller.flush()
+        if self.frames:
+            button = self.node(nodes[0]).start_button
+            self._show_click(button, button.rect().center())
         dock = self.window.console_dock
         previous = list(dock.processes)
-        self.window.viewer.start_nodes([self.node(name) for name in nodes])
+        if self.frames and nodes == ["input"]:
+            # Like a click on Run, which leaves out what is up to date
+            self.window.viewer.run_pipeline()
+        else:
+            self.window.viewer.start_nodes([self.node(name) for name in nodes])
         # An idle console is reused, so the number of processes can stay the same.
         started = [process for process in dock.processes if process not in previous]
         if not started:
@@ -687,6 +788,65 @@ class Scenario:
         if name not in RECIPES:
             raise ScreenshotError(f"Unknown recipe '{name}', use {sorted(RECIPES)}.")
         RECIPES[name](self, **self.value(step.get("kwargs", {})))
+
+    # ------------------------------------------------------------------
+    # Animation
+    # ------------------------------------------------------------------
+    def _add_frame(self, duration: int, start: bool = False) -> None:
+        """Record the current state, if the animation started already."""
+        if not self.frames and not start:
+            return
+        widget = self.resolve(self.shot.get("capture", "window"))
+        QTest.qWait(1)
+        image = grab(widget)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # Dialogs and menus are separate windows; draw them where they appear.
+        for window in QApplication.topLevelWidgets():
+            if window is widget.window() or not window.isVisible():
+                continue
+            if window.windowType() in (Qt.WindowType.Dialog, Qt.WindowType.Popup):
+                position = widget.mapFromGlobal(window.mapToGlobal(QPoint(0, 0)))
+                painter.drawImage(position, grab(window))
+                painter.setPen(QPen(QColor("#808080"), 1))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(QRectF(QPointF(position), QSizeF(window.size())))
+        if self.cursor is not None:
+            position = QPointF(widget.mapFromGlobal(self.cursor))
+            draw_cursor(painter, position, self.pressed)
+        painter.end()
+        image = add_caption(image, self.caption, self.theme)
+        if self.frames and self.frames[-1][0] == image:
+            duration += self.frames.pop()[1]
+        self.frames.append((image, duration))
+
+    @staticmethod
+    def _global_point(widget: QWidget, position: QPoint) -> QPoint:
+        """Return the point on the screen, also for widgets embedded in a node."""
+        proxy = widget.window().graphicsProxyWidget()
+        if proxy is None:
+            return widget.mapToGlobal(position)
+        view = proxy.scene().views()[0]
+        local = QPointF(widget.mapTo(widget.window(), position))
+        return view.viewport().mapToGlobal(view.mapFromScene(proxy.mapToScene(local)))
+
+    def _move_cursor(self, widget: QWidget, position: QPoint) -> None:
+        """Move the drawn cursor smoothly to a position in a widget."""
+        end = self._global_point(widget, position)
+        if self.frames and self.cursor is not None:
+            start = self.cursor
+            for index in range(1, 11):
+                # Slow at the start and the end
+                part = index / 10
+                self.cursor = start + (end - start) * (part * part * (3 - 2 * part))
+                self._add_frame(FRAME)
+        self.cursor = end
+
+    def _show_click(self, widget: QWidget, position: QPoint) -> None:
+        self._move_cursor(widget, position)
+        self.pressed = True
+        self._add_frame(3 * FRAME)
+        self.pressed = False
 
     # ------------------------------------------------------------------
     # Capture
@@ -757,6 +917,70 @@ def grab(widget: QWidget) -> QImage:
     )
     image.setDevicePixelRatio(1)
     return image
+
+
+def draw_cursor(painter: QPainter, tip: QPointF, pressed: bool) -> None:
+    """Draw a mouse cursor, with a ring around its tip while a button is pressed."""
+    if pressed:
+        painter.setPen(QPen(QColor("#e53935"), 3))
+        painter.setBrush(QColor(229, 57, 53, 60))
+        painter.drawEllipse(tip, 13, 13)
+    outline = [(0, 0), (0, 20), (5, 16), (8, 23), (12, 21), (9, 14), (15, 14)]
+    painter.setPen(QPen(QColor("white"), 1.5))
+    painter.setBrush(QColor("black"))
+    painter.drawPolygon(QPolygonF([tip + QPointF(x, y) for x, y in outline]))
+
+
+def add_caption(image: QImage, text: str, theme: str) -> QImage:
+    """Return the image with a line of text below it."""
+    dark = theme == "dark"
+    result = QImage(
+        image.width(), image.height() + CAPTION_HEIGHT, QImage.Format.Format_RGB888
+    )
+    result.fill(QColor("#111318" if dark else "#ffffff"))
+    painter = QPainter(result)
+    painter.drawImage(0, 0, image)
+    font = QApplication.font()
+    font.setBold(True)
+    font.setPixelSize(20)
+    painter.setFont(font)
+    painter.setPen(QColor("#ffffff" if dark else "#1b1e23"))
+    box = QRectF(0, image.height(), image.width(), CAPTION_HEIGHT)
+    if QFontMetricsF(font).horizontalAdvance(text) > box.width():
+        painter.end()
+        raise ScreenshotError(f"The caption is too long: '{text}'")
+    painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+    painter.end()
+    return result
+
+
+def save_animation(frames: list[tuple[QImage, int]], path: Path) -> None:
+    """Save images with their duration in ms as an endlessly repeated GIF."""
+    images = []
+    for image, _ in frames:
+        data = bytes(image.constBits())
+        size = image.width(), image.height()
+        images.append(
+            Image.frombytes("RGB", size, data, "raw", "RGB", image.bytesPerLine())
+        )
+    # One palette of the most frequent colors for all frames, so that the plain
+    # surfaces of the application keep their exact color and don't flicker.
+    colors: Counter = Counter()
+    for image in images[:: max(1, len(images) // 20)] + images[-1:]:
+        colors.update(
+            {rgb: n for n, rgb in image.getcolors(image.width * image.height)}
+        )
+    palette = Image.new("P", (1, 1))
+    palette.putpalette([value for rgb, _ in colors.most_common(255) for value in rgb])
+    images = [i.quantize(palette=palette, dither=Image.Dither.NONE) for i in images]
+    images[0].save(
+        path,
+        save_all=True,
+        append_images=images[1:],
+        duration=[duration for _, duration in frames],
+        loop=0,
+        optimize=False,
+    )
 
 
 def draw_highlight(painter: QPainter, rect: QRectF, spec: dict) -> None:
@@ -896,10 +1120,11 @@ def load_config(path: Path) -> dict:
     return config
 
 
-def screenshot_path(output: Path, name: str, theme: str) -> Path:
+def screenshot_path(output: Path, shot: dict, theme: str) -> Path:
     """Return the file of a screenshot, e.g. ``groups-dark.png`` in dark mode."""
     suffix = "" if theme == "light" else f"-{theme}"
-    return output / f"{name}{suffix}.png"
+    extension = "gif" if shot.get("animation") else "png"
+    return output / f"{shot['name']}{suffix}.{extension}"
 
 
 def _script_folder(controller: Controller) -> Path:
@@ -911,7 +1136,7 @@ def _script_folder(controller: Controller) -> Path:
 def take_screenshot(
     config: dict, shot: dict, base: Path, output: Path, theme: str = "light"
 ) -> Path:
-    """Perform one screenshot in a fresh project and save it as PNG."""
+    """Perform one screenshot in a fresh project and save it as PNG or GIF."""
     workdir = TemporaryDirectory(prefix="mne-nodes-docs-", ignore_cleanup_errors=True)
     with workdir as tmp:
         scenario = Scenario(config["project"], shot, base, Path(tmp), theme)
@@ -919,12 +1144,16 @@ def take_screenshot(
             scenario.setup()
             for step in shot.get("steps", []):
                 scenario.run_step(step)
-            image = scenario.capture()
+            image = None if shot.get("animation") else scenario.capture()
         finally:
             scenario.close()
-    path = screenshot_path(output, shot["name"], theme)
+    path = screenshot_path(output, shot, theme)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not image.save(str(path), "PNG") or QImage(str(path)).isNull():
+    if image is None:
+        if not scenario.frames:
+            raise ScreenshotError("An animation needs at least one 'hold' step.")
+        save_animation(scenario.frames, path)
+    elif not image.save(str(path), "PNG") or QImage(str(path)).isNull():
         raise ScreenshotError(f"Could not save screenshot: {path}")
     return path
 
@@ -939,6 +1168,7 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=Path(os.environ.get("MNENODES_SCREENSHOT_DIR", DEFAULT_OUTPUT)),
     )
+    parser.add_argument("--theme", choices=THEMES, help="Only this theme")
     parser.add_argument("--list", action="store_true", help="List screenshot names")
     args = parser.parse_args(argv)
     config_path = args.config.resolve()
@@ -960,7 +1190,8 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("mne-nodes")
     failures = 0
-    for theme in config["project"].get("themes", ["light"]):
+    themes = [args.theme] if args.theme else config["project"].get("themes", ["light"])
+    for theme in themes:
         for shot in selected:
             try:
                 path = take_screenshot(

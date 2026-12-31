@@ -1,15 +1,16 @@
 # Documentation screenshots
 
-Every image in this documentation is generated from the running application.
+Every image and animation in this documentation is generated from the running application.
 `development/screenshots.py` reads scenarios from
 `docs/screenshots/screenshots.toml`, performs their steps in a disposable
-project, and saves one PNG per scenario and theme.
+project, and saves one PNG or GIF per scenario and theme.
 
 ## Generate and preview
 
 ```console
 python -m development.screenshots                 # all screenshots
 python -m development.screenshots add-node groups # only some
+python -m development.screenshots groups --theme dark # only one theme
 python -m development.screenshots --list          # show the names
 zensical serve                                    # preview the site
 ```
@@ -69,6 +70,32 @@ Use `size = [width, height]` instead of `window_size` to fix the size of a
 captured dialog, and `font_size` to change the font size of the project for
 one screenshot. Unknown keys and targets that cannot be resolved fail the run.
 
+## Add an animation
+
+With `animation = true`, the steps are recorded as `<name>.gif`. The recording starts at
+the first `hold` step, so that steps before it can prepare the state. Mouse movements,
+clicks, drags and typing are recorded on their own, with a drawn mouse cursor. Other
+changes show up with the next recorded step or `hold`, whose `caption` stays below the
+picture until the next one:
+
+```toml
+[[screenshots]]
+name = "my-animation"
+animation = true
+capture = "viewer"
+steps = [
+    { call = "viewer.zoom_to_nodes" },
+    { hold = 1500, caption = "Drag a connection to the empty canvas" },
+    { drag = "output:example_filter.raw", by = [60, -30] },
+    { type = "popup.search", text = "epochs" },
+    { key = "Return", target = "popup.search" },
+    { hold = 2000, caption = "The new node is connected" },
+]
+```
+
+Open dialogs and menus are part of the recording. Keep animations below 15 seconds and
+end them with a longer `hold`, as they repeat endlessly.
+
 ## The project
 
 Each screenshot starts from a fresh copy of the `[project]` table: the tiny
@@ -92,6 +119,11 @@ plugin_name = "documentation_processing"
 function = "example_filter"
 parameters = { highpass = 5 }
 ```
+
+A screenshot can replace keys of this table with its own `project` table, e.g. to show
+other nodes. For larger studies, `participants` copies the EEG participant, `groups`
+defines custom groups by file name patterns, and `further_datasets` adds datasets, whose
+input nodes are `input-1`, `input-2` and so on.
 
 Paths are relative to the TOML file; `resource:` points into
 `mne_nodes.resources`. Nodes are laid out automatically unless
@@ -117,6 +149,7 @@ Each step has one action whose value is its target.
 | `resize` | `size`, `width`, `height` | Fix the size of a widget |
 | `run` | `timeout` | Run the listed nodes and wait for success |
 | `wait` | `timeout` | Wait for milliseconds, or until a target path is true |
+| `hold` | `caption` | Show the current state of an animation for milliseconds |
 | `recipe` | `kwargs` | Call a Python helper registered with `@recipe` |
 
 Menus stay open for the capture. `item` highlights an entry; separate nested
@@ -136,6 +169,8 @@ A target is a dot-separated path.
 | Start | Refers to |
 | --- | --- |
 | `window`, `viewer`, `controller`, `app` | The main objects of the application |
+| `popup` | The open menu or node picker |
+| `workdir` | The temporary folder of the project |
 | A stored name | The result of a `call` or `create` step with `store` |
 | `node:example_filter` | A node; `node:input` is the input node |
 | `output:example_filter.raw`, `input:create_epochs.raw` | A port |

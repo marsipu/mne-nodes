@@ -59,7 +59,12 @@ standard. When you run the pipeline again, a saved file is only
 overwritten if a parameter of its node or of a previous node changed, or if its
 input data changed. For nodes that use the `subject` or `trans` output of the input
 node, also another FreeSurfer subject or a changed head-to-MRI transformation counts.
-Otherwise, the existing file is kept. To overwrite an
+Otherwise, the existing file is kept.
+
+![Changing a parameter marks the dependent results, and Run updates only these](../_static/screenshots/linux/change-parameter.gif#only-light)
+![Changing a parameter marks the dependent results, and Run updates only these](../_static/screenshots/linux/change-parameter-dark.gif#only-dark)
+
+To overwrite an
 output on every run, also turn on **Overwrite**, the button with the file icon
 next to its **Save** button; the input node's smart Run also updates affected downstream outputs.
 Its [run preview](pipelines.md#5-run) counts new, updated and skipped saved outputs.
