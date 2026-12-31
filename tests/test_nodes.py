@@ -367,6 +367,11 @@ def test_run_is_planned_once_per_change(nodeviewer, qtbot, monkeypatch):
     assert n_plans() == 0
     move(filter_node, input_y - 900)
     assert n_plans() == 1
+    # Nodes without connections don't change what runs.
+    added = nodeviewer.add_function_node("idle_file")
+    assert n_plans() == 0
+    nodeviewer.input_node.output(port_name="eeg").connect_to(added.inputs[0])
+    assert n_plans() == 1
 
 
 def test_subject_output_uses_recordings_without_segmentation_tab(nodeviewer):

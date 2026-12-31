@@ -331,11 +331,13 @@ class NodeViewer(QGraphicsView):
         self._planning = False
         # Whether the pipeline changed while its run was planned
         self._plan_outdated = False
+        # Whether the next refresh plans the run or only marks idle nodes
+        self._plan_queued = False
         self._planned_order: dict[int, list[int]] = {}
         self._execution_refresh_timer = QTimer(self)
         self._execution_refresh_timer.setSingleShot(True)
         self._execution_refresh_timer.setInterval(150)
-        self._execution_refresh_timer.timeout.connect(self._update_run_controls)
+        self._execution_refresh_timer.timeout.connect(self._refresh_run_controls)
         self._execution_refresh_timer.timeout.connect(self.update_route_badges)
         self._execution_refresh_timer.timeout.connect(self.update_group_marks)
         # Routes are ordered by the position of their nodes.
@@ -871,7 +873,10 @@ class NodeViewer(QGraphicsView):
             if self._validate_execution_connection(output, input_, port_from):
                 port_from.connect_to(target_port)
         # Shows whether Run includes the node.
-        self._queue_run_controls_refresh()
+        if self._affects_runs(node):
+            self._queue_run_controls_refresh()
+        else:
+            self._execution_refresh_timer.start()
         return node
 
     def add_input_node(self, node=None, pos=None, connected=None, **kwargs):
@@ -1300,6 +1305,7 @@ class NodeViewer(QGraphicsView):
         if node.deletable is False and not force:
             logger.warning(f"Node '{node.name}' is not deletable.")
             return
+        refresh = refresh and self._affects_runs(node)
         # Remove connected pipes
         for port in node.ports:
             for connected_port in list(port.connected_ports):
@@ -2462,7 +2468,29 @@ class NodeViewer(QGraphicsView):
 
     def _queue_run_controls_refresh(self, *_args) -> None:
         """Plan the run again soon, once for several changes in a row."""
+        self._plan_queued = True
         self._execution_refresh_timer.start()
+
+    def _refresh_run_controls(self) -> None:
+        """Plan the runs again if needed, otherwise only mark idle nodes."""
+        if self._plan_queued:
+            self._plan_queued = False
+            self._update_run_controls()
+        else:
+            self.update_idle_nodes()
+
+    @staticmethod
+    def _affects_runs(node: BaseNode) -> bool:
+        """Return whether adding or removing the node can change a run.
+
+        Function nodes without connections don't run, except for those without
+        inputs, e.g. code nodes, which can start a run.
+        """
+        return (
+            not isinstance(node, FunctionNode)
+            or not node.inputs
+            or any(port.connected_ports for port in node.ports)
+        )
 
     def _converging_order(self) -> dict[tuple[int, int], list[int]]:
         """Return the order in which outputs converging on an input are run.
