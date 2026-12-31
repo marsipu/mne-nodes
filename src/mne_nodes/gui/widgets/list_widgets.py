@@ -177,6 +177,8 @@ class EditList(BaseList):
         An optional title.
     model : QAbstractItemModel
         Provide an alternative to EditListModel.
+    clear_button : bool
+        Add a button removing all items.
 
     Notes
     -----
@@ -195,7 +197,9 @@ class EditList(BaseList):
         parent=None,
         title=None,
         model=None,
+        clear_button=False,
     ):
+        self.clear_button = clear_button
         self.ui_buttons = ui_buttons
         self.ui_button_pos = ui_button_pos
 
@@ -216,6 +220,8 @@ class EditList(BaseList):
             toolbar = ItemToolBar(self.ui_button_pos)
             toolbar.add_button("add", "Add an item", self.add_row)
             toolbar.add_button("remove", "Remove the selected items", self.remove_row)
+            if self.clear_button:
+                toolbar.add_button("clear", "Remove all items", self.clear_all)
         self.build_layout(toolbar)
 
     def add_row(self):
@@ -229,6 +235,11 @@ class EditList(BaseList):
         rows = {index.row() for index in self.view.selectionModel().selectedRows()}
         for row in sorted(rows, reverse=True):
             self.model.removeRow(row)
+
+    def clear_all(self):
+        """Remove all items while leaving the reference to the data intact."""
+        if self.model.rowCount():
+            self.model.removeRows(0, self.model.rowCount())
 
 
 class CheckList(BaseList):

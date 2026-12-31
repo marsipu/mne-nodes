@@ -6,12 +6,24 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### ✨ Added
+
+* The label picker can remove all selected labels at once, and its 3D brain shows a
+  waiting message while opening and label borders in the colors of the parcellation
+  ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
+
 ### 🔧 Changed
 
 * Error reports for GitHub require a short description of what you did and suggest
   attaching a data sample ([#215](https://github.com/marsipu/mne-nodes/pull/215)).
 * Errors from the code of a plugin are reported to the GitHub repository of the plugin
   ([#215](https://github.com/marsipu/mne-nodes/pull/215)).
+
+### 🐛 Fixed
+
+* **Pick in 3D brain** in the label picker works with MNE-Python 1.14 and shows the
+  chosen parcellation after changing it
+  ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
 
 ## 0.3.0 (2026-12-31)
 

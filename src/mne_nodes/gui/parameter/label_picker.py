@@ -2,14 +2,15 @@
 
 import mne
 import numpy as np
-from mne.viz.ui_events import subscribe
+from qtpy.QtCore import Qt
+from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 
 class LabelPicker(mne.viz.Brain):
     """Show the labels of a subject on the brain and report clicks on them.
 
     The labels are an annotation of the brain, which shows their names under the
-    mouse. Clicks are the same ``vertex_select`` events as in brains with data.
+    mouse.
 
     Parameters
     ----------
@@ -41,40 +42,60 @@ class LabelPicker(mne.viz.Brain):
         self._init_picking()
 
     def _init_picking(self):
-        """Publish clicks as events. MNE only does this for brains with data."""
-        self.show_traces = True
-        self._picked_points = {}
-        self.act_data_smooth = {hemi: (True, None) for hemi in self._hemis}
-        self._mouse_no_mvt = -1
-        self._renderer._update_picking_callback(
-            self._on_mouse_move,
-            self._on_button_press,
-            self._on_button_release,
-            self._on_pick,
-        )
-        subscribe(self, "vertex_select", self._vertex_selected)
+        """Report clicks on the brain. MNE only does this for brains with data.
 
-    def _vertex_selected(self, event):
+        The callbacks of MNE are private and move between versions, so they are
+        not used here.
+        """
+        # Needed by set_surf of MNE 1.13
+        self._picked_points = {}
+        self._press_position = None
+        self._cell_picker = vtkCellPicker()
+        add_observer = self.plotter.iren.add_observer
+        add_observer("LeftButtonPressEvent", self._mouse_pressed)
+        add_observer("EndInteractionEvent", self._mouse_released)
+
+    def _mouse_pressed(self, interactor, _event):
+        self._press_position = interactor.GetEventPosition()
+
+    def _mouse_released(self, interactor, _event):
+        """Pick the clicked vertex, unless the mouse was moved to turn the brain."""
+        pressed, self._press_position = self._press_position, None
+        x, y = interactor.GetEventPosition()
+        if pressed is None or max(abs(x - pressed[0]), abs(y - pressed[1])) > 3:
+            return
+        self._cell_picker.Pick(x, y, 0, interactor.FindPokedRenderer(x, y))
+        if self._cell_picker.GetCellId() == -1:
+            return
+        position = self._cell_picker.GetPickPosition()
+        distances = {
+            hemi: np.linalg.norm(self.geo[hemi].coords - position, axis=1)
+            for hemi in self._hemis
+        }
+        hemi = min(distances, key=lambda hemi: distances[hemi].min())
+        self._vertex_clicked(hemi, distances[hemi].argmin())
+
+    def _vertex_clicked(self, hemi, vertex):
         """Report the label at a vertex, the smallest of overlapping ones."""
         labels = [
             label
             for label in self._pickable.values()
-            if label.hemi == event.hemi and event.vertex_id in label.vertices
+            if label.hemi == hemi and vertex in label.vertices
         ]
         if labels:
             self.clicked(min(labels, key=lambda label: len(label.vertices)).name)
 
     def set_labels(self, title, labels):
-        """Show the borders of *labels*, none of them selected."""
+        """Show the borders of *labels* in their colors, none of them selected."""
         self.show_selected(())
+        # add_annotation keeps the previous ones, although it says otherwise.
+        self.remove_annotations()
         self._pickable = {label.name: label for label in labels}
         # The last of overlapping labels is on top.
         shown = sorted(labels, key=lambda label: len(label.vertices), reverse=True)
         shown = [self._annotation_label(label) for label in shown]
         shown += [self._remaining_vertices(hemi, labels) for hemi in self._hemis]
-        self.add_annotation(
-            [label for label in shown if len(label.vertices)], color="k", alpha=0.75
-        )
+        self.add_annotation([label for label in shown if len(label.vertices)])
         self.remove_text("title")
         text = f"Subject={self.subject}, {title}\nClick on labels to select them"
         self.add_text(0, 0.9, text, color="w", font_size=14, name="title")
@@ -117,6 +138,13 @@ class LabelPicker(mne.viz.Brain):
         # MNE warns that labels could be misplaced afterwards.
         self.show_selected(())
         self.set_surf(surface)
+
+    def show_window(self):
+        """Bring the window to the front, also if it is minimized."""
+        window = self.plotter.window()
+        window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+        window.raise_()
+        window.activateWindow()
 
     def isclosed(self):
         """Whether the window was closed, also by the user."""

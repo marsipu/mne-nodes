@@ -21,11 +21,17 @@ from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.icons import icon
+from mne_nodes.gui.widgets.busy_overlay import BusyOverlay
 from mne_nodes.gui.widgets.list_widgets import CheckList, EditList
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
 
 from .param import Param, icon_button, show_preview, value_preview
 from .utils import convert_list_to_string
+
+
+def _import_label_picker():
+    """Import the 3D visualization of MNE-Python, which takes seconds at first."""
+    from . import label_picker  # noqa: F401
 
 
 class LabelDialog(SimpleDialog):
@@ -43,6 +49,7 @@ class LabelDialog(SimpleDialog):
         self.paramw = paramw
         self.ct = paramw.data
         self.picker = None
+        self._opening = False
         self.subject = None
         # Labels of the subject by parcellation, see read_freesurfer_labels
         self.labels = {}
@@ -50,6 +57,7 @@ class LabelDialog(SimpleDialog):
         # Labels of the current parcellation matching the filter
         self.available = []
         self._init_layout()
+        self.busy_overlay = BusyOverlay(self.main_widget, "Opening the 3D brain...")
         self._subject_changed()
 
     def _init_layout(self):
@@ -86,6 +94,7 @@ class LabelDialog(SimpleDialog):
             ui_button_pos="bottom",
             extended_selection=True,
             title="Selected",
+            clear_button=True,
         )
         self.selected_list.dataChanged.connect(self._show_selected)
 
@@ -154,6 +163,8 @@ class LabelDialog(SimpleDialog):
         self.pick_bt.setEnabled(bool(self.labels))
         self._update_available()
         if self._picker_open():
+            # The brain of another subject
+            self.picker.close()
             self._open_picker()
 
     def _current_labels(self):
@@ -215,21 +226,37 @@ class LabelDialog(SimpleDialog):
         return not missing
 
     def _open_picker(self):
-        """Open the brain window, replacing an open one."""
-        # Imports the 3D visualization of MNE-Python, which is slow.
-        from .label_picker import LabelPicker
-
+        """Open the brain window, or show it if it is already open."""
         if self._picker_open():
-            self.picker.close()
-        if not self._surface_exists():
+            self.picker.show_window()
             return
-        self.picker = LabelPicker(
-            self.subject,
-            self.ct.subjects_dir,
-            self.surface_cmbx.currentText(),
-            self._toggle_label,
+        if self._opening or not self._surface_exists():
+            return
+        self._opening = True
+        self.busy_overlay.start()
+        self._picker_task = BackgroundTask(
+            self, _import_label_picker, title="Opening the 3D brain"
         )
-        self._show_labels()
+        self._picker_task.finished.connect(self._create_picker)
+
+    def _create_picker(self, result):
+        """Create the brain window, which is only possible in the GUI thread."""
+        try:
+            if isinstance(result, ExceptionTuple):
+                ErrorDialog(result, self, "Could not open the 3D brain").open()
+                return
+            from .label_picker import LabelPicker
+
+            self.picker = LabelPicker(
+                self.subject,
+                self.ct.subjects_dir,
+                self.surface_cmbx.currentText(),
+                self._toggle_label,
+            )
+            self._show_labels()
+        finally:
+            self._opening = False
+            self.busy_overlay.stop()
 
     def done(self, result):
         """Apply the selected labels, however the dialog is closed."""

@@ -1,6 +1,7 @@
 import inspect
 from pathlib import Path
 from shutil import copytree
+from unittest.mock import MagicMock
 
 import mne
 import numpy as np
@@ -346,7 +347,7 @@ def test_callable_gui_stores_code(qtbot):
     assert data["func"] is None
 
 
-def test_label_gui(qtbot, ct, tmp_path):
+def test_label_gui(qtbot, ct, tmp_path, monkeypatch):
     """The label dialog opens, keeps labels unknown to the subject and reopens."""
     subjects = Path(__file__).parent / "tiny_bids/derivatives/test-data/subjects"
     subject_dir = tmp_path / "subjects" / "fsaverage"
@@ -363,6 +364,9 @@ def test_label_gui(qtbot, ct, tmp_path):
     qtbot.addWidget(gui)
     gui.show()
     gui.value = ["lh.custom-lh", "insula-lh", "missing-lh", "insula-lh"]
+    from mne_nodes.gui.parameter import label_picker
+
+    monkeypatch.setattr(label_picker, "LabelPicker", MagicMock())
 
     for closing in ("reject", "hide"):
         gui.show()
@@ -370,6 +374,19 @@ def test_label_gui(qtbot, ct, tmp_path):
         dialog = gui._dialog
         assert not dialog.isModal()
         qtbot.waitUntil(lambda dialog=dialog: bool(dialog.labels))
+        # The brain window opens after a message and only once.
+        label_picker.LabelPicker.reset_mock()
+        dialog._open_picker()
+        dialog._open_picker()
+        assert not dialog.busy_overlay.isHidden()
+        qtbot.waitUntil(lambda dialog=dialog: dialog.picker is not None)
+        assert dialog.busy_overlay.isHidden()
+        dialog.picker.show_selected.assert_called_with(dialog.selected)
+        dialog.picker.isclosed.return_value = False
+        dialog._open_picker()
+        label_picker.LabelPicker.assert_called_once()
+        dialog.picker.show_window.assert_called_once()
+        dialog.picker.isclosed.return_value = True
         # Labels read for a subject that is no longer chosen are ignored.
         dialog._labels_loaded("previous", {})
         assert dialog.subject == "fsaverage"
@@ -390,9 +407,67 @@ def test_label_gui(qtbot, ct, tmp_path):
         dialog.available_list.select_all()
         dialog._toggle_label("insula-rh")
         dialog._toggle_label(closing)
+        if closing == "hide":
+            dialog.selected_list.clear_all()
+            assert dialog.selected == []
+            dialog._toggle_label(closing)
         dialog.reject() if closing == "reject" else gui.hide()
         assert gui._dialog is None
-    assert gui.value == ["lh.custom-lh", "missing-lh", "reject", "insula-lh", "hide"]
+        if closing == "reject":
+            assert gui.value == ["lh.custom-lh", "missing-lh", "insula-lh", "reject"]
+    assert gui.value == ["hide"]
+
+
+@pytest.mark.native_window
+def test_label_picker(qtbot, monkeypatch):
+    """Clicks on the brain report the label there, dragging it does not."""
+    import pyvista
+
+    from mne_nodes.gui.parameter.label_picker import LabelPicker
+    from tests.conftest import tiny_derivatives_root
+
+    # Set in CI, where brains would not be interactive then
+    monkeypatch.setattr(pyvista, "OFF_SCREEN", False)
+    subjects_dir = tiny_derivatives_root / "subjects"
+    labels = mne.read_labels_from_annot("fsaverage", subjects_dir=subjects_dir)
+    clicked = []
+    with mne.viz.use_3d_backend("pyvistaqt"):
+        picker = LabelPicker("fsaverage", subjects_dir, "inflated", clicked.append)
+    picker.set_labels("aparc", labels)
+    picker.show_surface("white")
+    picker.set_labels("aparc", labels)
+    picker.show_view("lateral", hemi="lh")
+    interactor = picker.plotter.iren.interactor
+    width, height = interactor.GetRenderWindow().GetSize()
+    center = (width // 2, height // 2)
+
+    def click(start, end):
+        interactor.SetEventInformation(*start)
+        interactor.InvokeEvent("LeftButtonPressEvent")
+        interactor.SetEventInformation(*end)
+        interactor.InvokeEvent("LeftButtonReleaseEvent")
+
+    click(center, (center[0] + 40, center[1]))
+    click((1, 1), (1, 1))
+    assert clicked == []
+    click(center, center)
+    assert len(clicked) == 1 and clicked[0].endswith("-lh")
+    # Changing the labels replaces them, and changing back shows the same again.
+    picker.show_selected(clicked)
+    before = picker.screenshot()
+    picker.set_labels("one label", labels[:1])
+    picker.show_selected(clicked)
+    assert [len(annots) for annots in picker._annots.values()] == [1, 1]
+    assert not np.array_equal(picker.screenshot(), before)
+    picker.set_labels("aparc", labels)
+    picker.show_selected(clicked)
+    assert_allclose(picker.screenshot(), before, atol=2)
+    window = picker.plotter.window()
+    window.showMinimized()
+    picker.show_window()
+    assert not window.isMinimized()
+    picker.close()
+    assert picker.isclosed()
 
 
 def test_path_gui_folders(qtbot, monkeypatch):
