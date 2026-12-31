@@ -1,7 +1,10 @@
 """Test error reporting without contacting GitHub or sharing private data."""
 
 import ast
+import json
 import re
+import sys
+from importlib.metadata import Distribution
 from pathlib import Path
 from threading import Event, get_ident
 from types import SimpleNamespace
@@ -14,7 +17,11 @@ from qtpy.QtWidgets import QApplication, QPushButton, QTextEdit, QWidget
 
 import mne_nodes
 from mne_nodes.backend import issue_reporting, system_info
-from mne_nodes.backend.distribution_info import readme_sections
+from mne_nodes.backend.distribution_info import (
+    license_name,
+    license_texts,
+    readme_sections,
+)
 from mne_nodes.backend.performance import Measurements, measurements_path
 from mne_nodes.gui import dialogs
 from mne_nodes.gui.dialogs import (
@@ -504,6 +511,49 @@ def test_dialog_exports_and_progress(qtbot):
     qtbot.addWidget(progress)
     progress.set_value(2)
     assert progress.progress_bar.value() == 2
+
+
+def test_license_of_sparse_metadata(tmp_path, monkeypatch):
+    """Licenses missing in the Python metadata are read from Conda or its title."""
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    licenses = tmp_path / "pkgs" / "info" / "licenses"
+    licenses.mkdir(parents=True)
+    (licenses / "Copyright.txt").write_text("Copyright (c) Someone")
+    (tmp_path / "conda-meta").mkdir()
+    for name, conda_license in (("pyside6", "LGPL-3.0-only"), ("vtk", "BSD-3-Clause")):
+        record = {
+            "version": "1.0",
+            "license": conda_license,
+            "extracted_package_dir": str(tmp_path / "pkgs"),
+        }
+        path = tmp_path / "conda-meta" / f"{name}-1.0-py314_0.json"
+        path.write_text(json.dumps(record))
+
+    def distribution(name, version="1.0", extra=""):
+        folder = tmp_path / f"{name}-{version}.dist-info"
+        folder.mkdir()
+        metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n{extra}"
+        (folder / "METADATA").write_text(metadata)
+        return Distribution.at(folder)
+
+    pyside = distribution("PySide6")
+    assert license_name(pyside) == "LGPL-3.0-only"
+    # The LGPL and the GPL it extends are shown, also if the package lacks them.
+    assert list(license_texts(pyside)) == [
+        "LGPL-3.0.txt",
+        "GPL-3.0.txt",
+        "Copyright.txt",
+    ]
+    vtk = distribution("vtk")
+    assert license_name(vtk) == "BSD-3-Clause"
+    assert license_texts(vtk) == {"Copyright.txt": "Copyright (c) Someone"}
+    # The GPL of the program ffmpeg is not mentioned in the metadata.
+    ffmpeg = distribution("imageio-ffmpeg", extra="License: BSD-2-Clause\n")
+    assert list(license_texts(ffmpeg)) == ["ffmpeg.txt", "GPL-3.0.txt"]
+    # The Conda metadata of another version does not apply.
+    assert license_name(distribution("vtk", "2.0")) == "Unknown"
+    text = "License: BSD 3-Clause License\n        \n        Copyright (c) pybv\n"
+    assert license_name(distribution("pybv", extra=text)) == "BSD 3-Clause License"
 
 
 def test_system_info_dialog(qtbot, monkeypatch, tmp_path):

@@ -5,17 +5,28 @@ sections and licenses never need to be updated by hand.
 """
 
 import importlib.metadata as import_metadata
+import json
 import re
 import sys
 from email.utils import getaddresses
 from importlib.metadata import Distribution
+from importlib.resources import files
+from pathlib import Path
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+from mne_nodes import resources
+
 DISTRIBUTION = "mne-nodes"
 # Names of license files in metadata that does not list them
 _LICENSE_PREFIXES = ("LICEN", "COPYING", "NOTICE")
+# Shipped with mne-nodes, since e.g. PySide6 does not contain them. The LGPL
+# extends the GPL, so both have to accompany a package under the LGPL.
+_LGPL_TEXTS = {
+    "LGPL-3.0.txt": "GNU LESSER GENERAL PUBLIC LICENSE",
+    "GPL-3.0.txt": "GNU GENERAL PUBLIC LICENSE",
+}
 _MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
 
@@ -54,6 +65,22 @@ def author_names(dist: Distribution) -> list[str]:
     return list(dict.fromkeys(name for name in names if name))
 
 
+def _conda_record(dist: Distribution) -> dict:
+    """Return what Conda stores about a distribution it installed, if it did.
+
+    Some Conda packages, e.g. of PySide6 and vtk, only have the name and version
+    in their Python metadata. Their license is stated in the Conda metadata.
+    """
+    name = canonicalize_name(dist.metadata["Name"])
+    for path in (Path(sys.prefix) / "conda-meta").glob("*.json"):
+        # The files are named <name>-<version>-<build>.json
+        if canonicalize_name(path.name.rsplit("-", 2)[0]) == name:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if record.get("version") == dist.version.strip():
+                return record
+    return {}
+
+
 def license_name(dist: Distribution) -> str:
     """Return the license of a distribution as its metadata states it."""
     metadata = dist.metadata
@@ -68,7 +95,18 @@ def license_name(dist: Distribution) -> str:
         for classifier in metadata.get_all("Classifier") or ()
         if classifier.startswith("License :: ") and classifier.count("::") > 1
     ]
-    return ", ".join(classifiers) or "Unknown"
+    if classifiers:
+        return ", ".join(classifiers)
+    # A license text usually starts with its name.
+    title = text.partition("\n")[0].strip()
+    if title.lower().endswith("license"):
+        return title
+    return _conda_record(dist).get("license") or "Unknown"
+
+
+def _included_text(name: str) -> str:
+    """Return a license text shipped with mne-nodes."""
+    return (files(resources) / "licenses" / name).read_text(encoding="utf-8")
 
 
 def license_texts(dist: Distribution) -> dict[str, str]:
@@ -91,6 +129,24 @@ def license_texts(dist: Distribution) -> dict[str, str]:
             if text is not None:
                 texts[path] = text
                 break
+    if not texts and (package := _conda_record(dist).get("extracted_package_dir")):
+        # Conda keeps the license files in its package cache, until it is cleaned.
+        folder = Path(package) / "info" / "licenses"
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                texts[path.relative_to(folder).as_posix()] = path.read_text(
+                    encoding="utf-8", errors="replace"
+                )
+    if re.search(r"LGPL(-|v)3", license_name(dist)):
+        missing = {
+            name: _included_text(name)
+            for name, title in _LGPL_TEXTS.items()
+            if not any(title in text for text in texts.values())
+        }
+        texts = missing | texts
+    elif canonicalize_name(dist.metadata["Name"]) == "imageio-ffmpeg":
+        # Its metadata does not tell that it contains a program under the GPL.
+        texts |= {name: _included_text(name) for name in ("ffmpeg.txt", "GPL-3.0.txt")}
     return texts
 
 

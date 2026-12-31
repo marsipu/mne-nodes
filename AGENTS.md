@@ -75,6 +75,13 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   `Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>`.
 - Do not push or open a pull request unless asked (see above).
 - If you open a pull request, add a short "AI assistance disclosure" to the description, indicating which parts of the changes were generated or assisted by AI.
+- Base independent pull requests on `main`. If a pull request builds on another open
+  one, base it on that one's branch and link both as a
+  [stack](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/creating-stacked-pull-requests),
+  so that GitHub shows the merge order. Use `gh stack link <lower PR> <upper PR>` if
+  the `gh-stack` extension is installed, otherwise ask the user to confirm the stack
+  on the pull request page. Name the pull request it builds on in the description.
+  Rebasing a stack force-pushes its branches, so leave that to the user (see Safety).
 - When asked to address review comments on a pull request, list its unresolved
   review threads first (e.g. with `gh api graphql`). After pushing the fixes,
   reply to each thread with the fixing commit and resolve it. Leave threads you

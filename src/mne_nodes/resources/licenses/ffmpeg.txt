@@ -1,0 +1,23 @@
+FFmpeg in imageio-ffmpeg
+========================
+
+The package imageio-ffmpeg itself is under the BSD-2-Clause license. Its wheels
+also contain the program ffmpeg, which is started as a separate program to read
+and write videos. Its builds include GPL parts, e.g. x264 and x265, so they are
+under the GNU General Public License, version 3 or later. The text of the GPL
+is included with mne-nodes.
+
+Copyright (c) 2000-2024 the FFmpeg developers
+
+Run the program with "-version" to see its version and how it was built. The
+source code is available at:
+
+- FFmpeg: https://ffmpeg.org/releases/
+- x264: https://code.videolan.org/videolan/x264
+- x265: https://bitbucket.org/multicoreware/x265_git
+- The builds in imageio-ffmpeg: https://github.com/imageio/imageio-binaries
+  and https://github.com/imageio/imageio-ffmpeg
+- Windows builds and the source code of their libraries:
+  https://www.gyan.dev/ffmpeg/builds/
+- Linux builds and the source code of their libraries:
+  https://johnvansickle.com/ffmpeg/

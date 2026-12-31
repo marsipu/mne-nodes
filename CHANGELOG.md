@@ -324,6 +324,16 @@ authors. Versions up to 0.1.1 are described on the
 * The coregistration view opens faster for datasets with many FIF recordings. It, the
   import of recordings and **Events and conditions** also read several files at the
   same time, which saves time on slow drives, e.g. network drives.
+* **About mne-nodes** is now the last entry of the **About** menu.
+
+### 🗑️ Removed
+
+* The standalone application no longer contains the package `snirf`, the parts of Qt
+  that are only available under the GPL, e.g. Qt Charts and Qt Quick 3D, and the
+  developer tools of Qt. mne-nodes does not use them, and MNE-Python still reads SNIRF
+  files. Install mne-nodes into a
+  [Python environment](https://marsipu.github.io/mne-nodes/installation.html#python-environment)
+  if a plugin needs them.
 
 ### 🐛 Fixed
 
@@ -420,6 +430,9 @@ authors. Versions up to 0.1.1 are described on the
 * The derivative updates are planned once when a pipeline opens or several things change
   at once, instead of several times and partly at the same time. Moving nodes no longer
   plans them again, unless it changes the order of routes.
+* **About > About mne-nodes > Licenses** no longer shows the license of packages such as
+  PySide6 and vtk as "Unknown" if they were installed with Conda. It also shows the
+  text of the LGPL for PySide6, which is now included in mne-nodes.
 
 ## 0.2.2 (2026-12-23)
 
