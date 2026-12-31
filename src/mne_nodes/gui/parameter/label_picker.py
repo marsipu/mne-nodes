@@ -86,7 +86,7 @@ class LabelPicker(mne.viz.Brain):
             self.clicked(min(labels, key=lambda label: len(label.vertices)).name)
 
     def set_labels(self, title, labels):
-        """Show the borders of *labels*, none of them selected."""
+        """Show the borders of *labels* in their colors, none of them selected."""
         self.show_selected(())
         # add_annotation keeps the previous ones, although it says otherwise.
         self.remove_annotations()
@@ -95,9 +95,7 @@ class LabelPicker(mne.viz.Brain):
         shown = sorted(labels, key=lambda label: len(label.vertices), reverse=True)
         shown = [self._annotation_label(label) for label in shown]
         shown += [self._remaining_vertices(hemi, labels) for hemi in self._hemis]
-        self.add_annotation(
-            [label for label in shown if len(label.vertices)], color="k", alpha=0.75
-        )
+        self.add_annotation([label for label in shown if len(label.vertices)])
         self.remove_text("title")
         text = f"Subject={self.subject}, {title}\nClick on labels to select them"
         self.add_text(0, 0.9, text, color="w", font_size=14, name="title")
