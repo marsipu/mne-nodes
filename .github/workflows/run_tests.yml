@@ -1,12 +1,32 @@
-name: CIs
+name: Tests
 on:
+  # Called by the release workflow, which uploads the package to PyPI.
   workflow_call:
+    outputs:
+      package-artifact:
+        description: Name of the artifact with the built Python package
+        value: ${{ jobs.package.outputs.artifact-name }}
   pull_request:
   push:
     branches:
       - main
 
 jobs:
+  package:
+    name: Build Python package
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-name: ${{ steps.build.outputs.artifact-name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Build and validate package
+        id: build
+        uses: hynek/build-and-inspect-python-package@v2
+        with:
+          python-version: '3.13'
+
   pytest:
     strategy:
       fail-fast: false

@@ -109,7 +109,8 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   what older versions of mne-nodes do with new files.
 - For a final release, rename "Unreleased" to the version and date, e.g.
   `## 0.2.0 (2027-01-15)`, and start a new, empty "Unreleased" section. The
-  release workflow uses the section as release notes (see CONTRIBUTING.md).
+  release workflow uses the section as release notes (see
+  `development/releasing.md`).
 - Do not create or push version tags. The maintainer does this, as it starts the
   release.
 
