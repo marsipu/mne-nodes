@@ -308,7 +308,9 @@ def test_codegen_conditions(ct, monkeypatch):
     def called(node):
         condition = mne_nodes.current_condition()
         name = None if condition is None else condition.name
-        calls.append((node, mne_nodes.current_recording().subject, name))
+        recording = mne_nodes.current_recording()
+        assert recording.root == ct.bids_root and recording.fpath.exists()
+        calls.append((node, recording.subject, name))
 
     def process(evoked, condition):
         called("process")

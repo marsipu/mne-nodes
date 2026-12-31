@@ -423,7 +423,7 @@ class Pipeline:
         is_datatype = selection_type in self.ct.get_datatypes()
 
         def source(item):
-            return get_bids_path_from_fname(item) if is_datatype else None
+            return self.source_of(item) if is_datatype else None
 
         def start(item, index, total):
             recording = Recording(self, selection_type, item, is_datatype)
@@ -1990,7 +1990,7 @@ class Recording(PipelineItem):
 
     def __init__(self, pipeline, selection_type, item, is_datatype=True):
         # Items of other selection types, e.g. stale ones, have no recording.
-        source = get_bids_path_from_fname(item) if is_datatype else None
+        source = pipeline.source_of(item) if is_datatype else None
         super().__init__(pipeline, selection_type, item, source)
 
     def plot_labels(self) -> dict[str, str]:

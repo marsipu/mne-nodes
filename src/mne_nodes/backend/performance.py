@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 import psutil
 from filelock import FileLock
-from mne_bids import BIDSPath, get_bids_path_from_fname
+from mne_bids import BIDSPath
 
 from mne_nodes.backend import parallel_run, process_log
 from mne_nodes.backend.pipeline_utils import UserTime, label_plot_windows
@@ -988,7 +988,7 @@ class RunPerformance(_RunEstimates):
                 groups = ct.get_group_by(loop.selection_type)
                 loop.sources = [list(groups.get(item, [])) for item in items]
             elif loop.selection_type in ct.get_datatypes():
-                loop.sources = [get_bids_path_from_fname(item) for item in items]
+                loop.sources = [self.pipeline.source_of(item) for item in items]
         return loop.sources
 
     @property

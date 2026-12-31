@@ -261,7 +261,8 @@ def mark_bads(raw):
     return raw
 ```
 
-`current_recording()` returns the `BIDSPath` of the recording. It is `None` for
+`current_recording()` returns the `BIDSPath` of the recording in the dataset, e.g. to
+get the folder of the dataset from its `root`. It is `None` for
 groups and outside of a pipeline run by mne-nodes, e.g. in
 [standalone scripts](../user-guide/sharing.md#standalone-scripts), which need
 mne-nodes installed to import it. Nodes that run once per subject
