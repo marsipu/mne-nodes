@@ -154,7 +154,7 @@ class BrainControls(QWidget):
 
     def _limits_changed(self, event) -> None:
         # All limits, as the brains can have different ones before.
-        data = event.source._data
+        data = event.source.data
         limits = {
             key: data[key] if getattr(event, key) is None else getattr(event, key)
             for key in _LIMITS
@@ -164,10 +164,12 @@ class BrainControls(QWidget):
     @staticmethod
     def _picked_labels(brain) -> set[str]:
         """Return the names of the labels selected in a brain."""
+        # MNE 1.14 keeps them in the time viewer of the brain.
+        picked = getattr(brain, "_time_viewer_ui", brain)._picked_patches
         return {
             labels[index].name
             for hemi, labels in brain._annotation_labels.items()
-            for index in brain._picked_patches[hemi]
+            for index in picked[hemi]
         }
 
     def _labels_changed(self, event) -> None:
@@ -235,7 +237,7 @@ class BrainControls(QWidget):
         from mne.viz.ui_events import disable_ui_events
 
         # The controls only reach the largest value of their own brain.
-        highest = limits["fmax"] * brain._data["fscale"]
+        highest = limits["fmax"] * brain.data["fscale"]
         with disable_ui_events(brain):
             for key in _LIMITS:
                 for name in (key, f"entry_{key}"):
@@ -247,7 +249,7 @@ class BrainControls(QWidget):
     def share_scale(self) -> None:
         """Give all brains the largest color limits of them."""
         self.restore_scale()
-        own = [{key: brain._data[key] for key in _LIMITS} for brain in self.brains]
+        own = [{key: brain.data[key] for key in _LIMITS} for brain in self.brains]
         if len(own) < 2:
             return
         self._own_limits = list(zip(self.brains, own, strict=True))
