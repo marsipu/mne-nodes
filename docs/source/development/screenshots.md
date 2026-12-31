@@ -93,8 +93,10 @@ steps = [
 ]
 ```
 
-Open dialogs and menus are part of the recording. Keep animations below 15 seconds and
-end them with a longer `hold`, as they repeat endlessly.
+Open dialogs and menus are part of the recording. During a `run` step, only changes are
+recorded. The recipe `run_plots` shows the plots of the last run above the window.
+Keep animations below 15 seconds and end them with a longer `hold`, as they repeat
+endlessly.
 
 ## The project
 

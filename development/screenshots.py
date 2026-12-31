@@ -60,7 +60,7 @@ import mne_nodes
 from mne_nodes.backend import controller as controller_module
 from mne_nodes.backend.controller import Controller, default_config
 from mne_nodes.backend.settings import Settings
-from mne_nodes.gui.gui_theme import THEMES, set_app_font_size, set_app_theme
+from mne_nodes.gui.gui_theme import THEMES, app_font, set_app_font_size, set_app_theme
 from mne_nodes.gui.gui_utils import mouseMove, mousePress, mouseRelease
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -227,6 +227,7 @@ class Scenario:
         self.workdir = workdir
         self.aliases: dict[str, Any] = {}
         self.popups: list[QWidget] = []
+        self.plots: list[QWidget] = []
         self.menu_actions: list[QAction] = []
         self.window = None
         self.controller = None
@@ -351,6 +352,8 @@ class Scenario:
 
     def close(self) -> None:
         """Close all windows created by the scenario."""
+        for plots in self.plots:
+            plots.close()
         for popup in reversed(self.popups):
             if isValid(popup):
                 popup.close()
@@ -775,7 +778,15 @@ class Scenario:
         result = []
         process.allFinished.connect(lambda code, status: result.append(code))
         timeout = step.get("timeout", 120)
-        wait_until(lambda: bool(result), timeout, f"{nodes} ran over {timeout} s.")
+
+        def finished() -> bool:
+            # An animation shows the progress of the run, but faster.
+            self._add_frame(3 * FRAME, changed=True)
+            return bool(result)
+
+        if self.frames:
+            dock.hide()
+        wait_until(finished, timeout, f"{nodes} ran over {timeout} s.")
         if result[0] != 0:
             raise ScreenshotError(f"Pipeline failed:\n{console.toPlainText()}")
         wait_until(
@@ -792,8 +803,13 @@ class Scenario:
     # ------------------------------------------------------------------
     # Animation
     # ------------------------------------------------------------------
-    def _add_frame(self, duration: int, start: bool = False) -> None:
-        """Record the current state, if the animation started already."""
+    def _add_frame(
+        self, duration: int, start: bool = False, changed: bool = False
+    ) -> None:
+        """Record the current state, if the animation started already.
+
+        With ``changed``, it is only recorded if it differs from the last frame.
+        """
         if not self.frames and not start:
             return
         widget = self.resolve(self.shot.get("capture", "window"))
@@ -805,7 +821,10 @@ class Scenario:
         for window in QApplication.topLevelWidgets():
             if window is widget.window() or not window.isVisible():
                 continue
-            if window.windowType() in (Qt.WindowType.Dialog, Qt.WindowType.Popup):
+            if window in self.plots or window.windowType() in (
+                Qt.WindowType.Dialog,
+                Qt.WindowType.Popup,
+            ):
                 position = widget.mapFromGlobal(window.mapToGlobal(QPoint(0, 0)))
                 painter.drawImage(position, grab(window))
                 painter.setPen(QPen(QColor("#808080"), 1))
@@ -817,6 +836,8 @@ class Scenario:
         painter.end()
         image = add_caption(image, self.caption, self.theme)
         if self.frames and self.frames[-1][0] == image:
+            if changed:
+                return
             duration += self.frames.pop()[1]
         self.frames.append((image, duration))
 
@@ -963,15 +984,25 @@ def save_animation(frames: list[tuple[QImage, int]], path: Path) -> None:
         images.append(
             Image.frombytes("RGB", size, data, "raw", "RGB", image.bytesPerLine())
         )
-    # One palette of the most frequent colors for all frames, so that the plain
+    # One palette with the most frequent colors for all frames, so that the plain
     # surfaces of the application keep their exact color and don't flicker.
     colors: Counter = Counter()
     for image in images[:: max(1, len(images) // 20)] + images[-1:]:
         colors.update(
             {rgb: n for n, rgb in image.getcolors(image.width * image.height)}
         )
+    frequent = [rgb for rgb, _ in colors.most_common(255)]
+    if len(colors) > 255:
+        # Plots have many colors that are all rare, so a part is chosen for these.
+        frequent = frequent[:160]
+        rare = [rgb for rgb in colors if rgb not in set(frequent)]
+        pixels = Image.new("RGB", (len(rare), 1))
+        pixels.putdata(rare)
+        reduced = pixels.quantize(95, method=Image.Quantize.MEDIANCUT)
+        values = reduced.getpalette()[: 95 * 3]
+        frequent += zip(values[::3], values[1::3], values[2::3], strict=True)
     palette = Image.new("P", (1, 1))
-    palette.putpalette([value for rgb, _ in colors.most_common(255) for value in rgb])
+    palette.putpalette([value for rgb in frequent for value in rgb])
     images = [i.quantize(palette=palette, dither=Image.Dither.NONE) for i in images]
     images[0].save(
         path,
@@ -1099,6 +1130,49 @@ def data_console(scenario: Scenario, output, code: list[str]) -> None:
     loop = QEventLoop()
     QTimer.singleShot(1000, loop.quit)
     loop.exec()
+
+
+@recipe
+def run_plots(scenario: Scenario, size: list[int], offset: list[int]) -> None:
+    """Show the plots of the last run in the plot manager, above the window.
+
+    Those of the run belong to its own process, so its code is executed again here.
+    """
+    import re
+
+    import matplotlib.pyplot as plt
+
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.pipeline_script import Pipeline
+    from mne_nodes.backend.pipeline_utils import init_plotting
+    from mne_nodes.backend.plot_collection import start_collection
+    from mne_nodes.gui.plot_manager import PlotManager
+
+    viewer = scenario.window.viewer
+    sequence = viewer._planned_sequence(viewer.input_node)
+    code = CodeGenerator(scenario.controller, sequence).code
+    # The controller of the scenario replaces the one loaded from the pipeline file.
+    code = re.sub(r"(?m)^pipeline = Pipeline\(.*\)$", "pass", code)
+    plt.switch_backend("qtagg")
+    init_plotting()
+    start_collection()
+    manager = PlotManager.instance()
+    scenario.plots.append(manager)
+    # The default font of the system differs between computers.
+    manager.setFont(app_font(11))
+    manager.open_window()
+    manager.resize(*size)
+    manager.move(scenario.window.mapToGlobal(QPoint(*offset)))
+    scenario.controller.wait_for_plots = lambda: None
+    exec(  # noqa: S102
+        compile(code, "<run_plots>", "exec"),
+        {"__name__": "run_plots", "pipeline": Pipeline(scenario.controller)},
+    )
+    # It would cover the plots.
+    scenario.cursor = None
+    if not manager.plots:
+        raise ScreenshotError("The run did not show any plots.")
+    QTest.qWait(500)
 
 
 def load_config(path: Path) -> dict:

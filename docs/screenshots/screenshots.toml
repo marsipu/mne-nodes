@@ -49,7 +49,6 @@ function = "estimate_sources"
 
 [[screenshots]]
 name = "pipeline"
-# The first impression on the README and the start page: large and readable
 size = [1400, 640]
 font_size = 14
 steps = [
@@ -491,6 +490,44 @@ steps = [
 ]
 
 # Animations: the steps are recorded from the first "hold" on
+
+[[screenshots]]
+name = "overview"
+# The first impression on the README and the start page
+animation = true
+window_size = [1200, 600]
+font_size = 13
+project = { inputs = { meg = ["sub-02*audvis*"] }, imports = [
+    { file = "overview_processing.py", plugin_name = "overview_processing" },
+], nodes = [
+    { function = "filter_data", parameters = { lowpass = 12 } },
+    { function = "filter_data", parameters = { lowpass = 40 } },
+    { function = "epoch_data" },
+    { function = "average_epochs" },
+    { function = "plot", view = "Evoked.plot_joint" },
+], connections = [
+    "input.meg -> filter_data.raw",
+    "input.meg -> filter_data-1.raw",
+    "filter_data.raw -> epoch_data.raw",
+    "filter_data-1.raw -> epoch_data.raw",
+    "input.event_id -> epoch_data.event_id",
+    "epoch_data.epochs -> average_epochs.epochs",
+    "average_epochs.evoked -> plot.data",
+] }
+steps = [
+    { call = "window.console_dock.hide" },
+    { call = "window.statusBar().hide" },
+    { select = "node:input.input_widget.tab_widget", item = "meg" },
+    { call = "node:input.input_widget.set_closed_sections", args = [["options"]] },
+    { call = "viewer.auto_layout_nodes" },
+    { call = "viewer.zoom_to_nodes" },
+    { hold = 2500, caption = "Connect nodes to analyze MEG and EEG with MNE-Python" },
+    { hold = 1500, caption = "Run the pipeline for all recordings" },
+    { run = ["input"], timeout = 180 },
+    { call = "window.console_dock.hide" },
+    { recipe = "run_plots", kwargs = { size = [1060, 450], offset = [70, 105] } },
+    { hold = 4500, caption = "Compare the results of different settings" },
+]
 
 [[screenshots]]
 name = "build-pipeline"

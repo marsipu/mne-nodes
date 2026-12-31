@@ -6,8 +6,8 @@ Connect processing nodes, set their parameters, and run them on your recordings.
 <!-- Badges and development notice from the README; edit them there. -->
 --8<-- "README.md:status"
 
-[![An EEG pipeline from the dataset to a source estimate](_static/screenshots/linux/pipeline.png#only-light)](_static/screenshots/linux/pipeline.png)
-[![An EEG pipeline from the dataset to a source estimate](_static/screenshots/linux/pipeline-dark.png#only-dark)](_static/screenshots/linux/pipeline-dark.png)
+[![A pipeline comparing evoked responses with two filter settings](_static/screenshots/linux/overview.gif#only-light)](_static/screenshots/linux/overview.gif)
+[![A pipeline comparing evoked responses with two filter settings](_static/screenshots/linux/overview-dark.gif#only-dark)](_static/screenshots/linux/overview-dark.gif)
 
 ## Features
 

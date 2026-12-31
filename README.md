@@ -30,10 +30,10 @@ programming.**
 > are very welcome and help make mne-nodes better.
 <!-- --8<-- [end:status] -->
 
-<!-- GitHub shows the screenshot of its theme; elsewhere the dark one. -->
+<!-- GitHub shows the animation of its theme; elsewhere the dark one. -->
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://marsipu.github.io/mne-nodes/_static/screenshots/linux/pipeline.png">
-  <img alt="Generated example workflow in mne-nodes" src="https://marsipu.github.io/mne-nodes/_static/screenshots/linux/pipeline-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://marsipu.github.io/mne-nodes/_static/screenshots/linux/overview.gif">
+  <img alt="A pipeline in mne-nodes comparing evoked responses with two filter settings" src="https://marsipu.github.io/mne-nodes/_static/screenshots/linux/overview-dark.gif">
 </picture>
 
 New to MNE-Python? Install the [standalone application](#standalone-application),
