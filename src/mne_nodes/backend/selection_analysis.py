@@ -8,6 +8,7 @@ from mne_bids import BIDSPath
 
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.coregistration import find_trans
+from mne_nodes.backend.joint_datasets import ALL_DATASETS, JointController, members_of
 from mne_nodes.backend.performance import estimate_run
 from mne_nodes.backend.provenance import (
     SavedParameterHistory,
@@ -42,6 +43,14 @@ class HistoryNode:
     per_condition: bool
     inspect_output: bool
     connected: bool = True
+    # The key of the dataset of a node before those using several datasets together,
+    # which are planned then. Other nodes list it as "<key>/<name>" in ``ancestors``.
+    dataset: str | None = None
+
+    @property
+    def id(self) -> str:
+        """Return what identifies the node among those of all datasets."""
+        return self.name if self.dataset is None else f"{self.dataset}/{self.name}"
 
 
 class RunItems:
@@ -53,6 +62,7 @@ class RunItems:
     """
 
     def __init__(self, controller, nodes, recordings=None):
+        self.controller = controller
         include_groups = recordings is None
         if recordings is None:
             recordings = controller.selected_recordings()
@@ -107,6 +117,90 @@ class RunItems:
         names = dict.fromkeys(recording.subject for recording in sources)
         return [path for name in names for path in self.subjects[name]]
 
+    def used(self, level: str, key, sources, ancestor: HistoryNode, subjects: bool):
+        """Return the items of a node before another one whose results an item uses.
+
+        With ``subjects``, recordings include all of their participants. Each item
+        has its key, its name in the history, the controller of its dataset and its
+        recordings.
+        """
+        if ancestor.target == FILE and subjects:
+            sources, level = self.with_subjects(sources), SUBJECT
+        return [
+            (item, item if ancestor.target == FILE else item[1], self.controller, paths)
+            for item, paths in self.upstream(
+                level, key, sources, ancestor.target
+            ).items()
+        ]
+
+
+class JointRunItems(RunItems):
+    """The items of nodes using several datasets together, see joint_datasets.py.
+
+    ``nodes`` also has those that each dataset runs before them.
+    """
+
+    def __init__(self, controller: JointController, nodes):
+        self.controller = controller
+        self.recordings = controller.selected_recordings()
+        self._items: dict[str, dict] = {}
+        self._datasets = {
+            key: RunItems(ct, [node for node in nodes if node.dataset == key])
+            for key, ct in controller.datasets.items()
+        }
+
+    def _of(self, level: str) -> dict:
+        """Return the items of a level with those of each dataset."""
+        if level not in self._items:
+            self._items[level] = {
+                name if level == FILE else (ALL_DATASETS, name): members
+                for name, members in self.controller.items(level).items()
+            }
+        return self._items[level]
+
+    def of(self, level: str) -> dict[str | tuple[str, str], list[BIDSPath]]:
+        """Return the items of a level with the recordings of all datasets."""
+        return {key: members_of(members) for key, members in self._of(level).items()}
+
+    def upstream(self, level: str, key, sources: list[BIDSPath], upstream: str):
+        """Return the items of the level ``upstream`` whose results an item uses."""
+        if upstream == level:
+            return {key: sources}
+        known = {str(path.fpath) for path in sources}
+        return {
+            item: paths
+            for item, paths in self.of(upstream).items()
+            if any(str(path.fpath) in known for path in paths)
+        }
+
+    def with_subjects(self, sources: list[BIDSPath]) -> list[BIDSPath]:
+        """Return all selected recordings of the participants of ``sources``."""
+        found = self.upstream(FILE, None, sources, SUBJECT)
+        return [path for paths in found.values() for path in paths]
+
+    def used(self, level: str, key, sources, ancestor: HistoryNode, subjects: bool):
+        """Return the items of a node before another one, also those of a dataset."""
+        if ancestor.dataset is None:
+            return super().used(level, key, sources, ancestor, subjects)
+        members = self._of(level)[key].get(ancestor.dataset)
+        if members is None:
+            return []
+        name, paths = members
+        own_key = name if level == FILE else (ALL_DATASETS, name)
+        prefix = f"{ancestor.dataset}/" if ancestor.dataset else ""
+        return [
+            (own, prefix + item, ct, recordings)
+            for own, item, ct, recordings in self._datasets[ancestor.dataset].used(
+                level, own_key, paths, ancestor, subjects
+            )
+        ]
+
+
+def _run_items(controller, nodes, recordings=None) -> RunItems:
+    if isinstance(controller, JointController):
+        return JointRunItems(controller, nodes)
+    return RunItems(controller, nodes, recordings)
+
 
 def inspect_selection_history(
     controller,
@@ -121,13 +215,13 @@ def inspect_selection_history(
     if worker_signals is not None:
         worker_signals.pgbar_max.emit(0)
         worker_signals.pgbar_text.emit("Finding selected recordings...")
-    run_items = RunItems(controller, nodes, recordings)
+    run_items = _run_items(controller, nodes, recordings)
     if not run_items.recordings:
         return []
     root = controller.deriv_root
     if root is None:
         root = controller.bids_root / "derivatives" / "mne-nodes"
-    by_name = {node.name: node for node in nodes}
+    by_name = {node.id: node for node in nodes}
     contexts = {}
     # FreeSurfer subjects and transformations, looked up once per recording
     anatomy = {}
@@ -150,6 +244,7 @@ def inspect_selection_history(
             for subject_node in node.ancestors
             if by_name[subject_node].target == SUBJECT
             for name in by_name[subject_node].ancestors
+            if by_name[name].dataset == by_name[subject_node].dataset
         }
         # Connected data types decide the output file, as in code generation.
         inputs = CodeGenerator.connected_types(controller, node.description)
@@ -170,23 +265,20 @@ def inspect_selection_history(
             expected = []
             for name in node.ancestors:
                 ancestor = by_name[name]
-                used = sources
-                level = node.target
-                if ancestor.target == FILE and name in before_subjects:
-                    used, level = run_items.with_subjects(sources), SUBJECT
-                entries = run_items.upstream(level, item_key, used, ancestor.target)
-                for entry_key, recordings_for_entry in entries.items():
-                    entry_item = entry_key if ancestor.target == FILE else entry_key[1]
+                entries = run_items.used(
+                    node.target, item_key, sources, ancestor, name in before_subjects
+                )
+                for entry_key, entry_item, ct, recordings_for_entry in entries:
                     key = (entry_key, name)
                     if key not in contexts:
                         contexts[key] = {
                             "Item": entry_item,
-                            "Node": name,
-                            "Context": controller.processing_context(
-                                name,
+                            "Node": ancestor.name,
+                            "Context": ct.processing_context(
+                                ancestor.name,
                                 ancestor.description,
                                 recordings_for_entry,
-                                anatomy,
+                                anatomy.setdefault(ct.dataset_key, {}),
                             ),
                         }
                     expected.append(contexts[key])
@@ -286,8 +378,8 @@ def plan_run(
     reports = inspect_selection_history(
         controller, nodes, worker_signals=worker_signals
     )
-    run_items = RunItems(controller, nodes)
-    by_name = {node.name: node for node in nodes}
+    run_items = _run_items(controller, nodes)
+    by_name = {node.id: node for node in nodes}
     by_item_node = {}
     for report in reports:
         by_item_node.setdefault((report.scope, report.item, report.node), []).append(

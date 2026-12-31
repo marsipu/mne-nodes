@@ -683,6 +683,23 @@ class Provenance(dict):
             )
         )
 
+    def combine_datasets(self, name, members: list[tuple["Provenance", str, str]]):
+        """Record data that items of several datasets have.
+
+        ``members`` are their provenance, the name of the data there and the key of
+        the dataset, which tells apart recordings with the same name.
+        """
+        parts = [Provenance(member.item, [], None, None) for member, *_ in members]
+        for part, (member, source, key) in zip(parts, members, strict=True):
+            prefix = f"{key}/" if key else ""
+            part[name] = member._get(source)
+            part.histories[name] = [
+                {**entry, "Item": prefix + entry["Item"]}
+                for entry in member.histories.get(source, [])
+            ]
+            part.unverified_sources[name] = member.unverified_sources.get(source, [])
+        self.combine(name, parts)
+
     def compute(self, outputs, function_name, parameters, inputs, *, context=None):
         """Record the outputs of a function called with the named inputs."""
         known = [self._get(name) for name in inputs]

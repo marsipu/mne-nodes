@@ -263,7 +263,13 @@ To process several datasets, e.g. two studies, with the same pipeline, right-cli
 canvas and choose **Add dataset...**. Select the folder of a BIDS dataset and connect the
 new input node to the nodes that should process it, next to the first input node.
 
-Each dataset runs by itself with the **Run** button of its input node. Its selection,
+Each dataset runs by itself with the **Run** button of its input node. With several
+datasets, **Run all** next to it processes all of them in one run, which also includes the
+nodes using them [together](#use-several-datasets-in-one-node). Recordings of all datasets
+are then [processed in parallel](#run-recordings-in-parallel). Only one run is possible at a time, so all run
+buttons are disabled meanwhile.
+
+The selection of a dataset, its
 groups, [conditions](conditions.md) and FreeSurfer subjects are its own, and its results
 are saved in its own [derivatives](derivatives.md).
 
@@ -278,12 +284,35 @@ dataset, and with the icon next to the tabs how the node processes the dataset:
 | **Same parameters** | The dataset uses the parameters shared by the datasets. This is the default. |
 | **Own parameters** | The parameters below only apply to this dataset. They start with the shared values. |
 | **Skip** | The node doesn't run for this dataset. The next nodes get its input, if it is the same kind of data, e.g. raw data around a filter. Otherwise, they don't run for this dataset either. |
+| **Together** | The node runs once with the data of all its datasets, see below. |
 
 Conditions chosen in a node always belong to the dataset of the tab. Nodes with code and
-the view of a plot node are the same for all datasets. A node can't use data of several
-datasets at once yet.
+the view of a plot node are the same for all datasets.
 
 Remove a dataset by deleting its input node. Its files stay where they are.
+
+#### Use several datasets in one node
+
+Choose **Together** next to the tabs of a node, e.g. to average or compare the participants
+of two studies. Nodes after it use the datasets together, too. The settings open the
+first time, and later with the button next to the choice:
+
+- **Results folder**: These results belong to no single dataset, so they are saved in a
+  folder of their own. It can't be in one of the datasets or their derivatives.
+- **The datasets have the same participants**: Turn this on if a participant has the same
+  label in all datasets. Otherwise, e.g. `sub-01` of two datasets are different people.
+
+What the node gets depends on what it runs for:
+
+| Runs for | Data of the node |
+| --- | --- |
+| Groups | The groups with the same name in the datasets become one group. |
+| All groups | The data by group. Groups with the same name are told apart by the dataset, e.g. to compare the controls of two studies. After a node that already used the datasets together, there is one result per joined group. |
+| Participants | The recordings of a participant in all datasets, if they have the same participants. |
+| Recordings | The recordings of a participant that belong together by task, session, run etc. Each is a [route](#compare-analysis-routes) named after its dataset. Recordings without a match are left out. The datasets must have the same participants, too. |
+
+Turn on **Save** for the results a node uses together, since they are loaded from the
+derivatives of each dataset. These nodes run with **Run all** or their own start button.
 
 ## 5. Run
 

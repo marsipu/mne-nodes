@@ -67,8 +67,8 @@ further one has a `backend.dataset_controller.DatasetController`, which shares t
 pipeline, parameters and plugins with it, but has its own folders, dataset profile and
 signals. Code that gets a controller therefore works with any dataset.
 
-All input nodes can feed the same function nodes, while a run always processes one
-dataset. `NodeViewer.view_dataset(input_node)` is a context in which nodes return the
+All input nodes can feed the same function nodes. The viewer plans each dataset by
+itself. `NodeViewer.view_dataset(input_node)` is a context in which nodes return the
 controller of this dataset and `Port.execution_connected_ports` only the connections used
 for it, without skipped nodes. Plan, order and describe nodes inside it, but don't open
 dialogs or start a `BackgroundTask` there, since events would be processed with this view.
@@ -77,6 +77,16 @@ Outside, `node.ct` is the controller of the dataset the node shows.
 The pipeline file stores the names of the further datasets in `datasets` and how nodes
 process them in `dataset_nodes`, both by the key of the dataset. Their folders are device
 settings.
+
+Nodes using several datasets together are listed in `joint`. `NodeViewer.joint_view` stands
+in for an input node when planning them. Its `backend.joint_datasets.JointController` has
+its own derivatives and joins the groups, participants and recordings of the datasets.
+
+**Run all** makes one script for everything. `backend.joint_code.DatasetsCodeGenerator`
+merges the loops over recordings of the datasets into one, so that parallel processes take
+recordings of any of them, and `JointCodeGenerator` adds the loops of joint nodes. In the
+script, `Pipeline.dataset` returns the pipeline of one dataset and `Pipeline.join` the one
+of several (`backend.joint_items`).
 
 ## From graph to execution
 

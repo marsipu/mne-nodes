@@ -154,6 +154,8 @@ PIPELINE_FORMAT_VERSION = 2
 # How a node processes a dataset, if the pipeline has several: with the same
 # parameters as for others, with its own ones, or not at all
 SAME, OWN, SKIP = "same", "own", "skip"
+# The node uses the data of all datasets together, see joint_datasets.py
+JOINT = "joint"
 
 # Classes of nodes named after their function in pipeline files
 NODE_CLASSES = ("FunctionNode", "CommandNode", "PlotNode", "CodeNode")
@@ -799,6 +801,25 @@ class Controller:
         dataset.bids_root = root
         return dataset
 
+    def joint_settings(self) -> dict[str, Any]:
+        """Return the settings of nodes using several datasets, to change in place.
+
+        See joint_datasets.py.
+        """
+        main = self.dataset_main
+        if not main.get("joint", {}):
+            main.set("joint", {"key": f"joint-{uuid4().hex[:8]}"})
+        return main.get("joint")
+
+    def joint_nodes(self) -> list[str]:
+        """Return the names of the nodes chosen to use several datasets together."""
+        return self.get("joint", {}).get("nodes", [])
+
+    def set_same_participants(self, same: bool) -> None:
+        """Set whether a participant has the same label in all datasets."""
+        self.joint_settings()["same_participants"] = same
+        self.dataset_main._delayed_flush()
+
     def keep_datasets(self, keys: builtins.set[str]) -> None:
         """Forget the further datasets of the pipeline that aren't in ``keys``.
 
@@ -818,7 +839,12 @@ class Controller:
         return nodes.get(self.dataset_key or "", {}).get(function_name, {})
 
     def dataset_mode(self, function_name: str) -> str:
-        """Return whether a node processes this dataset, and with own parameters."""
+        """Return whether a node processes this dataset, and with own parameters.
+
+        ``JOINT`` applies to all datasets.
+        """
+        if function_name in self.joint_nodes():
+            return JOINT
         return self._dataset_node(function_name).get("mode", SAME)
 
     def set_dataset_mode(self, function_name: str, mode: str) -> None:
@@ -827,6 +853,13 @@ class Controller:
         Own parameters start with the shared ones and are kept for later while
         the node doesn't use them.
         """
+        if JOINT in (mode, self.dataset_mode(function_name)):
+            joint = self.joint_settings()
+            names = [name for name in self.joint_nodes() if name != function_name]
+            joint["nodes"] = [*names, function_name] if mode == JOINT else names
+            self.dataset_main._delayed_flush()
+            if mode == JOINT:
+                return
         nodes = self.get("dataset_nodes", {})
         settings = nodes.setdefault(self.dataset_key or "", {}).setdefault(
             function_name, {}
@@ -839,6 +872,8 @@ class Controller:
 
     def forget_dataset_node(self, function_name: str) -> None:
         """Let a new node process all datasets, unlike an earlier one of its name."""
+        if function_name in self.joint_nodes():
+            self.set_dataset_mode(function_name, SAME)
         nodes = self.get("dataset_nodes", {})
         removed = [settings.pop(function_name, None) for settings in nodes.values()]
         if any(removed):
@@ -1206,7 +1241,6 @@ class Controller:
             "all_routes",
             "list",
         )
-        sets = self.condition_sets()
         context = {
             "Function": {
                 key: meta.get(key)
@@ -1236,12 +1270,15 @@ class Controller:
                 }
                 for direction in ("inputs", "outputs")
             },
-            "Recordings": [recording.basename for recording in recordings],
+            "Recordings": [self.recording_name(recording) for recording in recordings],
             "EventIDs": [
-                recording_event_id(sets, recording) for recording in recordings
+                recording_event_id(self.condition_sets_of(recording), recording)
+                for recording in recordings
             ],
         }
-        changes = [recording_event_id_changes(sets, r) for r in recordings]
+        changes = [
+            recording_event_id_changes(self.condition_sets_of(r), r) for r in recordings
+        ]
         # Only if used, so that results of earlier versions stay current.
         if any(changes):
             context["EventIDChanges"] = changes
@@ -1926,9 +1963,9 @@ class Controller:
 
         Group nodes pair the conditions of their members by name.
         """
-        sets = self.condition_sets()
         counts = defaultdict(int)
         for recording in recordings:
+            sets = self.condition_sets_of(recording)
             for name in recording_conditions(sets, recording):
                 counts[name] += 1
         return dict(counts)
@@ -1942,11 +1979,11 @@ class Controller:
         """
         if ALL_TRIALS in names:
             return []
-        sets = self.condition_sets()
         return [
             recording
             for recording in recordings
-            if not set(names) & set(recording_conditions(sets, recording))
+            if not set(names)
+            & set(recording_conditions(self.condition_sets_of(recording), recording))
         ]
 
     def available_recordings(self) -> list[BIDSPath]:
@@ -2237,6 +2274,14 @@ class Controller:
         """Return the condition sets of the pipeline."""
         return condition_sets(self.get("conditions"))
 
+    def condition_sets_of(self, recording: BIDSPath) -> list[ConditionSet]:
+        """Return the condition sets of the dataset of a recording."""
+        return self.condition_sets()
+
+    def recording_name(self, recording: BIDSPath) -> str:
+        """Return the name identifying a recording in the history of results."""
+        return recording.basename
+
     def event_id(self, recording: BIDSPath | str) -> dict[str, int]:
         """Return the event IDs of a recording.
 
@@ -2330,7 +2375,9 @@ class Controller:
             return [Condition(ALL_TRIALS)]
         selected, missing, differing = {}, list(entries), set()
         for member in members:
-            conditions, member_missing = select_conditions(sets, member, entries)
+            conditions, member_missing = select_conditions(
+                self.condition_sets_of(member), member, entries
+            )
             missing = [entry for entry in missing if entry in member_missing]
             for condition in conditions:
                 if selected.setdefault(condition.name, condition) != condition:
@@ -3854,8 +3901,14 @@ class Controller:
             dataset_nodes[key] = {renamed(name): v for name, v in settings.items()}
         if dataset_nodes:
             self.set("dataset_nodes", dataset_nodes)
-        for dataset in (self, *self._datasets.values()):
-            choices = dataset._condition_choices()
+        profiles = [
+            (d, d._condition_choices()) for d in (self, *self._datasets.values())
+        ]
+        if self.get("joint", {}):
+            joint = self.joint_settings()
+            joint["nodes"] = [renamed(name) for name in self.joint_nodes()]
+            profiles.append((self, joint.setdefault("condition_choices", {})))
+        for dataset, choices in profiles:
             if any(renamed(name) != name for name in choices):
                 renamed_choices = {renamed(name): v for name, v in choices.items()}
                 choices.clear()
@@ -4228,16 +4281,27 @@ class Controller:
             return None
         return code_root
 
-    def prepare_run(self, node_sequence) -> list[str] | None:
+    def prepare_run(
+        self, node_sequence, others: list[tuple] = (), joint: tuple | None = None
+    ) -> list[str] | None:
         """Write the pipeline code and return the arguments to run it with.
 
-        Returns None if the run would not use the current dataset settings.
+        ``others`` are the controllers of further datasets of the run with their node
+        sequences, ``joint`` those of the nodes using the datasets together. Returns
+        None if the run would not use the current dataset settings.
         """
         code_root = self.prepare_process()
         if code_root is None:
             return None
         # Generate code file
-        code = CodeGenerator(self, node_sequence).code
+        if others:
+            from mne_nodes.backend.joint_code import DatasetsCodeGenerator
+
+            if any(ct.prepare_process() is None for ct, _ in others):
+                return None
+            code = DatasetsCodeGenerator([(self, node_sequence), *others], joint).code
+        else:
+            code = CodeGenerator(self, node_sequence).code
         run_file_path = code_root / f"{self.name}_code.py"
         # Python reads scripts as UTF-8, also on Windows.
         run_file_path.write_text(code, encoding="utf-8")

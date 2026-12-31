@@ -46,8 +46,8 @@ authors. Versions up to 0.1.1 are described on the
   pipeline options `save_plots` and `show_plots` had no effect and are removed when a
   pipeline is saved.
 * Older versions of mne-nodes open pipelines with several datasets with the first one only
-  and use the parameters shared by the datasets. Saving the pipeline there removes the
-  other input nodes.
+  and use the parameters shared by the datasets. Nodes using them together only get the
+  data of the first one. Saving the pipeline there removes the other input nodes.
 * Condition sets store the recordings they apply to instead of a rule for BIDS entities
   or file names. Saved rules keep working until you open **BIDS > Events and
   conditions...** and confirm it with **OK**. They then become the recordings they select,
@@ -67,10 +67,15 @@ authors. Versions up to 0.1.1 are described on the
   [Plugin format](https://marsipu.github.io/mne-nodes/development/plugin_format.html).
 * Analyze several datasets with one pipeline: right-click the canvas, choose **Add
   dataset...** and connect the new input node to the same nodes. Each dataset has its own
-  selection, groups, conditions and results, and runs by itself. A switch on each node sets
+  selection, groups, conditions and results, and runs by itself. **Run all** processes all
+  of them in one run, with recordings of all datasets in parallel. A switch on each node sets
   whether it uses the same parameters for a dataset, its own ones, or skips it. Choose at
   the top of the **BIDS** menu which dataset its entries apply to. See
   [Several datasets](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#several-datasets).
+* Use the data of several datasets in one node with **Together** in its switch, e.g. to
+  compare the participants of two studies. Groups, participants and matching recordings
+  can be joined, and the results are saved in a folder you choose. See
+  [Use several datasets in one node](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#use-several-datasets-in-one-node).
 * Inputs that accept several kinds of data, e.g. raw data, epochs or evoked
   responses, know which one is connected. Outputs returning the same kind of data
   take over its color, only connect to nodes accepting it, and are saved and
