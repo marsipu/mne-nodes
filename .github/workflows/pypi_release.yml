@@ -1,22 +1,55 @@
-name: Upload to PyPi
+name: Release
+
+# Pushing a version tag such as v0.3.0 tests and builds mne-nodes, creates the
+# GitHub release and, after approval, uploads to PyPI, see CONTRIBUTING.md.
+# PyPI trusts this workflow by its file name, so do not rename the file.
 
 on:
-  release:
-    types: [ published ]
+  push:
+    tags:
+      - "v*"
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  check:
+    name: Check tag and changelog
     runs-on: ubuntu-latest
-    outputs:
-      artifact-name: ${{ steps.build.outputs.artifact-name }}
-
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Check that the tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag $GITHUB_REF_NAME is not on main."
+            exit 1
+          fi
+      - name: Get release notes from the changelog
+        run: python3 development/release_notes.py "$GITHUB_REF_NAME" > release_notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release_notes.md
+
+  test:
+    needs: check
+    uses: ./.github/workflows/run_tests.yml
+
+  installers:
+    needs: check
+    uses: ./.github/workflows/build_executable.yml
+
+  package:
+    name: Build Python package
+    needs: check
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-name: ${{ steps.build.outputs.artifact-name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
           fetch-depth: 0
       - name: Build and validate package
         id: build
@@ -24,46 +57,72 @@ jobs:
         with:
           python-version: '3.13'
 
-  publish:
-    needs: build
+  github-release:
+    name: Create GitHub release
+    needs: [test, installers, package]
     runs-on: ubuntu-latest
-    # Waits for the approval of a maintainer, see CONTRIBUTING.md
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mne-nodes-*
+          path: installers
+          merge-multiple: true
+      # The list of pull requests is added below the changelog.
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          options=()
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9.]+$ ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" installers/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file release_notes.md --generate-notes "${options[@]}"
+
+  publish:
+    name: Upload to PyPI
+    needs: [package, github-release]
+    runs-on: ubuntu-latest
+    # Waits for the approval of the maintainer, see CONTRIBUTING.md
     environment:
       name: pypi
       url: https://pypi.org/project/mne-nodes/
     permissions:
       id-token: write
-
     steps:
       - name: Download package artifacts
         uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.build.outputs.artifact-name }}
+          name: ${{ needs.package.outputs.artifact-name }}
           path: dist/
       - name: Publish package to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
 
   notify-failure:
     name: Notify on release failure
-    if: ${{ always() && (needs.build.result != 'success' || needs.publish.result != 'success') }}
-    needs: [build, publish]
+    # Publishing is skipped if an earlier job failed.
+    if: ${{ always() && needs.publish.result != 'success' }}
+    needs: [github-release, publish]
     runs-on: ubuntu-latest
     permissions:
       issues: write
-
     steps:
       - name: Open release failure issue
         uses: dacbd/create-issue-action@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          title: "PyPI publication failed: ${{ github.event.release.tag_name }}"
+          title: "Release failed: ${{ github.ref_name }}"
           body: |
-            @marsipu PyPI publication did not complete successfully.
+            @marsipu The release did not complete successfully.
 
-            GitHub release: ${{ github.event.release.html_url }}
             Workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (attempt ${{ github.run_attempt }})
-            Build: ${{ needs.build.result }}
-            Publish: ${{ needs.publish.result }}
+            GitHub release: ${{ needs.github-release.result }}
+            PyPI: ${{ needs.publish.result }}
 
             Inspect the workflow logs and check PyPI for any partial upload before retrying.
-            The GitHub release is already published.
