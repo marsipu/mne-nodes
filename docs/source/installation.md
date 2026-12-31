@@ -105,10 +105,20 @@ Do this only for an application you downloaded from the
 
 The standalone application cannot install Python packages. Add plugins that
 only need the bundled packages from their folder with
-**Plugins > Add Plugin...**. These include the
-[MNE packages](#included-mne-packages) below. If a plugin needs packages that
-are not included, the application lists them before adding it. For such plugins,
-install MNE-Nodes into a Python environment as described below.
+**Plugins > Add Plugin...**. If a plugin needs packages that are not included,
+the application lists them before adding it. For such plugins, install
+MNE-Nodes into a Python environment as described below.
+
+Besides MNE-Python with its optional dependencies, the application includes
+these packages for plugins and
+[code nodes](user-guide/pipelines.md#write-code-in-a-node):
+
+| Package | Purpose |
+| --- | --- |
+| [MNE-BIDS](https://mne.tools/mne-bids/) | Read and write BIDS datasets |
+| [autoreject](https://autoreject.github.io/) | Reject and repair bad epochs |
+| [MNE-ICALabel](https://mne.tools/mne-icalabel/) | Label ICA components automatically |
+| [MNE-NIRS](https://mne.tools/mne-nirs/) | Analyze fNIRS data |
 
 ## Python environment
 
@@ -132,25 +142,17 @@ uv pip install --python python mne-nodes
 | The development version | `uv pip install --python python git+https://github.com/marsipu/mne-nodes.git@main` |
 | An update of a release | `uv pip install --python python --upgrade mne-nodes` |
 
-On an Intel Mac, use Python 3.13 or older, since some packages are not
-available for newer versions there.
-
 Alternatively, install with `python -m pip install mne-nodes` and update with
 `python -m pip install --upgrade mne-nodes`. In-app package management uses uv
 when it is available on `PATH`, and otherwise uses that Python environment's pip.
 
-### Included MNE packages
+This installs only what MNE-Nodes itself needs. Add other packages you want to use
+in plugins and [code nodes](user-guide/pipelines.md#write-code-in-a-node), e.g. the
+optional dependencies of MNE-Python for further file formats:
 
-MNE-Nodes includes MNE-Python with its optional dependencies, e.g. to read further
-file formats, and these packages. Use them in plugins and
-[code nodes](user-guide/pipelines.md#write-code-in-a-node) without installing them:
-
-| Package | Purpose |
-| --- | --- |
-| [MNE-BIDS](https://mne.tools/mne-bids/) | Read and write BIDS datasets |
-| [autoreject](https://autoreject.github.io/) | Reject and repair bad epochs |
-| [MNE-ICALabel](https://mne.tools/mne-icalabel/) | Label ICA components automatically |
-| [MNE-NIRS](https://mne.tools/mne-nirs/) | Analyze fNIRS data |
+```console
+uv pip install --python python "mne[full-pyside6]" autoreject
+```
 
 ## Start
 

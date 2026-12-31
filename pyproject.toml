@@ -26,24 +26,30 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    # MNE with all of its optional dependencies. They are not listed here again,
-    # also those mne-nodes uses itself: PySide6, qtpy, darkdetect, pandas, joblib,
-    # filelock, pillow, threadpoolctl, vtk, pyvistaqt, nibabel and mne-qt-browser.
-    "mne[full-pyside6]>=1.13",
-    # The last version with wheels for Intel Macs. Newer ones fail to build there.
-    "numba<0.63; platform_system == 'Darwin' and platform_machine == 'x86_64'",
-    # BIDS data organization.
+    # MNE processing, BIDS data organization, and coregistration.
+    "mne>=1.13",
     "mne-bids>=0.19",
-    # Packages of the MNE ecosystem for use in plugins and code nodes. ICLabel
-    # needs onnxruntime or PyTorch, which is much larger.
-    "autoreject",
-    "mne-icalabel[onnx]",
-    "mne-nirs",
-    # Icons.
+    "pybv>=0.7.5",
+    "traitlets",
+    # MRI data and interactive MNE visualization.
+    "mne-qt-browser",
+    "nibabel",
+    "pyvistaqt",
+    "vtk",
+    # Tabular data support.
+    "pandas",
+    # Qt GUI toolkit, theme detection, icons, and macOS integration.
+    "darkdetect",
+    "pyobjc-framework-Cocoa; sys_platform == 'Darwin'",
+    "PySide6",
     "qtawesome",
-    # Process inspection and streaming JSON.
+    "qtpy",
+    # File locking, process inspection, and streaming JSON.
+    "filelock",
     "ijson",
     "psutil",
+    # Parallel processing within functions (n_jobs), limited to the cores of a run.
+    "joblib",
     # Logging and GUI console rendering.
     "rich",
     "ansi2html>=1.9.5",
@@ -77,12 +83,16 @@ docs = [
 
 [dependency-groups]
 # Packages bundled with the standalone application, in addition to mne-nodes
-# and its dependencies, and the version of MNE it contains. Listed packages and
-# everything they depend on are collected completely, so plugins that only need
-# them work in the bundle.
+# and its dependencies. Listed packages and everything they depend on are
+# collected completely, so plugins that only need them work in the bundle.
 # Plugins listed here are bundled and discovered like installed plugins.
 bundle = [
-    "mne==1.13.2",
+    "mne[full-pyside6]==1.13.2",
+    # Packages of the MNE ecosystem for use in plugins and code nodes. ICLabel
+    # needs onnxruntime or PyTorch, which is much larger.
+    "autoreject",
+    "mne-icalabel[onnx]",
+    "mne-nirs",
 ]
 # Everything needed to build the standalone application with PyInstaller.
 freeze = [
