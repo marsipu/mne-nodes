@@ -16,7 +16,7 @@ authors. Versions up to 0.1.1 are described on the
 * The label picker can remove all selected labels at once, and its 3D brain shows a
   waiting message while opening and label borders in the colors of the parcellation
   ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
-* The standalone application includes autoreject, MNE-ICALabel and MNE-NIRS
+* The standalone application includes autoreject, hedtools, MNE-ICALabel and MNE-NIRS
   ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
 
 ### 🔧 Changed
@@ -28,6 +28,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### 🐛 Fixed
 
+* Time-frequency data, spectra and other `.h5` results can be saved without installing
+  further packages ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
 * **Pick in 3D brain** in the label picker works with MNE-Python 1.14 and shows the
   chosen parcellation after changing it
   ([#216](https://github.com/marsipu/mne-nodes/pull/216)).

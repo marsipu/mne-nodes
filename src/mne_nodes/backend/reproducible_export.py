@@ -112,6 +112,9 @@ def _pin(roots, checked, problems: list[str]) -> dict[str, tuple[str, str]]:
         if requirement.marker and not requirement.marker.evaluate({"extra": ""}):
             continue
         key = canonicalize_name(requirement.name)
+        if key == "snirf" and getattr(sys, "frozen", False):
+            # Left out of the standalone application, see mne-nodes.spec
+            continue
         if requirement.url:
             problems.append(f"Direct dependency URLs cannot be locked: {requirement}")
             continue

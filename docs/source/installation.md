@@ -117,6 +117,7 @@ these packages for plugins and
 | --- | --- |
 | [MNE-BIDS](https://mne.tools/mne-bids/) | Read and write BIDS datasets |
 | [autoreject](https://autoreject.github.io/) | Reject and repair bad epochs |
+| [HEDTools](https://www.hedtags.org/) | Validate HED tags in annotations |
 | [MNE-ICALabel](https://mne.tools/mne-icalabel/) | Label ICA components automatically |
 | [MNE-NIRS](https://mne.tools/mne-nirs/) | Analyze fNIRS data |
 
