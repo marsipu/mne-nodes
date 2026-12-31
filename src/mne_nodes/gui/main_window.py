@@ -372,15 +372,6 @@ class MainWindow(QMainWindow):
         )
         documentation_action.triggered.connect(self.open_documentation)
         about_menu.addAction(documentation_action)
-        about_action = QAction(
-            "&About mne-nodes",
-            parent=self,
-            icon=icon("info"),
-            statusTip="Show the version, acknowledgments and licenses of mne-nodes.",
-            menuRole=QAction.MenuRole.AboutRole,
-        )
-        about_action.triggered.connect(self.show_about)
-        about_menu.addAction(about_action)
         system_action = QAction(
             "About this &system",
             parent=self,
@@ -391,6 +382,15 @@ class MainWindow(QMainWindow):
         )
         system_action.triggered.connect(self.show_system_info)
         about_menu.addAction(system_action)
+        about_action = QAction(
+            "&About mne-nodes",
+            parent=self,
+            icon=icon("info"),
+            statusTip="Show the version, acknowledgments and licenses of mne-nodes.",
+            menuRole=QAction.MenuRole.AboutRole,
+        )
+        about_action.triggered.connect(self.show_about)
+        about_menu.addAction(about_action)
 
         # Pipeline Menu
         single_actions.addAction(exit_action)
