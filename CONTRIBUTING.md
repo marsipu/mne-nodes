@@ -3,160 +3,86 @@
 _**Contributions are very welcome! Thank you for taking the time to contribute to mne-nodes.**_
 
 ## Scope
-mne-nodes is supposed to be a **GUI framework** for building and running MEG/EEG workflows.
-It should not contain any analysis logic (core-functions being the exception during early development).
-All analysis logic should be implemented in separate, importable Python modules/packages and maintained in their own repositories (for example on GitHub).
 
-## Development Setup
-1. Fork this repository on GitHub
-2. Move to the folder where you want to clone to
-3. Clone **your forked repository** with git from a
-   terminal: `git clone <url you get from the green clone-button from your forked repository on GitHub>`
-4. Add a remote branch _upstream_ to git for
-   updates from the main-branch: `git remote add upstream https://github.com/marsipu/mne-nodes.git`
-5. Install your forked version including development dependencies with uv:
+mne-nodes is a **GUI framework** for building and running MEG/EEG workflows. It should
+not contain analysis logic (core functions being the exception during early
+development). Implement that in separate, importable Python packages with their own
+repositories.
+
+## Development setup
+
+1. Fork this repository on GitHub and clone your fork: `git clone <url of your fork>`
+2. Add the main repository for updates:
+   `git remote add upstream https://github.com/marsipu/mne-nodes.git`
+3. Install mne-nodes with its development dependencies:
    `uv pip install --python python -e ".[test,docs]"`
-   (or with pip: `python -m pip install -e ".[test,docs]"`)
-6. Install the pre-commit hooks with: `pre-commit install`
-7. Start the application with: `python -m mne_nodes`
+   (or `python -m pip install -e ".[test,docs]"`)
+4. Install the pre-commit hooks: `pre-commit install`
+5. Start the application: `python -m mne_nodes`
 
-**Alternative:** You can also use [mne-dev-setup](https://github.com/marsipu/mne-dev-setup) for the setup of a development environment.
+You can also set up the environment with
+[mne-dev-setup](https://github.com/marsipu/mne-dev-setup), or run the GUI in
+[Docker](https://marsipu.github.io/mne-nodes/development/docker_gui.html).
 
-## Project layout and testing
+## Contribute a change
 
-The [Developer guides](https://marsipu.github.io/mne-nodes/development/architecture.html)
-cover core modules, pipeline configuration versus Settings, model-backed widget
-references, plugin structure, and screenshot generation. Keep guides focused on
-one task or concept and update them alongside behavior changes.
+1. Create a branch: `git checkout -b <branch-name>`
+2. Make your changes. Follow the code conventions in
+   [AGENTS.md](https://github.com/marsipu/mne-nodes/blob/main/AGENTS.md#code-conventions),
+   which apply to everyone, and update the documentation.
+3. If users notice the change, add one short sentence to "Unreleased" in
+   `CHANGELOG.md`, ending with the linked number of the pull request like the
+   other entries.
+4. Commit, push to your fork and open a pull request.
 
-- `src/mne_nodes/gui/`: Qt UI components.
+## Project layout
+
+- `src/mne_nodes/gui/`: Qt GUI components.
 - `src/mne_nodes/backend/`: workflow control, execution, I/O and code generation.
 - `src/mne_nodes/resources/`: packaged icons, images and welcome-tour examples.
-- `development/logo/`: the logo and the icon as SVG. After changing them, run
-  `python development/render_logo.py` to update all images made from them.
-- `tests/`: tests, shared fixtures and the tiny BIDS dataset; not installed.
-- `development/`: development-only helpers; not installed. Run helpers from the
-  repository root, for example `python -m development.param_tester`.
+- `tests/`: tests, shared fixtures and the tiny BIDS dataset.
+- `docs/source/`: documentation, see the
+  [screenshot guide](https://marsipu.github.io/mne-nodes/development/screenshots.html)
+  for images and a preview of the site.
+- `development/`: helpers, run from the repository root, e.g.
+  `python -m development.param_tester`. After changing the logo in `development/logo/`,
+  run `python development/render_logo.py`.
 
-The project uses a `src` layout: install it before importing or testing it.
-Use `python -m pytest` from the repository root, so that workers spawned on
-Windows remain importable. Pytest discovers only `tests/` and uses importlib
-import mode; it does not add `src/` to the import path. Configuration lives in
-`pyproject.toml`. CI tests a non-editable installation to catch missing modules
-and resources.
+The [developer guides](https://marsipu.github.io/mne-nodes/development/architecture.html)
+explain the architecture, configuration, widgets and plugins.
 
-Run the narrowest relevant tests first, for example
-`python -m pytest tests/test_main_window.py`. Run pre-commit on changed files
-for formatting and linting.
+## Tests
 
-Tests use the small `tests/tiny_bids` dataset, with an EEG recording, a MEG and
-EEG recording, an empty-room recording, their derivatives and short recordings
-of other modalities in `tests/tiny_bids/derivatives/test-data` (see its README),
-instead of the MNE testing or sample datasets, which are too large for CI. All
-of it is generated by `tests/tiny_bids/code/make_tiny_bids_dataset.py` from the
-MNE testing dataset; a monthly workflow regenerates it when the latest stable
-MNE-Python release uses a new version of the testing dataset. Do not edit these files by hand.
+Run the narrowest relevant tests from the repository root, e.g.
+`python -m pytest tests/test_main_window.py`.
 
-Tests isolate settings and logs in temporary directories. Subprocesses must
-inherit that isolation or explicitly select their own settings directory.
-Use `monkeypatch.setenv` for test environment overrides.
+- Tests use the small dataset `tests/tiny_bids` (see the README in its
+  `derivatives/test-data`). Do not edit its files by hand: they are generated by
+  `tests/tiny_bids/code/make_tiny_bids_dataset.py`, and a monthly workflow updates them.
+- Settings and logs are isolated in temporary directories. Subprocesses must inherit
+  this. Use `monkeypatch.setenv` to override environment variables.
+- Windows render offscreen. Set `MNENODES_TEST_NATIVE_WINDOWS=1` to show them. Mark tests
+  that need native windows, e.g. for VTK, with `@pytest.mark.native_window` and keep the
+  windows hidden with `Qt.WidgetAttribute.WA_DontShowOnScreen`.
+- `mne_nodes.gui_mode` is off, so backend tests open no dialogs. Use the `gui_mode`
+  fixture or `@pytest.mark.gui_mode` only for tests that need dialogs or notifications.
+- To try the error dialog, run `python -m development.error_dialog_tester`. Do not submit
+  its demo reports.
 
-Tests render Qt windows offscreen (`QT_QPA_PLATFORM=offscreen`), including in
-spawned pipeline processes, so they don't pop up or take focus. Set
-`MNENODES_TEST_NATIVE_WINDOWS=1` to show them instead. Tests that need native
-windows, such as VTK rendering, use `@pytest.mark.native_window`; they then run
-in a child pytest process with the native platform. Keep these windows off the
-screen with `Qt.WidgetAttribute.WA_DontShowOnScreen`. Helpers for visual checks
-belong in `development/`.
+## Standalone application and installers
 
-Console output uses Rich for logging and progress, and ansi2html for GUI
-rendering. ANSI conversion runs in the stream worker; the GUI receives bounded
-batches rather than an update for every write.
-
-To try the error dialog and its reporting flow, run
-`python -m development.error_dialog_tester`.
-The helper raises an intentional error without reading any data. Try copying
-the traceback, optionally including real system diagnostics, and opening the
-editable, redacted report preview with **Open GitHub issue…**. No pipeline is
-loaded, so plugin and dataset summaries are unavailable. Diagnostics are collected
-in a worker dialog so the interface stays responsive while system info is gathered.
-**Copy report and open GitHub** is enabled once you describe what you did. It opens a
-real issue draft in your browser; it does not submit an issue.
-Cancel the preview to avoid opening the browser, and do not submit demo reports.
-
-Tests default to `mne_nodes.gui_mode = False`, including during collection and
-controller setup, so backend tests do not open JSON/plugin-loading progress
-dialogs. This does not prevent `pytest-qt` tests from constructing and exercising
-widgets directly. Tests needing application-level GUI routing (dialogs,
-notifications or welcome-tour initialization) can request the `gui_mode` fixture
-or use `@pytest.mark.gui_mode`. The marker enables GUI mode before any fixture
-setup and also works on classes or modules; the fixture enables it when that
-fixture runs. Mode changes are restored after each test. Prefer opting in only
-for tests that need these GUI code paths, and mock unrelated prompts as usual.
-
-The module path has changed from `mne_nodes.pipeline` to `mne_nodes.backend`.
-Update external plugins and scripts that import this module. The
-`mne_nodes.gui` module path, package name and `mne_nodes` launch command
-remain unchanged.
-
-## Code conventions
-
-* Use double-quoted strings, type hints, f-strings, and `pathlib` paths.
-* Keep lines within 88 characters. Avoid wildcard imports.
-* Document public functions and classes. Comment non-obvious behavior, not
-  each individual operation.
-* Keep processing logic in plugins. Reuse shared widgets, state services,
-  datatype aliases, and semantic colors.
-* Surface errors through the existing logging/dialog mechanisms. Do not
-  swallow broad exceptions unless presenting the captured error to the user or
-  for a deliberate fallback with a comment giving the reason.
-* Update the relevant [documentation](https://marsipu.github.io/mne-nodes/)
-  page when behavior changes. The
-  [screenshot guide](https://marsipu.github.io/mne-nodes/development/screenshots.html) explains how to
-  generate images and preview the site with a strict Zensical build.
-
-## Docker
-
-See the [Docker GUI development guide](https://marsipu.github.io/mne-nodes/development/docker_gui.html)
-for the cross-platform container launcher and X server requirements.
-
-## Build the standalone application
-
-Build the one-folder application on the operating system where it will run;
-PyInstaller does not cross-compile. Install uv and run:
+Build both on the operating system where they will run:
 
 ```console
 python development/build_standalone.py
-```
-
-The script builds in a separate environment, `build/freeze-venv`, with only
-mne-nodes and the `freeze` group installed. PyInstaller bundles the installed
-versions, so your development environment would otherwise end up in the
-build. The script then runs the smoke test (skip it with `--skip-smoke`).
-
-Two dependency groups in `pyproject.toml` define the build:
-
-- `bundle` lists the packages shipped in addition to mne-nodes and its
-  dependencies, for example MNE extensions or plugins. Each of them and
-  everything they depend on is collected completely, including package metadata,
-  so plugins that only need bundled packages work in the standalone application.
-  Bundled plugins are discovered like installed plugins.
-- `freeze` adds PyInstaller to the `bundle` group.
-
-The output is `dist/mne-nodes` on Windows and Linux and `dist/mne-nodes.app` on
-macOS. It contains the executable and runtime files.
-The smoke test checks that the executable starts, that process pools work and
-that every bundled package can be imported; scientific pipelines still need platform-specific validation.
-To update the build toolchain, change the dependency groups and run the
-executable-build workflow on all supported platforms before merging.
-
-## Build the installers
-
-Build the installer for your platform from the application in `dist`:
-
-```console
 python development/build_installer.py
 ```
+
+The first script needs uv. It builds the application with PyInstaller in a separate
+environment, writes it to `dist` and runs a smoke test. In `pyproject.toml`, the
+dependency group `bundle` lists the packages shipped in addition to mne-nodes and its
+dependencies, and `freeze` adds PyInstaller. After changing them, run the workflow
+**Build standalone applications**, which builds and checks the installers on all platforms.
 
 | Platform | Installer | Tool |
 | --- | --- | --- |
@@ -164,84 +90,41 @@ python development/build_installer.py
 | macOS | `mne-nodes-macos-arm64.dmg` | `hdiutil`, part of macOS |
 | Linux | `mne-nodes-linux-amd64.deb`, `mne-nodes-linux-x86_64.rpm` | [nfpm](https://nfpm.goreleaser.com/install/) |
 
-Their configuration is in `development/installers`. The Windows installer
-uninstalls an earlier version before it installs, so no files of the old
-version remain. Never change its `AppId`, which identifies installed versions.
-The Linux packages install to `/opt/mne-nodes`, and the package manager
-removes the old version on updates. The disk image on macOS contains the
-application and a link to the Applications folder.
+- Keep the names of the installers, since the download links in the documentation use them.
+- Never change the `AppId` in `development/installers`, which identifies installed versions
+  on Windows.
+- `--check` installs, updates, runs and uninstalls the application. It replaces an installed
+  mne-nodes on Windows and Linux, so it is meant for CI.
+- The installers are not signed with a certificate, so
+  [systems warn about them](https://marsipu.github.io/mne-nodes/installation.html#standalone-application).
+  The build for macOS fails if its ad-hoc signature is invalid, because macOS would report
+  the application as damaged.
 
-`--check` tests the installer: it installs the application, installs it again
-as an update, runs it and uninstalls it. On Windows and Linux, this replaces an
-installed MNE-Nodes, so it is meant for CI.
+## Releases
 
-The GitHub Actions workflow builds and checks the installers for Windows, Linux
-and macOS (Apple silicon) for published releases and when started manually,
-and attaches them to the release. The download links in the documentation
-point to the latest release, so keep the installer names.
+Pushing a version tag creates the release. The tag also sets the package version.
 
-The installers are not signed with a certificate, so Windows and macOS warn when
-they are opened. The application for macOS has an ad-hoc signature, which needs
-no Apple account. The build fails if this signature is invalid, because macOS
-would report the downloaded application as damaged.
-The [installation instructions](https://marsipu.github.io/mne-nodes/installation.html#standalone-application)
-explain how users open them anyway.
+1. For a final release, rename "Unreleased" in `CHANGELOG.md` to the version and date, e.g.
+   `## 0.3.0 (2027-01-15)`, and start a new, empty "Unreleased" section above it.
+   Pre-releases keep "Unreleased".
+2. Merge into `main` and smoke-test the GUI.
+3. Tag the commit on `main` and push the tag. Pre-releases have tags like `v0.3.0b1` or
+   `v0.3.0rc1`.
 
-## Publishing releases
+   ```console
+   git switch main
+   git pull
+   git tag v0.3.0
+   git push origin v0.3.0
+   ```
 
-Package versions are derived from Git tags by `hatch-vcs`; do not manually
-set a version in `pyproject.toml`. To publish through GitHub's Releases page:
+4. The **Release** workflow checks the tag and the changelog, runs the tests, builds the
+   package and the installers and creates the GitHub release. Its notes are the changelog
+   section and the list of merged pull requests.
+5. Approve the upload to PyPI on the page of the workflow run. Only the maintainer can do
+   this. Check before that you pushed the tag yourself.
+6. Install the version from PyPI in a clean environment and smoke-test it.
 
-1. For a final release, rename the "Unreleased" section of
-   `CHANGELOG.md` to the version and date, e.g.
-   `## 0.2.0 (2027-01-15)`, and start a new, empty "Unreleased" section above
-   it. Pre-releases keep "Unreleased".
-2. Merge the release changes into `main`, wait for CI to pass for the exact
-   commit you intend to tag, and smoke-test the GUI. Review the development
-   notice in the README, which the start page of the documentation includes,
-   and keep it until mne-nodes is stable.
-3. Create a release with a new tag targeting the intended commit on `main`.
-   Use Python version notation, for example `v0.1.0b1` for the first beta,
-   `v0.1.0rc1` for a release candidate, or `v0.1.0` for the final release.
-4. Generate the release notes from the pull requests and add known
-   limitations if needed. Check **Set as a pre-release** for alpha, beta and
-   release-candidate versions; leave it unchecked for final releases.
-5. Publish the release. The **Add changelog to release notes** workflow puts
-   the changelog section of the version, or "Unreleased" for a pre-release,
-   at the top of the release notes. To update them after fixing the
-   changelog on `main`, run it manually with the tag. The **Upload to PyPi** workflow uses
-   `hynek/build-and-inspect-python-package` to build the wheel and source
-   distribution and validate wheel contents and PyPI metadata, then uploads
-   them using PyPI trusted publishing. Versions come from the release tag.
-   The upload waits until a required reviewer of the `pypi` environment approves
-   it on the page of the workflow run. Before approving, check that you created
-   the release and that its tag points to the intended commit on `main`.
-   The workflow does not rerun tests or enforce CI status, branch membership, or version
-   matching; checking CI before releasing is your responsibility.
-   Publishing cannot be triggered manually.
-   A notification job uses `dacbd/create-issue-action` to open an issue mentioning
-   `@marsipu` if building or publishing fails, is rejected or is skipped. Enable GitHub
-   notifications for mentions to receive the alert. A published GitHub release
-   alone does not mean the package is available on PyPI.
-6. Confirm the workflow succeeded and the version appears on PyPI. Install
-   that exact published version in a clean environment, for example
-   `uv pip install --python python mne-nodes==0.1.0b1`, and smoke-test the GUI
-   before announcing it.
-
-Users can opt into pre-releases with
-`uv pip install --python python --upgrade --prerelease allow mne-nodes`.
-pip remains an alternative for these commands.
-PyPI versions cannot be overwritten: publish a new version (for example
-`v0.1.0b2`) for fixes instead of moving or reusing an existing release tag.
-If fixing a failure requires changing the code, merge the fix, wait
-for CI, and create a new release tag. For transient build or upload failures,
-inspect the logs and check PyPI for a partial upload before rerunning; existing
-files cannot be overwritten. Close the failure issue once publishing is resolved.
-Do not use a manual untagged publish as a workaround.
-
-## Workflow for contributing
-1. Create a branch for changes: `git checkout -b <branch-name>`
-2. Commit changes: `git commit -am "<your commit message>"`
-3. Push changes to your forked repository on GitHub: `git push`
-4. Make a new _pull request_ from your new feature branch
-5. After review, your changes can be merged into the main-branch
+If the release fails, the workflow opens an issue. Rerun the failed jobs after a temporary
+error, but check PyPI for a partial upload first. Otherwise merge a fix and tag a new
+version: versions on PyPI cannot be overwritten, so never move or reuse a published tag.
