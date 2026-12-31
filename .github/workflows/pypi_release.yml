@@ -1,7 +1,7 @@
 name: Release
 
-# Pushing a version tag such as v0.3.0 tests and builds mne-nodes, creates the
-# GitHub release and, after approval, uploads to PyPI, see CONTRIBUTING.md.
+# Pushing a version tag such as v0.3.0 tests mne-nodes, uploads it to PyPI after
+# approval, builds the installers and creates the GitHub release, see CONTRIBUTING.md.
 # PyPI trusts this workflow by its file name, so do not rename the file.
 
 on:
@@ -37,29 +37,35 @@ jobs:
     needs: check
     uses: ./.github/workflows/run_tests.yml
 
+  publish:
+    name: Upload to PyPI
+    needs: test
+    runs-on: ubuntu-latest
+    # Waits for the approval of the maintainer, see CONTRIBUTING.md
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mne-nodes/
+    permissions:
+      id-token: write
+    steps:
+      - name: Download package artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.test.outputs.package-artifact }}
+          path: dist/
+      - name: Publish package to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  # Takes long, so it only runs once everything else succeeded.
   installers:
-    needs: check
+    needs: publish
     uses: ./.github/workflows/build_executable.yml
 
-  package:
-    name: Build Python package
-    needs: check
-    runs-on: ubuntu-latest
-    outputs:
-      artifact-name: ${{ steps.build.outputs.artifact-name }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Build and validate package
-        id: build
-        uses: hynek/build-and-inspect-python-package@v2
-        with:
-          python-version: '3.13'
-
+  # Created last, since the download links in the documentation point to the
+  # installers of the latest release.
   github-release:
     name: Create GitHub release
-    needs: [test, installers, package]
+    needs: installers
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -85,30 +91,11 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
             --notes-file release_notes.md --generate-notes "${options[@]}"
 
-  publish:
-    name: Upload to PyPI
-    needs: [package, github-release]
-    runs-on: ubuntu-latest
-    # Waits for the approval of the maintainer, see CONTRIBUTING.md
-    environment:
-      name: pypi
-      url: https://pypi.org/project/mne-nodes/
-    permissions:
-      id-token: write
-    steps:
-      - name: Download package artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.package.outputs.artifact-name }}
-          path: dist/
-      - name: Publish package to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-
   notify-failure:
     name: Notify on release failure
-    # Publishing is skipped if an earlier job failed.
-    if: ${{ always() && needs.publish.result != 'success' }}
-    needs: [github-release, publish]
+    # The GitHub release is skipped if an earlier job failed.
+    if: ${{ always() && needs.github-release.result != 'success' }}
+    needs: [publish, installers, github-release]
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -122,7 +109,8 @@ jobs:
             @marsipu The release did not complete successfully.
 
             Workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (attempt ${{ github.run_attempt }})
-            GitHub release: ${{ needs.github-release.result }}
             PyPI: ${{ needs.publish.result }}
+            Installers: ${{ needs.installers.result }}
+            GitHub release: ${{ needs.github-release.result }}
 
             Inspect the workflow logs and check PyPI for any partial upload before retrying.

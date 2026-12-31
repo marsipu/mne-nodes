@@ -118,13 +118,17 @@ Pushing a version tag creates the release. The tag also sets the package version
    git push origin v0.3.0
    ```
 
-4. The **Release** workflow checks the tag and the changelog, runs the tests, builds the
-   package and the installers and creates the GitHub release. Its notes are the changelog
-   section and the list of merged pull requests.
-5. Approve the upload to PyPI on the page of the workflow run. Only the maintainer can do
-   this. Check before that you pushed the tag yourself.
+4. The **Release** workflow checks the tag and the changelog, runs the tests and builds the
+   package. Then approve the upload to PyPI on the page of the workflow run. Only the
+   maintainer can do this. Check before that you pushed the tag yourself.
+5. After the upload, the workflow builds the installers and creates the GitHub release. Its
+   notes are the changelog section and the list of merged pull requests.
 6. Install the version from PyPI in a clean environment and smoke-test it.
 
-If the release fails, the workflow opens an issue. Rerun the failed jobs after a temporary
-error, but check PyPI for a partial upload first. Otherwise merge a fix and tag a new
-version: versions on PyPI cannot be overwritten, so never move or reuse a published tag.
+If the release fails, the workflow opens an issue:
+
+- **Before the upload to PyPI:** merge a fix, delete the tag and tag the new commit.
+- **After it:** rerun the failed jobs if the error was temporary. Otherwise merge a fix and
+  tag a new version, since versions on PyPI cannot be overwritten. Never move or reuse the
+  tag of a version on PyPI.
+- **During it:** check PyPI for a partial upload first.
