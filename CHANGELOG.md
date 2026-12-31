@@ -339,6 +339,8 @@ authors. Versions up to 0.1.1 are described on the
 
 * A new node starts with the default parameters. Before, it took over those of a
   deleted node with the same name.
+* `by_subject` and `average_subjects` also work in functions getting the data of all
+  routes at once.
 * The overview of the recordings opens much faster for MEG datasets, as the empty-room
   recordings are found without opening every file for each recording.
 * Opened lists in nodes are no longer covered by the parameters below them.
