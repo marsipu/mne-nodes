@@ -6,6 +6,11 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### 🔄 Compatibility
+
+* On Intel Macs, mne-nodes requires Python 3.13 or older
+  ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
+
 ### ✨ Added
 
 * The label picker can remove all selected labels at once, and its 3D brain shows a
