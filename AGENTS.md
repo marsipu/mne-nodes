@@ -91,22 +91,27 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 
 - Record each change that users or plugin authors notice in
   `CHANGELOG.md` under "Unreleased", in the commit that makes it.
-  Internal refactoring, tests, CI and documentation fixes need no entry.
-- Write for users: what changed and what they need to do, not how it was
-  implemented. Use one bullet per change, under `### 🔄 Compatibility`,
-  `### ✨ Added`, `### 🔧 Changed`, `### 🐛 Fixed` or `### 🗑️ Removed`, and link to
-  the documentation where it helps. Link to the
-  website (`https://marsipu.github.io/mne-nodes/...html`), since the file is
-  also read on GitHub.
-- List each migration or break of pipeline files, plugin configurations, the
-  plugin interface or derivative names under Compatibility, with what older
-  versions of mne-nodes do with the new files.
-- Update an existing entry instead of adding a second one when a later change
-  revises an unreleased change.
-- On a final release, rename "Unreleased" to the version and date, e.g.
-  `## 0.2.0 (2027-01-15)`, and start a new, empty "Unreleased" section. A
-  workflow copies the section into the GitHub release notes (see
-  CONTRIBUTING.md).
+  Internal refactoring, tests, CI and documentation fixes need no entry, nor do
+  fixes of changes that are not released yet.
+- Keep entries as short as possible: one bullet per change with one sentence, at
+  most two lines without the link. Say what changed for users, not how it works,
+  why, what it was like before or how to use it. Do not link to the documentation.
+- End each entry with the number of its pull request in brackets, linked to GitHub:
+  `([#206](https://github.com/marsipu/mne-nodes/pull/206))`. Add it once the pull
+  request is open.
+- Before adding an entry, check whether an existing one covers the change or can
+  be extended by a few words. Combine small related changes and fixes in one
+  bullet and leave out those hardly anyone notices.
+- Use the sections `### 🔄 Compatibility`, `### ✨ Added`, `### 🔧 Changed`,
+  `### 🐛 Fixed` and `### 🗑️ Removed`.
+- Until version 1.0.0, keep Compatibility to a minimum: only list breaks that users
+  or plugin authors have to act on or would be surprised by, not each migration or
+  what older versions of mne-nodes do with new files.
+- For a final release, rename "Unreleased" to the version and date, e.g.
+  `## 0.2.0 (2027-01-15)`, and start a new, empty "Unreleased" section. The
+  release workflow uses the section as release notes (see CONTRIBUTING.md).
+- Do not create or push version tags. The maintainer does this, as it starts the
+  release.
 
 ## GitHub Labels
 
