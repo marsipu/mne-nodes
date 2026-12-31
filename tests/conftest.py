@@ -109,6 +109,8 @@ def pytest_configure(config: pytest.Config) -> None:
     environment.setattr(mne_nodes, "gui_mode", False)
     environment.setenv("MNENODES_SETTINGS_DIR", directory.name)
     environment.setenv("MNENODES_DEBUG", "true")
+    # Tests of plot windows need the Qt backend.
+    environment.delenv("MPLBACKEND", raising=False)
     config.addinivalue_line(
         "markers", "native_window: needs native windows, e.g. for VTK rendering"
     )
