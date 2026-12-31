@@ -275,7 +275,7 @@ def test_brains_share_controls(qtbot, monkeypatch):
     first.widgets["surf"].set_value("white")
     first.update_lut(fmax=8)
     assert second._current_time == first._current_time == pytest.approx(0.2)
-    assert (second._surf, second._data["fmax"]) == ("white", 8)
+    assert (second._surf, second.data["fmax"]) == ("white", 8)
     # A label selected in one brain is selected in the others.
     first.widgets["annotation"].set_value("aparc")
     select = VertexSelect(hemi="lh", vertex_id=50)
