@@ -6,9 +6,15 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### ✨ Added
+
+* Remove all selected labels in the label picker at once
+  ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
+
 ### 🐛 Fixed
 
-* **Pick in 3D brain** in the label picker works with MNE-Python 1.14
+* **Pick in 3D brain** in the label picker works with MNE-Python 1.14 and shows the
+  chosen parcellation after changing it
   ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
 
 ## 0.3.0 (2026-12-31)

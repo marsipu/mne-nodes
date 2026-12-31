@@ -86,6 +86,7 @@ class LabelDialog(SimpleDialog):
             ui_button_pos="bottom",
             extended_selection=True,
             title="Selected",
+            clear_button=True,
         )
         self.selected_list.dataChanged.connect(self._show_selected)
 

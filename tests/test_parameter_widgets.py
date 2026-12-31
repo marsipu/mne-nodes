@@ -390,9 +390,15 @@ def test_label_gui(qtbot, ct, tmp_path):
         dialog.available_list.select_all()
         dialog._toggle_label("insula-rh")
         dialog._toggle_label(closing)
+        if closing == "hide":
+            dialog.selected_list.clear_all()
+            assert dialog.selected == []
+            dialog._toggle_label(closing)
         dialog.reject() if closing == "reject" else gui.hide()
         assert gui._dialog is None
-    assert gui.value == ["lh.custom-lh", "missing-lh", "reject", "insula-lh", "hide"]
+        if closing == "reject":
+            assert gui.value == ["lh.custom-lh", "missing-lh", "insula-lh", "reject"]
+    assert gui.value == ["hide"]
 
 
 @pytest.mark.native_window
@@ -429,7 +435,16 @@ def test_label_picker(qtbot, monkeypatch):
     assert clicked == []
     click(center, center)
     assert len(clicked) == 1 and clicked[0].endswith("-lh")
+    # Changing the labels replaces them, and changing back shows the same again.
     picker.show_selected(clicked)
+    before = picker.screenshot()
+    picker.set_labels("one label", labels[:1])
+    picker.show_selected(clicked)
+    assert [len(annots) for annots in picker._annots.values()] == [1, 1]
+    assert not np.array_equal(picker.screenshot(), before)
+    picker.set_labels("aparc", labels)
+    picker.show_selected(clicked)
+    assert_allclose(picker.screenshot(), before, atol=2)
     picker.close()
     assert picker.isclosed()
 

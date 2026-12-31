@@ -87,6 +87,8 @@ class LabelPicker(mne.viz.Brain):
     def set_labels(self, title, labels):
         """Show the borders of *labels*, none of them selected."""
         self.show_selected(())
+        # add_annotation keeps the previous ones, although it says otherwise.
+        self.remove_annotations()
         self._pickable = {label.name: label for label in labels}
         # The last of overlapping labels is on top.
         shown = sorted(labels, key=lambda label: len(label.vertices), reverse=True)
