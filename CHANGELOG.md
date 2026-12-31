@@ -8,7 +8,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### ✨ Added
 
-* Remove all selected labels in the label picker at once
+* Remove all selected labels in the label picker at once, and see when its 3D brain is
+  opening
   ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
 
 ### 🐛 Fixed

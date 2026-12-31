@@ -18,7 +18,8 @@ class BusyOverlay(QWidget):
     """Cover a widget while the application waits for work it started.
 
     The overlay takes the mouse input of the widget. The work has to keep the event
-    loop running, like ``BackgroundTask.run``.
+    loop running, like ``BackgroundTask.run``. Use ``start`` and ``stop`` instead of
+    ``busy`` for work blocking it, where the wheel stands still.
 
     Parameters
     ----------
@@ -53,8 +54,17 @@ class BusyOverlay(QWidget):
             self._depth -= 1
             if self._depth == 0:
                 self._delay.stop()
-                self._frames.stop()
-                self.hide()
+                self.stop()
+
+    def start(self):
+        """Show the overlay at once, until ``stop`` is called."""
+        self._appear()
+        self.repaint()
+
+    def stop(self):
+        """Hide the overlay."""
+        self._frames.stop()
+        self.hide()
 
     def _appear(self):
         self.setGeometry(self.parentWidget().rect())

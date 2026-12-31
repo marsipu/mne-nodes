@@ -1,6 +1,7 @@
 import inspect
 from pathlib import Path
 from shutil import copytree
+from unittest.mock import MagicMock
 
 import mne
 import numpy as np
@@ -346,7 +347,7 @@ def test_callable_gui_stores_code(qtbot):
     assert data["func"] is None
 
 
-def test_label_gui(qtbot, ct, tmp_path):
+def test_label_gui(qtbot, ct, tmp_path, monkeypatch):
     """The label dialog opens, keeps labels unknown to the subject and reopens."""
     subjects = Path(__file__).parent / "tiny_bids/derivatives/test-data/subjects"
     subject_dir = tmp_path / "subjects" / "fsaverage"
@@ -363,6 +364,9 @@ def test_label_gui(qtbot, ct, tmp_path):
     qtbot.addWidget(gui)
     gui.show()
     gui.value = ["lh.custom-lh", "insula-lh", "missing-lh", "insula-lh"]
+    from mne_nodes.gui.parameter import label_picker
+
+    monkeypatch.setattr(label_picker, "LabelPicker", MagicMock())
 
     for closing in ("reject", "hide"):
         gui.show()
@@ -370,6 +374,19 @@ def test_label_gui(qtbot, ct, tmp_path):
         dialog = gui._dialog
         assert not dialog.isModal()
         qtbot.waitUntil(lambda dialog=dialog: bool(dialog.labels))
+        # The brain window opens after a message and only once.
+        label_picker.LabelPicker.reset_mock()
+        dialog._open_picker()
+        dialog._open_picker()
+        assert not dialog.busy_overlay.isHidden()
+        qtbot.waitUntil(lambda dialog=dialog: dialog.picker is not None)
+        assert dialog.busy_overlay.isHidden()
+        dialog.picker.show_selected.assert_called_with(dialog.selected)
+        dialog.picker.isclosed.return_value = False
+        dialog._open_picker()
+        label_picker.LabelPicker.assert_called_once()
+        dialog.picker.show_window.assert_called_once()
+        dialog.picker.isclosed.return_value = True
         # Labels read for a subject that is no longer chosen are ignored.
         dialog._labels_loaded("previous", {})
         assert dialog.subject == "fsaverage"
@@ -445,6 +462,10 @@ def test_label_picker(qtbot, monkeypatch):
     picker.set_labels("aparc", labels)
     picker.show_selected(clicked)
     assert_allclose(picker.screenshot(), before, atol=2)
+    window = picker.plotter.window()
+    window.showMinimized()
+    picker.show_window()
+    assert not window.isMinimized()
     picker.close()
     assert picker.isclosed()
 

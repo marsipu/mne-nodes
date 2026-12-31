@@ -2,6 +2,7 @@
 
 import mne
 import numpy as np
+from qtpy.QtCore import Qt
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 
@@ -139,6 +140,13 @@ class LabelPicker(mne.viz.Brain):
         # MNE warns that labels could be misplaced afterwards.
         self.show_selected(())
         self.set_surf(surface)
+
+    def show_window(self):
+        """Bring the window to the front, also if it is minimized."""
+        window = self.plotter.window()
+        window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+        window.raise_()
+        window.activateWindow()
 
     def isclosed(self):
         """Whether the window was closed, also by the user."""
