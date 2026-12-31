@@ -394,6 +394,9 @@ authors. Versions up to 0.1.1 are described on the
 * The derivative updates are planned once when a pipeline opens or several things change
   at once, instead of several times and partly at the same time. Moving nodes no longer
   plans them again, unless it changes the order of routes.
+* **Help > About mne-nodes > Licenses** no longer shows the license of packages such as
+  PySide6 and vtk as "Unknown" if they were installed with Conda. It also shows the
+  text of the LGPL for PySide6, which is now included in mne-nodes.
 
 ## 0.2.2 (2026-12-23)
 
