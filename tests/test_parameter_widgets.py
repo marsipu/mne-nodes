@@ -395,6 +395,45 @@ def test_label_gui(qtbot, ct, tmp_path):
     assert gui.value == ["lh.custom-lh", "missing-lh", "reject", "insula-lh", "hide"]
 
 
+@pytest.mark.native_window
+def test_label_picker(qtbot, monkeypatch):
+    """Clicks on the brain report the label there, dragging it does not."""
+    import pyvista
+
+    from mne_nodes.gui.parameter.label_picker import LabelPicker
+    from tests.conftest import tiny_derivatives_root
+
+    # Set in CI, where brains would not be interactive then
+    monkeypatch.setattr(pyvista, "OFF_SCREEN", False)
+    subjects_dir = tiny_derivatives_root / "subjects"
+    labels = mne.read_labels_from_annot("fsaverage", subjects_dir=subjects_dir)
+    clicked = []
+    with mne.viz.use_3d_backend("pyvistaqt"):
+        picker = LabelPicker("fsaverage", subjects_dir, "inflated", clicked.append)
+    picker.set_labels("aparc", labels)
+    picker.show_surface("white")
+    picker.set_labels("aparc", labels)
+    picker.show_view("lateral", hemi="lh")
+    interactor = picker.plotter.iren.interactor
+    width, height = interactor.GetRenderWindow().GetSize()
+    center = (width // 2, height // 2)
+
+    def click(start, end):
+        interactor.SetEventInformation(*start)
+        interactor.InvokeEvent("LeftButtonPressEvent")
+        interactor.SetEventInformation(*end)
+        interactor.InvokeEvent("LeftButtonReleaseEvent")
+
+    click(center, (center[0] + 40, center[1]))
+    click((1, 1), (1, 1))
+    assert clicked == []
+    click(center, center)
+    assert len(clicked) == 1 and clicked[0].endswith("-lh")
+    picker.show_selected(clicked)
+    picker.close()
+    assert picker.isclosed()
+
+
 def test_path_gui_folders(qtbot, monkeypatch):
     """Parameters named like a folder ask for one; canceling keeps the value."""
     from mne_nodes.gui.parameter import path_gui

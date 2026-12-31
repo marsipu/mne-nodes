@@ -337,6 +337,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### 🐛 Fixed
 
+* **Pick in 3D brain** in the label picker also works with the development version of
+  MNE-Python (1.14). It failed with an error before.
 * A new node starts with the default parameters. Before, it took over those of a
   deleted node with the same name.
 * `by_subject` and `average_subjects` also work in functions getting the data of all
