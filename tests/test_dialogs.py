@@ -129,6 +129,10 @@ def test_report_preview_and_browser(qtbot, monkeypatch):
     qtbot.addWidget(dialog)
     dialog.report_edit.setPlainText("Reviewed <traceback> & details\nsecond line")
     dialog.title_edit.setText("Reviewed title")
+    # A description of what the user did is mandatory.
+    dialog.description_edit.setPlainText(" \n")
+    assert not dialog.open_bt.isEnabled()
+    dialog.description_edit.setPlainText("Clicked <Run> & waited")
     qtbot.mouseClick(dialog.open_bt, Qt.LeftButton)
     parsed = urlparse(urls[0])
     assert parsed.scheme == "https"
@@ -136,7 +140,10 @@ def test_report_preview_and_browser(qtbot, monkeypatch):
     assert parsed.path == "/marsipu/mne-nodes/issues/new"
     assert parse_qs(parsed.query)["title"] == ["Reviewed title"]
     assert parse_qs(parsed.query)["body"] == [QApplication.clipboard().text()]
-    assert QApplication.clipboard().text() == dialog.report_edit.toPlainText()
+    assert QApplication.clipboard().text() == (
+        "### What I did\n\nClicked <Run> & waited\n\n"
+        + dialog.report_edit.toPlainText()
+    )
 
 
 def test_error_dialog_layout(qtbot):
@@ -268,7 +275,8 @@ def test_diagnostics_worker_failure_is_shown(qtbot, monkeypatch):
     assert dialog.issue_bt.isEnabled()
 
 
-def test_long_report_clipboard_fallback(qtbot, monkeypatch):
+@pytest.mark.parametrize("long_description", [False, True])
+def test_long_report_clipboard_fallback(qtbot, monkeypatch, long_description):
     urls = []
     monkeypatch.setattr(
         issue_report_dialog.QDesktopServices,
@@ -278,10 +286,17 @@ def test_long_report_clipboard_fallback(qtbot, monkeypatch):
     report = "Traceback\n" + "é" * 10000
     dialog = IssueReportDialog(report)
     qtbot.addWidget(dialog)
+    description = "Clicked Run" * (1000 if long_description else 1)
+    dialog.description_edit.setPlainText(description)
     dialog.open_issue()
-    # The body is dropped, but the title is kept.
-    assert urls == [ISSUE_URL + "?title=Error+report"]
-    assert QApplication.clipboard().text() == report
+    # The report is replaced by a hint, the title and a short description are kept.
+    assert len(urls[0]) <= issue_report_dialog.MAX_URL_LENGTH
+    query = parse_qs(urlparse(urls[0]).query)
+    assert query["title"] == ["Error report"]
+    assert query["body"][0].endswith(issue_report_dialog.PASTE_HINT)
+    assert (description in query["body"][0]) != long_description
+    clipboard = QApplication.clipboard().text()
+    assert description in clipboard and clipboard.endswith(report)
 
 
 def test_cancel_report_does_not_share(qtbot, monkeypatch):
@@ -310,7 +325,7 @@ def test_browser_failure_retains_report(qtbot, monkeypatch):
     dialog = IssueReportDialog("Reviewed report")
     qtbot.addWidget(dialog)
     dialog.open_issue()
-    assert QApplication.clipboard().text() == "Reviewed report"
+    assert QApplication.clipboard().text().endswith("Reviewed report")
     assert ISSUE_URL in warnings[0]
     assert dialog.result() != dialog.DialogCode.Accepted
 

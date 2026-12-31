@@ -43,8 +43,49 @@ plugins, and a dataset summary to the report. These diagnostics help to
 reproduce the error, so without them, you are asked to confirm the report.
 **About > About this system** shows your device and the installed packages.
 
+In the report preview, describe what you did in mne-nodes before the error
+appeared, e.g. which node you ran with which kind of data. This is required, as
+the error alone often doesn't show how to reproduce it.
+
 Before choosing **Copy report and open GitHub**, remove private details in the
 report preview. The issue title is the error type and message, which you can
 edit as well. This copies the report to your clipboard and opens a draft in
-your browser, potentially sending the report to GitHub in the URL. The issue
+your browser, potentially sending the report to GitHub in the URL. If the report
+is too long for that, paste it from the clipboard into the draft. The issue
 is not published until you submit it.
+
+### Attach a data sample
+
+If the error only occurs with your data, a small sample helps to find the cause.
+This is optional, and mne-nodes never uploads data itself.
+
+!!! warning
+
+    Files attached to an issue are public as soon as you add them to the draft,
+    even if you don't submit it. Only share data that you are allowed to publish,
+    e.g. a recording of a phantom or a test. Never attach MRI scans, as they can
+    show the face of a participant.
+
+Crop and anonymize the recording with MNE-Python, for example in a script or
+notebook:
+
+```python
+import mne
+
+raw = mne.io.read_raw("path/to/recording.fif")
+raw.crop(tmax=10).load_data()  # the first 10 seconds
+raw.anonymize()
+raw.set_annotations(None)  # they can contain notes about the participant
+raw.save("sample_raw.fif")
+```
+
+1. Check that the error still occurs with the sample. If not, crop another part.
+2. Check `raw.info` for remaining private details, and that the file name
+   contains none.
+3. Compress the file as `.zip`, since GitHub doesn't accept `.fif` files. It can
+   have up to 25 MB. Leave out channels if it is larger, e.g. with
+   `raw.pick(raw.ch_names[:20])`.
+4. Drag the file into the description of the issue on GitHub.
+
+If you can't share a sample, describe the data in the report instead, e.g. the
+system it was recorded with, the file format and the number of channels.

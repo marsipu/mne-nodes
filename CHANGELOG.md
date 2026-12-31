@@ -255,6 +255,9 @@ authors. Versions up to 0.1.1 are described on the
 
 ### 🔧 Changed
 
+* Reporting an error on GitHub from the error dialog requires a short description of
+  what you did. The dialog also suggests attaching an anonymized data sample, see
+  [Attach a data sample](https://marsipu.github.io/mne-nodes/user-guide/errors.html#attach-a-data-sample).
 * Optional inputs of nodes are recognizable by their label in italics and their dashed
   ring, see
   [Build a pipeline](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html).

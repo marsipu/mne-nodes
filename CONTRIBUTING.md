@@ -80,8 +80,8 @@ the traceback, optionally including real system diagnostics, and opening the
 editable, redacted report preview with **Open GitHub issue…**. No pipeline is
 loaded, so plugin and dataset summaries are unavailable. Diagnostics are collected
 in a worker dialog so the interface stays responsive while system info is gathered.
-**Copy report and open GitHub** opens a real issue draft in your browser; it does
-not submit an issue.
+**Copy report and open GitHub** is enabled once you describe what you did. It opens a
+real issue draft in your browser; it does not submit an issue.
 Cancel the preview to avoid opening the browser, and do not submit demo reports.
 
 Tests default to `mne_nodes.gui_mode = False`, including during collection and
