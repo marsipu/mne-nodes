@@ -1,7 +1,8 @@
 name: Release
 
 # Pushing a version tag such as v0.3.0 tests mne-nodes, uploads it to PyPI after
-# approval, builds the installers and creates the GitHub release, see CONTRIBUTING.md.
+# approval, builds the installers and creates the GitHub release, see
+# development/releasing.md.
 # PyPI trusts this workflow by its file name, so do not rename the file.
 
 on:
@@ -41,7 +42,7 @@ jobs:
     name: Upload to PyPI
     needs: test
     runs-on: ubuntu-latest
-    # Waits for the approval of the maintainer, see CONTRIBUTING.md
+    # Waits for the approval of the maintainer, see development/releasing.md
     environment:
       name: pypi
       url: https://pypi.org/project/mne-nodes/

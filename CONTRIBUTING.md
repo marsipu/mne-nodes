@@ -69,66 +69,7 @@ Run the narrowest relevant tests from the repository root, e.g.
 - To try the error dialog, run `python -m development.error_dialog_tester`. Do not submit
   its demo reports.
 
-## Standalone application and installers
-
-Build both on the operating system where they will run:
-
-```console
-python development/build_standalone.py
-python development/build_installer.py
-```
-
-The first script needs uv. It builds the application with PyInstaller in a separate
-environment, writes it to `dist` and runs a smoke test. In `pyproject.toml`, the
-dependency group `bundle` lists the packages shipped in addition to mne-nodes and its
-dependencies, and `freeze` adds PyInstaller. After changing them, run the workflow
-**Build standalone applications**, which builds and checks the installers on all platforms.
-
-| Platform | Installer | Tool |
-| --- | --- | --- |
-| Windows | `mne-nodes-windows-setup.exe` | [Inno Setup 6](https://jrsoftware.org/isinfo.php) |
-| macOS | `mne-nodes-macos-arm64.dmg` | `hdiutil`, part of macOS |
-| Linux | `mne-nodes-linux-amd64.deb`, `mne-nodes-linux-x86_64.rpm` | [nfpm](https://nfpm.goreleaser.com/install/) |
-
-- Keep the names of the installers, since the download links in the documentation use them.
-- Never change the `AppId` in `development/installers`, which identifies installed versions
-  on Windows.
-- `--check` installs, updates, runs and uninstalls the application. It replaces an installed
-  mne-nodes on Windows and Linux, so it is meant for CI.
-- The installers are not signed with a certificate, so
-  [systems warn about them](https://marsipu.github.io/mne-nodes/installation.html#standalone-application).
-  The build for macOS fails if its ad-hoc signature is invalid, because macOS would report
-  the application as damaged.
-
 ## Releases
 
-Pushing a version tag creates the release. The tag also sets the package version.
-
-1. For a final release, rename "Unreleased" in `CHANGELOG.md` to the version and date, e.g.
-   `## 0.3.0 (2027-01-15)`, and start a new, empty "Unreleased" section above it.
-   Pre-releases keep "Unreleased".
-2. Merge into `main` and smoke-test the GUI.
-3. Tag the commit on `main` and push the tag. Pre-releases have tags like `v0.3.0b1` or
-   `v0.3.0rc1`.
-
-   ```console
-   git switch main
-   git pull
-   git tag v0.3.0
-   git push origin v0.3.0
-   ```
-
-4. The **Release** workflow checks the tag and the changelog, runs the tests and builds the
-   package. Then approve the upload to PyPI on the page of the workflow run. Only the
-   maintainer can do this. Check before that you pushed the tag yourself.
-5. After the upload, the workflow builds the installers and creates the GitHub release. Its
-   notes are the changelog section and the list of merged pull requests.
-6. Install the version from PyPI in a clean environment and smoke-test it.
-
-If the release fails, the workflow opens an issue:
-
-- **Before the upload to PyPI:** merge a fix, delete the tag and tag the new commit.
-- **After it:** rerun the failed jobs if the error was temporary. Otherwise merge a fix and
-  tag a new version, since versions on PyPI cannot be overwritten. Never move or reuse the
-  tag of a version on PyPI.
-- **During it:** check PyPI for a partial upload first.
+The maintainer makes the releases and installers, see
+[development/releasing.md](https://github.com/marsipu/mne-nodes/blob/main/development/releasing.md).
