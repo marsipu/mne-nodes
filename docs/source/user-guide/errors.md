@@ -37,6 +37,11 @@ When something fails in mne-nodes itself, a dialog shows the error.
 | **Copy traceback** | Copies the full error text as it is, without redaction |
 | **Open GitHub issue...** | Prepares a redacted report that you can review and edit |
 
+If the error comes from the code of a [plugin](plugins.md), also when it calls
+another package such as MNE-Python, the report goes to the GitHub repository of the
+plugin instead. If the plugin names none, only **Copy traceback** is available, to
+send the error to the authors of the plugin.
+
 Check the box to add anonymized system information, the installation method
 (for example the standalone application or a conda environment), loaded
 plugins, and a dataset summary to the report. These diagnostics help to

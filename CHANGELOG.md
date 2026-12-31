@@ -10,6 +10,8 @@ authors. Versions up to 0.1.1 are described on the
 
 * Error reports for GitHub require a short description of what you did and suggest
   attaching a data sample ([#215](https://github.com/marsipu/mne-nodes/pull/215)).
+* Errors from the code of a plugin are reported to the GitHub repository of the plugin
+  ([#215](https://github.com/marsipu/mne-nodes/pull/215)).
 
 ## 0.3.0 (2026-12-31)
 

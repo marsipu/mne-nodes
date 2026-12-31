@@ -19,7 +19,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.gui.gui_utils import set_ratio_geometry
 from mne_nodes.gui.icons import icon
 
-ISSUE_URL = "https://github.com/marsipu/mne-nodes/issues/new"
+REPOSITORY = "https://github.com/marsipu/mne-nodes"
 SAMPLE_URL = (
     "https://marsipu.github.io/mne-nodes/user-guide/errors.html#attach-a-data-sample"
 )
@@ -33,9 +33,17 @@ PASTE_HINT = (
 class IssueReportDialog(QDialog):
     """Let the user review and edit a report before opening an issue draft."""
 
-    def __init__(self, report: str, parent=None, title: str = "Error report"):
+    def __init__(
+        self,
+        report: str,
+        parent=None,
+        title: str = "Error report",
+        repository: str = REPOSITORY,
+    ):
         super().__init__(parent)
-        self.setWindowTitle("Review GitHub issue report")
+        self.issue_url = f"{repository}/issues/new"
+        name = repository.removeprefix("https://github.com/")
+        self.setWindowTitle(f"Review GitHub issue report for {name}")
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Title"))
         self.title_edit = QLineEdit(title)
@@ -103,7 +111,7 @@ class IssueReportDialog(QDialog):
         title = self.title_edit.text().strip() or "Error report"
         # Keep at least the description if the whole report is too long.
         for body in (report, description + PASTE_HINT, PASTE_HINT):
-            url = ISSUE_URL + "?" + urlencode({"title": title, "body": body})
+            url = self.issue_url + "?" + urlencode({"title": title, "body": body})
             if len(url) <= MAX_URL_LENGTH:
                 break
         if QDesktopServices.openUrl(QUrl(url)):
@@ -112,5 +120,5 @@ class IssueReportDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Could not open browser",
-                f"The report was copied. Open {ISSUE_URL} and paste it manually.",
+                f"The report was copied. Open {self.issue_url} and paste it manually.",
             )

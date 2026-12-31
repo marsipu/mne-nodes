@@ -5,6 +5,7 @@ import json
 import re
 import sys
 from importlib.metadata import Distribution
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from threading import Event, get_ident
 from types import SimpleNamespace
@@ -35,7 +36,7 @@ from mne_nodes.gui.dialogs.about_dialog import (
     AboutDialog,
     LicensesDialog,
 )
-from mne_nodes.gui.dialogs.issue_report_dialog import ISSUE_URL, IssueReportDialog
+from mne_nodes.gui.dialogs.issue_report_dialog import REPOSITORY, IssueReportDialog
 from mne_nodes.gui.dialogs.system_info_dialog import SystemInfoDialog
 from mne_nodes.gui.gui_theme import CODE_FONT_FAMILY, FONT_LICENSES
 from mne_nodes.gui.widgets.misc_widgets import SimpleDialog
@@ -116,6 +117,65 @@ def test_issue_diagnostics_are_opt_in(qtbot, monkeypatch):
     qtbot.mouseClick(dialog.issue_bt, Qt.LeftButton)
     qtbot.waitUntil(lambda: len(reports) == 2)
     assert "### Diagnostics\n\nopt-in summary" in reports[1]
+
+
+@pytest.mark.parametrize("registered", [True, False])
+@pytest.mark.parametrize(
+    ("project_url", "repository"),
+    [
+        ("https://github.com/owner/plugin.git", "https://github.com/owner/plugin"),
+        ("https://example.org/plugin", None),
+    ],
+)
+def test_plugin_errors_go_to_the_plugin(
+    qtbot, monkeypatch, tmp_path, registered, project_url, repository
+):
+    """Errors of plugins are never reported to mne-nodes."""
+    folder = tmp_path / "src" / "my_plugin"
+    folder.mkdir(parents=True)
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project]\nname = "my-plugin"\nurls = {{ Repository = "{project_url}" }}\n'
+    )
+    (folder / "my_plugin_config.json").write_text("{}")
+    script = folder / "my_plugin.py"
+    script.write_text("def fail(call, argument):\n    call(argument)\n")
+    spec = spec_from_file_location("my_plugin", script)
+    plugin = module_from_spec(spec)
+    spec.loader.exec_module(plugin)
+    controller = SimpleNamespace(
+        plugins={"my_plugin": plugin} if registered else {}, _config={}
+    )
+    monkeypatch.setattr(
+        error_dialog, "get_widget", lambda name: SimpleNamespace(controller=controller)
+    )
+
+    def error_of(call, argument):
+        with pytest.raises(Exception) as info:
+            plugin.fail(call, argument)
+        return info.type, info.value, "Traceback"
+
+    # The plugin called another package, here the standard library, wrongly.
+    dialog = ErrorDialog(error_of(json.loads, "{"))
+    qtbot.addWidget(dialog)
+    assert dialog.origin.plugin == "my_plugin"
+    assert dialog.repository == repository
+    assert dialog.issue_bt.isHidden() is (repository is None)
+    if repository is not None:
+        urls = []
+        monkeypatch.setattr(
+            issue_report_dialog.QDesktopServices,
+            "openUrl",
+            lambda url: urls.append(url.toString()) or True,
+        )
+        report = IssueReportDialog("Report", repository=dialog.repository)
+        qtbot.addWidget(report)
+        report.open_issue()
+        assert urls[0].startswith(f"{repository}/issues/new?")
+
+    # An error in mne-nodes itself stays there, also if a plugin called it.
+    dialog = ErrorDialog(error_of(issue_reporting._anonymize_report, None))
+    qtbot.addWidget(dialog)
+    assert dialog.origin is None and dialog.repository == REPOSITORY
 
 
 def test_report_preview_and_browser(qtbot, monkeypatch):
@@ -326,7 +386,7 @@ def test_browser_failure_retains_report(qtbot, monkeypatch):
     qtbot.addWidget(dialog)
     dialog.open_issue()
     assert QApplication.clipboard().text().endswith("Reviewed report")
-    assert ISSUE_URL in warnings[0]
+    assert f"{REPOSITORY}/issues/new" in warnings[0]
     assert dialog.result() != dialog.DialogCode.Accepted
 
 
