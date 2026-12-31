@@ -57,7 +57,8 @@ authors. Versions up to 0.1.1 are described on the
 ### ✨ Added
 
 * The **Groups** tab of the input node lists the selected groups of all kinds with their
-  number of recordings. Click the **x** of a group to remove it from the selection.
+  number of recordings. Click the **x** of a group to remove it from the selection
+  or **Clear all** to remove all. Buttons check or uncheck all groups of one kind.
 * Click **Selection** or **Options** in the input node to hide or show the recordings and
   groups or the options for running. **View > Compact Nodes** hides both.
 * Find nodes by typing: double-click the canvas, press `Tab`, right-click a port or drag

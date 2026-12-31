@@ -163,7 +163,8 @@ session, run, task, or your own custom groups. To fill a custom group, select it
 recordings the same way.
 
 The selected groups of all kinds are listed below, with their number of recordings.
-Click the **x** of a group to remove it from the selection.
+Click the **x** of a group to remove it from the selection, or **Clear all** to remove
+all of them. The buttons below the list check or uncheck all groups of the shown kind.
 
 ![The Groups tab of the input node](../_static/screenshots/linux/groups.png#only-light)
 ![The Groups tab of the input node](../_static/screenshots/linux/groups-dark.png#only-dark)

@@ -140,7 +140,19 @@ class InputWidget(QWidget):
         self.group_cmbx.currentTextChanged.connect(self.cmbx_changed)
         self.group_layout.addWidget(self.group_cmbx)
         self.group_label = QLabel()
-        self.group_layout.addWidget(self.group_label)
+        self.clear_groups_button = QToolButton()
+        self.clear_groups_button.setIcon(icon("clear"))
+        self.clear_groups_button.setText("Clear all")
+        self.clear_groups_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.clear_groups_button.setToolTip("Uncheck the groups of all kinds")
+        self.clear_groups_button.clicked.connect(self._clear_groups)
+        group_row = QHBoxLayout()
+        group_row.addWidget(self.group_label)
+        group_row.addWidget(self.clear_groups_button)
+        group_row.addStretch()
+        self.group_layout.addLayout(group_row)
         # The selected groups of all scopes, as the tree shows only one
         self.group_chips = ChipList()
         self.group_chips.removeRequested.connect(self._remove_group)
@@ -348,6 +360,16 @@ class InputWidget(QWidget):
                 tooltip = f"{n} recording{'' if n == 1 else 's'}, grouped by {scope}"
                 chips.append(((scope, name), f"{scope}: {name} ({n})", tooltip))
         self.group_chips.set_items(chips)
+        self.clear_groups_button.setVisible(bool(chips))
+
+    def _clear_groups(self) -> None:
+        """Uncheck the groups of all scopes, checking the selection only once."""
+        selected = self.ct.get("selected_inputs")
+        for scope in self.ct.scopes:
+            if scope != self.group_cmbx.currentText():
+                selected[scope] = []
+        self.ct.set("selected_inputs", selected)
+        self.group_tree.clear_all()
 
     def _remove_group(self, group: tuple[str, str]) -> None:
         """Uncheck a group, also if the tree shows groups of another scope."""

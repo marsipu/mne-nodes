@@ -672,6 +672,10 @@ def test_input_widget_refresh_uses_current_selection(ct, main_window):
     widget.group_chips.removeRequested.emit(("subject", "01"))
     assert ct.get("selected_inputs")["subject"] == []
     assert widget.group_tree.get_checked() == []
+    widget.group_tree.select_all()
+    ct.get("selected_inputs")["task"].append("test")
+    widget.clear_groups_button.click()
+    assert not any(ct.get("selected_inputs").values())
 
 
 @pytest.mark.parametrize("tour", [False, True])
