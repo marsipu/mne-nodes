@@ -712,8 +712,12 @@ class NodeViewer(QGraphicsView):
         self.auto_layout_nodes()
 
     def set_compact_nodes(self, compact: bool):
-        """Show parameters in the function nodes, or only a button to open them."""
-        nodes = [n for n in self.nodes.values() if isinstance(n, FunctionNode)]
+        """Show parameters in the function nodes, or only a button to open them.
+
+        Input nodes hide their selection and options.
+        """
+        kinds = (FunctionNode, InputNode)
+        nodes = [n for n in self.nodes.values() if isinstance(n, kinds)]
         for node in nodes:
             node.set_compact(compact)
         if nodes:
@@ -1579,6 +1583,12 @@ class NodeViewer(QGraphicsView):
                     )
         # Outputs converging on an input are routes, see _migrate_implicit_chains.
         viewer_dict["converging"] = "routes"
+        # Not in the nodes, since older versions can't load nodes with unknown keys
+        viewer_dict["closed_sections"] = {
+            node.id: node.input_widget.closed_sections
+            for node in nodes
+            if isinstance(node, InputNode)
+        }
         return viewer_dict
 
     def from_dict(self, viewer_dict):
@@ -1619,6 +1629,11 @@ class NodeViewer(QGraphicsView):
                 self.add_input_node(node=node, pos=node.pos())
             else:
                 self.add_function_node(node=node, pos=node.pos())
+        closed_sections = viewer_dict.get("closed_sections", {})
+        for input_node in self.input_nodes:
+            names = closed_sections.get(input_node.old_id)
+            if names is not None:
+                input_node.input_widget.set_closed_sections(names)
         if self._removed_nodes:
             raise_user_attention(
                 "These nodes could not be loaded, e.g. because their plugin is "

@@ -58,6 +58,8 @@ authors. Versions up to 0.1.1 are described on the
 
 * The **Groups** tab of the input node lists the selected groups of all kinds with their
   number of recordings. Click the **x** of a group to remove it from the selection.
+* Click **Selection** or **Options** in the input node to hide or show the recordings and
+  groups or the options for running. **View > Compact Nodes** hides both.
 * Find nodes by typing: double-click the canvas, press `Tab`, right-click a port or drag
   a connection to the empty canvas. The nodes you add often and those used often in the
   documentation of MNE-Python come first (the latter with the next version of

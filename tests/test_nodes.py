@@ -1,3 +1,4 @@
+import json
 import math
 import time
 from copy import deepcopy
@@ -8,6 +9,7 @@ from qtpy.QtCore import QPointF, Qt, QTimer
 
 from mne_nodes.backend.code_generation import CodeGenerator
 from mne_nodes.backend.function_meta import expand_function_meta
+from mne_nodes.backend.io import TypedJSONEncoder, type_json_hook
 from mne_nodes.gui.gui_utils import mouseDrag
 from mne_nodes.gui.node.ports import Port
 from tests.conftest import _add_complex_nodes
@@ -561,7 +563,10 @@ def test_node_serialization(nodeviewer):
     positions = {node.name: node.pos() for node in nodeviewer.nodes.values()}
     function.set_saved_outputs(["raw"])
     function.overwrite_buttons["raw"].setChecked(True)
-    viewer_dict = nodeviewer.to_dict()
+    nodeviewer.input_node.input_widget.set_closed_sections(["options"])
+    # As in a saved pipeline
+    saved = json.dumps(nodeviewer.to_dict(), cls=TypedJSONEncoder)
+    viewer_dict = json.loads(saved, object_hook=type_json_hook)
     nodeviewer.clear()
     nodeviewer.from_dict(viewer_dict)
     second_viewer_dict = nodeviewer.to_dict()
@@ -571,6 +576,7 @@ def test_node_serialization(nodeviewer):
 
     assert len(viewer_dict["nodes"]) == len(second_viewer_dict["nodes"])
     assert input_node is not None
+    assert input_node.input_widget.closed_sections == ["options"]
     assert function_node is not None
     assert input_node.output(port_name="eeg").connected(
         function_node.input(port_name="raw")
@@ -922,6 +928,14 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     assert new_node.output_bars["epochs"].isVisible()
     # Compact nodes edit their parameters in a window, which updates the node.
     viewer.set_compact_nodes(True)
+    input_widget = viewer.input_node.input_widget
+    assert input_widget.closed_sections == ["selection", "options"]
+    # Without a selection, the input node shows where to select data.
+    selected = ct.get("selected_inputs")
+    ct.set("selected_inputs", {})
+    ct.check_selection_enable()
+    assert input_widget.closed_sections == ["options"]
+    ct.set("selected_inputs", selected)
     assert not filter_node.param_proxy.isVisible()
     assert not filter_node.parameter_button.isHidden()
     filter_node.open_parameter_dialog()

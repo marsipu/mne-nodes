@@ -69,14 +69,18 @@ class IconComboBox(ComboBox):
 
 
 class CollapsibleSection(QWidget):
-    """A title that shows or hides the widget below it, which starts hidden."""
+    """A title that shows or hides the widget below it, which starts hidden.
+
+    While it is hidden, the title is followed by the summary, if one is set.
+    """
 
     def __init__(self, title: str, content: QWidget, parent=None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self.title = title
+        self._summary = ""
         self.button = QToolButton()
-        self.button.setText(title)
         self.button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.button.clicked.connect(lambda: self.set_expanded(content.isHidden()))
         layout.addWidget(self.button)
@@ -90,6 +94,16 @@ class CollapsibleSection(QWidget):
         self.button.setArrowType(
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
+        self._update_title()
+
+    def set_summary(self, summary: str) -> None:
+        """Set the text describing the content while it is hidden."""
+        self._summary = summary
+        self._update_title()
+
+    def _update_title(self) -> None:
+        summary = self._summary if self.content.isHidden() else ""
+        self.button.setText(f"{self.title}: {summary}" if summary else self.title)
 
 
 class LinkLabel(QLabel):
