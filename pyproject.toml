@@ -128,6 +128,10 @@ core-metadata-version = "2.4"
 "tests/tiny_bids/sub-02" = "mne_nodes/resources/tiny_bids/sub-02"
 "tests/tiny_bids/sub-emptyroom" = "mne_nodes/resources/tiny_bids/sub-emptyroom"
 
+# Recordings of tiny_bids can have identical metadata files
+[tool.check-wheel-contents]
+ignore = ["W002"]
+
 [tool.hatch.build.targets.sdist]
 core-metadata-version = "2.4"
 include = [
