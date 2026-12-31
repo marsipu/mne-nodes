@@ -275,6 +275,9 @@ parameters below. A line leads from an input to the output it changes, like raw
 data to filtered raw data. A spark marks an output of a new kind, like epochs
 made from raw data, with dotted lines from the inputs it is made from.
 
+Optional inputs have a label in italics and a dashed ring until you connect them. All
+other inputs are required and marked in red as long as nothing is connected.
+
 ### Several datasets
 
 To process several datasets, e.g. two studies, with the same pipeline, right-click the

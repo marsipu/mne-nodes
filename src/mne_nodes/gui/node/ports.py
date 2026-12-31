@@ -1,6 +1,7 @@
+import math
 from collections import OrderedDict
 
-from qtpy.QtCore import QRectF
+from qtpy.QtCore import QRectF, Qt
 from qtpy.QtGui import QColor, QPainter, QPen
 from qtpy.QtWidgets import QApplication, QGraphicsItem, QGraphicsTextItem
 
@@ -36,6 +37,13 @@ class PortText(QGraphicsTextItem):
         """Use the application font, slightly smaller."""
         font = QApplication.font()
         font.setPointSizeF(max(font.pointSizeF() - 1, 6))
+        font.setItalic(self.font().italic())
+        self.setFont(font)
+
+    def set_italic(self, italic: bool) -> None:
+        """Slant the text, or not."""
+        font = self.font()
+        font.setItalic(italic)
         self.setFont(font)
 
 
@@ -120,6 +128,25 @@ class Port(QGraphicsItem):
     def datatype_color(self) -> str | None:
         """Color of the port's datatype, None if it is unknown."""
         return datatype_color(self.name, self.data_types() or self.accepted_ports)
+
+    @property
+    def optional(self) -> bool:
+        """Whether the port can stay unconnected, which inputs show."""
+        return self._optional
+
+    @optional.setter
+    def optional(self, optional: bool) -> None:
+        self._optional = optional
+        if self.port_type == "in":
+            self.text.set_italic(optional)
+        self.update_text_color()
+        self.update()
+
+    def update_text_color(self) -> None:
+        """Use the color of the theme, a stronger one for required inputs."""
+        required = self.port_type == "in" and not self.optional
+        color = theme_color("node_text" if required else "text_muted")
+        self.text.setDefaultTextColor(color)
 
     def update_datatype_color(self) -> None:
         """Repaint the port, e.g. after its name or accepted ports changed."""
@@ -215,6 +242,8 @@ class Port(QGraphicsItem):
     def paint(self, painter, option, widget=None):
         """Draw the port as a ring, filled when connected.
 
+        The ring of optional inputs is dashed until they are connected.
+
         Parameters
         ----------
         painter : QtGui.QPainter
@@ -242,7 +271,13 @@ class Port(QGraphicsItem):
             painter.setPen(QPen(halo, 4.0))
             painter.setBrush(fill)
             painter.drawEllipse(center, radius + 2, radius + 2)
-        painter.setPen(QPen(color, 2.0))
+        pen = QPen(color, 2.0)
+        if self.port_type == "in" and self.optional and not self.connected_pipes:
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            # Six dashes around the ring, in units of the width of the pen
+            dash = 2 * math.pi * radius / pen.widthF() / 6
+            pen.setDashPattern([0.55 * dash, 0.45 * dash])
+        painter.setPen(pen)
         painter.setBrush(fill)
         painter.drawEllipse(center, radius, radius)
         painter.restore()

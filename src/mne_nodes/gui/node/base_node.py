@@ -893,7 +893,7 @@ class BaseNode(QGraphicsItem):
     def _set_text_color(self):
         """Apply the text colors of the theme to the title and port labels."""
         for port in self.inputs + self.outputs:
-            port.text.setDefaultTextColor(theme_color("text_muted"))
+            port.update_text_color()
         self._title_item.setDefaultTextColor(theme_color("node_text"))
 
     def activate_pipes(self):

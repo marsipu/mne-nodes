@@ -250,6 +250,9 @@ authors. Versions up to 0.1.1 are described on the
 
 ### 🔧 Changed
 
+* Optional inputs of nodes are recognizable by their label in italics and their dashed
+  ring, see
+  [Build a pipeline](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html).
 * The menus of the canvas and of ports no longer list all functions in nested menus. The
   canvas has a short menu with **Add node...**, **Code**, **Plot**, **Report** and the
   Python console. Ports open the search for nodes, with **Console** instead of
