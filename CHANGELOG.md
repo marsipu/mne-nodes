@@ -322,6 +322,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### 🐛 Fixed
 
+* A new node starts with the default parameters. Before, it took over those of a
+  deleted node with the same name.
 * The overview of the recordings opens much faster for MEG datasets, as the empty-room
   recordings are found without opening every file for each recording.
 * Opened lists in nodes are no longer covered by the parameters below them.

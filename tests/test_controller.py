@@ -299,6 +299,10 @@ def test_codegen_conditions(ct, monkeypatch):
     pipeline_file = json.loads(ct.config_path.read_text(encoding="utf-8"))
     assert "conditions" not in pipeline_file
     assert "condition" not in pipeline_file["parameters"].get("make_evokeds", {})
+    # A new node doesn't take over those of a deleted one with its name.
+    ct.set_parameter("condition", ["a"], "process")
+    ct.forget_node("process")
+    assert ct.parameter("condition", "process") == []
     calls = []
 
     def called(node):

@@ -996,16 +996,11 @@ class NodeViewer(QGraphicsView):
                 logger.info(
                     f"Function node '{function_name}' already exists. Creating another instance called {function_name}."
                 )
-            self.ct.forget_dataset_node(function_name)
+            self.ct.forget_node(function_name)
             node_class = self._node_class(self.ct.get_function_meta(function_name))
             if node_class is PlotNode:
                 # Not the view of an earlier node with this name
                 kwargs.setdefault("view", None)
-            elif node_class is CodeNode:
-                # Not the code of an earlier node with this name
-                parameters = self.ct.get("parameters")
-                if parameters.pop(function_name, None) is not None:
-                    self.ct.set("parameters", parameters)
             node = node_class(self.ct, name=function_name, **kwargs or {})
         else:
             function_name = node.name

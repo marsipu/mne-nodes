@@ -974,6 +974,13 @@ def test_multiple_func_nodes(nodeviewer):
     assert nodeviewer.ct.parameter("l_freq", node1.name) != nodeviewer.ct.parameter(
         "l_freq", node2.name
     )
+    # A new node doesn't take over the settings of a deleted one with its name.
+    nodeviewer.remove_node(node2)
+    node3 = nodeviewer.add_function_node("test_filter")
+    assert node3.name == "test_filter-1"
+    default = nodeviewer.ct.get_default("l_freq", node3.name)
+    assert node3.parameter_guis["l_freq"].value == default != 1.0
+    assert node1.parameter_guis["l_freq"].value == 0.5
 
 
 @pytest.mark.parametrize(
