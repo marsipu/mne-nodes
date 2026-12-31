@@ -331,7 +331,8 @@ authors. Versions up to 0.1.1 are described on the
   mouse from there.
 * The canvas no longer slowly zooms in when it is resized, e.g. by the status bar.
 * Connections routed around nodes no longer run across nodes if some of them are close
-  to each other, and are spread apart right after connecting nodes.
+  to each other, and are spread apart right after connecting nodes. Nodes that aren't
+  in their way no longer change their route.
 * A node which changes its size, e.g. when a pipeline is opened, no longer re-arranges
   the whole graph. Only nodes which it would cover make room.
 * Large pipelines with connections routed around nodes respond faster.

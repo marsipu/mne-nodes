@@ -2,6 +2,7 @@
 
 import heapq
 import math
+from itertools import pairwise
 
 # Direction indices: right, left, down, up
 _DIRECTIONS = ((1, 0), (-1, 0), (0, 1), (0, -1))
@@ -14,6 +15,21 @@ def _inside(x, y, rects):
         if left < x < right and top < y < bottom:
             return True
     return False
+
+
+def _crossed(cells, rects):
+    """Return the rectangles which a path along grid lines crosses."""
+    return [
+        (left, top, right, bottom)
+        for left, top, right, bottom in rects
+        if any(
+            min(x1, x2) < right
+            and max(x1, x2) > left
+            and min(y1, y2) < bottom
+            and max(y1, y2) > top
+            for (x1, y1), (x2, y2) in pairwise(cells)
+        )
+    ]
 
 
 def _with_margins(rects, margin):
@@ -77,7 +93,21 @@ def route_orthogonal(start, end, obstacles, source_rect, target_rect, margin=20.
     entry_point = (min(end[0], rects[-1][0]), end[1])
     if _inside(*exit_point, rects) or _inside(*entry_point, rects):
         return None
+    # Only nodes in the way count. The edges of others would attract pipes far away
+    # from them, since many paths are equally short.
+    others, near = rects[:-2], rects[-2:]
+    while True:
+        path = _shortest_path(exit_point, entry_point, near, margin)
+        crossed = _crossed(path, others) if path is not None else []
+        if not crossed:
+            break
+        near = [*crossed, *near]
+        others = [rect for rect in others if rect not in crossed]
+    return None if path is None else simplify([start, *path, end])
 
+
+def _shortest_path(exit_point, entry_point, rects, margin):
+    """Return the path between two points around rectangles, None if there is none."""
     xs = {exit_point[0], entry_point[0]}
     ys = {exit_point[1], entry_point[1]}
     for left, top, right, bottom in rects:
@@ -159,8 +189,7 @@ def route_orthogonal(start, end, obstacles, source_rect, target_rect, margin=20.
         state = previous[state]
         cells.append(state[0])
     cells.reverse()
-    points = [start, *((xs[i], ys[j]) for i, j in cells), end]
-    return simplify(points)
+    return [(xs[i], ys[j]) for i, j in cells]
 
 
 def simplify(points):
@@ -187,8 +216,8 @@ def simplify(points):
 def _assign_lanes(segments, padding):
     """Assign lane indices to segments on one line so overlaps get own lanes.
 
-    ``segments`` are ``(low, high, key)`` tuples. Returns a list of
-    ``(key, lane, lane_count)`` per connected group of overlapping segments.
+    ``segments`` are ``(low, high, key)`` tuples. Returns the lane by key for each
+    connected group of overlapping segments.
     """
     result = []
     segments = sorted(segments)
@@ -198,7 +227,7 @@ def _assign_lanes(segments, padding):
             if len(group) > 1:
                 # Greedy interval coloring
                 lane_ends = []
-                lanes = []
+                lanes = {}
                 for low, high, key in group:
                     for lane, end in enumerate(lane_ends):
                         if low >= end + padding:
@@ -207,8 +236,8 @@ def _assign_lanes(segments, padding):
                     else:
                         lane = len(lane_ends)
                         lane_ends.append(high)
-                    lanes.append((key, lane))
-                result.extend((key, lane, len(lane_ends)) for key, lane in lanes)
+                    lanes[key] = lane
+                result.append(lanes)
             if segment is None:
                 break
             group, group_end = [], -math.inf
@@ -284,16 +313,21 @@ def separate_overlaps(paths, padding, max_offset=None, tol=0.5, obstacles=()):
                 key: 0.8 * _room(line, low, high, axis, obstacles)
                 for line, low, high, key in lines[start:stop]
             }
-            limit = min(limits.values())
-            if max_offset is not None:
-                limit = min(limit, max_offset)
-            for (path_index, index), lane, count in _assign_lanes(segments, padding):
+            for lanes in _assign_lanes(segments, padding):
+                count = max(lanes.values()) + 1
+                # Without overlaps, the segments keep their position.
+                if count < 2:
+                    continue
+                limit = min(limits[key] for key in lanes)
+                if max_offset is not None:
+                    limit = min(limit, max_offset)
                 step = min(padding, 2 * max(limit, 0.0) / (count - 1))
-                offset = (lane - (count - 1) / 2) * step
-                path = paths[path_index]
-                for point_index in (index, index + 1):
-                    point = list(path[point_index])
-                    point[axis] += offset
-                    path[point_index] = tuple(point)
+                for (path_index, index), lane in lanes.items():
+                    offset = (lane - (count - 1) / 2) * step
+                    path = paths[path_index]
+                    for point_index in (index, index + 1):
+                        point = list(path[point_index])
+                        point[axis] += offset
+                        path[point_index] = tuple(point)
             start = stop
     return paths

@@ -245,3 +245,24 @@ def test_route_between_close_nodes(viewer):
     _connect(middle, target)
     viewer.pipe_layout = "routed"
     assert _obstructions(viewer) == 0
+
+
+def test_far_nodes_keep_routes(viewer):
+    """Nodes which aren't in the way of routed pipes don't change them."""
+    viewer.pipe_layout = "routed"
+    for index, (source_y, target_y) in enumerate([(0, 600), (150, 750), (2000, 2600)]):
+        source = _node(viewer, f"source{index}")
+        target = _node(viewer, f"target{index}")
+        source.setPos(0, source_y)
+        target.setPos(900, target_y)
+        _connect(source, target)
+
+    def routes():
+        viewer.redraw_pipes()
+        return [pipe.path() for pipe in _pipes(viewer)]
+
+    before = routes()
+    far = _node(viewer, "far")
+    for x, y in ((450, -900), (330, 1300), (450, 4000)):
+        far.setPos(x, y)
+        assert routes() == before
