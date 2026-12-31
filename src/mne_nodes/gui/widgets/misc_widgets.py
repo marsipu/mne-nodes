@@ -5,6 +5,7 @@ from qtpy.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
 from qtpy.QtGui import QIcon
 from qtpy.QtWidgets import (
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -68,14 +69,18 @@ class IconComboBox(ComboBox):
 
 
 class CollapsibleSection(QWidget):
-    """A title that shows or hides the widget below it, which starts hidden."""
+    """A title that shows or hides the widget below it, which starts hidden.
+
+    While it is hidden, the title is followed by the summary, if one is set.
+    """
 
     def __init__(self, title: str, content: QWidget, parent=None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self.title = title
+        self._summary = ""
         self.button = QToolButton()
-        self.button.setText(title)
         self.button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.button.clicked.connect(lambda: self.set_expanded(content.isHidden()))
         layout.addWidget(self.button)
@@ -89,6 +94,16 @@ class CollapsibleSection(QWidget):
         self.button.setArrowType(
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
+        self._update_title()
+
+    def set_summary(self, summary: str) -> None:
+        """Set the text describing the content while it is hidden."""
+        self._summary = summary
+        self._update_title()
+
+    def _update_title(self) -> None:
+        summary = self._summary if self.content.isHidden() else ""
+        self.button.setText(f"{self.title}: {summary}" if summary else self.title)
 
 
 class LinkLabel(QLabel):
@@ -100,6 +115,91 @@ class LinkLabel(QLabel):
         super().__init__(f'{escape(text)} <a href="#">{escape(link)}</a>', parent)
         self.setWordWrap(True)
         self.linkActivated.connect(lambda _link: self.clicked.emit())
+
+
+class ChipList(QScrollArea):
+    """Small bubbles with a button to remove them, in as many rows as needed.
+
+    The area is as high as its rows, up to ``MAX_ROWS``, and can be scrolled then.
+    """
+
+    # The key of the item whose button was clicked
+    removeRequested = Signal(object)
+    MAX_ROWS = 3
+    SPACING = 4
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWidget(QWidget())
+        self._items: list[tuple] = []
+        self._chips: list[QFrame] = []
+        self.hide()
+
+    def set_items(self, items: list[tuple]) -> None:
+        """Show items given as ``(key, text, tooltip)``."""
+        if items == self._items:
+            return
+        self._items = items
+        for chip in self._chips:
+            chip.hide()
+            chip.deleteLater()
+        self._chips = [self._add_chip(*item) for item in items]
+        self.setVisible(bool(items))
+        self.arrange()
+
+    def _add_chip(self, key, text: str, tooltip: str) -> QFrame:
+        chip = QFrame(self.widget())
+        chip.setObjectName("chip")
+        chip.setToolTip(tooltip)
+        layout = QHBoxLayout(chip)
+        layout.setContentsMargins(8, 1, 4, 1)
+        layout.setSpacing(4)
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        # Long texts are cut off, so that the button stays visible.
+        label.setMinimumWidth(1)
+        layout.addWidget(label)
+        button = QToolButton()
+        button.setIcon(icon("close"))
+        button.setToolTip("Remove from the selection")
+        button.clicked.connect(lambda: self.removeRequested.emit(key))
+        layout.addWidget(button)
+        chip.show()
+        return chip
+
+    def _place(self, width: int) -> int:
+        """Place the chips in rows of a width and return the height of all rows."""
+        x = y = height = 0
+        for chip in self._chips:
+            size = chip.sizeHint().boundedTo(QSize(width, chip.sizeHint().height()))
+            if x and x + size.width() > width:
+                x, y = 0, y + height + self.SPACING
+            chip.setGeometry(x, y, size.width(), size.height())
+            x += size.width() + self.SPACING
+            height = size.height()
+        return y + height
+
+    def arrange(self) -> None:
+        """Place the chips again, e.g. after the width or the font changed."""
+        if not self._chips:
+            return
+        row = self._chips[0].sizeHint().height() + self.SPACING
+        limit = self.MAX_ROWS * row - self.SPACING
+        width = self.width()
+        height = self._place(width)
+        if height > limit:
+            width -= self.verticalScrollBar().sizeHint().width()
+            height = self._place(width)
+        self.widget().resize(width, height)
+        self.setFixedHeight(min(height, limit))
+
+    def resizeEvent(self, event) -> None:
+        """Fill the new width."""
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.arrange()
 
 
 class SimpleDialog(BaseDialog):

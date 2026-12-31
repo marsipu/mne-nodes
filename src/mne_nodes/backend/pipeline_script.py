@@ -39,6 +39,7 @@ from mne_nodes.backend.conditions import (
     call_per_condition,
     condition_parameter,
     input_conditions,
+    route_conditions,
 )
 from mne_nodes.backend.current_call import RecordingGroup, group_call, recording_call
 from mne_nodes.backend.data_types import output_types
@@ -78,6 +79,7 @@ from mne_nodes.backend.report_figures import ReportFigures, capture_figures
 from mne_nodes.backend.routes import (
     RouteResults,
     combine_routes,
+    match_routes,
     regroup_members,
     regroup_routes,
     route_label,
@@ -123,7 +125,7 @@ def copy(value):
     return result
 
 
-__all__ = ["Pipeline", "copy", "routes"]
+__all__ = ["Pipeline", "copy", "match_routes", "routes"]
 
 
 def node_identifier(name: str) -> str:
@@ -1578,7 +1580,21 @@ class PipelineItem:
                 # Data shared by the routes is kept unchanged for the next route.
                 route_args[param] = copy_data(value) if route != names[-1] else value
                 origins[param] = context[param]
-            call = partial(self._call, name, meta, route_args, origins, context)
+            others = [
+                data
+                for value in routed.values()
+                for other, data in value.items()
+                if other != route
+            ]
+            call = partial(
+                self._call,
+                name,
+                meta,
+                route_args,
+                origins,
+                context,
+                other_routes=others,
+            )
             with plot_labels(Route=route):
                 result = self._unless_failed(
                     name,
@@ -1661,11 +1677,21 @@ class PipelineItem:
             return value
         return GroupData(value, recordings)
 
-    def _call(self, name, meta, inputs, origins, context, route=None, force=False):
+    def _call(
+        self,
+        name,
+        meta,
+        inputs,
+        origins,
+        context,
+        route=None,
+        force=False,
+        other_routes=(),
+    ):
         """Run a node function once and record its results.
 
         ``origins`` are those of the data in ``inputs``, ``context`` those of
-        all routes of the node's inputs.
+        all routes of the node's inputs, ``other_routes`` the data of the others.
         """
         ct = self.ct
         outputs = list(meta["outputs"])
@@ -1739,6 +1765,14 @@ class PipelineItem:
                         **fingerprint_parameters,
                         selecting: conditions,
                     }
+                    if other_routes:
+                        found = route_conditions(
+                            conditions, [*args.values()], other_routes
+                        )
+                        if left_out := [c.name for c in conditions if c not in found]:
+                            names = ", ".join(left_out)
+                            process_log.note(f"{label} has no trials of {names}.")
+                        conditions = found
 
                 def run():
                     return call_per_condition(

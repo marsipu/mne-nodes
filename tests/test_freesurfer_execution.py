@@ -447,6 +447,7 @@ def test_real_watershed_temporary_subject(tmp_path):
 
 def test_subject_files_up_to_date(qtbot, ct, monkeypatch, external_plugin):
     """Nodes only writing files of a subject run again only if something changed."""
+    from mne_nodes.gui.node.function_node import FunctionNode
     from mne_nodes.gui.node.node_viewer import NodeViewer
 
     name = "make_watershed_bem"
@@ -532,7 +533,8 @@ def test_subject_files_up_to_date(qtbot, ct, monkeypatch, external_plugin):
     ct.set_parameter("overwrite", True, name)
     viewer = NodeViewer(ct)
     qtbot.addWidget(viewer)
-    node = viewer.add_function_node(name)
+    # As loading a pipeline does, since new nodes start with the defaults
+    node = viewer.add_function_node(node=FunctionNode(ct, name=name))
     assert node.overwrite_files and "overwrite" not in node.parameter_guis
     assert ct.parameter("overwrite", name) is False
     for checked in (True, False):

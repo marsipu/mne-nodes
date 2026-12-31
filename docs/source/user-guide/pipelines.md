@@ -36,6 +36,16 @@ e.g. `raw filt`. The nodes come from [plugins](plugins.md).
 A right-click on the canvas offers the same with **Add node...**, next to other actions
 for the canvas.
 
+### Rename a node
+
+Select a node and press `F2`, or right-click it and choose **Rename node...**, e.g. to
+tell several nodes of the same function apart. An empty name brings back the original
+one.
+
+Only the title of the node changes. The original name, e.g. `filter_raw-1`, still
+identifies the node in the names of its results, in the console output of a run and in
+the pipeline file. Hover over the title to see it.
+
 ## 3. Connect nodes
 
 Drag from an output port to an input port. Compatible ports are highlighted
@@ -201,8 +211,20 @@ analysis routes, e.g. evoked data of different conditions or epochs filtered
 with different settings. Each output starts a route, named after its node.
 The node runs once per route, from top to bottom on the canvas, and so do the
 nodes after it. Their headers show the number of routes, e.g. **×2**, and
-hovering over it lists them. Results per route are saved to one file per
+hovering over it lists them. Connections with data of several routes are drawn as
+parallel lines, one per route. Results per route are saved to one file per
 route, with the route in the `desc-` label, e.g. `desc-plotEvokedComputeEvoked1`.
+
+For example, to analyze both the stimuli and the responses of an experiment, connect the
+filtered data to two nodes creating epochs, and both epochs to the same following nodes:
+
+* Everything computed from the epochs is computed per route, e.g. each route gets the
+  inverse solution with its own noise covariance. Data that doesn't depend on the
+  epochs, e.g. the forward solution, is computed once and used by both.
+* Select the conditions of both in the node averaging the trials. Each route leaves
+  out those which only the other one has trials of.
+* For steps that need other parameters per route, add a node per route and connect both
+  to the next shared node.
 
 A function made to compare data gets all routes at once instead, e.g. a plot
 comparing them in one figure (see `all_routes` in the
@@ -214,7 +236,10 @@ routes get the route in front, e.g. `compute_evoked-1/auditory`.
 
 The outputs converging on an input must have the same data type, and the
 inputs of a node must come from the same routes, unless an input gets all
-routes at once. Connections must not form a cycle, since a node can't
+routes at once. Inputs with different route names belong together if their routes
+split at the same nodes, e.g. evoked data and noise covariances computed by separate
+nodes from the same two epochs. The results are named after the routes of the first
+input. Connections must not form a cycle, since a node can't
 run before its own results exist. Other connections are rejected with a
 warning.
 
@@ -245,6 +270,9 @@ value of its own.
 For a clearer overview of large pipelines, choose **View > Compact Nodes**
 (`Ctrl+Shift+P`). Nodes then show a gear button in their upper-right
 corner instead of their parameters, which opens the parameters in a window.
+Input nodes hide the selection of recordings and the options for running. To hide or
+show one of them, click **Selection** or **Options** in the node. The titles of
+hidden sections tell what is selected. This is saved with the pipeline.
 
 ![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes.png#only-light)
 ![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes-dark.png#only-dark)
@@ -256,6 +284,9 @@ node, the inputs are on the left and the outputs on the right, with the
 parameters below. A line leads from an input to the output it changes, like raw
 data to filtered raw data. A spark marks an output of a new kind, like epochs
 made from raw data, with dotted lines from the inputs it is made from.
+
+Optional inputs have a label in italics and a dashed ring until you connect them. All
+other inputs are required and marked in red as long as nothing is connected.
 
 ### Several datasets
 

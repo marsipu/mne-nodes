@@ -31,6 +31,8 @@ defaults = {
         "route_margin": 20,
         # Distance between parallel routed pipes sharing a channel.
         "padding": 8,
+        # Distance between the lines of a pipe with data of several routes.
+        "route_spacing": 4,
     },
     "viewer": {
         "grid_mode": "lines",

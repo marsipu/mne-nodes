@@ -67,7 +67,7 @@ from mne_nodes.backend.provenance import (
 from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
 )
-from mne_nodes.backend.routes import member_names, route_names
+from mne_nodes.backend.routes import member_names, pair_routes, route_names
 from mne_nodes.backend.run_levels import (
     FILE,
     GROUP_LEVELS,
@@ -331,11 +331,13 @@ class NodeViewer(QGraphicsView):
         self._planning = False
         # Whether the pipeline changed while its run was planned
         self._plan_outdated = False
+        # Whether the next refresh plans the run or only marks idle nodes
+        self._plan_queued = False
         self._planned_order: dict[int, list[int]] = {}
         self._execution_refresh_timer = QTimer(self)
         self._execution_refresh_timer.setSingleShot(True)
         self._execution_refresh_timer.setInterval(150)
-        self._execution_refresh_timer.timeout.connect(self._update_run_controls)
+        self._execution_refresh_timer.timeout.connect(self._refresh_run_controls)
         self._execution_refresh_timer.timeout.connect(self.update_route_badges)
         self._execution_refresh_timer.timeout.connect(self.update_group_marks)
         # Routes are ordered by the position of their nodes.
@@ -710,8 +712,12 @@ class NodeViewer(QGraphicsView):
         self.auto_layout_nodes()
 
     def set_compact_nodes(self, compact: bool):
-        """Show parameters in the function nodes, or only a button to open them."""
-        nodes = [n for n in self.nodes.values() if isinstance(n, FunctionNode)]
+        """Show parameters in the function nodes, or only a button to open them.
+
+        Input nodes hide their selection and options.
+        """
+        kinds = (FunctionNode, InputNode)
+        nodes = [n for n in self.nodes.values() if isinstance(n, kinds)]
         for node in nodes:
             node.set_compact(compact)
         if nodes:
@@ -871,7 +877,10 @@ class NodeViewer(QGraphicsView):
             if self._validate_execution_connection(output, input_, port_from):
                 port_from.connect_to(target_port)
         # Shows whether Run includes the node.
-        self._queue_run_controls_refresh()
+        if self._affects_runs(node):
+            self._queue_run_controls_refresh()
+        else:
+            self._execution_refresh_timer.start()
         return node
 
     def add_input_node(self, node=None, pos=None, connected=None, **kwargs):
@@ -987,16 +996,11 @@ class NodeViewer(QGraphicsView):
                 logger.info(
                     f"Function node '{function_name}' already exists. Creating another instance called {function_name}."
                 )
-            self.ct.forget_dataset_node(function_name)
+            self.ct.forget_node(function_name)
             node_class = self._node_class(self.ct.get_function_meta(function_name))
             if node_class is PlotNode:
                 # Not the view of an earlier node with this name
                 kwargs.setdefault("view", None)
-            elif node_class is CodeNode:
-                # Not the code of an earlier node with this name
-                parameters = self.ct.get("parameters")
-                if parameters.pop(function_name, None) is not None:
-                    self.ct.set("parameters", parameters)
             node = node_class(self.ct, name=function_name, **kwargs or {})
         else:
             function_name = node.name
@@ -1300,6 +1304,7 @@ class NodeViewer(QGraphicsView):
         if node.deletable is False and not force:
             logger.warning(f"Node '{node.name}' is not deletable.")
             return
+        refresh = refresh and self._affects_runs(node)
         # Remove connected pipes
         for port in node.ports:
             for connected_port in list(port.connected_ports):
@@ -1336,6 +1341,17 @@ class NodeViewer(QGraphicsView):
         node.delete()
         if refresh:
             self._queue_run_controls_refresh()
+
+    def rename_node(self, node: BaseNode) -> None:
+        """Ask for the title of a node, an empty one brings back the default."""
+        title = get_user_input(
+            f"New name for the node '{node.title}'. Its results and the pipeline file "
+            f"still use '{node.name}'. Leave it empty to show the original name.",
+            text=node.title,
+            parent=self,
+        )
+        if title is not None and title != node.title:
+            node.alias = title
 
     def node(self, node_idx=None, node_name=None, node_id=None, old_id=None):
         """Get a node from the node graph based on either its index, name, or
@@ -1447,6 +1463,7 @@ class NodeViewer(QGraphicsView):
                 overwrite_outputs=node.overwritten_outputs(),
                 force_overwrite=node.force_overwrite,
             )
+            new_node.alias = node.alias
             connections = [
                 (port.port_type, port.name, connected_port)
                 for port in node.ports
@@ -1573,6 +1590,13 @@ class NodeViewer(QGraphicsView):
                     )
         # Outputs converging on an input are routes, see _migrate_implicit_chains.
         viewer_dict["converging"] = "routes"
+        # Not in the nodes, since older versions can't load nodes with unknown keys
+        viewer_dict["closed_sections"] = {
+            node.id: node.input_widget.closed_sections
+            for node in nodes
+            if isinstance(node, InputNode)
+        }
+        viewer_dict["aliases"] = {node.id: node.alias for node in nodes if node.alias}
         return viewer_dict
 
     def from_dict(self, viewer_dict):
@@ -1613,6 +1637,14 @@ class NodeViewer(QGraphicsView):
                 self.add_input_node(node=node, pos=node.pos())
             else:
                 self.add_function_node(node=node, pos=node.pos())
+        closed_sections = viewer_dict.get("closed_sections", {})
+        for input_node in self.input_nodes:
+            names = closed_sections.get(input_node.old_id)
+            if names is not None:
+                input_node.input_widget.set_closed_sections(names)
+        aliases = viewer_dict.get("aliases", {})
+        for node in self.nodes.values():
+            node.alias = aliases.get(node.old_id, "")
         if self._removed_nodes:
             raise_user_attention(
                 "These nodes could not be loaded, e.g. because their plugin is "
@@ -1836,12 +1868,19 @@ class NodeViewer(QGraphicsView):
         for node, found in reasons.items():
             node.set_idle_reason(None if None in found else found[0])
 
+    @staticmethod
+    def _has_groups(input_node: InputNode) -> bool:
+        """Whether any group of the dataset is selected."""
+        ct = input_node.ct
+        selected = ct.get("selected_inputs")
+        return any(names for scope, names in selected.items() if scope in ct.scopes)
+
     def _idle_reasons(self, input_node: InputNode) -> dict[FunctionNode, str | None]:
         """Return why nodes don't run for the dataset looked at, None if they do."""
         ct = input_node.ct
         connected = set(self.downstream_nodes(self.run_starts(input_node), True))
         selected = ct.get("selected_inputs")
-        groups = any(names for scope, names in selected.items() if scope in ct.scopes)
+        groups = self._has_groups(input_node)
         # Members of selected groups run per recording, too.
         recordings = groups or any(
             names for datatype, names in selected.items() if datatype in ct.raw_types
@@ -2026,8 +2065,9 @@ class NodeViewer(QGraphicsView):
         Outputs of the same data type converging on an input are routes, see
         ``mne_nodes.backend.routes``. ``inputs`` maps input ports to their
         connected outputs, by default as drawn. Also returns the nodes whose
-        inputs come from different routes, which cannot run, and the routes each
-        node gets at once through inputs marked ``all_routes``.
+        inputs come from different routes, which cannot run, the routes each node
+        gets at once through inputs marked ``all_routes``, and the new names of the
+        routes of inputs named after those of another input, see ``pair_routes``.
         """
         if isinstance(self.dataset_view, JointView):
             # Data of different datasets is joined, not a route.
@@ -2048,19 +2088,26 @@ class NodeViewer(QGraphicsView):
             inputs = {port: self._one_dataset(p) for port, p in inputs.items()}
         elif inputs is None:
             inputs = self._connected_inputs()
-        routes: dict[BaseNode, list[str] | None] = {}
+        # All outputs the data of each node comes from, by route, or by None if it
+        # isn't per route.
+        origins: dict[BaseNode, dict[str | None, set]] = {}
         conflicts = []
         combined: dict[BaseNode, list[str]] = {}
+        matched: dict[BaseNode, dict[str, dict[str, str]]] = {}
 
-        def routes_of(node):
-            if node in routes:
-                return routes[node]
-            # Guards against cycles while the node is evaluated.
-            routes[node] = None
-            if not isinstance(node, FunctionNode):
-                return None
+        def origins_of(node):
+            if node not in origins:
+                # Guards against cycles while the node is evaluated.
+                origins[node] = {None: set()}
+                if isinstance(node, FunctionNode):
+                    origins[node] = find_origins(node)
+            return origins[node]
+
+        def find_origins(node):
             meta = self.ct.get_function_meta(node.name)["inputs"]
             found = None
+            # Data used by all routes
+            shared = set()
             arguments = [
                 (port, name, route_order(sources))
                 for port in node.inputs
@@ -2074,30 +2121,54 @@ class NodeViewer(QGraphicsView):
                     continue
                 labels = self._joined_routes(node, port)
                 if labels is not None:
-                    port_routes = labels
-                elif len(sources) > 1:
-                    names = member_names([(s.node.name, s.name) for s in sources])
-                    members = [
-                        (name, routes_of(s.node))
-                        for name, s in zip(names, sources, strict=True)
-                    ]
-                    port_routes = [name for name, _ in route_names(members)]
+                    port_routes = {label: {label} for label in labels}
                 else:
-                    port_routes = routes_of(sources[0].node)
-                if port_routes is None:
-                    continue
-                if meta[argument].get("all_routes"):
+                    members = [
+                        {
+                            route: {*used, s}
+                            for route, used in origins_of(s.node).items()
+                        }
+                        for s in sources
+                    ]
+                    if len(sources) == 1:
+                        port_routes = members[0]
+                    else:
+                        names = member_names([(s.node.name, s.name) for s in sources])
+                        qualified = route_names(
+                            [
+                                (name, None if None in member else list(member))
+                                for name, member in zip(names, members, strict=True)
+                            ]
+                        )
+                        used = [u for member in members for u in member.values()]
+                        port_routes = {
+                            name: outputs
+                            for (name, _), outputs in zip(qualified, used, strict=True)
+                        }
+                if None in port_routes:
+                    shared |= port_routes[None]
+                elif meta[argument].get("all_routes"):
                     combined.setdefault(node, []).extend(port_routes)
-                    continue
-                if found is not None and port_routes != found:
+                    shared.update(*port_routes.values())
+                elif found is None:
+                    found = port_routes
+                elif (names := pair_routes(found, port_routes)) is None:
                     conflicts.append(node)
-                found = found or port_routes
-            routes[node] = found
-            return found
+                else:
+                    if list(port_routes) != list(found):
+                        matched.setdefault(node, {})[argument] = names
+                    found = {
+                        new: found[new] | port_routes[old] for old, new in names.items()
+                    }
+            if found is None:
+                return {None: shared}
+            return {route: used | shared for route, used in found.items()}
 
-        for node in self.nodes.values():
-            routes_of(node)
-        return routes, conflicts, combined
+        routes = {
+            node: None if None in origins_of(node) else list(origins_of(node))
+            for node in self.nodes.values()
+        }
+        return routes, conflicts, combined, matched
 
     def _joined_routes(self, node: BaseNode, port: Port) -> list[str] | None:
         """Return the datasets whose recordings are joined as routes, if they are."""
@@ -2115,10 +2186,13 @@ class NodeViewer(QGraphicsView):
         return labels if len(labels) > 1 else None
 
     def update_route_badges(self) -> None:
-        """Show on each function node the routes it runs for or gets at once."""
-        routes, _, combined = self.node_routes()
+        """Show the routes on each function node and as parallel lines of the pipes."""
+        routes, _, combined, _ = self.node_routes()
         for node in self.function_nodes.values():
             node.set_routes(routes.get(node), combined.get(node))
+            for port in node.outputs:
+                for pipe in port.connected_pipes.values():
+                    pipe.set_routes(routes.get(node))
 
     def _migrate_implicit_chains(self) -> None:
         """Connect transforms that older versions chained implicitly in sequence.
@@ -2270,7 +2344,7 @@ class NodeViewer(QGraphicsView):
         """
 
         def cycle_error(*cycle_nodes):
-            names = ", ".join(f"'{node.name}'" for node in cycle_nodes)
+            names = ", ".join(f"'{node.title}'" for node in cycle_nodes)
             return RuntimeError(
                 f"The node connections contain a cycle involving {names}, "
                 "the execution order can not be resolved."
@@ -2321,7 +2395,9 @@ class NodeViewer(QGraphicsView):
 
         return list(order)
 
-    def get_node_sequence(self, nodes, *, execution_nodes=None, input_node=None):
+    def get_node_sequence(
+        self, nodes, *, execution_nodes=None, input_node=None, only_runnable=False
+    ):
         """Create the execution sequence when starting from ``nodes``.
 
         See :meth:`resolve_execution_order` for which nodes are executed in
@@ -2332,22 +2408,38 @@ class NodeViewer(QGraphicsView):
         If ``execution_nodes`` is supplied, only those nodes are emitted, while
         execution order and inherited group targets are resolved for the graph.
         ``input_node`` is that of the dataset to run, by default of the first one.
+        With ``only_runnable``, nodes for groups after ``nodes`` are left out if no
+        group is selected and their required inputs aren't connected.
         """
         if isinstance(nodes, BaseNode):
             nodes = [nodes]
         if isinstance(input_node, JointView):
             joint = {n for n in self.function_nodes.values() if self.is_joint(n)}
             execution_nodes = joint & set(execution_nodes or joint)
-        with self.view_dataset(input_node or self._input_node):
-            return self._get_node_sequence(
-                self.resolve_execution_order(nodes), execution_nodes=execution_nodes
-            )
+        input_node = input_node or self._input_node
+        with self.view_dataset(input_node):
+            order = self.resolve_execution_order(nodes)
+            if (
+                only_runnable
+                and isinstance(input_node, InputNode)
+                and not self._has_groups(input_node)
+            ):
+                incomplete = {
+                    node
+                    for node in order
+                    if node not in nodes
+                    and any(port.missing_connection for port in node.inputs)
+                    and self._node_target(node) in GROUP_LEVELS
+                }
+                execution_nodes = set(execution_nodes or order) - incomplete
+            return self._get_node_sequence(order, execution_nodes=execution_nodes)
 
     def _get_node_sequence(self, execution_order, *, execution_nodes=None):
         missing = [
-            f"{node.name}: {port.name}"
+            f"{node.title}: {port.name}"
             for node in execution_order
             if isinstance(node, FunctionNode)
+            and (execution_nodes is None or node in execution_nodes)
             for port in node.inputs
             if port.missing_connection
         ]
@@ -2358,8 +2450,11 @@ class NodeViewer(QGraphicsView):
             )
         node_sequence = empty_sequence()
         targets = {}
+        matched = self.node_routes()[3]
         for node in execution_order:
             description, target = node.get_description()
+            if node in matched:
+                description["matched_routes"] = matched[node]
             # Nodes outside the execution order contribute their own target.
             upstream_targets = {
                 up.name: targets[up] if up in targets else up.get_description()[1]
@@ -2424,7 +2519,29 @@ class NodeViewer(QGraphicsView):
 
     def _queue_run_controls_refresh(self, *_args) -> None:
         """Plan the run again soon, once for several changes in a row."""
+        self._plan_queued = True
         self._execution_refresh_timer.start()
+
+    def _refresh_run_controls(self) -> None:
+        """Plan the runs again if needed, otherwise only mark idle nodes."""
+        if self._plan_queued:
+            self._plan_queued = False
+            self._update_run_controls()
+        else:
+            self.update_idle_nodes()
+
+    @staticmethod
+    def _affects_runs(node: BaseNode) -> bool:
+        """Return whether adding or removing the node can change a run.
+
+        Function nodes without connections don't run, except for those without
+        inputs, e.g. code nodes, which can start a run.
+        """
+        return (
+            not isinstance(node, FunctionNode)
+            or not node.inputs
+            or any(port.connected_ports for port in node.ports)
+        )
 
     def _converging_order(self) -> dict[tuple[int, int], list[int]]:
         """Return the order in which outputs converging on an input are run.
@@ -2861,7 +2978,10 @@ class NodeViewer(QGraphicsView):
         """Return the node sequence, or warn about missing inputs and return None."""
         try:
             return self.get_node_sequence(
-                nodes, execution_nodes=execution_nodes, input_node=input_node
+                nodes,
+                execution_nodes=execution_nodes,
+                input_node=input_node,
+                only_runnable=True,
             )
         except MissingInputError as error:
             raise_user_attention(str(error), message_type="warning", parent=self)
@@ -2928,7 +3048,7 @@ class NodeViewer(QGraphicsView):
         with self.view_dataset(self.joint_view):
             for node in nodes:
                 if reason := self._joint_idle_reason(node):
-                    return f"{node.name} doesn't run: {reason}"
+                    return f"{node.title} doesn't run: {reason}"
         return None
 
     def _start_nodes(self, nodes, input_node, execution_nodes=None):
@@ -2980,7 +3100,7 @@ class NodeViewer(QGraphicsView):
         )
         with self.view_dataset(input_node):
             return [
-                f"{node.name}: {port.name} ({missing[source.name]})"
+                f"{node.title}: {port.name} ({missing[source.name]})"
                 for node in nodes
                 for port in node.inputs
                 for source in port.execution_connected_ports
@@ -3080,7 +3200,7 @@ class NodeViewer(QGraphicsView):
                     shown += f" and {len(lacking) - 3} more"
                 return (
                     f"In the group {group}, {shown} have none of the conditions "
-                    f"{', '.join(names)} of {node.name}. Each member of a group "
+                    f"{', '.join(names)} of {node.title}. Each member of a group "
                     "needs at least one of them. Define them for these recordings "
                     "in BIDS > Events and conditions, or remove the recordings "
                     "from the group."
@@ -3091,7 +3211,7 @@ class NodeViewer(QGraphicsView):
         """Return the results of datasets that joint nodes need but aren't saved."""
         with self.view_dataset(self.joint_view):
             return {
-                f"{source.node.name}: {source.name}"
+                f"{source.node.title}: {source.name}"
                 for node in nodes
                 for port in node.inputs
                 for source, keys in self.joint_sources(port).items()
@@ -3312,6 +3432,10 @@ class NodeViewer(QGraphicsView):
             "Open Python console",
             lambda: self.open_data_console(input_node=self.selected_input_node()),
         )
+        items = self._items_near(self.mapToScene(pos), 1, 1)
+        node = next((item for item in items if self.isnode(item)), None)
+        if node is not None:
+            add_action("rename", "Rename node...", partial(self.rename_node, node))
         if self.selected_nodes():
             add_action(
                 "start",
@@ -3878,6 +4002,10 @@ class NodeViewer(QGraphicsView):
                     pipe.input_port.disconnect_from(pipe.output_port)
             return
 
+        if event.key() == Qt.Key.Key_F2 and len(self.selected_nodes()) == 1:
+            self.rename_node(self.selected_nodes()[0])
+            return
+
         if self._LIVE_PIPE.isVisible():
             super().keyPressEvent(event)
             return
@@ -4198,13 +4326,13 @@ class NodeViewer(QGraphicsView):
         message = None
         if self._closes_cycle(inputs, output_port.node, input_port.node):
             message = (
-                f"Connecting {output_port.node.name} to {input_port.node.name} "
+                f"Connecting {output_port.node.title} to {input_port.node.title} "
                 "would form a cycle, which can't run."
             )
         elif len(datatypes) > 1 and input_port.accepted_ports:
             message = (
                 f"Only outputs of the same data type can converge on the input "
-                f"{input_port.name} of {input_port.node.name}, not "
+                f"{input_port.name} of {input_port.node.title}, not "
                 f"{', '.join(sorted(datatypes))}."
             )
         else:

@@ -357,6 +357,10 @@ QLabel#countBadge {
     background: $danger; color: #ffffff; border-radius: 8px; min-width: 16px;
     min-height: 16px; font-weight: bold; padding: 0px 4px;
 }
+QFrame#chip {
+    background: $surface_alt; border: 1px solid $border; border-radius: 10px;
+}
+QFrame#chip QToolButton { padding: 0px; }
 QLabel#sectionTitle { font-weight: 600; padding: 2px 0px; }
 QToolTip {
     background: $surface_alt; color: $text; border: 1px solid $border;

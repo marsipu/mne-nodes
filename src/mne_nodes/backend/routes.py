@@ -7,6 +7,7 @@ input is marked ``all_routes``, and its results keep the routes for the nodes
 after it, see ``PipelineItem.call``.
 """
 
+from collections.abc import Hashable
 from typing import Any
 
 from mne_nodes.backend.bids_mapping import bids_label
@@ -81,6 +82,46 @@ def routes(members: dict[str, Any]) -> RouteResults:
     return RouteResults(
         {name: member for (name, _), member in zip(names, data, strict=True)}
     )
+
+
+def pair_routes(
+    routes: dict[str, set[Hashable]], others: dict[str, set[Hashable]]
+) -> dict[str, str] | None:
+    """Return which of the ``others`` belongs to each of the ``routes``.
+
+    Two inputs of a node can get the same branches under different names, e.g. evoked
+    data and the noise covariance of the same epochs. Both arguments map the names of
+    the routes to all outputs their data comes from. Routes belong together if they
+    share an output that no other route of either input uses, or by their name if the
+    names are the same. The result maps the names in ``others`` to those in
+    ``routes``, in the order of ``routes``. It is None if they don't match one to one.
+    """
+    if routes.keys() == others.keys():
+        return {name: name for name in routes}
+
+    def own(members, name):
+        rest = (used for other, used in members.items() if other != name)
+        return members[name].difference(*rest)
+
+    own_others = {name: own(others, name) for name in others}
+    pairs = {}
+    for name in routes:
+        used = own(routes, name)
+        found = [other for other, outputs in own_others.items() if outputs & used]
+        if len(found) != 1 or found[0] in pairs:
+            return None
+        pairs[found[0]] = name
+    return pairs if len(pairs) == len(others) else None
+
+
+def match_routes(value: Any, names: dict[str, str]) -> Any:
+    """Return data per route with the route names of another input of the node.
+
+    ``names`` maps the old names to the new ones, see ``pair_routes``.
+    """
+    if not isinstance(value, RouteResults):
+        return value
+    return RouteResults({new: value[old] for old, new in names.items() if old in value})
 
 
 def combine_routes(value: RouteResults, conditions: bool = False):

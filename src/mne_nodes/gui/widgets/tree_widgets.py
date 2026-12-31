@@ -427,7 +427,7 @@ class ShallowTreeWidget(BaseTree):
     Top-level keys are checkable and mirrored in ``checked`` similarly to
     :class:`CheckList`. With ``editable``, group names and items are edited by
     double-clicking them, and added items are edited in place. Without
-    ``ui_buttons``, only the buttons to expand and collapse the groups are shown.
+    ``ui_buttons``, only those to expand, collapse and check the groups are shown.
     """
 
     checkedChanged = Signal(list)
@@ -481,10 +481,9 @@ class ShallowTreeWidget(BaseTree):
             toolbar.add_button("remove", "Remove the selected items", self.remove_items)
             toolbar.add_separator()
         self.add_expand_buttons(toolbar)
-        if self.ui_buttons:
-            toolbar.add_stretch()
-            toolbar.add_button("check_all", "Check all groups", self.select_all)
-            toolbar.add_button("check_none", "Uncheck all groups", self.clear_all)
+        toolbar.add_stretch()
+        toolbar.add_button("check_all", "Check all groups", self.select_all)
+        toolbar.add_button("check_none", "Uncheck all groups", self.clear_all)
         self.build_layout(toolbar)
 
     def set_item_notes(self, notes: dict[str, str]) -> None:
@@ -587,6 +586,12 @@ class ShallowTreeWidget(BaseTree):
         """Replaces ``model._checked`` with a new checked list."""
         self.model._checked = new_checked
         self._update_checked()
+
+    def uncheck(self, key):
+        """Uncheck a top-level key while preserving checked list reference."""
+        if key in self.model._checked:
+            self.model._checked.remove(key)
+            self._update_checked()
 
     def select_all(self):
         """Check all top-level keys while preserving checked list reference."""

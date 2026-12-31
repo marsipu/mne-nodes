@@ -56,6 +56,16 @@ authors. Versions up to 0.1.1 are described on the
 
 ### ✨ Added
 
+* Rename a node with `F2` or **Rename node...** in its context menu, e.g. to tell
+  several nodes of a function apart. Only the title changes: results and the pipeline
+  file keep the original name, which is shown when you hover over the title. Older
+  versions of mne-nodes show the original names. See
+  [Rename a node](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#rename-a-node).
+* The **Groups** tab of the input node lists the selected groups of all kinds with their
+  number of recordings. Click the **x** of a group to remove it from the selection
+  or **Clear all** to remove all. Buttons check or uncheck all groups of one kind.
+* Click **Selection** or **Options** in the input node to hide or show the recordings and
+  groups or the options for running. **View > Compact Nodes** hides both.
 * Find nodes by typing: double-click the canvas, press `Tab`, right-click a port or drag
   a connection to the empty canvas. The nodes you add often and those used often in the
   documentation of MNE-Python come first (the latter with the next version of
@@ -76,6 +86,12 @@ authors. Versions up to 0.1.1 are described on the
   compare the participants of two studies. Groups, participants and matching recordings
   can be joined, and the results are saved in a folder you choose. See
   [Use several datasets in one node](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#use-several-datasets-in-one-node).
+* Split a pipeline into parallel routes and join them again in shared nodes, e.g. epochs
+  around stimuli and around responses. Connections with several routes are drawn as
+  parallel lines. Routes that start at the same nodes are matched, e.g. evoked data and
+  noise covariances of the same epochs, and conditions which only another route has are
+  left out. See
+  [Compare analysis routes](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#compare-analysis-routes).
 * Inputs that accept several kinds of data, e.g. raw data, epochs or evoked
   responses, know which one is connected. Outputs returning the same kind of data
   take over its color, only connect to nodes accepting it, and are saved and
@@ -239,6 +255,9 @@ authors. Versions up to 0.1.1 are described on the
 
 ### 🔧 Changed
 
+* Optional inputs of nodes are recognizable by their label in italics and their dashed
+  ring, see
+  [Build a pipeline](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html).
 * The menus of the canvas and of ports no longer list all functions in nested menus. The
   canvas has a short menu with **Add node...**, **Code**, **Plot**, **Report** and the
   Python console. Ports open the search for nodes, with **Console** instead of
@@ -318,6 +337,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### 🐛 Fixed
 
+* A new node starts with the default parameters. Before, it took over those of a
+  deleted node with the same name.
 * The overview of the recordings opens much faster for MEG datasets, as the empty-room
   recordings are found without opening every file for each recording.
 * Opened lists in nodes are no longer covered by the parameters below them.
@@ -335,7 +356,12 @@ authors. Versions up to 0.1.1 are described on the
   mouse from there.
 * The canvas no longer slowly zooms in when it is resized, e.g. by the status bar.
 * Connections routed around nodes no longer run across nodes if some of them are close
-  to each other, and are spread apart right after connecting nodes.
+  to each other, and are spread apart right after connecting nodes. Nodes that aren't
+  in their way no longer change their route.
+* Nodes for groups with an unconnected required input no longer prevent a run if no group
+  is selected. The message about such inputs names nodes by their shown titles.
+* Adding or removing a node without connections no longer checks again which results
+  are up to date.
 * A node which changes its size, e.g. when a pipeline is opened, no longer re-arranges
   the whole graph. Only nodes which it would cover make room.
 * Large pipelines with connections routed around nodes respond faster.

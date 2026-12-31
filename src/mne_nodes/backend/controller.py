@@ -870,14 +870,27 @@ class Controller:
             settings["parameters"] = {function_name: deepcopy(values)}
         self.set("dataset_nodes", nodes)
 
-    def forget_dataset_node(self, function_name: str) -> None:
-        """Let a new node process all datasets, unlike an earlier one of its name."""
+    def forget_node(self, function_name: str) -> None:
+        """Let a new node start with the defaults, unlike an earlier one of its name.
+
+        Conditions selected for a node of this name are kept if this pipeline had
+        none, as other pipelines using the dataset share them.
+        """
         if function_name in self.joint_nodes():
             self.set_dataset_mode(function_name, SAME)
         nodes = self.get("dataset_nodes", {})
         removed = [settings.pop(function_name, None) for settings in nodes.values()]
         if any(removed):
             self.set("dataset_nodes", nodes)
+        parameters = self.get("parameters")
+        if parameters.pop(function_name, None) is None:
+            return
+        self.get("joint", {}).get("condition_choices", {}).pop(function_name, None)
+        for dataset in (self, *self._datasets.values()):
+            if dataset._condition_choices().pop(function_name, None) is not None:
+                dataset._profile_dirty = True
+                dataset._delayed_flush()
+        self.set("parameters", parameters)
 
     def _check_unused_root(self, root: Path) -> bool:
         """Tell the user if another dataset of the pipeline has this BIDS root."""
@@ -2631,9 +2644,9 @@ class Controller:
         if parameter_name == self._condition_parameter(function_name):
             choices = self._condition_choices()
             choices.setdefault(function_name, {})[parameter_name] = value
-            self._config.get("parameters", {}).get(function_name, {}).pop(
-                parameter_name, None
-            )
+            # The entry tells that this pipeline has the node, see forget_node.
+            parameters = self.get("parameters")
+            parameters.setdefault(function_name, {}).pop(parameter_name, None)
             self._profile_dirty = True
             self._delayed_flush()
             return

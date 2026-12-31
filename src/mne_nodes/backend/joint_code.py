@@ -140,6 +140,7 @@ class DatasetsCodeGenerator(CodeGenerator):
         self._functions = {k: v for part in parts for k, v in part._functions.items()}
         self._uses_copy = any(part._uses_copy for part in parts)
         self._uses_routes = any(part._uses_routes for part in parts)
+        self._matches_routes = any(part._matches_routes for part in parts)
         self.loops = [*self._merged_loops(), *(self.joint.loops if self.joint else [])]
         code = "".join(f"\n{loop.header}{loop.body}" for loop in self.loops)
         return f"{self._setup()}{code}\n{self._footer()}"

@@ -1,8 +1,9 @@
+from collections import Counter
 from copy import deepcopy
 from functools import partial
 
 from mne_bids import get_bids_path_from_fname
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import QEvent, Qt, Signal
 from qtpy.QtGui import QColor, QIcon, QPainter, QPixmap
 from qtpy.QtWidgets import (
     QCheckBox,
@@ -34,9 +35,10 @@ from mne_nodes.gui.dialogs.run_plan_dialog import (
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
 from mne_nodes.gui.gui_theme import set_style_property, theme_color
 from mne_nodes.gui.icons import icon, icon_size
-from mne_nodes.gui.node.base_node import BaseNode
+from mne_nodes.gui.node.base_node import BaseNode, invalidate_layouts
 from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.gui.widgets.busy_overlay import BusyOverlay
+from mne_nodes.gui.widgets.misc_widgets import ChipList, CollapsibleSection
 from mne_nodes.gui.widgets.recording_selection_widget import (
     RecordingSelectionWidget,
     count_groups,
@@ -97,7 +99,7 @@ class InputWidget(QWidget):
         self.selected_inputs = self.ct.get("selected_inputs")
         layout = QVBoxLayout()
         self.setLayout(layout)
-        self.setMinimumSize(400, 300)
+        self.setMinimumWidth(400)
 
         # The entries of the BIDS menu for this dataset
         hbox = QHBoxLayout()
@@ -124,7 +126,8 @@ class InputWidget(QWidget):
 
         # Datatype Tab Widget
         self.tab_widget = QTabWidget()
-        layout.addWidget(self.tab_widget)
+        selection = CollapsibleSection("Selection", self.tab_widget)
+        layout.addWidget(selection)
         self.busy_overlay = BusyOverlay(self.tab_widget, "Checking the selection...")
         # Group Widget
         self.group_widget = QWidget()
@@ -137,10 +140,36 @@ class InputWidget(QWidget):
         self.group_cmbx.currentTextChanged.connect(self.cmbx_changed)
         self.group_layout.addWidget(self.group_cmbx)
         self.group_label = QLabel()
-        self.group_layout.addWidget(self.group_label)
+        self.clear_groups_button = QToolButton()
+        self.clear_groups_button.setIcon(icon("clear"))
+        self.clear_groups_button.setText("Clear all")
+        self.clear_groups_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.clear_groups_button.setToolTip("Uncheck the groups of all kinds")
+        self.clear_groups_button.clicked.connect(self._clear_groups)
+        group_row = QHBoxLayout()
+        group_row.addWidget(self.group_label)
+        group_row.addWidget(self.clear_groups_button)
+        group_row.addStretch()
+        self.group_layout.addLayout(group_row)
+        # The selected groups of all scopes, as the tree shows only one
+        self.group_chips = ChipList()
+        self.group_chips.removeRequested.connect(self._remove_group)
+        self.group_layout.addWidget(self.group_chips)
+        # The number of recordings by the value of each entity
+        self._group_sizes: dict[str, Counter] = {}
 
         run_box = QGroupBox("Run pipeline")
         run_layout = QVBoxLayout(run_box)
+        options_widget = QWidget()
+        options_layout = QVBoxLayout(options_widget)
+        options_layout.setContentsMargins(0, 0, 0, 0)
+        options = CollapsibleSection("Options", options_widget)
+        run_layout.addWidget(options)
+        # The parts that can be hidden, by the names saved with the pipeline
+        self.sections = {"selection": selection, "options": options}
+        self.set_closed_sections([])
         self.allow_mixed_checkbox = QCheckBox("Allow mixed parameters")
         self.allow_mixed_checkbox.setChecked(self.ct.get("allow_mixed_parameters"))
         self.allow_mixed_checkbox.setToolTip(
@@ -150,12 +179,12 @@ class InputWidget(QWidget):
             "Apply lets you choose which recordings to update."
         )
         self.allow_mixed_checkbox.toggled.connect(self._parameter_policy_changed)
-        run_layout.addWidget(self.allow_mixed_checkbox)
+        options_layout.addWidget(self.allow_mixed_checkbox)
         self.policy_label = QLabel()
         self.policy_label.setWordWrap(True)
-        run_layout.addWidget(self.policy_label)
+        options_layout.addWidget(self.policy_label)
         actions = QHBoxLayout()
-        run_layout.addLayout(actions)
+        options_layout.addLayout(actions)
         self.history_button = QPushButton("Conflicts")
         self.history_button.setIcon(icon("conflicts"))
         self.history_button.setToolTip(
@@ -243,8 +272,44 @@ class InputWidget(QWidget):
         """Size the icons to a changed application font."""
         for button in self.dataset_buttons.values():
             button.setIconSize(icon_size(1.3))
+        self.group_chips.arrange()
         for status, symbol in self.status_symbols.items():
             symbol.setPixmap(output_status_icon(status).pixmap(icon_size()))
+
+    def event(self, event: QEvent) -> bool:
+        """Keep the height the contents need, e.g. for selected groups."""
+        result = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest:
+            self._fit_height()
+        return result
+
+    def _fit_height(self) -> None:
+        if self.graphicsProxyWidget() is None:
+            # Its node takes over the preferred size.
+            return
+        height = self.sizeHint().height()
+        if height != self.height():
+            self.resize(self.width(), height)
+
+    @property
+    def closed_sections(self) -> list[str]:
+        """The names of the sections whose contents are hidden."""
+        return [n for n, section in self.sections.items() if section.content.isHidden()]
+
+    def set_closed_sections(self, names: list[str]) -> None:
+        """Hide the contents of these sections and show those of the others."""
+        for name, section in self.sections.items():
+            section.set_expanded(name not in names)
+        # The size is needed right away to arrange the nodes.
+        invalidate_layouts(self)
+        self._fit_height()
+
+    def set_compact(self, compact: bool) -> None:
+        """Close all sections or open them, that to select data if none is."""
+        names = list(self.sections) if compact else []
+        if compact and not any(self.ct.get("selected_inputs").values()):
+            names.remove("selection")
+        self.set_closed_sections(names)
 
     def _open_dialog(self, method: str, _checked: bool = False) -> None:
         """Open a dialog of the main window for this dataset."""
@@ -268,7 +333,52 @@ class InputWidget(QWidget):
             f"{count_groups(groups) if groups else 'No groups'} selected"
         )
         self.group_label.setToolTip(", ".join(groups))
+        self._show_group_chips()
+        parts = [
+            f"{len(names)} {datatype}"
+            for datatype, names in self.ct.get("selected_inputs").items()
+            if names and datatype not in self.ct.scopes
+        ]
+        if groups:
+            parts.append(count_groups(groups))
+        self.sections["selection"].set_summary(", ".join(parts) or "nothing selected")
+        self.sections["selection"].button.setToolTip(", ".join(groups))
         return groups
+
+    def _show_group_chips(self, *_args) -> None:
+        """Show the selected groups of all scopes with their number of recordings."""
+        custom = self.ct.get("custom_groups")
+        sizes = self._group_sizes | {
+            "custom": {name: len(items) for name, items in custom.items()}
+        }
+        chips = []
+        for scope, names in self.ct.get("selected_inputs").items():
+            if scope not in self.ct.scopes:
+                continue
+            for name in names:
+                n = sizes.get(scope, {}).get(name, 0)
+                tooltip = f"{n} recording{'' if n == 1 else 's'}, grouped by {scope}"
+                chips.append(((scope, name), f"{scope}: {name} ({n})", tooltip))
+        self.group_chips.set_items(chips)
+        self.clear_groups_button.setVisible(bool(chips))
+
+    def _clear_groups(self) -> None:
+        """Uncheck the groups of all scopes, checking the selection only once."""
+        selected = self.ct.get("selected_inputs")
+        for scope in self.ct.scopes:
+            if scope != self.group_cmbx.currentText():
+                selected[scope] = []
+        self.ct.set("selected_inputs", selected)
+        self.group_tree.clear_all()
+
+    def _remove_group(self, group: tuple[str, str]) -> None:
+        """Uncheck a group, also if the tree shows groups of another scope."""
+        scope, name = group
+        if scope == self.group_cmbx.currentText():
+            self.group_tree.uncheck(name)
+            return
+        names = self.ct.get("selected_inputs")[scope]
+        self._selection_changed([n for n in names if n != name], scope)
 
     def update_run_controls(self, enabled: bool, plan: RunPlan) -> None:
         """Preview derivative changes and respect input selection."""
@@ -280,6 +390,9 @@ class InputWidget(QWidget):
             "Reuse different saved parameters."
             if allow_mixed
             else "Enforce current parameters. Apply chooses recordings."
+        )
+        self.sections["options"].set_summary(
+            "mixed parameters allowed" if allow_mixed else "current parameters enforced"
         )
         self._plan = plan
         groups = self._show_groups()
@@ -348,7 +461,7 @@ class InputWidget(QWidget):
     def _show_missing(self, missing: bool) -> None:
         """Show that the dataset is missing instead of its recordings."""
         self.missing_label.setVisible(missing)
-        self.tab_widget.setVisible(not missing)
+        self.sections["selection"].setVisible(not missing)
         for method, button in self.dataset_buttons.items():
             button.setEnabled(not missing or method == "show_dataset_folders")
 
@@ -389,10 +502,15 @@ class InputWidget(QWidget):
             self.tab_widget.removeTab(0)
             if page is not self.group_widget:
                 page.deleteLater()
+        entities = [scope for scope in self.ct.scopes if scope != "custom"]
+        self._group_sizes = {entity: Counter() for entity in entities}
         # Populate lists
         for dt, data in inventory.items():
             checked = self.selected_inputs.setdefault(dt, [])
             recordings = [get_bids_path_from_fname(name) for name in data]
+            if dt in self.ct.raw_types:
+                for entity, sizes in self._group_sizes.items():
+                    sizes.update(getattr(path, entity) for path in recordings)
             # The warning is next to Run, since other tabs can have a selection.
             selector = RecordingSelectionWidget(
                 recordings, checked, expand=True, warn_empty=False
@@ -467,6 +585,7 @@ class InputWidget(QWidget):
         # Always save to the config the latest input selection
         self.group_tree.dataChanged.connect(self.ct.flush)
         self.group_tree.dataChanged.connect(self.ct.refresh_input_outputs)
+        self.group_tree.dataChanged.connect(self._show_group_chips)
         self.group_tree.checkedChanged.connect(
             lambda checked, group_by=group_by: self._selection_changed(
                 checked, group_by
@@ -475,6 +594,8 @@ class InputWidget(QWidget):
         if group_by == "custom":
             self.group_tree.dataChanged.connect(self._mark_members)
             self._mark_members()
+        # The node grows for the selected groups instead of shrinking the tree.
+        self.group_tree.setMinimumHeight(320)
         self.group_layout.insertWidget(1, self.group_tree)
         self._show_groups()
         self.group_widget.update()
@@ -548,6 +669,7 @@ class InputNode(BaseNode):
             self.input_widget.runRequested.connect(self.start_clicked)
             self.input_widget.runAllRequested.connect(self.start_all_clicked)
             self.add_widget(self.input_widget)
+            self.set_compact(bool(self.ct.settings.get("compact_nodes")))
         else:
             self.input_widget.update_widgets()
 
@@ -601,6 +723,10 @@ class InputNode(BaseNode):
         self.input_widget.apply_font()
         super().apply_font()
 
+    def set_compact(self, compact: bool) -> None:
+        """Hide the selection and the options of the run, or show them."""
+        self.input_widget.set_compact(compact)
+
     def accent_color(self) -> QColor:
         """The dataset is the start of every pipeline, marked in the accent."""
         return theme_color("accent")
@@ -608,6 +734,9 @@ class InputNode(BaseNode):
     def enable_start(self, enable: bool = True) -> None:
         """Enable the dedicated run controls when inputs are selected."""
         self.run_enabled = enable
+        if not enable:
+            # Show why nothing can be run.
+            self.input_widget.sections["selection"].set_expanded(True)
         if self.viewer is None:
             self.update_run_controls()
             return

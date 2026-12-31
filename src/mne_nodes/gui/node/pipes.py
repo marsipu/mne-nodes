@@ -1,4 +1,5 @@
 import math
+from itertools import pairwise
 
 from qtpy.QtCore import QLineF, QPointF, QRectF, Qt
 from qtpy.QtGui import (
@@ -20,6 +21,40 @@ from qtpy.QtWidgets import (
 from mne_nodes.gui.gui_theme import font_points, theme_color
 from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.routing import route_orthogonal
+
+
+def parallel_paths(path: QPainterPath, count: int) -> list[QPainterPath]:
+    """Return ``count`` paths next to each other along a path, e.g. one per route."""
+    if count < 2:
+        return [path]
+    points: list[QPointF] = []
+    for polygon in path.toSubpathPolygons():
+        for point in (polygon.at(i) for i in range(polygon.count())):
+            if not points or QLineF(points[-1], point).length() > 1e-3:
+                points.append(point)
+    if len(points) < 2:
+        return [path]
+    # Many lines move together to stay apart from other pipes.
+    spacing = min(defaults["pipes"]["route_spacing"], 12 / (count - 1))
+    normals = [
+        QLineF(start, end).normalVector().unitVector()
+        for start, end in pairwise(points)
+    ]
+    normals = [QPointF(line.dx(), line.dy()) for line in normals]
+    shifts = []
+    for before, after in zip([normals[0], *normals], [*normals, normals[-1]]):
+        middle = before + after
+        length = QPointF.dotProduct(middle, middle)
+        # At a corner, the lines are further away to keep their distance.
+        shifts.append(middle * (2 / length) if length > 0.5 else after)
+    paths = []
+    for index in range(count):
+        offset = (index - (count - 1) / 2) * spacing
+        line = QPainterPath(points[0] + shifts[0] * offset)
+        for point, shift in zip(points[1:], shifts[1:], strict=True):
+            line.lineTo(point + shift * offset)
+        paths.append(line)
+    return paths
 
 
 class Pipe(QGraphicsPathItem):
@@ -56,6 +91,9 @@ class Pipe(QGraphicsPathItem):
         self._highlight = False
         # Whether the path starts at an input, e.g. a live pipe from an input.
         self._reversed = False
+        # The number of routes and the line of each
+        self._n_routes = 1
+        self._lines = [self.path()]
 
         # Arrow head pointing up (along -y), rotated along the data flow.
         size = 5.0
@@ -105,9 +143,34 @@ class Pipe(QGraphicsPathItem):
     def style(self, style):
         self._style = style
 
+    def set_routes(self, routes: list[str] | None) -> None:
+        """Draw one line per route whose data flows through the pipe."""
+        count = len(routes or [None])
+        self.setToolTip(f"Routes: {', '.join(routes)}" if count > 1 else "")
+        if count != self._n_routes:
+            self.prepareGeometryChange()
+            self._n_routes = count
+            self._lines = parallel_paths(self.path(), count)
+            self.update()
+
     # ----------------------------------------------------------------------------------
     # Qt methods
     # ----------------------------------------------------------------------------------
+    def setPath(self, path):
+        """Update the lines of the routes with the path."""
+        super().setPath(path)
+        self._lines = parallel_paths(path, self._n_routes)
+
+    def boundingRect(self):
+        """Include the lines of the routes next to the path."""
+        rect = super().boundingRect()
+        if self._n_routes < 2:
+            return rect
+        for line in self._lines:
+            rect = rect.united(line.boundingRect())
+        width = defaults["pipes"]["highlight_width"]
+        return rect.adjusted(-width, -width, width, width)
+
     def hoverEnterEvent(self, event):
         self.activate()
 
@@ -155,7 +218,8 @@ class Pipe(QGraphicsPathItem):
         painter.setPen(pen)
         painter.setBrush(self.brush())
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.drawPath(self.path())
+        for line in self._lines:
+            painter.drawPath(line)
 
         # QPaintDevice: Cannot destroy paint device that is being painted.
         painter.restore()

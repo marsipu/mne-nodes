@@ -169,8 +169,10 @@ class BaseNode(QGraphicsItem):
         # Ignore resizes of embedded widgets caused by drawing the node.
         self._drawing = False
 
+        self._default_title = self._name or ""
+        self._alias = ""
         # None as text selects the constructor without text, dropping the parent.
-        self._title_item = NodeTextItem(self._name or "", self)
+        self._title_item = NodeTextItem(self._default_title, self)
         self._inputs = OrderedDict()
         self._outputs = OrderedDict()
         self._widgets = []
@@ -215,13 +217,44 @@ class BaseNode(QGraphicsItem):
         )
 
     @property
+    def title(self) -> str:
+        """The name shown on the node, which can differ from its name."""
+        return self._title_item.toPlainText()
+
+    @property
     def name(self):
         return self._name
 
     @name.setter
     def name(self, name):
         self._name = name
-        self._title_item.setPlainText(name)
+        self.set_default_title(name)
+
+    def set_default_title(self, title: str) -> None:
+        """Set the title shown unless the user renamed the node."""
+        self._default_title = title
+        self._update_title()
+
+    @property
+    def alias(self) -> str:
+        """The title chosen by the user, empty for the default one.
+
+        It is only shown. The name still identifies the node, e.g. in the pipeline
+        file and in the names of its results.
+        """
+        return self._alias
+
+    @alias.setter
+    def alias(self, alias: str) -> None:
+        alias = alias.strip()
+        self._alias = "" if alias == self._default_title else alias
+        self._update_title()
+        if self.scene() is not None:
+            self.draw_node()
+
+    def _update_title(self) -> None:
+        self._title_item.setPlainText(self._alias or self._default_title)
+        self._title_item.setToolTip(self._name if self._alias else "")
 
     @property
     def width(self):
@@ -888,7 +921,7 @@ class BaseNode(QGraphicsItem):
     def _set_text_color(self):
         """Apply the text colors of the theme to the title and port labels."""
         for port in self.inputs + self.outputs:
-            port.text.setDefaultTextColor(theme_color("text_muted"))
+            port.update_text_color()
         self._title_item.setDefaultTextColor(theme_color("node_text"))
 
     def activate_pipes(self):

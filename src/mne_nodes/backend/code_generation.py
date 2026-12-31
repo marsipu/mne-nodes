@@ -450,6 +450,7 @@ class CodeGenerator:
         }
         self._uses_copy = False
         self._uses_routes = False
+        self._matches_routes = False
         self._summaries: dict[str, str] = {}
         self._notebook_items = []
         # The code of each loop with the nodes of its stage, see joint_code.py
@@ -529,6 +530,7 @@ class CodeGenerator:
             for name, used in (
                 ("Pipeline", True),
                 ("copy", self._uses_copy),
+                ("match_routes", self._matches_routes),
                 ("routes", self._uses_routes),
             )
             if used
@@ -758,8 +760,8 @@ class CodeGenerator:
 
     def _reserved_names(self, item: str) -> set[str]:
         """Return the names in the script that variables of data must not use."""
-        names = ("pipeline", "Pipeline", "copy", "routes", "Path", "project_root")
-        return {*names, "nodes", item}
+        names = ("pipeline", "Pipeline", "copy", "routes", "match_routes", "Path")
+        return {*names, "project_root", "nodes", item}
 
     @staticmethod
     def _dataset_code(kind: str, port: str | None, target: str, item: str) -> str:
@@ -795,16 +797,20 @@ class CodeGenerator:
             accepts_any = self.ct.get_input_meta(n["name"], parameter).get(
                 "accepts_any"
             )
-            if len(values) == 1 and not accepts_any:
-                calls.append(f"{parameter}={values[0]}")
-                continue
-            self._uses_routes = True
-            labels = member_names([key for key, _ in members])
-            entries = ", ".join(
-                f"{label!r}: {value}"
-                for label, value in zip(labels, values, strict=True)
-            )
-            calls.append(f"{parameter}=routes({{{entries}}})")
+            value = values[0]
+            if len(values) > 1 or accepts_any:
+                self._uses_routes = True
+                labels = member_names([key for key, _ in members])
+                entries = ", ".join(
+                    f"{label!r}: {value}"
+                    for label, value in zip(labels, values, strict=True)
+                )
+                value = f"routes({{{entries}}})"
+            matched = n.get("matched_routes", {}).get(parameter)
+            if matched:
+                self._matches_routes = True
+                value = f"match_routes({value}, {matched!r})"
+            calls.append(f"{parameter}={value}")
         if n.get("overwrite_files"):
             calls.append("force=True")
         # Of plot nodes, it is only part of the outputs while it is connected.

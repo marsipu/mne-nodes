@@ -47,6 +47,7 @@ from mne_nodes.gui.node.base_node import (
 )
 from mne_nodes.gui.node.dataset_switch import DatasetSwitch
 from mne_nodes.gui.node.node_defaults import defaults
+from mne_nodes.gui.node.pipes import parallel_paths
 from mne_nodes.gui.parameter.condition_gui import ConditionGui
 from mne_nodes.gui.parameter.param import align_titles
 from mne_nodes.gui.widget_registry import dialog_parent
@@ -310,6 +311,7 @@ class FunctionNode(BaseNode):
         if ct.writes_subject_files(self.name):
             self._add_files_button(force_overwrite)
         # The number of routes the node runs for or gets at once, see set_routes
+        self._n_routes = 1
         self.route_badge = QLabel()
         self.route_badge.setVisible(False)
         self.header_bar.layout().addWidget(self.route_badge)
@@ -708,7 +710,7 @@ class FunctionNode(BaseNode):
 
         A line leads from an input to the output of the same type, like raw to
         raw. Outputs of a new type get a spark, with dotted lines from all
-        inputs.
+        inputs. There is one line per route the node runs for.
         """
         inputs = [p for p in self.inputs if p.isVisible()]
         outputs = [p for p in self.outputs if p.isVisible()]
@@ -744,7 +746,8 @@ class FunctionNode(BaseNode):
                 pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 painter.setPen(pen)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(path)
+                for line in parallel_paths(path, self._n_routes):
+                    painter.drawPath(line)
                 arrow = QPolygonF(
                     [
                         QPointF(right, y),
@@ -769,7 +772,8 @@ class FunctionNode(BaseNode):
                 )
                 painter.setPen(pen)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(path)
+                for line in parallel_paths(path, self._n_routes):
+                    painter.drawPath(line)
             side = int(3.2 * size)
             pixmap = icon("created", color=type_color(output)).pixmap(side, side)
             painter.drawPixmap(QPointF(spark.x() - side / 2, y - side / 2), pixmap)
@@ -893,6 +897,7 @@ class FunctionNode(BaseNode):
         text, tip = " ".join(badges), "\n".join(tips)
         if (text, tip) == (self.route_badge.text(), self.route_badge.toolTip()):
             return
+        self._n_routes = len(routes or [None])
         self.route_badge.setText(text)
         self.route_badge.setToolTip(tip)
         self.route_badge.setVisible(bool(badges))
