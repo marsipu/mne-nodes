@@ -2,7 +2,7 @@
 
 from urllib.parse import urlencode
 
-from qtpy.QtCore import QUrl
+from qtpy.QtCore import QSize, QUrl
 from qtpy.QtGui import QDesktopServices
 from qtpy.QtWidgets import (
     QApplication,
@@ -16,8 +16,9 @@ from qtpy.QtWidgets import (
     QVBoxLayout,
 )
 
-from mne_nodes.gui.gui_utils import set_ratio_geometry
-from mne_nodes.gui.icons import icon
+from mne_nodes.gui.gui_theme import app_font, code_font
+from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.icons import icon, icon_size
 
 REPOSITORY = "https://github.com/marsipu/mne-nodes"
 SAMPLE_URL = (
@@ -43,58 +44,109 @@ class IssueReportDialog(QDialog):
         super().__init__(parent)
         self.issue_url = f"{repository}/issues/new"
         name = repository.removeprefix("https://github.com/")
-        self.setWindowTitle(f"Review GitHub issue report for {name}")
+        self.setWindowTitle("Report an error")
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Title"))
-        self.title_edit = QLineEdit(title)
-        layout.addWidget(self.title_edit)
-        layout.addWidget(
-            QLabel("What did you do in mne-nodes before the error appeared? (required)")
-        )
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(6)
+
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        logo = QLabel()
+        logo.setPixmap(icon("github").pixmap(icon_size(2)))
+        header.addWidget(logo)
+        heading = QLabel("Report an error")
+        heading.setFont(app_font(self.font().pointSizeF() + 4, bold=True))
+        header.addWidget(heading)
+        header.addStretch()
+        header.addWidget(self._muted_label(name, wrap=False))
+        layout.addLayout(header)
+
+        self._add_section("What did you do before the error appeared? (required)")
         self.description_edit = QTextEdit()
         self.description_edit.setAcceptRichText(False)
         self.description_edit.setTabChangesFocus(True)
         self.description_edit.setPlaceholderText(
-            "e.g. I added a filter node, connected it to my EEG recordings and "
-            "clicked Run. It worked with another dataset."
+            "e.g. I connected a filter node to my EEG recordings and clicked Run."
         )
+        self.description_edit.setFixedHeight(self.fontMetrics().lineSpacing() * 5)
         self.description_edit.textChanged.connect(self._update_open_button)
-        layout.addWidget(self.description_edit, stretch=1)
-        sample = QLabel(
-            "Optional: if the error depends on your data, attach a small, cropped and "
-            "anonymized sample to the issue on GitHub. It will be public, so only "
-            "share data you are allowed to publish. "
-            f'<a href="{SAMPLE_URL}">How to create a sample</a>'
+        layout.addWidget(self.description_edit)
+
+        self._add_section("Title")
+        self.title_edit = QLineEdit(title)
+        self.title_edit.setCursorPosition(0)
+        layout.addWidget(self.title_edit)
+
+        self._add_section("Report")
+        layout.addWidget(
+            self._muted_label(
+                "Remove private information, such as file names. The automatic "
+                "redaction can miss some."
+            )
         )
-        sample.setWordWrap(True)
-        sample.setOpenExternalLinks(True)
-        layout.addWidget(sample)
-        warning = QLabel(
-            "Review and remove any private information before sharing. "
-            "Automatic redaction cannot identify everything in error messages; "
-            "relative filenames and other identifiers may remain. "
-            "Opening GitHub creates a draft, not a submitted issue. "
-            "The reviewed report is also copied to the clipboard; paste it into "
-            "the issue if the report is too long to prefill."
-        )
-        warning.setWordWrap(True)
-        layout.addWidget(warning)
         self.report_edit = QTextEdit()
         self.report_edit.setAcceptRichText(False)
+        self.report_edit.setFont(code_font(10))
         self.report_edit.setPlainText(report)
-        layout.addWidget(self.report_edit, stretch=2)
+        self.report_edit.setMinimumHeight(self.fontMetrics().lineSpacing() * 6)
+        layout.addWidget(self.report_edit, stretch=1)
+
+        self._add_section("Data sample (optional)")
+        layout.addWidget(
+            self._muted_label(
+                "If the error depends on your data, you can attach a small, cropped "
+                "and anonymized sample on GitHub. It will be public, so only share "
+                "what you are allowed to publish. "
+                f'<a href="{SAMPLE_URL}">How to create a sample</a>'
+            )
+        )
+
         self.open_bt = QPushButton(icon("github"), "Copy report and open GitHub")
+        self.open_bt.setProperty("primary", True)
         self.open_bt.clicked.connect(self.open_issue)
         cancel_bt = QPushButton("Cancel")
+        cancel_bt.setAutoDefault(False)
         cancel_bt.clicked.connect(self.reject)
         buttons = QHBoxLayout()
-        buttons.addStretch()
-        buttons.addWidget(self.open_bt)
+        buttons.setSpacing(8)
+        buttons.addWidget(
+            self._muted_label(
+                "Opens a draft. Nothing is published until you submit it."
+            ),
+            stretch=1,
+        )
         buttons.addWidget(cancel_bt)
+        buttons.addWidget(self.open_bt)
+        layout.addSpacing(12)
         layout.addLayout(buttons)
         self._update_open_button()
         self.description_edit.setFocus()
-        set_ratio_geometry(0.6, self)
+
+    def _add_section(self, title: str) -> None:
+        """Start a section with some space above its title."""
+        label = QLabel(title)
+        label.setObjectName("sectionTitle")
+        label.setIndent(0)
+        self.layout().addSpacing(8)
+        self.layout().addWidget(label)
+
+    @staticmethod
+    def _muted_label(text: str, wrap: bool = True) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("mutedLabel")
+        label.setWordWrap(wrap)
+        label.setOpenExternalLinks(True)
+        return label
+
+    def sizeHint(self) -> QSize:
+        """Prefer room for lines of about 95 characters."""
+        width = self.fontMetrics().averageCharWidth() * 95
+        return QSize(width, self.layout().totalHeightForWidth(width))
+
+    def showEvent(self, event) -> None:
+        """Open no larger than the screen allows."""
+        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        super().showEvent(event)
 
     def _update_open_button(self) -> None:
         """Require a description before the report can be opened on GitHub."""
