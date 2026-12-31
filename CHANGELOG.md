@@ -12,7 +12,8 @@ authors. Versions up to 0.1.1 are described on the
   waiting message while opening and label borders in the colors of the parcellation
   ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
 * mne-nodes and the standalone application include autoreject, MNE-ICALabel, MNE-NIRS
-  and the optional dependencies of MNE-Python.
+  and the optional dependencies of MNE-Python
+  ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
 
 ### 🔧 Changed
 
