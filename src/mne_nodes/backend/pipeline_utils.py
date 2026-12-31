@@ -390,11 +390,7 @@ def delete_closed_windows() -> None:
     from qtpy.QtCore import QCoreApplication, QEvent
 
     if QCoreApplication.instance() is not None:
-        # PyQt needs the event type as a number.
-        event_type = QEvent.Type.DeferredDelete
-        QCoreApplication.sendPostedEvents(
-            None, getattr(event_type, "value", event_type)
-        )
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 
 def is_test():

@@ -3,7 +3,6 @@
 import os
 import sys
 
-import qtpy
 from mne_bids import get_bids_path_from_fname
 from qtpy.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from qtpy.QtWidgets import (
@@ -276,12 +275,7 @@ class DataConsole(QWidget):
         splitter.setCollapsible(0, False)
 
         self.kernel_manager = _kernel_manager()
-        environment = {
-            **os.environ,
-            "QT_API": qtpy.API,
-            "PYTHONIOENCODING": "utf-8",
-            "FORCE_COLOR": "1",
-        }
+        environment = {**os.environ, "PYTHONIOENCODING": "utf-8", "FORCE_COLOR": "1"}
         self.kernel_manager.start_kernel(env=environment)
         self.kernel_client = self.kernel_manager.client()
         # Code to run once the kernel is ready, None afterwards
