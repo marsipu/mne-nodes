@@ -67,7 +67,7 @@ from mne_nodes.backend.provenance import (
 from mne_nodes.backend.provenance import (
     parameter_conflicts as summarize_parameter_conflicts,
 )
-from mne_nodes.backend.routes import member_names, route_names
+from mne_nodes.backend.routes import member_names, pair_routes, route_names
 from mne_nodes.backend.run_levels import (
     FILE,
     GROUP_LEVELS,
@@ -2026,8 +2026,9 @@ class NodeViewer(QGraphicsView):
         Outputs of the same data type converging on an input are routes, see
         ``mne_nodes.backend.routes``. ``inputs`` maps input ports to their
         connected outputs, by default as drawn. Also returns the nodes whose
-        inputs come from different routes, which cannot run, and the routes each
-        node gets at once through inputs marked ``all_routes``.
+        inputs come from different routes, which cannot run, the routes each node
+        gets at once through inputs marked ``all_routes``, and the new names of the
+        routes of inputs named after those of another input, see ``pair_routes``.
         """
         if isinstance(self.dataset_view, JointView):
             # Data of different datasets is joined, not a route.
@@ -2048,19 +2049,26 @@ class NodeViewer(QGraphicsView):
             inputs = {port: self._one_dataset(p) for port, p in inputs.items()}
         elif inputs is None:
             inputs = self._connected_inputs()
-        routes: dict[BaseNode, list[str] | None] = {}
+        # All outputs the data of each node comes from, by route, or by None if it
+        # isn't per route.
+        origins: dict[BaseNode, dict[str | None, set]] = {}
         conflicts = []
         combined: dict[BaseNode, list[str]] = {}
+        matched: dict[BaseNode, dict[str, dict[str, str]]] = {}
 
-        def routes_of(node):
-            if node in routes:
-                return routes[node]
-            # Guards against cycles while the node is evaluated.
-            routes[node] = None
-            if not isinstance(node, FunctionNode):
-                return None
+        def origins_of(node):
+            if node not in origins:
+                # Guards against cycles while the node is evaluated.
+                origins[node] = {None: set()}
+                if isinstance(node, FunctionNode):
+                    origins[node] = find_origins(node)
+            return origins[node]
+
+        def find_origins(node):
             meta = self.ct.get_function_meta(node.name)["inputs"]
             found = None
+            # Data used by all routes
+            shared = set()
             arguments = [
                 (port, name, route_order(sources))
                 for port in node.inputs
@@ -2074,30 +2082,54 @@ class NodeViewer(QGraphicsView):
                     continue
                 labels = self._joined_routes(node, port)
                 if labels is not None:
-                    port_routes = labels
-                elif len(sources) > 1:
-                    names = member_names([(s.node.name, s.name) for s in sources])
-                    members = [
-                        (name, routes_of(s.node))
-                        for name, s in zip(names, sources, strict=True)
-                    ]
-                    port_routes = [name for name, _ in route_names(members)]
+                    port_routes = {label: {label} for label in labels}
                 else:
-                    port_routes = routes_of(sources[0].node)
-                if port_routes is None:
-                    continue
-                if meta[argument].get("all_routes"):
+                    members = [
+                        {
+                            route: {*used, s}
+                            for route, used in origins_of(s.node).items()
+                        }
+                        for s in sources
+                    ]
+                    if len(sources) == 1:
+                        port_routes = members[0]
+                    else:
+                        names = member_names([(s.node.name, s.name) for s in sources])
+                        qualified = route_names(
+                            [
+                                (name, None if None in member else list(member))
+                                for name, member in zip(names, members, strict=True)
+                            ]
+                        )
+                        used = [u for member in members for u in member.values()]
+                        port_routes = {
+                            name: outputs
+                            for (name, _), outputs in zip(qualified, used, strict=True)
+                        }
+                if None in port_routes:
+                    shared |= port_routes[None]
+                elif meta[argument].get("all_routes"):
                     combined.setdefault(node, []).extend(port_routes)
-                    continue
-                if found is not None and port_routes != found:
+                    shared.update(*port_routes.values())
+                elif found is None:
+                    found = port_routes
+                elif (names := pair_routes(found, port_routes)) is None:
                     conflicts.append(node)
-                found = found or port_routes
-            routes[node] = found
-            return found
+                else:
+                    if list(port_routes) != list(found):
+                        matched.setdefault(node, {})[argument] = names
+                    found = {
+                        new: found[new] | port_routes[old] for old, new in names.items()
+                    }
+            if found is None:
+                return {None: shared}
+            return {route: used | shared for route, used in found.items()}
 
-        for node in self.nodes.values():
-            routes_of(node)
-        return routes, conflicts, combined
+        routes = {
+            node: None if None in origins_of(node) else list(origins_of(node))
+            for node in self.nodes.values()
+        }
+        return routes, conflicts, combined, matched
 
     def _joined_routes(self, node: BaseNode, port: Port) -> list[str] | None:
         """Return the datasets whose recordings are joined as routes, if they are."""
@@ -2115,10 +2147,13 @@ class NodeViewer(QGraphicsView):
         return labels if len(labels) > 1 else None
 
     def update_route_badges(self) -> None:
-        """Show on each function node the routes it runs for or gets at once."""
-        routes, _, combined = self.node_routes()
+        """Show the routes on each function node and as parallel lines of the pipes."""
+        routes, _, combined, _ = self.node_routes()
         for node in self.function_nodes.values():
             node.set_routes(routes.get(node), combined.get(node))
+            for port in node.outputs:
+                for pipe in port.connected_pipes.values():
+                    pipe.set_routes(routes.get(node))
 
     def _migrate_implicit_chains(self) -> None:
         """Connect transforms that older versions chained implicitly in sequence.
@@ -2358,8 +2393,11 @@ class NodeViewer(QGraphicsView):
             )
         node_sequence = empty_sequence()
         targets = {}
+        matched = self.node_routes()[3]
         for node in execution_order:
             description, target = node.get_description()
+            if node in matched:
+                description["matched_routes"] = matched[node]
             # Nodes outside the execution order contribute their own target.
             upstream_targets = {
                 up.name: targets[up] if up in targets else up.get_description()[1]

@@ -251,6 +251,25 @@ class ConditionResults(dict):
     """
 
 
+def route_conditions(conditions: list, data: list, others: list) -> list:
+    """Return the conditions a node runs for with the data of one route.
+
+    Conditions without events in ``data`` are left out if ``others``, the data of the
+    other routes, has them, e.g. those of the stimuli for epochs around the responses.
+    """
+
+    def has_events(condition, values):
+        names = [n for v in values for n in getattr(v, "event_id", None) or ()]
+        return any(
+            set(event.split("/")) <= set(name.split("/"))
+            for event in condition.events
+            for name in names
+        )
+
+    kept = [c for c in conditions if has_events(c, data) or not has_events(c, others)]
+    return kept or conditions
+
+
 def _per_condition(value) -> bool:
     """Whether a value holds data per condition, also per group member."""
     if isinstance(value, GroupsData):

@@ -76,6 +76,12 @@ authors. Versions up to 0.1.1 are described on the
   compare the participants of two studies. Groups, participants and matching recordings
   can be joined, and the results are saved in a folder you choose. See
   [Use several datasets in one node](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#use-several-datasets-in-one-node).
+* Split a pipeline into parallel routes and join them again in shared nodes, e.g. epochs
+  around stimuli and around responses. Connections with several routes are drawn as
+  parallel lines. Routes that start at the same nodes are matched, e.g. evoked data and
+  noise covariances of the same epochs, and conditions which only another route has are
+  left out. See
+  [Compare analysis routes](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#compare-analysis-routes).
 * Inputs that accept several kinds of data, e.g. raw data, epochs or evoked
   responses, know which one is connected. Outputs returning the same kind of data
   take over its color, only connect to nodes accepting it, and are saved and

@@ -1,6 +1,7 @@
 """Tests of the pipeline export that runs without mne-nodes."""
 
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -287,4 +288,117 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
         evoked = mne.read_evokeds(path, condition=0, verbose=False)
         other = mne.read_evokeds(results / relative, condition=0, verbose=False)
         assert evoked.nave == other.nave
+        np.testing.assert_allclose(evoked.data, other.data)
+
+
+BRANCHES = '''import mne
+
+
+def pick_epochs(raw, events, event_id, name="Auditory"):
+    """Create the epochs of one event."""
+    ids = {key: value for key, value in event_id.items() if name in key}
+    return mne.Epochs(raw, events, ids, 0, 0.3, baseline=None, preload=True)
+
+
+def get_scale(epochs):
+    """Return a value that differs between the branches."""
+    return len(epochs.events) + 0.5
+
+
+def average(epochs, condition):
+    """Average the trials of a condition."""
+    evoked = condition.select(epochs).average()
+    evoked.comment = condition.name
+    return evoked
+
+
+def rescale(evoked, scale):
+    """Scale evoked data with the value of the same branch."""
+    evoked.data *= scale
+    return evoked
+'''
+
+
+def test_branches_of_epochs(ct, qtbot, tmp_path, monkeypatch):
+    """Branches starting at two epochs nodes share the nodes after them."""
+    from mne_nodes.backend.code_generation import CodeGenerator
+    from mne_nodes.backend.standalone_export import StandaloneCodeGenerator
+    from mne_nodes.gui.node.node_viewer import NodeViewer
+    from tests._test_utils import run_generated
+
+    config = {
+        "pick_epochs": {
+            "inputs": {"raw": {}, "events": {}, "event_id": {}},
+            "parameters": {"name": {"default": "Auditory", "gui": "StringGui"}},
+            "outputs": {"epochs": {}},
+        },
+        "get_scale": {"inputs": {"epochs": {}}, "outputs": {"scale": {}}},
+        "average": {
+            "inputs": {"epochs": {}},
+            "parameters": {"condition": {"default": [], "gui": "ConditionGui"}},
+            "outputs": {"evoked": {}},
+        },
+        "rescale": {
+            "inputs": {"evoked": {}, "scale": {}},
+            "outputs": {"evoked": {"write": "write_evokeds"}},
+        },
+    }
+    plugin = tmp_path / "branches"
+    plugin.mkdir()
+    (plugin / "branches.py").write_text(BRANCHES, encoding="utf-8")
+    config_path = plugin / "branches_config.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    ct.load_plugin_path(config_path)
+    recording = next(ct.bids_root.rglob("*task-audvis_meg.fif")).name
+    ct.set("selected_inputs", {"meg": [recording]})
+    names = ("auditory", "visual")
+    conditions = {name: {"events": [name.capitalize()]} for name in names}
+    ct.set("conditions", [{"conditions": conditions}])
+
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    average = viewer.add_function_node("average")
+    rescale = viewer.add_function_node("rescale")
+    ct.set_parameter("condition", list(names), average.name)
+    average.output(port_name="evoked").connect_to(rescale.input(port_name="evoked"))
+    for index, name in enumerate(names):
+        epochs = viewer.add_function_node("pick_epochs")
+        scale = viewer.add_function_node("get_scale")
+        epochs.xy_pos = [0, 500 * index]
+        # The routes of the inputs are named after other nodes, in another order.
+        scale.xy_pos = [300, -500 * index]
+        ct.set_parameter("name", name.capitalize(), epochs.name)
+        for source, target in (("meg", "raw"), ("events",) * 2, ("event_id",) * 2):
+            viewer.input_node.output(port_name=source).connect_to(
+                epochs.input(port_name=target)
+            )
+        output = epochs.output(port_name="epochs")
+        output.connect_to(average.input(port_name="epochs"))
+        output.connect_to(scale.input(port_name="epochs"))
+        scale.output(port_name="scale").connect_to(rescale.input(port_name="scale"))
+    rescale.set_saved_outputs(["evoked"])
+    routes, conflicts, _, matched = viewer.node_routes()
+    assert not conflicts
+    assert routes[rescale] == ["pick_epochs", "pick_epochs-1"]
+    assert matched[rescale]["scale"] == {
+        "get_scale": "pick_epochs",
+        "get_scale-1": "pick_epochs-1",
+    }
+
+    deriv_root = ct.ensure_deriv_root(False)
+    sequence = viewer.get_node_sequence([viewer.input_node])
+    run_generated(ct, CodeGenerator(ct, sequence))
+    results = tmp_path / "standalone"
+    code = StandaloneCodeGenerator(ct, sequence, results_root=results).code
+    script = tmp_path / "standalone_branches.py"
+    script.write_text(code, encoding="utf-8")
+    runpy.run_path(str(script), run_name="__main__")
+    for root in (deriv_root, results):
+        saved = [mne.read_evokeds(p, 0) for p in root.rglob("*_ave.fif")]
+        # Each route has its own condition, scaled with the value of its epochs.
+        assert len(saved) == 2
+        assert {evoked.comment for evoked in saved} == set(names)
+    for path in deriv_root.rglob("*_ave.fif"):
+        evoked = mne.read_evokeds(path, 0)
+        other = mne.read_evokeds(results / path.relative_to(deriv_root), 0)
         np.testing.assert_allclose(evoked.data, other.data)

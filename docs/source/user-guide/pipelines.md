@@ -201,8 +201,20 @@ analysis routes, e.g. evoked data of different conditions or epochs filtered
 with different settings. Each output starts a route, named after its node.
 The node runs once per route, from top to bottom on the canvas, and so do the
 nodes after it. Their headers show the number of routes, e.g. **×2**, and
-hovering over it lists them. Results per route are saved to one file per
+hovering over it lists them. Connections with data of several routes are drawn as
+parallel lines, one per route. Results per route are saved to one file per
 route, with the route in the `desc-` label, e.g. `desc-plotEvokedComputeEvoked1`.
+
+For example, to analyze both the stimuli and the responses of an experiment, connect the
+filtered data to two nodes creating epochs, and both epochs to the same following nodes:
+
+* Everything computed from the epochs is computed per route, e.g. each route gets the
+  inverse solution with its own noise covariance. Data that doesn't depend on the
+  epochs, e.g. the forward solution, is computed once and used by both.
+* Select the conditions of both in the node averaging the trials. Each route leaves
+  out those which only the other one has trials of.
+* For steps that need other parameters per route, add a node per route and connect both
+  to the next shared node.
 
 A function made to compare data gets all routes at once instead, e.g. a plot
 comparing them in one figure (see `all_routes` in the
@@ -214,7 +226,10 @@ routes get the route in front, e.g. `compute_evoked-1/auditory`.
 
 The outputs converging on an input must have the same data type, and the
 inputs of a node must come from the same routes, unless an input gets all
-routes at once. Connections must not form a cycle, since a node can't
+routes at once. Inputs with different route names belong together if their routes
+split at the same nodes, e.g. evoked data and noise covariances computed by separate
+nodes from the same two epochs. The results are named after the routes of the first
+input. Connections must not form a cycle, since a node can't
 run before its own results exist. Other connections are rejected with a
 warning.
 

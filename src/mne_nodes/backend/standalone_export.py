@@ -26,7 +26,12 @@ from mne_nodes.backend.array_plot import ARRAY_VIEW, array_plot_code
 from mne_nodes.backend.bids_mapping import bids_label
 from mne_nodes.backend.code_generation import CodeGenerator, ExportError, _Statement
 from mne_nodes.backend.code_node import CODE, code_function
-from mne_nodes.backend.conditions import ALL_TRIALS, Condition, condition_parameter
+from mne_nodes.backend.conditions import (
+    ALL_TRIALS,
+    Condition,
+    condition_parameter,
+    route_conditions,
+)
 from mne_nodes.backend.coregistration import find_trans
 from mne_nodes.backend.function_calls import call_arguments
 from mne_nodes.backend.function_meta import FIGURES
@@ -225,6 +230,7 @@ def with_images(n_results, plot, *args, **kwargs):
         return images
     return (result, images) if n_results == 1 else (*result, images)
 ''',
+    "route_conditions": f"\n{inspect.getsource(route_conditions)}",
     "add_to_report": f'''
 {contents_code()}
 
@@ -871,6 +877,7 @@ class StandaloneCodeGenerator(CodeGenerator):
                 variables,
                 meta["inputs"].get(parameter, {}),
                 pending,
+                n.get("matched_routes", {}).get(parameter),
             )
             for parameter, variables in arguments.items()
         }
@@ -907,6 +914,18 @@ class StandaloneCodeGenerator(CodeGenerator):
         if selecting is not None:
             key = "condition.name"
             source = self._selection(name, selecting, bool(per_condition))
+            split = next((v["source"] for v in inputs.values() if v["routes"]), None)
+            if split is not None and not per_condition:
+                self._use("route_conditions")
+                selected = source
+
+                def source(route):
+                    """Return the code of the conditions which the route has."""
+                    others = ", ".join(split(r) for r in routes if r != route)
+                    return (
+                        f"route_conditions({selected(route)}, [{split(route)}], "
+                        f"[{others}])"
+                    )
         elif conditions:
             key = "condition"
             source = per_condition[0]["source"]
@@ -1064,8 +1083,12 @@ class StandaloneCodeGenerator(CodeGenerator):
             options.append(f"subject=lambda: {subject.replace('recording', recording)}")
         return options
 
-    def _input(self, parameter, members, variables, meta, pending) -> dict:
+    def _input(
+        self, parameter, members, variables, meta, pending, matched=None
+    ) -> dict:
         """Describe the data of an input.
+
+        ``matched`` maps the names of its routes to those of another input.
 
         Returns a dict with the routes the node runs for (``routes``), whether
         it runs per condition of the input (``conditions``), the code of the
@@ -1102,6 +1125,8 @@ class StandaloneCodeGenerator(CodeGenerator):
             route_code = {r: f"{variables[0]}[{literal(r)}]" for r in shapes[0][0]}
         else:
             route_code = None
+        if matched:
+            route_code = {new: route_code[old] for old, new in matched.items()}
         all_routes = route_code is not None and bool(meta.get("all_routes"))
         all_conditions = bool(meta.get("all_conditions"))
         runs_routes = route_code is not None and not all_routes

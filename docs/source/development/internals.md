@@ -132,8 +132,10 @@ History changes also invalidate a saved output's metadata.
 Outputs converging on one input are routes (`backend/routes.py`).
 `Port.execution_connected_ports` orders them from top to bottom on the canvas,
 which is the order of the routes. `NodeViewer.node_routes` derives the routes of each
-node's results from the graph, for connection checks, the route badges and the
-planner. Graphs saved before routes lack `"converging": "routes"` and are
+node's results from the graph, for connection checks, the route badges, the parallel
+lines of the pipes and the planner. If the inputs of a node have routes of different
+names, `routes.pair_routes` pairs those sharing an output no other route uses. Scripts
+rename them with `match_routes`, so names of saved files don't change. Graphs saved before routes lack `"converging": "routes"` and are
 migrated on load: transforms that earlier versions chained implicitly, which
 ran in canvas order, are connected one after another.
 Generated scripts retain values and provenance by producer and output port,
@@ -267,7 +269,9 @@ contribute their routes, qualified by the producer if a name is used twice.
 the nodes after it run per route, too. Inputs marked `all_routes` get the dict
 through `combine_routes`, which passes data per condition once per condition,
 or with `all_conditions` flattens routes and conditions into one dict. Data
-shared by all routes is copied for each route but the last. Provenance names
+shared by all routes is copied for each route but the last. Nodes selecting
+conditions leave out those only the data of other routes has events of, see
+`conditions.route_conditions`. Provenance names
 results per route `node:output@route`. Each route's history follows its own
 inputs, while the processing context, which the planner compares, lists all
 producers in sorted order, so moving nodes changes nothing. Results per route
