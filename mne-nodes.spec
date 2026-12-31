@@ -1,6 +1,7 @@
 import importlib.metadata
 import importlib.util
 import os
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -15,6 +16,34 @@ pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
 bundle_group = pyproject["dependency-groups"]["bundle"]
 installers = root / "development" / "installers"
 
+# Parts that are only available under the GPL are left out, since the application
+# as a whole might have to follow it. Neither mne-nodes nor MNE uses them.
+gpl_distributions = {"snirf"}
+# See https://doc.qt.io/qt-6/licensing.html
+gpl_qt_modules = re.compile(
+    "CanvasPainter|Charts|DataVisualization|Graphs|HttpServer|Lottie|NetworkAuth"
+    "|QmlCompiler|Quick3D|Timeline|VirtualKeyboard|WaylandCompositor"
+    # The importers of Quick 3D
+    "|assetimporters",
+    re.IGNORECASE,
+)
+# Developer tools, and the library and plugins of Designer
+qt_tools = re.compile(
+    r"designer|/(assistant|balsam|balsamui|linguist|lrelease|lupdate|qmlcachegen"
+    r"|qmlformat|qmlimportscanner|qmllint|qmlls|qmltyperegistrar|qsb|rcc|svgtoqml"
+    r"|uic)(\.exe)?$",
+    re.IGNORECASE,
+)
+
+
+def is_gpl_qt(path):
+    """Return whether a path in the bundle belongs to a GPL-only part of Qt."""
+    path = Path(path).as_posix()
+    # The macOS bundle also has Qt libraries outside the PySide6 folder.
+    return bool(re.search(r"PySide6/|(^|/)(lib)?Qt", path)) and bool(
+        gpl_qt_modules.search(path) or qt_tools.search(path)
+    )
+
 
 def bundled_distributions(requirements):
     """Return the installed distributions that the requirements depend on."""
@@ -24,6 +53,8 @@ def bundled_distributions(requirements):
     while pending:
         requirement = pending.pop()
         name = canonicalize_name(requirement.name)
+        if name in gpl_distributions:
+            continue
         extras = {""} | {canonicalize_name(extra) for extra in requirement.extras}
         if {(name, extra) for extra in extras} <= visited:
             continue
@@ -85,9 +116,18 @@ for name, dist in sorted(distributions.items()):
             # Linguist) are developer tools, which break the signature on macOS.
             exclude_datas=["**/tests/**", "*.app"],
         )
-        datas.extend(data)
-        binaries.extend(binary)
-        hiddenimports.extend(imports)
+        # These are pairs of the source and the folder in the bundle.
+        datas.extend(
+            (src, dest) for src, dest in data if not is_gpl_qt(Path(dest, Path(src).name))
+        )
+        binaries.extend(
+            (src, dest)
+            for src, dest in binary
+            if not is_gpl_qt(Path(dest, Path(src).name))
+        )
+        hiddenimports.extend(
+            name for name in imports if not is_gpl_qt(name.replace(".", "/"))
+        )
 # The smoke test imports every bundled module from this list.
 modules_file = Path(workpath) / "bundled_modules.txt"
 modules_file.parent.mkdir(parents=True, exist_ok=True)
@@ -103,9 +143,12 @@ analysis = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "mne.tests", "scipy.tests", "matplotlib.tests"],
+    excludes=["tkinter", "mne.tests", "scipy.tests", "matplotlib.tests", *gpl_distributions],
     noarchive=False,
 )
+# PyInstaller also collects the plugins of Qt and the libraries they need.
+analysis.binaries = [entry for entry in analysis.binaries if not is_gpl_qt(entry[0])]
+analysis.datas = [entry for entry in analysis.datas if not is_gpl_qt(entry[0])]
 pyz = PYZ(analysis.pure)
 exe = EXE(
     pyz,

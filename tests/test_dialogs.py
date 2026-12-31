@@ -547,6 +547,9 @@ def test_license_of_sparse_metadata(tmp_path, monkeypatch):
     vtk = distribution("vtk")
     assert license_name(vtk) == "BSD-3-Clause"
     assert license_texts(vtk) == {"Copyright.txt": "Copyright (c) Someone"}
+    # The GPL of the program ffmpeg is not mentioned in the metadata.
+    ffmpeg = distribution("imageio-ffmpeg", extra="License: BSD-2-Clause\n")
+    assert list(license_texts(ffmpeg)) == ["ffmpeg.txt", "GPL-3.0.txt"]
     # The Conda metadata of another version does not apply.
     assert license_name(distribution("vtk", "2.0")) == "Unknown"
     text = "License: BSD 3-Clause License\n        \n        Copyright (c) pybv\n"

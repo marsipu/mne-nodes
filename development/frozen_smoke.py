@@ -23,6 +23,12 @@ assert Parallel(n_jobs=2)(delayed(abs)(-i) for i in range(4)) == [0, 1, 2, 3]
 kernel = [sys.executable, "-m", "ipykernel_launcher", "--version"]
 assert subprocess.run(kernel, check=False, timeout=120).returncode == 0
 
+# Parts under the GPL must not be bundled (see mne-nodes.spec).
+bundled = [path.name for path in Path(sys._MEIPASS).rglob("*")]
+gpl_parts = ("Qt6Charts", "QtCharts", "Qt6Quick3D", "QtQuick3D", "snirf-")
+found = [name for name in bundled if name.removeprefix("lib").startswith(gpl_parts)]
+assert not found, found
+
 app = QApplication([])
 
 # Plugins may import any bundled package, so all of them must be complete.
