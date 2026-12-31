@@ -293,7 +293,7 @@ class PlotNode(FunctionNode):
         title = self.name
         if kind is not None:
             title = title.replace(PLOT_NODE, f"{PLOT_NODE}_{kind}", 1)
-        self._title_item.setPlainText(title)
+        self.set_default_title(title)
         self.export_button.setVisible(self.view == ARRAY_VIEW)
 
     def _view_chosen(self, index: int) -> None:

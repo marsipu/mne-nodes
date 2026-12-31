@@ -56,6 +56,11 @@ authors. Versions up to 0.1.1 are described on the
 
 ### ✨ Added
 
+* Rename a node with `F2` or **Rename node...** in its context menu, e.g. to tell
+  several nodes of a function apart. Only the title changes: results and the pipeline
+  file keep the original name, which is shown when you hover over the title. Older
+  versions of mne-nodes show the original names. See
+  [Rename a node](https://marsipu.github.io/mne-nodes/user-guide/pipelines.html#rename-a-node).
 * The **Groups** tab of the input node lists the selected groups of all kinds with their
   number of recordings. Click the **x** of a group to remove it from the selection
   or **Clear all** to remove all. Buttons check or uncheck all groups of one kind.

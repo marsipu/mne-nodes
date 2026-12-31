@@ -36,6 +36,16 @@ e.g. `raw filt`. The nodes come from [plugins](plugins.md).
 A right-click on the canvas offers the same with **Add node...**, next to other actions
 for the canvas.
 
+### Rename a node
+
+Select a node and press `F2`, or right-click it and choose **Rename node...**, e.g. to
+tell several nodes of the same function apart. An empty name brings back the original
+one.
+
+Only the title of the node changes. The original name, e.g. `filter_raw-1`, still
+identifies the node in the names of its results, in the console output of a run and in
+the pipeline file. Hover over the title to see it.
+
 ## 3. Connect nodes
 
 Drag from an output port to an input port. Compatible ports are highlighted

@@ -564,6 +564,7 @@ def test_node_serialization(nodeviewer):
     function.set_saved_outputs(["raw"])
     function.overwrite_buttons["raw"].setChecked(True)
     nodeviewer.input_node.input_widget.set_closed_sections(["options"])
+    function.alias = "My filter"
     # As in a saved pipeline
     saved = json.dumps(nodeviewer.to_dict(), cls=TypedJSONEncoder)
     viewer_dict = json.loads(saved, object_hook=type_json_hook)
@@ -578,6 +579,7 @@ def test_node_serialization(nodeviewer):
     assert input_node is not None
     assert input_node.input_widget.closed_sections == ["options"]
     assert function_node is not None
+    assert (function_node.title, input_node.alias) == ("My filter", "")
     assert input_node.output(port_name="eeg").connected(
         function_node.input(port_name="raw")
     )

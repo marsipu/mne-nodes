@@ -1342,6 +1342,17 @@ class NodeViewer(QGraphicsView):
         if refresh:
             self._queue_run_controls_refresh()
 
+    def rename_node(self, node: BaseNode) -> None:
+        """Ask for the title of a node, an empty one brings back the default."""
+        title = get_user_input(
+            f"New name for the node '{node.title}'. Its results and the pipeline file "
+            f"still use '{node.name}'. Leave it empty to show the original name.",
+            text=node.title,
+            parent=self,
+        )
+        if title is not None and title != node.title:
+            node.alias = title
+
     def node(self, node_idx=None, node_name=None, node_id=None, old_id=None):
         """Get a node from the node graph based on either its index, name, or
         id.
@@ -1452,6 +1463,7 @@ class NodeViewer(QGraphicsView):
                 overwrite_outputs=node.overwritten_outputs(),
                 force_overwrite=node.force_overwrite,
             )
+            new_node.alias = node.alias
             connections = [
                 (port.port_type, port.name, connected_port)
                 for port in node.ports
@@ -1584,6 +1596,7 @@ class NodeViewer(QGraphicsView):
             for node in nodes
             if isinstance(node, InputNode)
         }
+        viewer_dict["aliases"] = {node.id: node.alias for node in nodes if node.alias}
         return viewer_dict
 
     def from_dict(self, viewer_dict):
@@ -1629,6 +1642,9 @@ class NodeViewer(QGraphicsView):
             names = closed_sections.get(input_node.old_id)
             if names is not None:
                 input_node.input_widget.set_closed_sections(names)
+        aliases = viewer_dict.get("aliases", {})
+        for node in self.nodes.values():
+            node.alias = aliases.get(node.old_id, "")
         if self._removed_nodes:
             raise_user_attention(
                 "These nodes could not be loaded, e.g. because their plugin is "
@@ -2328,7 +2344,7 @@ class NodeViewer(QGraphicsView):
         """
 
         def cycle_error(*cycle_nodes):
-            names = ", ".join(f"'{node.name}'" for node in cycle_nodes)
+            names = ", ".join(f"'{node.title}'" for node in cycle_nodes)
             return RuntimeError(
                 f"The node connections contain a cycle involving {names}, "
                 "the execution order can not be resolved."
@@ -3032,7 +3048,7 @@ class NodeViewer(QGraphicsView):
         with self.view_dataset(self.joint_view):
             for node in nodes:
                 if reason := self._joint_idle_reason(node):
-                    return f"{node.name} doesn't run: {reason}"
+                    return f"{node.title} doesn't run: {reason}"
         return None
 
     def _start_nodes(self, nodes, input_node, execution_nodes=None):
@@ -3084,7 +3100,7 @@ class NodeViewer(QGraphicsView):
         )
         with self.view_dataset(input_node):
             return [
-                f"{node.name}: {port.name} ({missing[source.name]})"
+                f"{node.title}: {port.name} ({missing[source.name]})"
                 for node in nodes
                 for port in node.inputs
                 for source in port.execution_connected_ports
@@ -3184,7 +3200,7 @@ class NodeViewer(QGraphicsView):
                     shown += f" and {len(lacking) - 3} more"
                 return (
                     f"In the group {group}, {shown} have none of the conditions "
-                    f"{', '.join(names)} of {node.name}. Each member of a group "
+                    f"{', '.join(names)} of {node.title}. Each member of a group "
                     "needs at least one of them. Define them for these recordings "
                     "in BIDS > Events and conditions, or remove the recordings "
                     "from the group."
@@ -3195,7 +3211,7 @@ class NodeViewer(QGraphicsView):
         """Return the results of datasets that joint nodes need but aren't saved."""
         with self.view_dataset(self.joint_view):
             return {
-                f"{source.node.name}: {source.name}"
+                f"{source.node.title}: {source.name}"
                 for node in nodes
                 for port in node.inputs
                 for source, keys in self.joint_sources(port).items()
@@ -3416,6 +3432,10 @@ class NodeViewer(QGraphicsView):
             "Open Python console",
             lambda: self.open_data_console(input_node=self.selected_input_node()),
         )
+        items = self._items_near(self.mapToScene(pos), 1, 1)
+        node = next((item for item in items if self.isnode(item)), None)
+        if node is not None:
+            add_action("rename", "Rename node...", partial(self.rename_node, node))
         if self.selected_nodes():
             add_action(
                 "start",
@@ -3982,6 +4002,10 @@ class NodeViewer(QGraphicsView):
                     pipe.input_port.disconnect_from(pipe.output_port)
             return
 
+        if event.key() == Qt.Key.Key_F2 and len(self.selected_nodes()) == 1:
+            self.rename_node(self.selected_nodes()[0])
+            return
+
         if self._LIVE_PIPE.isVisible():
             super().keyPressEvent(event)
             return
@@ -4302,13 +4326,13 @@ class NodeViewer(QGraphicsView):
         message = None
         if self._closes_cycle(inputs, output_port.node, input_port.node):
             message = (
-                f"Connecting {output_port.node.name} to {input_port.node.name} "
+                f"Connecting {output_port.node.title} to {input_port.node.title} "
                 "would form a cycle, which can't run."
             )
         elif len(datatypes) > 1 and input_port.accepted_ports:
             message = (
                 f"Only outputs of the same data type can converge on the input "
-                f"{input_port.name} of {input_port.node.name}, not "
+                f"{input_port.name} of {input_port.node.title}, not "
                 f"{', '.join(sorted(datatypes))}."
             )
         else:
