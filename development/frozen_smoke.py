@@ -36,7 +36,7 @@ assert not found, found
 channels = ["Fp1", "Fp2", "F3", "F4", "C3", "C4", "P3", "P4", "O1", "O2"]
 data = np.random.default_rng(0).laplace(scale=1e-5, size=(len(channels), 4000))
 raw = mne.io.RawArray(data, mne.create_info(channels, 256, "eeg"))
-raw.set_montage("standard_1020").set_eeg_reference().filter(1, 100)
+raw.set_montage("colin27_1020").set_eeg_reference().filter(1, 100)
 epochs = mne.make_fixed_length_epochs(raw, duration=1, preload=True)
 assert get_rejection_threshold(epochs, random_state=0)["eeg"] > 0
 ica = mne.preprocessing.ICA(5, method="infomax", fit_params={"extended": True})
