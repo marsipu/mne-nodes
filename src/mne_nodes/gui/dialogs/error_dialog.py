@@ -17,9 +17,10 @@ from qtpy.QtWidgets import (
     QVBoxLayout,
 )
 
+from mne_nodes.backend.error_origin import find_error_origin
 from mne_nodes.backend.issue_reporting import anonymize_report, collect_diagnostics
 from mne_nodes.gui.code_editor import TracebackHighlighter
-from mne_nodes.gui.dialogs.issue_report_dialog import IssueReportDialog
+from mne_nodes.gui.dialogs.issue_report_dialog import REPOSITORY, IssueReportDialog
 from mne_nodes.gui.gui_theme import code_font, theme_window
 from mne_nodes.gui.gui_utils import add_close_button
 from mne_nodes.gui.icons import icon
@@ -46,6 +47,10 @@ class ErrorDialog(QDialog):
             self.traceback_text = f"{self.traceback_text.rstrip()}\n{error_line}\n"
 
         self.error_name = error_name
+        controller = getattr(get_widget("main_window"), "controller", None)
+        # Errors of plugins are reported to their repository, if they name one.
+        self.origin = find_error_origin(self.err[1], controller)
+        self.repository = self.origin.repository if self.origin else REPOSITORY
         self.init_ui()
 
     def init_ui(self) -> None:
@@ -92,16 +97,15 @@ class ErrorDialog(QDialog):
 
         report_group = QGroupBox("Report this error")
         report_layout = QVBoxLayout(report_group)
-        report_help = QLabel(
-            "Review and edit a redacted report before opening a GitHub issue draft. "
-            "Nothing is submitted automatically."
-        )
+        report_help = QLabel(self._report_help())
+        report_help.setTextFormat(Qt.TextFormat.PlainText)
         report_help.setWordWrap(True)
         report_layout.addWidget(report_help)
         self.include_diagnostics = QCheckBox(
             "Include anonymized system info, installation method, loaded plugins "
             "and dataset summary"
         )
+        self.include_diagnostics.setVisible(self.repository is not None)
         report_layout.addWidget(self.include_diagnostics)
         layout.addWidget(report_group)
 
@@ -112,9 +116,34 @@ class ErrorDialog(QDialog):
         actions.addStretch()
         self.issue_bt = QPushButton(icon("github"), "Open GitHub issue…")
         self.issue_bt.clicked.connect(self.open_issue)
+        self.issue_bt.setVisible(self.repository is not None)
         actions.addWidget(self.issue_bt)
         add_close_button(self, actions)
         layout.addLayout(actions)
+
+    def _report_help(self) -> str:
+        """Explain where the error can be reported."""
+        review = (
+            "Review and edit a redacted report before opening a GitHub issue draft. "
+            "Nothing is submitted automatically."
+        )
+        if self.origin is None:
+            return review
+        if self.origin.plugin is None:
+            return "This error comes from the code you entered, not from mne-nodes."
+        origin = (
+            f"This error comes from the plugin '{self.origin.plugin}', not from "
+            "mne-nodes."
+        )
+        if self.repository is None:
+            return (
+                f"{origin} The plugin names no GitHub repository. Copy the traceback "
+                "to report the error to its authors."
+            )
+        return f"{origin} The report goes to {self.repository}. {review}"
+
+    def _review_report(self, report: str) -> None:
+        IssueReportDialog(report, self, self.issue_title(), self.repository).exec()
 
     def copy_traceback(self) -> None:
         """Copy the original plain-text traceback, without redaction."""
@@ -179,7 +208,7 @@ class ErrorDialog(QDialog):
                 partial(self._schedule_diagnostics_collected, report)
             )
             return
-        IssueReportDialog(report, self, self.issue_title()).exec()
+        self._review_report(report)
 
     def _schedule_diagnostics_collected(self, report: str, diagnostics: object) -> None:
         QTimer.singleShot(0, partial(self._diagnostics_collected, report, diagnostics))
@@ -198,9 +227,7 @@ class ErrorDialog(QDialog):
             return
         if not isinstance(diagnostics, str):
             raise TypeError("Diagnostics collection must return report text.")
-        IssueReportDialog(
-            report + "\n\n### Diagnostics\n\n" + diagnostics, self, self.issue_title()
-        ).exec()
+        self._review_report(report + "\n\n### Diagnostics\n\n" + diagnostics)
 
 
 def show_error_dialog(exc_str):

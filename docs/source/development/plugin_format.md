@@ -364,7 +364,9 @@ SCRIPT_PATH = files(__package__) / "my_processing.py"
 `CONFIG_PATH` is required. `PLUGIN_NAME` customizes the displayed name;
 `SCRIPT_PATH` identifies source containing the configured functions.
 Package the JSON and source as resources, and declare dependencies in
-`pyproject.toml`. `PLUGIN_GITHUB` can identify the source repository.
+`pyproject.toml`. `PLUGIN_GITHUB` can identify the source repository. Users can then
+[report errors](../user-guide/errors.md#report-a-problem) of your plugin there. A
+`Repository` in the `[project.urls]` of `pyproject.toml` has the same effect.
 
 For installed discovery, advertise the importable module:
 

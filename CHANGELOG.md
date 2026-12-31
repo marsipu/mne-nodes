@@ -12,6 +12,13 @@ authors. Versions up to 0.1.1 are described on the
   waiting message while opening and label borders in the colors of the parcellation
   ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
 
+### 🔧 Changed
+
+* Error reports for GitHub require a short description of what you did and suggest
+  attaching a data sample ([#215](https://github.com/marsipu/mne-nodes/pull/215)).
+* Errors from the code of a plugin are reported to the GitHub repository of the plugin
+  ([#215](https://github.com/marsipu/mne-nodes/pull/215)).
+
 ### 🐛 Fixed
 
 * **Pick in 3D brain** in the label picker works with MNE-Python 1.14 and shows the
