@@ -6,6 +6,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+## 0.3.0 (2026-12-31)
+
 ### 🔄 Compatibility
 
 * mne-nodes requires MNE-Python 1.13 or later
