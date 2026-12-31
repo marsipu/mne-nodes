@@ -1556,7 +1556,14 @@ class PipelineItem:
                 continue
             port = input_meta.get(param, {})
             if port.get("all_routes"):
-                args[param] = combine_routes(value, bool(port.get("all_conditions")))
+                # Combining the routes splits the lists of group members.
+                members = RouteResults(
+                    {
+                        route: self._with_recordings(data, self._origins(data))
+                        for route, data in value.items()
+                    }
+                )
+                args[param] = combine_routes(members, bool(port.get("all_conditions")))
             else:
                 routed[param] = value
         if not routed:
