@@ -588,6 +588,12 @@ class ShallowTreeWidget(BaseTree):
         self.model._checked = new_checked
         self._update_checked()
 
+    def uncheck(self, key):
+        """Uncheck a top-level key while preserving checked list reference."""
+        if key in self.model._checked:
+            self.model._checked.remove(key)
+            self._update_checked()
+
     def select_all(self):
         """Check all top-level keys while preserving checked list reference."""
         for key in self.model._data:

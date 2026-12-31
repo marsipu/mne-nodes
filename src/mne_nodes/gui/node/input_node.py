@@ -1,8 +1,9 @@
+from collections import Counter
 from copy import deepcopy
 from functools import partial
 
 from mne_bids import get_bids_path_from_fname
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import QEvent, Qt, Signal
 from qtpy.QtGui import QColor, QIcon, QPainter, QPixmap
 from qtpy.QtWidgets import (
     QCheckBox,
@@ -37,6 +38,7 @@ from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import BaseNode
 from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.gui.widgets.busy_overlay import BusyOverlay
+from mne_nodes.gui.widgets.misc_widgets import ChipList
 from mne_nodes.gui.widgets.recording_selection_widget import (
     RecordingSelectionWidget,
     count_groups,
@@ -138,6 +140,12 @@ class InputWidget(QWidget):
         self.group_layout.addWidget(self.group_cmbx)
         self.group_label = QLabel()
         self.group_layout.addWidget(self.group_label)
+        # The selected groups of all scopes, as the tree shows only one
+        self.group_chips = ChipList()
+        self.group_chips.removeRequested.connect(self._remove_group)
+        self.group_layout.addWidget(self.group_chips)
+        # The number of recordings by the value of each entity
+        self._group_sizes: dict[str, Counter] = {}
 
         run_box = QGroupBox("Run pipeline")
         run_layout = QVBoxLayout(run_box)
@@ -243,8 +251,24 @@ class InputWidget(QWidget):
         """Size the icons to a changed application font."""
         for button in self.dataset_buttons.values():
             button.setIconSize(icon_size(1.3))
+        self.group_chips.arrange()
         for status, symbol in self.status_symbols.items():
             symbol.setPixmap(output_status_icon(status).pixmap(icon_size()))
+
+    def event(self, event: QEvent) -> bool:
+        """Keep the height the contents need, e.g. for selected groups."""
+        result = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest:
+            self._fit_height()
+        return result
+
+    def _fit_height(self) -> None:
+        if self.graphicsProxyWidget() is None:
+            # Its node takes over the preferred size.
+            return
+        height = self.sizeHint().height()
+        if height != self.height():
+            self.resize(self.width(), height)
 
     def _open_dialog(self, method: str, _checked: bool = False) -> None:
         """Open a dialog of the main window for this dataset."""
@@ -268,7 +292,33 @@ class InputWidget(QWidget):
             f"{count_groups(groups) if groups else 'No groups'} selected"
         )
         self.group_label.setToolTip(", ".join(groups))
+        self._show_group_chips()
         return groups
+
+    def _show_group_chips(self, *_args) -> None:
+        """Show the selected groups of all scopes with their number of recordings."""
+        custom = self.ct.get("custom_groups")
+        sizes = self._group_sizes | {
+            "custom": {name: len(items) for name, items in custom.items()}
+        }
+        chips = []
+        for scope, names in self.ct.get("selected_inputs").items():
+            if scope not in self.ct.scopes:
+                continue
+            for name in names:
+                n = sizes.get(scope, {}).get(name, 0)
+                tooltip = f"{n} recording{'' if n == 1 else 's'}, grouped by {scope}"
+                chips.append(((scope, name), f"{scope}: {name} ({n})", tooltip))
+        self.group_chips.set_items(chips)
+
+    def _remove_group(self, group: tuple[str, str]) -> None:
+        """Uncheck a group, also if the tree shows groups of another scope."""
+        scope, name = group
+        if scope == self.group_cmbx.currentText():
+            self.group_tree.uncheck(name)
+            return
+        names = self.ct.get("selected_inputs")[scope]
+        self._selection_changed([n for n in names if n != name], scope)
 
     def update_run_controls(self, enabled: bool, plan: RunPlan) -> None:
         """Preview derivative changes and respect input selection."""
@@ -389,10 +439,15 @@ class InputWidget(QWidget):
             self.tab_widget.removeTab(0)
             if page is not self.group_widget:
                 page.deleteLater()
+        entities = [scope for scope in self.ct.scopes if scope != "custom"]
+        self._group_sizes = {entity: Counter() for entity in entities}
         # Populate lists
         for dt, data in inventory.items():
             checked = self.selected_inputs.setdefault(dt, [])
             recordings = [get_bids_path_from_fname(name) for name in data]
+            if dt in self.ct.raw_types:
+                for entity, sizes in self._group_sizes.items():
+                    sizes.update(getattr(path, entity) for path in recordings)
             # The warning is next to Run, since other tabs can have a selection.
             selector = RecordingSelectionWidget(
                 recordings, checked, expand=True, warn_empty=False
@@ -467,6 +522,7 @@ class InputWidget(QWidget):
         # Always save to the config the latest input selection
         self.group_tree.dataChanged.connect(self.ct.flush)
         self.group_tree.dataChanged.connect(self.ct.refresh_input_outputs)
+        self.group_tree.dataChanged.connect(self._show_group_chips)
         self.group_tree.checkedChanged.connect(
             lambda checked, group_by=group_by: self._selection_changed(
                 checked, group_by
@@ -475,6 +531,8 @@ class InputWidget(QWidget):
         if group_by == "custom":
             self.group_tree.dataChanged.connect(self._mark_members)
             self._mark_members()
+        # The node grows for the selected groups instead of shrinking the tree.
+        self.group_tree.setMinimumHeight(320)
         self.group_layout.insertWidget(1, self.group_tree)
         self._show_groups()
         self.group_widget.update()

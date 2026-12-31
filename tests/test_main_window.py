@@ -662,6 +662,17 @@ def test_input_widget_refresh_uses_current_selection(ct, main_window):
     )
     assert not main_window.viewer.input_node.start_button.isEnabled()
 
+    # Selected groups can be removed, also if the tree shows another kind.
+    ct.set("selected_inputs", {"subject": ["01"], "task": ["test"]})
+    ct.set("group_by", "subject")
+    widget.update_widgets()
+    widget.group_chips.removeRequested.emit(("task", "test"))
+    assert ct.get("selected_inputs")["task"] == []
+    assert ct.get("selected_inputs")["subject"] == ["01"]
+    widget.group_chips.removeRequested.emit(("subject", "01"))
+    assert ct.get("selected_inputs")["subject"] == []
+    assert widget.group_tree.get_checked() == []
+
 
 @pytest.mark.parametrize("tour", [False, True])
 def test_bids_root_switch_replaces_input_dataset_information(
