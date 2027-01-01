@@ -11,6 +11,7 @@ exporting, so the code of each route is written out; conditions can differ
 between recordings, so nodes run per condition in a dict comprehension.
 """
 
+import ast
 import importlib.metadata
 import inspect
 import json
@@ -37,6 +38,7 @@ from mne_nodes.backend.function_calls import call_arguments
 from mne_nodes.backend.function_meta import FIGURES
 from mne_nodes.backend.html_report import REPORT_SUFFIX
 from mne_nodes.backend.io_registry import resolve_function_object
+from mne_nodes.backend.parameter_functions import function_parameters
 from mne_nodes.backend.pipeline_script import DATASET, node_identifier
 from mne_nodes.backend.plot_views import DATA, VIEW, figure_input, receiver_input
 from mne_nodes.backend.report_contents import contents_code
@@ -1196,6 +1198,29 @@ class StandaloneCodeGenerator(CodeGenerator):
             *(f"{key}={value}" for key, value in keywords.items()),
         ]
 
+    def _parameter_function(self, name: str, parameter: str, code: str) -> str:
+        """Write the function of a parameter into the script and return its call.
+
+        It is wrapped, as several nodes may define functions of the same name.
+        """
+        function = f"make_{node_identifier(name)}_{parameter}"
+        definition = next(
+            node.name
+            for node in ast.parse(code).body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+        )
+        try:
+            added = code_function(function, code, [], [definition])
+        except (SyntaxError, ValueError) as error:
+            self._problems.append(
+                f"The function '{parameter}' of '{name}' can't be exported: {error}"
+            )
+        else:
+            # Both runs of a node in several datasets use the same function.
+            if added not in self._node_code:
+                self._node_code.append(added)
+        return f"{function}()"
+
     def _parameters(
         self, name: str, meta: dict, selecting, connected
     ) -> dict[str, str]:
@@ -1216,8 +1241,12 @@ class StandaloneCodeGenerator(CodeGenerator):
             self._problems.append(f"{name}: {error}")
             return {}
         parameters = {**{key: parameters[key] for key, _ in positional}, **keywords}
+        functions = function_parameters(meta, parameters)
         for key, value in parameters.items():
             if key == selecting or (key == VIEW and meta.get("plot_node")):
+                continue
+            if key in functions:
+                code[key] = self._parameter_function(name, key, functions[key])
                 continue
             default = getattr(signature.get(key), "default", inspect.Parameter.empty)
             try:

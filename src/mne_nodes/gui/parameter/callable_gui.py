@@ -1,74 +1,17 @@
-import ast
 from typing import Any
 
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
 
 from mne_nodes.backend.controller import Controller
+from mne_nodes.backend.parameter_functions import (
+    check_function_code,
+    evaluate_function_code,
+)
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.code_editor import CodeEditor
 
 from .param import Param, icon_button, show_preview, value_preview
-
-
-def check_function_code(code: str) -> tuple[str | None, int | None]:
-    """Statically check *code* for exactly one top-level function/class definition.
-
-    This does not execute *code*, it only parses it. Returns a tuple of
-    ``(error_message, lineno)``, both ``None`` if *code* looks valid.
-    """
-    if not code or not code.strip():
-        return "No code entered.", None
-    try:
-        tree = ast.parse(code)
-    except SyntaxError as exc:
-        return f"Syntax error: {exc.msg} (line {exc.lineno})", exc.lineno
-    definitions = [
-        node
-        for node in tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-    ]
-    if not definitions:
-        return "No top-level function or class definition found.", None
-    if len(definitions) > 1:
-        extra = definitions[1]
-        return (
-            f"Only one function/class definition is allowed, found another '{extra.name}' (line {extra.lineno}).",
-            extra.lineno,
-        )
-    return None, None
-
-
-def evaluate_function_code(code: str) -> tuple[Any | None, str | None]:
-    """Execute *code* and return ``(callable_or_None, error_message_or_None)``.
-
-    *code* must define exactly one top-level function or class, which becomes
-    the resulting callable.
-
-    .. warning::
-        This executes *code* with the full Python interpreter. Never call this
-        with untrusted input.
-    """
-    error, _ = check_function_code(code)
-    if error:
-        return None, error
-
-    tree = ast.parse(code)
-    definition_name = next(
-        node.name
-        for node in tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-    )
-    namespace = {}
-    try:
-        exec(compile(tree, "<parameter_code>", "exec"), namespace)  # noqa: S102
-    except Exception as exc:  # noqa: BLE001 - user code can raise anything
-        return None, f"Error while executing code: {exc}"
-
-    func = namespace[definition_name]
-    if not callable(func):
-        return None, f"'{definition_name}' is not callable."
-    return func, None
 
 
 class CallableGui(Param):
