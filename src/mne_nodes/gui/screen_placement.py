@@ -1,6 +1,7 @@
 """Remember the size and position of the main window, also with several displays."""
 
 from qtpy.QtCore import QByteArray, QEvent, QObject, QRect, QSize, QTimer
+from qtpy.QtGui import QScreen
 from qtpy.QtWidgets import QApplication, QWidget
 
 from mne_nodes.backend.settings import Settings
@@ -39,10 +40,9 @@ class ScreenPlacement(QObject):
             QByteArray.fromBase64(geometry.encode())
         ):
             self._set_default()
-        # The size set last by this class and the one chosen by the user
-        self._set_size = self._normal_size()
+        # The size chosen by the user, which the window may not have on a small screen
         self._user_size = QSize(
-            *(settings.get("window_size") or self._set_size.toTuple())
+            *(settings.get("window_size") or self._normal_size().toTuple())
         )
         window.winId()
         window.windowHandle().screenChanged.connect(lambda _: self._timer.start())
@@ -59,10 +59,11 @@ class ScreenPlacement(QObject):
         geometry.moveCenter(available.center())
         self.window.setGeometry(geometry)
 
-    def _available(self) -> QRect:
-        """Return the space for the contents of the window on its screen."""
+    def _available(self, screen: QScreen | None = None) -> QRect:
+        """Return the space for the contents of the window on its or another screen."""
         margins = self.window.windowHandle().frameMargins()
-        return self.window.screen().availableGeometry().marginsRemoved(margins)
+        screen = screen or self.window.screen()
+        return screen.availableGeometry().marginsRemoved(margins)
 
     def _normal_size(self) -> QSize:
         """Return the size of the window while it is not maximized."""
@@ -77,11 +78,19 @@ class ScreenPlacement(QObject):
         )
 
     def _update_user_size(self) -> None:
-        """Notice if the user has resized the window."""
+        """Notice if the user has resized the window.
+
+        A size that fits the window to a screen or fills one is not their choice. The
+        window can have it for a moment while it is moved, maximized or restored.
+        """
         size = self._normal_size()
-        change = size - self._set_size
-        if max(abs(change.width()), abs(change.height())) > _TOLERANCE:
-            self._user_size = self._set_size = size
+        for screen in QApplication.screens():
+            available = self._available(screen).size()
+            for other in (self._user_size.boundedTo(available), available):
+                change = size - other
+                if max(abs(change.width()), abs(change.height())) <= _TOLERANCE:
+                    return
+        self._user_size = size
 
     def adjust(self) -> None:
         """Fit the window to the screen it was moved to, or restore its size."""
@@ -99,7 +108,6 @@ class ScreenPlacement(QObject):
         geometry.moveLeft(max(geometry.left(), available.left()))
         geometry.moveTop(max(geometry.top(), available.top()))
         self.window.setGeometry(geometry)
-        self._set_size = size
 
     def save(self) -> None:
         """Remember the geometry for the next time."""
@@ -110,7 +118,8 @@ class ScreenPlacement(QObject):
         self.settings.set("window_size", list(self._user_size.toTuple()))
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        """Wait while the window is moved."""
-        if event.type() == QEvent.Type.Move and self._timer.isActive():
+        """Wait while the window is moved and fit it when it was maximized."""
+        moved = event.type() == QEvent.Type.Move and self._timer.isActive()
+        if moved or event.type() == QEvent.Type.WindowStateChange:
             self._timer.start()
         return False
