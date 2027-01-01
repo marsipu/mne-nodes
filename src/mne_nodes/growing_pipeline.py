@@ -127,7 +127,9 @@ class GrowingPipeline:
                 key = (create, port, json.dumps(meta))
                 if key not in shared:
                     name = shared[key] = f"data_{len(shared)}"
-                    config[name] = {"inputs": {}, "outputs": {port: meta}}
+                    # Providing a figure is no plot of the plugin.
+                    outputs = {port: meta}
+                    config[name] = {"inputs": {}, "outputs": outputs, "plot": False}
                     code.append(
                         _DATA_FUNCTION.format(
                             name=name, path=str(self._node_data), node=node, port=port
