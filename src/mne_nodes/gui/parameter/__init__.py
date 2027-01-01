@@ -1,5 +1,7 @@
 """Parameter GUI widgets split into dedicated modules."""
 
+from importlib import import_module
+
 from .array_gui import ArrayGui
 from .bool_gui import BoolGui
 from .callable_gui import CallableGui
@@ -57,4 +59,20 @@ __all__ = [
     "convert_dict_to_string",
     "convert_list_to_string",
     "eval_param",
+    "gui_class",
 ]
+
+
+def gui_class(name: str) -> type[Param]:
+    """Return the class of a parameter widget named in a plugin configuration.
+
+    Parameters
+    ----------
+    name : str
+        The name of a class exported here, or ``module:class`` for a widget of a
+        plugin, e.g. ``my_plugin.widgets:FilterGui``.
+    """
+    module, separator, class_name = name.partition(":")
+    if separator:
+        return getattr(import_module(module), class_name)
+    return globals()[name]

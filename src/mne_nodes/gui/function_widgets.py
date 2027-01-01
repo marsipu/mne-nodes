@@ -377,7 +377,7 @@ class IOParameters(BaseDialog):
             return
         meta = deepcopy(self.parameters[name])
         self.kwargs.setdefault(name, meta.get("default"))
-        gui = getattr(parameter, meta.pop("gui"))
+        gui = parameter.gui_class(meta.pop("gui"))
         row = QWidget()
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
@@ -886,6 +886,9 @@ class FunctionImporter(BaseDialog):
         ConditionGui. Options the used gui does not take, e.g. those of a
         replaced combo box or those inferred for another gui, are dropped.
         """
+        if ":" in (config.get("gui") or ""):
+            # A widget of the plugin was chosen on purpose
+            return config
         current = getattr(parameter, config.get("gui") or "", None)
         inferred = getattr(parameter, gui_name or "", None)
         if inferred is None or (
