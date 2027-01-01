@@ -230,10 +230,37 @@ for each release on GitHub:
 
 After a few minutes, the wheel is attached to the release. The workflow
 fails and attaches nothing if the tag doesn't match the version or, in public
-repositories, if a [name](#name-of-the-package) doesn't start with `mne-nodes_`. For projects created with an older
-version of mne-nodes, copy
-[the workflow](https://github.com/marsipu/mne-nodes/blob/main/src/mne_nodes/resources/plugin_release.yml)
-to `.github/workflows/release.yml`.
+repositories, if a [name](#name-of-the-package) doesn't start with `mne-nodes_`.
+
+### Release on PyPI
+
+The same workflow can also upload each release to [PyPI](https://pypi.org), so that
+users can install the plugin by its name. PyPI recognizes the workflow as a
+[trusted publisher](https://docs.pypi.org/trusted-publishers/), so you need no password
+or token on GitHub. Set this up once:
+
+1. [Create an account](https://pypi.org/account/register/) on PyPI, confirm your email
+   address and enable two-factor authentication.
+2. Open [**Publishing**](https://pypi.org/manage/account/publishing/) in your account
+   and add a pending publisher for GitHub:
+
+    | Field | Value |
+    | --- | --- |
+    | PyPI Project Name | The `name` in `pyproject.toml`, e.g. `mne-nodes_example` |
+    | Owner | Your user or organization name on GitHub |
+    | Repository name | The name of the repository, e.g. `mne-nodes_example` |
+    | Workflow name | `release.yml` |
+    | Environment name | `pypi` |
+
+3. In the repository on GitHub, open **Settings > Secrets and variables > Actions >
+   Variables** and add the repository variable `PUBLISH_TO_PYPI` with the value `true`.
+
+From then on, each [release on GitHub](#release-on-github) is also uploaded to PyPI.
+The first upload creates the project there; the name is not reserved before.
+
+!!! warning "Uploads are permanent"
+    Everyone can download the package, also if the repository is private. A version
+    can't be replaced on PyPI, so fix mistakes in a new version.
 
 ### Build a wheel yourself
 
@@ -250,5 +277,5 @@ Before a release, check the name, version, license, and dependencies in
 instead of uv; see [installation](../installation.md). Tools such as FreeSurfer
 are not installed by either package manager and need their own instructions.
 
-mne-nodes never uploads anything. Publishing to GitHub or PyPI is your own
-step with your own tools.
+mne-nodes never uploads anything. Only your own releases on GitHub publish the
+plugin.

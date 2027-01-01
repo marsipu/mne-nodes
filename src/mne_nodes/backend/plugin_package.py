@@ -75,7 +75,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# GitHub workflow that attaches the built plugin to each release
+# GitHub workflow that attaches the built plugin to each release and, if the author
+# enables it, uploads it to PyPI
 RELEASE_WORKFLOW = Path(__file__).parents[1] / "resources" / "plugin_release.yml"
 
 LICENSE_TEMPLATES = {"BSD-3-Clause": BSD_LICENSE, "MIT": MIT_LICENSE}
@@ -599,14 +600,8 @@ Increase the version before each release.
 
 ### PyPI
 
-Use a unique distribution name:
-
-```shell
-uv pip install --python python build twine
-python -m build
-python -m twine check dist/*
-python -m twine upload dist/*
-```
+The same workflow can upload each release to PyPI. Set this up once as described in
+[Release on PyPI](https://marsipu.github.io/mne-nodes/user-guide/sharing.html#release-on-pypi).
 
 Building works from source archives without Git.
 

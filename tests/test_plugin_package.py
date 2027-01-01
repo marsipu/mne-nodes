@@ -11,9 +11,9 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from build import ProjectBuilder
 from packaging.metadata import Metadata
 
+from build import ProjectBuilder
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
@@ -135,7 +135,10 @@ def test_project_metadata_and_resources(tmp_path, package_metadata, license_expr
         == CODE
     )
     workflow = tmp_path / ".github" / "workflows" / "release.yml"
-    assert "gh release upload" in workflow.read_text(encoding="utf-8")
+    workflow_text = workflow.read_text(encoding="utf-8")
+    assert "gh release upload" in workflow_text
+    # Without the author's opt-in, nothing is uploaded to PyPI.
+    assert "if: vars.PUBLISH_TO_PYPI == 'true'" in workflow_text
     assert (
         "Custom license text" in (tmp_path / "LICENSE").read_text()
         if (license_expression == "Apache-2.0")
