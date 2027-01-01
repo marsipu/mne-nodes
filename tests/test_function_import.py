@@ -553,9 +553,15 @@ def test_explicit_package_api_import(
     assert "api_placeholder" not in importer.func_config["Data.shift"]
     importer._validate_api_configs(importer.get_code())
     # A local wrapper replaces the metadata of a placeholder of the same name
-    wrapper = "def scale(raw):\n    return raw\n"
+    # Returns of the same value and early exits count as one, nested functions not
+    wrapper = (
+        "def scale(raw):\n    def helper():\n        return 1\n"
+        "    if raw is None:\n        return\n"
+        "    if raw:\n        return raw\n    return raw\n"
+    )
     importer.analyze_code(wrapper + code.split("\n", 1)[1])
     assert "api_reference" not in importer.func_config["scale"]
+    assert list(importer.func_config["scale"]["outputs"]) == ["raw"]
     importer.analyze_code(code)
     assert importer.func_config["Data.shift"]["api_placeholder"] == (
         "selected_api:Data.*"
