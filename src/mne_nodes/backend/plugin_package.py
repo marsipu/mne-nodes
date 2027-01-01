@@ -81,6 +81,18 @@ RELEASE_WORKFLOW = Path(__file__).parents[1] / "resources" / "plugin_release.yml
 LICENSE_TEMPLATES = {"BSD-3-Clause": BSD_LICENSE, "MIT": MIT_LICENSE}
 
 
+# Names of published plugins and their repositories start with this.
+DISTRIBUTION_PREFIX = "mne-nodes_"
+
+
+def has_distribution_prefix(name: str) -> bool:
+    """Return whether a package is named like a published plugin.
+
+    As on PyPI, hyphens and underscores are the same, e.g. in ``mne-nodes-example``.
+    """
+    return canonicalize_name(name).startswith(canonicalize_name(DISTRIBUTION_PREFIX))
+
+
 def validate_plugin_name(name: str) -> None:
     """Require a portable Python module name."""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or keyword.iskeyword(name):

@@ -25,8 +25,10 @@ jobs:
         run: |
           python -m pip install build packaging
           python -m build
-      - name: Check that the version matches the tag
+      - name: Check the name and the version
         env:
+          PRIVATE: ${{ github.event.repository.private }}
+          REPOSITORY: ${{ github.event.repository.name }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
           python - << 'EOF'
@@ -34,14 +36,21 @@ jobs:
           import sys
           from pathlib import Path
 
-          from packaging.utils import parse_wheel_filename
+          from packaging.utils import canonicalize_name, parse_wheel_filename
           from packaging.version import Version
 
           tag = os.environ["TAG"]
           (wheel,) = Path("dist").glob("*.whl")
-          version = parse_wheel_filename(wheel.name)[1]
+          package, version = parse_wheel_filename(wheel.name)[:2]
           if Version(tag) != version:
               sys.exit(f"::error::The tag is {tag}, but the version is {version}.")
+          # Users find published plugins by this prefix.
+          names = {"package": package, "repository": os.environ["REPOSITORY"]}
+          for kind, name in names.items():
+              if os.environ["PRIVATE"] != "true" and not canonicalize_name(
+                  name
+              ).startswith("mne-nodes-"):
+                  sys.exit(f"::error::The name of the {kind} must start with mne-nodes_.")
           EOF
       - name: Attach the package to the release
         env:

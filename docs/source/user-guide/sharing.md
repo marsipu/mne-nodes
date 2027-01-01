@@ -210,6 +210,15 @@ A package can be shared in these ways:
 | A [GitHub release](#release-on-github) | Downloads the wheel and runs `uv pip install --python python <wheel-file>` |
 | PyPI | Runs `uv pip install --python python <package-name>` |
 
+### Name of the package
+
+If you publish a plugin on GitHub or PyPI, the names of its package and repository must
+start with `mne-nodes_`, e.g. `mne-nodes_example`, so that users recognize and find it.
+**Make Package...** suggests such a name. PyPI treats `mne-nodes-example` as the same
+name, so both are accepted. In mne-nodes, only the short name of the plugin is shown.
+
+Plugins you don't publish can have any name.
+
 ### Release on GitHub
 
 The project contains a workflow, `.github/workflows/release.yml`, that builds the plugin
@@ -219,8 +228,9 @@ for each release on GitHub:
 2. [Create a release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
    with the version as its tag, e.g. `v0.1.0`.
 
-After a few minutes, the wheel is attached to the release. If the tag doesn't match the
-version, the workflow fails and attaches nothing. For projects created with an older
+After a few minutes, the wheel is attached to the release. The workflow
+fails and attaches nothing if the tag doesn't match the version or, in public
+repositories, if a [name](#name-of-the-package) doesn't start with `mne-nodes_`. For projects created with an older
 version of mne-nodes, copy
 [the workflow](https://github.com/marsipu/mne-nodes/blob/main/src/mne_nodes/resources/plugin_release.yml)
 to `.github/workflows/release.yml`.

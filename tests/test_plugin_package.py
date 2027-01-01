@@ -27,6 +27,7 @@ from mne_nodes.backend.plugin_package import (
     create_plugin_package,
     find_plugin_config,
     get_plugin_source,
+    has_distribution_prefix,
     missing_plugin_requirements,
 )
 
@@ -89,6 +90,20 @@ def test_invalid_metadata_does_not_create_files(tmp_path, package_metadata, chan
             replace(package_metadata, **changes),
         )
     assert set(tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("mne-nodes_example", True),
+        ("MNE_Nodes-example", True),
+        ("mne-nodes", False),
+        ("mne-nodesexample", False),
+        ("example_mne-nodes_example", False),
+    ],
+)
+def test_distribution_prefix(name, expected):
+    assert has_distribution_prefix(name) is expected
 
 
 @pytest.mark.parametrize("license_expression", ["BSD-3-Clause", "MIT", "Apache-2.0"])
