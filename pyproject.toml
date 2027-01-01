@@ -72,6 +72,7 @@ test = [
     "hatchling>=1.27",
     # Test runner, Qt integration, and progress output used in tests.
     "pytest",
+    "pytest-cov>=7",
     "pytest-qt",
     "tqdm",
     # Code quality tools.
@@ -199,3 +200,18 @@ log_cli = true
 log_cli_level = "INFO"
 # Print the stack of a test that hangs, e.g. on a CI run without visible output.
 faulthandler_timeout = 300
+
+# Measured with "pytest --cov"
+[tool.coverage.run]
+source_pkgs = ["mne_nodes"]
+branch = true
+# Pipelines run in processes of their own.
+patch = ["subprocess"]
+
+[tool.coverage.paths]
+# Show the files of an installed package like those of the checkout.
+source = ["src/mne_nodes", "*/site-packages/mne_nodes"]
+
+[tool.coverage.report]
+skip_empty = true
+exclude_also = ["if TYPE_CHECKING:"]

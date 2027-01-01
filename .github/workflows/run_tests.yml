@@ -37,6 +37,11 @@ jobs:
         include:
           - os: ubuntu
             python: '3.11'
+          # Show the test coverage in the summary of the run. Before Python 3.14,
+          # code in Qt threads is not measured.
+          - os: ubuntu
+            python: '3.14'
+            coverage: true
     name: Run tests on ${{ matrix.os }} - ${{matrix.python}}
     runs-on: ${{ matrix.os }}-latest
     # A full run takes a few minutes; fail a hanging run early instead of after 6 h.
@@ -70,5 +75,5 @@ jobs:
           uv pip install --system --python "${{ steps.python.outputs.python-path }}" -v ".[test]"
       - name: Show system information
         run: mne sys_info
-      - run: python -m pytest
+      - run: python -m pytest ${{ matrix.coverage && '--cov --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"' || '' }}
         name: Run Tests -v
