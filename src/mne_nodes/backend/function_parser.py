@@ -8,9 +8,12 @@ function/class docstrings (e.g. mne-nodes_mne).
 import inspect
 import re
 from ast import literal_eval
+from collections.abc import Sequence
 from copy import deepcopy
 from types import NoneType, UnionType
-from typing import Any, Union, get_args, get_origin
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
+
+from numpy.typing import ArrayLike
 
 # BIDSPath suffix for well-known MNE object/port types.
 OBJECT_SUFFIXES = {
@@ -107,6 +110,7 @@ def _build_default_type_guis():
         ArrayGui,
         BoolGui,
         CallableGui,
+        CheckListGui,
         ColorGui,
         ColormapGui,
         ComboGui,
@@ -136,6 +140,7 @@ def _build_default_type_guis():
         "tuple": TupleGui,
         "dual_tuple": DualTupleGui,
         "combo": ComboGui,
+        "checklist": CheckListGui,
         "path": PathGui,
         "slice": SliceGui,
         "DataFrame": DataFrameGui,
@@ -234,17 +239,172 @@ def strip_shape_annotations(text):
     return "".join(result)
 
 
-def split_type_hint(annotation):
-    """Split a runtime type annotation into type names and a none flag.
+def parse_type_hint(hint: Any) -> dict[str, Any]:
+    """Parse a type hint like ``parse_docstring_type`` parses a documented type.
 
-    Handles both `X | Y` (`UnionType`) and `typing.Union[X, Y]` annotations,
-    as well as plain types. Returns `(type_names, none_select)`.
+    Types without a widget are left out. Limits and the options of several choices are
+    in ``type_kwargs``, the arguments of the widgets by type.
     """
-    if type(annotation) is UnionType or get_origin(annotation) is Union:
-        args = get_args(annotation)
-        types = [arg.__name__ for arg in args if arg is not NoneType]
-        return types or ["str"], NoneType in args
-    return [annotation.__name__], annotation is NoneType
+    parsed = {
+        "types": [],
+        "options": [],
+        "array_dtypes": {},
+        "is_dual_tuple": False,
+        "none_select": False,
+        "type_kwargs": {},
+    }
+    _add_type_hint(hint, parsed)
+    parsed["types"] = list(dict.fromkeys(parsed["types"]))
+    parsed["options"] = list(dict.fromkeys(parsed["options"]))
+    if parsed["options"]:
+        parsed["types"].append("combo")
+    if {"path", "str"} <= set(parsed["types"]):
+        # Paths can usually be given as strings, too
+        parsed["types"].remove("str")
+    return parsed
+
+
+def _add_type_hint(hint: Any, parsed: dict[str, Any]) -> None:
+    """Add the types a type hint accepts to the result of ``parse_type_hint``."""
+    types, origin, args = parsed["types"], get_origin(hint), get_args(hint)
+    if hint is None or hint is NoneType:
+        parsed["none_select"] = True
+    elif hint == ArrayLike:
+        types.append("array")
+    elif origin in (Union, UnionType):
+        for arg in args:
+            _add_type_hint(arg, parsed)
+    elif origin is Annotated:
+        _add_type_hint(args[0], parsed)
+        if args[0] in (int, float):
+            limits = {}
+            for extra in args[1:]:
+                # E.g. of annotated-types. Exclusive limits are included, as the next
+                # number is unknown.
+                for name, keys in (
+                    ("min_val", ("ge", "gt")),
+                    ("max_val", ("le", "lt")),
+                ):
+                    for key in keys:
+                        if (limit := getattr(extra, key, None)) is not None:
+                            limits[name] = limit
+            if limits:
+                parsed["type_kwargs"][args[0].__name__] = limits
+    elif origin is Literal:
+        for value in args:
+            if isinstance(value, str):
+                parsed["options"].append(value)
+            else:
+                _add_type_hint(type(value), parsed)
+    elif origin is tuple:
+        types.append("tuple")
+        parsed["is_dual_tuple"] = len(args) == 2 and all(
+            {*(get_args(arg) or (arg,))} <= {int, float, NoneType} for arg in args
+        )
+    elif (
+        inspect.isclass(origin)
+        and issubclass(origin, Sequence)
+        and args
+        and get_origin(args[0]) is Literal
+    ):
+        types.append("checklist")
+        parsed["type_kwargs"]["checklist"] = {"options": list(get_args(args[0]))}
+    else:
+        name = getattr(origin or hint, "__name__", None)
+        kind = _normalize_type(name)[0] if name else None
+        if kind in _get_default_type_guis() and kind != "object":
+            types.append(kind)
+
+
+def hint_config(
+    hint: Any, replace: dict[str, str | None] | None = None
+) -> dict[str, Any] | None:
+    """Return the widget for the values of a type hint, as in a plugin configuration.
+
+    Parameters
+    ----------
+    hint : Any
+        The type hint, e.g. ``float | None`` or ``Literal["mean", "median"]``.
+    replace : dict | None
+        Types to offer another widget for, e.g. ``{"array": "list"}``, or None to leave
+        them out.
+
+    Returns
+    -------
+    config : dict | None
+        The name of the widget as ``gui`` and its arguments, without a default value.
+        None if there is no widget for the type.
+    """
+    parsed = parse_type_hint(hint)
+    replaced = [(replace or {}).get(name, name) for name in parsed["types"]]
+    types = [name for name in dict.fromkeys(replaced) if name is not None]
+    if not types:
+        return None
+    config = parameter_config(types, parsed, inspect.Parameter.empty)
+    del config["default"]
+    return {**config, "none_select": parsed["none_select"]}
+
+
+def parameter_config(
+    types: list[str], parsed: dict[str, Any], default: Any, none_select: bool = False
+) -> dict[str, Any]:
+    """Return the configuration of the widget of a parameter.
+
+    Parameters
+    ----------
+    types : list of str
+        The types the widget should offer.
+    parsed : dict
+        The result of ``parse_docstring_type`` or ``parse_type_hint``.
+    default : Any
+        The default value, or ``inspect.Parameter.empty``.
+    none_select : bool
+        Whether None is possible, also if the parsed type doesn't tell it.
+    """
+    default_type_guis = _get_default_type_guis()
+    options = parsed["options"]
+    none_select = none_select or parsed["none_select"] or default is None
+    # get rid of empty default
+    if default is inspect.Parameter.empty:
+        default = None if none_select else TYPE_DEFAULTS.get(types[0], None)
+        if types == ["combo"] and not none_select:
+            default = options[0]
+        none_select = default is None or none_select
+    # Widgets for strings with suggestions also hold other strings.
+    types = list(types)
+    kwargs = {}
+    suggestions = next((t for t in ("colormap", "combo") if t in types), None)
+    if suggestions is not None:
+        if options:
+            kwargs["options"] = options
+        if suggestions == "combo" and "str" in types:
+            kwargs["editable"] = True
+        if (
+            suggestions == "combo"
+            and isinstance(default, str)
+            and default not in options
+        ):
+            kwargs["options"] = [default, *options]
+        drop = {"str", "combo", "colormap"} - {suggestions}
+        types = [t for t in types if t not in drop]
+    default, types = reconcile_default_type(default, types)
+    type_kwargs = {**parsed.get("type_kwargs", {})}
+    if kwargs:
+        type_kwargs[suggestions] = kwargs
+    for arr_type, dtype in parsed["array_dtypes"].items():
+        if arr_type in types:
+            type_kwargs[arr_type] = {"dtype": dtype}
+    if len(types) > 1:
+        config = {"types": types, "gui": "MultiTypeGui"}
+        if type_kwargs:
+            config["type_kwargs"] = type_kwargs
+    else:
+        gui_class = default_type_guis[types[0]]
+        if types[0] == "tuple" and parsed["is_dual_tuple"]:
+            gui_class = default_type_guis["dual_tuple"]
+        config = {"gui": gui_class.__name__, **type_kwargs.get(types[0], {})}
+    config.update({"default": default, "none_select": none_select})
+    return config
 
 
 def reconcile_default_type(default, types):
@@ -271,6 +431,8 @@ def reconcile_default_type(default, types):
             *types
         }:
             pass  # These widgets hold strings
+        elif isinstance(default, list) and "checklist" in types:
+            pass
         else:
             types = [*types, type(default).__name__]
     if callable(default) and not isinstance(default, type):

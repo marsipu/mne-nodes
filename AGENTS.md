@@ -25,8 +25,8 @@ MNE-Python.
   functionality. Keep in mind that dialogs may open from the mne-nodes window.
 - Keep backwards compatibility for what users and plugins depend on: pipeline
   files, plugin configurations, the plugin interface (entry points, how plugin
-  functions are called, `Condition`) and the names of saved derivatives. Read
-  older files by filling in defaults or migrating them on load instead of
+  functions are called, `Condition`), the widgets in `mne_nodes.widgets` and the
+  names of saved derivatives. Read older files by filling in defaults or migrating them on load instead of
   rejecting them, and never write over a file that could not be read. If a
   break is unavoidable, ask the maintainer first and note it in the changelog
   (see Changelog). Internal modules, classes and signals may change freely.

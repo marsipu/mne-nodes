@@ -362,6 +362,7 @@ QFrame#chip {
 }
 QFrame#chip QToolButton { padding: 0px; }
 QLabel#sectionTitle { font-weight: 600; padding: 2px 0px; }
+QFrame#rowSeparator { background: $border; max-height: 1px; min-height: 1px; border: none; }
 QToolTip {
     background: $surface_alt; color: $text; border: 1px solid $border;
     border-radius: 4px; padding: 4px 6px;

@@ -1,9 +1,9 @@
+import html
 from copy import deepcopy
 
 from qtpy.QtCore import QPointF, QSizeF, Qt, QUrl
 from qtpy.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen, QPolygonF
 from qtpy.QtWidgets import (
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -19,8 +19,10 @@ from mne_nodes.backend.exception_handling import get_exception_tuple
 from mne_nodes.backend.function_meta import (
     FIGURES,
     figure_outputs,
+    first_sentence,
     is_subjects_dir,
     offers_figures,
+    plain_text,
 )
 from mne_nodes.backend.joint_datasets import JointController
 from mne_nodes.backend.package_utils import unload_source_modules
@@ -28,11 +30,11 @@ from mne_nodes.backend.pipeline_script import DATASET
 from mne_nodes.backend.plot_views import VIEW
 from mne_nodes.backend.plugin_package import get_plugin_source
 from mne_nodes.backend.run_levels import GROUP_LEVELS
+from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_style_property, theme_color, theme_window
-from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import (
     BaseNode,
@@ -46,6 +48,11 @@ from mne_nodes.gui.node.node_defaults import defaults
 from mne_nodes.gui.node.pipes import parallel_paths
 from mne_nodes.gui.parameter.condition_gui import ConditionGui
 from mne_nodes.gui.parameter.param import align_titles
+from mne_nodes.gui.parameter.parameter_form import (
+    FormParameter,
+    ParameterForm,
+    ParameterSource,
+)
 from mne_nodes.gui.widget_registry import dialog_parent
 
 # Nodes showing more parameters scroll them, at most this high.
@@ -104,6 +111,43 @@ def _further_parameters(ct, node_name: str, parameters: dict) -> list[str]:
     return hidden if len(hidden) > 1 else []
 
 
+def _shown_parameters(ct, node_name: str) -> dict[str, dict]:
+    """Return the configurations of the parameters a node shows by name."""
+    func_meta = ct.get_function_meta(node_name)
+    parameters = {}
+    for param_name, param_kwargs in func_meta["parameters"].items():
+        if is_subjects_dir(param_name):
+            # Set for the dataset in the BIDS menu
+            continue
+        if param_name == "overwrite" and ct.writes_subject_files(node_name):
+            # Replaced by the overwrite button of the node
+            continue
+        if param_name == VIEW and func_meta.get("plot_node"):
+            # Chosen at the top of the node
+            continue
+        parameters[param_name] = param_kwargs
+    return parameters
+
+
+def _create_parameter_gui(
+    ct, node_name: str, name: str, config: dict, available_conditions, **kwargs
+):
+    """Create the widget of a parameter of a node."""
+    from mne_nodes.gui import parameter
+
+    config = {**deepcopy(config), **kwargs, "groupbox_layout": False}
+    # An input can replace the parameter, see PlotNode.
+    config.pop("replaced_by", None)
+    config.pop("advanced", None)
+    config["description"] = ct.get_description(node_name, name)
+    gui_class = parameter.gui_class(config.pop("gui"))
+    # Importantly use the node name here to include the index suffix
+    gui = gui_class(data=ct, name=name, function_name=node_name, **config)
+    if isinstance(gui, ConditionGui):
+        gui.available_conditions = available_conditions
+    return gui
+
+
 def create_parameter_panel(
     ct, node_name, on_changed, scroll=True, available_conditions=None
 ):
@@ -132,42 +176,18 @@ def create_parameter_panel(
     frames : dict
         The rows of the parameters by name, marked when changed.
     """
-    from mne_nodes.gui import parameter
-
-    func_meta = ct.get_function_meta(node_name)
     content = QWidget()
     content.setObjectName("parameterPanel")
     layout = QVBoxLayout(content)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(2)
     guis, frames = {}, {}
-    parameters = {}
-    for param_name, param_kwargs in func_meta["parameters"].items():
-        if is_subjects_dir(param_name):
-            # Set for the dataset in the BIDS menu
-            continue
-        if param_name == "overwrite" and ct.writes_subject_files(node_name):
-            # Replaced by the overwrite button of the node
-            continue
-        if param_name == VIEW and func_meta.get("plot_node"):
-            # Chosen at the top of the node
-            continue
-        parameters[param_name] = param_kwargs
+    parameters = _shown_parameters(ct, node_name)
     hidden = _further_parameters(ct, node_name, parameters)
     for param_name, param_kwargs in parameters.items():
-        param_kwargs = deepcopy(param_kwargs)
-        # An input can replace the parameter, see PlotNode.
-        param_kwargs.pop("replaced_by", None)
-        param_kwargs.pop("advanced", None)
-        param_kwargs["groupbox_layout"] = False
-        param_kwargs["description"] = ct.get_description(node_name, param_name)
-        gui = parameter.gui_class(param_kwargs.pop("gui"))
-        # Importantly use the node name here to include the index suffix
-        parameter_gui = gui(
-            data=ct, name=param_name, function_name=node_name, **param_kwargs
+        parameter_gui = _create_parameter_gui(
+            ct, node_name, param_name, param_kwargs, available_conditions
         )
-        if isinstance(parameter_gui, parameter.ConditionGui):
-            parameter_gui.available_conditions = available_conditions
         frame = QFrame()
         frame.setObjectName("parameterRow")
         frame_layout = QVBoxLayout(frame)
@@ -180,7 +200,7 @@ def create_parameter_panel(
         parameter_gui.paramChanged.connect(
             lambda _value, name=param_name: on_changed(name)
         )
-    parameter.align_titles(guis.values())
+    align_titles(guis.values())
     scroll = scroll and len(guis) > _SCROLL_PARAMETERS
     if not scroll and not hidden:
         return content, guis, frames
@@ -220,48 +240,92 @@ def port_tooltip(port_meta: dict) -> str:
     return f"{types} (optional)" if types and port_meta.get("optional") else types
 
 
-class ParameterDialog(QDialog):
-    """Edit the parameters of a node in a window, e.g. for compact nodes."""
+class NodeParameters(ParameterSource):
+    """The parameters of a node, which are stored in the controller."""
+
+    def __init__(self, node):
+        self.node = node
+        super().__init__(node.ct, _shown_parameters(node.ct, node.name))
+
+    def form_parameters(self) -> list[FormParameter]:
+        """Return the parameters with their descriptions."""
+        parameters = []
+        for name, config in self.configs.items():
+            description = self.data.get_description(self.node.name, name)
+            summary = first_sentence(description)
+            if plain_text(description) == summary:
+                # There is nothing more to show
+                description = ""
+            elif not Qt.mightBeRichText(description):
+                description = html.escape(description)
+            parameters.append(
+                FormParameter(
+                    name,
+                    summary=html.escape(summary),
+                    description=description,
+                    title=config.get("alias") or "",
+                )
+            )
+        return parameters
+
+    def create_field(self, name: str) -> QWidget:
+        """Return the same widget as in the node, without a title."""
+        return _create_parameter_gui(
+            self.data,
+            self.node.name,
+            name,
+            self.configs[name],
+            self.node.shown_conditions,
+            show_title=False,
+        )
+
+    def is_changed(self, name: str) -> bool:
+        """Whether a value differs from the default."""
+        value = self.data.parameter(name, self.node.name)
+        return repr(value) != repr(self.data.get_default(name, self.node.name))
+
+    def reset(self, name: str) -> None:
+        """Use the default value again."""
+        default = self.data.get_default(name, self.node.name)
+        self.data.set_parameter(name, default, self.node.name)
+
+
+class ParameterDialog(BaseDialog):
+    """Edit the parameters of a node in a window with their descriptions."""
 
     def __init__(self, node):
         super().__init__(dialog_parent())
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(f"Parameters of {node.name}")
         self.node = node
-        content, self.guis, self.frames = create_parameter_panel(
-            node.ct,
-            node.name,
-            self._parameter_changed,
-            scroll=False,
-            available_conditions=node.shown_conditions,
-        )
-        for name, frame in self.frames.items():
-            _set_changed(frame, bool(node.parameter_frames[name].property("changed")))
-            frame.setEnabled(node.parameter_frames[name].isEnabled())
-        scroll_area = QScrollArea()
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setWidget(content)
+        source = NodeParameters(node)
+        self.form = ParameterForm(source.form_parameters(), source)
+        self.form.parameterChanged.connect(self._parameter_changed)
+        self.form.pageChanged.connect(self._mark_rows)
+        self._mark_rows()
         layout = QVBoxLayout(self)
-        layout.addWidget(scroll_area)
-        add_close_button(self, layout)
+        layout.addWidget(self.form)
 
-    def sizeHint(self):
-        hint = super().sizeHint()
-        content = self.findChild(QScrollArea).widget().sizeHint()
-        hint.setWidth(max(hint.width(), content.width() + 48))
-        hint.setHeight(max(hint.height(), content.height() + 80))
-        return hint
+    @property
+    def frames(self) -> dict[str, QFrame]:
+        """The shown rows by parameter."""
+        return self.form.rows
 
-    def showEvent(self, event):
-        """Open at the size of the parameters, at most as large as allowed."""
-        self.resize(fit_to_window(self))
-        super().showEvent(event)
+    @property
+    def guis(self) -> dict[str, QWidget]:
+        """The shown parameter widgets by parameter."""
+        return {name: row.field for name, row in self.form.rows.items()}
+
+    def _mark_rows(self):
+        """Show which parameters have changed since the last run or are connected."""
+        for name, frame in self.frames.items():
+            node_frame = self.node.parameter_frames[name]
+            _set_changed(frame, bool(node_frame.property("changed")))
+            frame.setEnabled(node_frame.isEnabled())
 
     def _parameter_changed(self, name):
         # Show the new value also in the node, which marks it to rerun.
-        node_gui = self.node.parameter_guis[name]
-        node_gui.read_param()
-        node_gui._update_gui()
+        self.node.parameter_guis[name].reload_param()
         self.node._parameter_changed(name)
 
 

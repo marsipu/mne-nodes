@@ -1,5 +1,8 @@
 # Widgets, references, and lifetime
 
+This page is about the widgets inside mne-nodes. Plugins and other applications use those in
+[`mne_nodes.widgets`](developer_widgets.md), whose interface must stay compatible.
+
 ## Model-backed Base widgets
 
 `gui.widgets.base.Base` combines a model, a view, and value-oriented signals:

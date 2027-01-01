@@ -269,7 +269,8 @@ value of its own.
 
 For a clearer overview of large pipelines, choose **View > Compact Nodes**
 (`Ctrl+Shift+P`). Nodes then show a gear button in their upper-right
-corner instead of their parameters, which opens the parameters in a window.
+corner instead of their parameters, which opens the parameters with their
+descriptions in a window.
 Input nodes hide the selection of recordings and the options for running. To hide or
 show one of them, click **Selection** or **Options** in the node. The titles of
 hidden sections tell what is selected. This is saved with the pipeline.

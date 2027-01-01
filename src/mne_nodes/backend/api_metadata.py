@@ -19,16 +19,14 @@ import docstring_parser
 
 from mne_nodes.backend.data_types import ANY, CLASS_TYPES, NAMED_TYPES, list_type
 from mne_nodes.backend.function_parser import DEFAULT_TYPE_GUIS as default_type_guis
-from mne_nodes.backend.function_parser import TYPE_DEFAULTS as type_defaults
 from mne_nodes.backend.function_parser import (
+    parameter_config,
     parse_docstring_type,
-    reconcile_default_type,
     split_top_level,
     strip_shape_annotations,
 )
 from mne_nodes.backend.io import TypedJSONEncoder
 from mne_nodes.backend.io_registry import io_port_names
-from mne_nodes.gui.parameter import DualTupleGui
 from mne_nodes.logger import logger
 
 # Names of the generated pipeline script that outputs must not overwrite
@@ -284,7 +282,7 @@ class ApiMetadataBuilder:
             # Other values, e.g. a class, can't be set in mne-nodes.
             return
         if types:
-            obj_config["parameters"][param.arg_name] = self._parameter_config(
+            obj_config["parameters"][param.arg_name] = parameter_config(
                 types, parsed, default, none_select=port is not None and not optional
             )
 
@@ -431,56 +429,6 @@ class ApiMetadataBuilder:
             return plain and (classes or bool(self._named_types(name, parsed)))
 
         return [t for t in types if not is_data(t)]
-
-    def _parameter_config(
-        self,
-        types: list[str],
-        parsed: dict[str, Any],
-        default: Any,
-        none_select: bool = False,
-    ) -> dict[str, Any]:
-        """Return the metadata of the widget of a parameter."""
-        options = parsed["options"]
-        none_select = none_select or parsed["none_select"] or default is None
-        # get rid of empty default
-        if default is inspect.Parameter.empty:
-            default = None if none_select else type_defaults.get(types[0], None)
-            if types == ["combo"] and not none_select:
-                default = options[0]
-            none_select = default is None or none_select
-        # Widgets for strings with suggestions also hold other strings.
-        types = list(types)
-        kwargs = {}
-        suggestions = next((t for t in ("colormap", "combo") if t in types), None)
-        if suggestions is not None:
-            if options:
-                kwargs["options"] = options
-            if suggestions == "combo" and "str" in types:
-                kwargs["editable"] = True
-            if (
-                suggestions == "combo"
-                and isinstance(default, str)
-                and default not in options
-            ):
-                kwargs["options"] = [default, *options]
-            drop = {"str", "combo", "colormap"} - {suggestions}
-            types = [t for t in types if t not in drop]
-        default, types = reconcile_default_type(default, types)
-        type_kwargs = {suggestions: kwargs} if kwargs else {}
-        for arr_type, dtype in parsed["array_dtypes"].items():
-            if arr_type in types:
-                type_kwargs[arr_type] = {"dtype": dtype}
-        if len(types) > 1:
-            config = {"types": types, "gui": "MultiTypeGui"}
-            if type_kwargs:
-                config["type_kwargs"] = type_kwargs
-        else:
-            gui_class = default_type_guis[types[0]]
-            if types[0] == "tuple" and parsed["is_dual_tuple"]:
-                gui_class = DualTupleGui
-            config = {"gui": gui_class.__name__, **type_kwargs.get(types[0], {})}
-        config.update({"default": default, "none_select": none_select})
-        return config
 
     def _class_output(self, name: str) -> dict[str, Any]:
         """Return the output of a class, which is an instance of it."""

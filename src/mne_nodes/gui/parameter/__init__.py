@@ -21,6 +21,7 @@ from .label_gui import LabelDialog, LabelGui
 from .list_gui import ListGui
 from .multitype_gui import MultiTypeGui
 from .param import Param, align_titles
+from .parameter_form import FormParameter, ParameterForm, ParameterSource
 from .path_gui import PathGui
 from .slice_gui import SliceGui
 from .slider_gui import SliderGui
@@ -44,12 +45,15 @@ __all__ = [
     "DictGui",
     "DualTupleGui",
     "FloatGui",
+    "FormParameter",
     "IntGui",
     "LabelDialog",
     "LabelGui",
     "ListGui",
     "MultiTypeGui",
     "Param",
+    "ParameterForm",
+    "ParameterSource",
     "PathGui",
     "SliceGui",
     "SliderGui",

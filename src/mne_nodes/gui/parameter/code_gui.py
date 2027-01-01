@@ -12,6 +12,7 @@ class CodeGui(Param):
     """Parameter GUI for Python code, which is stored as text and not run."""
 
     data_type = str
+    wide = True
 
     def __init__(self, **kwargs: Any):
         super().__init__(**{**kwargs, "show_title": False})

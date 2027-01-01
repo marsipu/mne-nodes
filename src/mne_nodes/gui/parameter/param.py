@@ -105,6 +105,13 @@ def icon_button(icon: str, tooltip: str, slot=None) -> QToolButton:
     return button
 
 
+def keep_space(widget: QWidget, keep: bool = True) -> None:
+    """Keep the space of a hidden widget, so that those around it stay aligned."""
+    policy = widget.sizePolicy()
+    policy.setRetainSizeWhenHidden(keep)
+    widget.setSizePolicy(policy)
+
+
 def mark_none(widget: QWidget, none: bool) -> None:
     """Draw the text of *widget* muted while it shows ``None``."""
     widget.setProperty("none", none)
@@ -179,6 +186,8 @@ class Param(QWidget):
     #: a None-checkbox. Such widgets implement :meth:`_set_widget_none` and
     #: return ``None`` from :meth:`_get_widget_value` for an empty field.
     inline_none = False
+    #: Whether the widget needs a row of its own in a :class:`ParameterForm`.
+    wide = False
     paramChanged = Signal(object)
     #: Emitted with True before and False after the widget changes its size, e.g.
     #: when it shows an editor, so that nodes can adapt.
@@ -334,9 +343,7 @@ class Param(QWidget):
             "clear", "Set to None", lambda: self.set_param(None)
         )
         # Keep the space, so that fields of a column stay as wide with None.
-        policy = self.clear_bt.sizePolicy()
-        policy.setRetainSizeWhenHidden(self._inline_none())
-        self.clear_bt.setSizePolicy(policy)
+        keep_space(self.clear_bt, self._inline_none())
         self.clear_bt.setVisible(False)
         return self.clear_bt
 
@@ -367,7 +374,7 @@ class Param(QWidget):
         """Load and validate the value stored under *name* in the data source."""
         if isinstance(self.data, Controller):
             value = self.data.parameter(name, function_name=self.function_name)
-        elif isinstance(self.data, (dict, Settings)):
+        elif isinstance(self.data, (MutableMapping, Settings)):
             value = self.data.get(name, self.default)
         else:
             logger.warning(
@@ -409,7 +416,7 @@ class Param(QWidget):
         """Persist *value* under *name* in the data source."""
         if isinstance(self.data, Controller):
             self.data.set_parameter(name, value, function_name=self.function_name)
-        elif isinstance(self.data, dict):
+        elif isinstance(self.data, MutableMapping):
             self.data[name] = value
         elif isinstance(self.data, Settings):
             self.data.set(name, value)
@@ -418,7 +425,7 @@ class Param(QWidget):
         """Return whether *key* exists in the data source."""
         if isinstance(self.data, Controller):
             return self.data.has_parameter(key, self.function_name)
-        if isinstance(self.data, dict):
+        if isinstance(self.data, MutableMapping):
             return key in self.data
         if isinstance(self.data, Settings):
             return key in self.data

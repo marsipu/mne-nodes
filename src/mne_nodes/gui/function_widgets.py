@@ -11,7 +11,8 @@ from os import PathLike
 from os.path import isfile
 from pathlib import Path
 from textwrap import dedent
-from typing import get_type_hints
+from types import NoneType
+from typing import get_args, get_type_hints
 
 import docstring_parser
 from qtpy.QtCore import Qt, QTimer
@@ -48,8 +49,8 @@ from mne_nodes.backend.function_meta import (
 )
 from mne_nodes.backend.function_parser import (
     DEFAULT_TYPE_GUIS,
+    hint_config,
     parse_docstring_type,
-    split_type_hint,
 )
 from mne_nodes.backend.io import TypedJSONEncoder, type_json_hook
 from mne_nodes.backend.io_registry import (
@@ -459,21 +460,23 @@ class ParameterConfiguration(BaseDialog):
         if param["annotation"] is inspect.Parameter.empty:
             logger.warning(f"No type annotation for parameter '{name}'. Skipping.")
             return None
-        types, none_select = split_type_hint(param["annotation"])
-        gui_type = types[0]
-        if gui_type == "Sequence":
-            gui_type = "list"
+        annotation = param["annotation"]
+        # E.g. the default value, which can have any type
+        config = hint_config(annotation) or {
+            "gui": "MultiTypeGui",
+            "none_select": NoneType in get_args(annotation),
+        }
+        gui = parameter.gui_class(config.pop("gui"))
         default = param["default"]
         if default is inspect.Parameter.empty:
-            default = [] if gui_type == "list" else None
-        gui = default_type_guis.get(gui_type, MultiTypeGui)(
+            default = [] if gui is ListGui else None
+        return gui(
             data=self.config,
             name=name,
             default=default,
-            none_select=none_select,
             groupbox_layout=False,
+            **config,
         )
-        return gui
 
     def update_gui_config(self, gui_name):
         self.config["gui"] = gui_name
@@ -1193,16 +1196,13 @@ class FunctionImporter(BaseDialog):
                     param_config[p]["description"] = doc_param.description or ""
 
                 gui_name = None
-                if p in type_hints:
-                    # Type-hints from the function if exec allowed
-                    types, none_select = split_type_hint(type_hints[p])
-                    if none_select:
+                # Type-hints from the function if exec allowed
+                hinted = hint_config(type_hints[p]) if p in type_hints else None
+                if hinted is not None:
+                    gui_name = hinted.pop("gui")
+                    if hinted.pop("none_select"):
                         param_config[p]["none_select"] = True
-                    if len(types) > 1:
-                        gui_name = MultiTypeGui.__name__
-                        param_config[p]["types"] = types
-                    else:
-                        gui_name = default_type_guis[types[0]].__name__
+                    param_config[p].update(hinted)
                 elif doc_param is not None and doc_param.type_name:
                     # Fall back to the type documented in the docstring
                     parsed = parse_docstring_type(doc_param.type_name)

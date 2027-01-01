@@ -5,6 +5,7 @@ below. Descriptions can be omitted as well, since they are read from the
 function's docstring when they are needed.
 """
 
+import html
 import inspect
 import io
 import re
@@ -29,6 +30,8 @@ PARAMETER_DEFAULTS = {"none_select": False}
 _SUBJECTS_DIR = re.compile(
     r"(fs_?|freesurfer_?)?subjects_?(dir|directory|folder|path|root)", re.IGNORECASE
 )
+# The end of a sentence, but not of e.g. and similar
+_SENTENCE_END = re.compile(r"(?<!e\.g)(?<!i\.e)(?<!etc)(?<!cf)\.(?=\s+[^a-z]|$)")
 # Raise it, with a migration on loading, when older plugin configs need one.
 PLUGIN_FORMAT_VERSION = 1
 
@@ -247,6 +250,19 @@ def docstring_overview(obj: Any) -> str:
     role = re.compile(r":[\w:]+:`~?([^`<]+?)(?:\s*<[^`]*>)?`")
     texts = [role.sub(r"``\1``", text) for text in texts if text]
     return "".join(rst_to_qt_rich_text(text) for text in texts)
+
+
+def plain_text(text: str) -> str:
+    """Return a text, which can be rich text, in one line without markup."""
+    text = re.sub(r"</?(?:p|br|li|div)\b[^>]*>", " ", text)
+    return " ".join(html.unescape(re.sub(r"</?[a-zA-Z][^>]*>", "", text)).split())
+
+
+def first_sentence(text: str) -> str:
+    """Return the first sentence of a text, which can be rich text, as plain text."""
+    text = plain_text(text.partition("</p>")[0].strip().split("\n\n")[0])
+    end = _SENTENCE_END.search(text)
+    return text[: end.end()] if end else text
 
 
 def docstring_summary(obj: Any) -> str:
