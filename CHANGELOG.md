@@ -10,6 +10,9 @@ authors. Versions up to 0.1.1 are described on the
 
 * mne-nodes supports only PySide6 and ignores the environment variable `QT_API`
   ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
+* The plugins `mne-functions` and `simple_functions` are now called `mne` and `simple`.
+  Uninstall the old packages and install `mne-nodes_mne` and `mne-nodes_simple`
+  ([#239](https://github.com/marsipu/mne-nodes/pull/239)).
 
 ### ✨ Added
 

@@ -2042,13 +2042,20 @@ def test_plugin_import_reload_and_remove(
 
 
 def test_export_project_bundles_path_plugins(
-    tmp_path, ct, test_plugin_config, monkeypatch
+    tmp_path, ct, test_plugin_config, make_plugin, monkeypatch
 ):
     from types import SimpleNamespace
 
     from mne_nodes.backend.code_generation import export_project
 
     ct.load_plugin_path(test_plugin_config)
+    # The package of a plugin is imported under the name of its folder.
+    package_config, _ = make_plugin(tmp_path / "mne_nodes_named", "named_functions")
+    (package_config.parent / "__init__.py").write_text(
+        f'PLUGIN_NAME = "named"\nCONFIG_PATH = {str(package_config)!r}\n',
+        encoding="utf-8",
+    )
+    ct.load_plugin_path(package_config)
     ct._config["plugin_meta"]["package_plugin"] = {
         "plugin_type": "entry_point",
         "distribution_name": "packaging",
@@ -2084,6 +2091,7 @@ def test_export_project_bundles_path_plugins(
         names = set(archive.namelist())
         assert "plugins/test_module/test_module.py" in names
         assert "plugins/test_module/test_module_config.json" in names
+        assert "plugins/mne_nodes_named/__init__.py" in names
         project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]
         requirements = project["dependencies"]
         assert project["name"] == "pipeline_project"
@@ -3458,7 +3466,7 @@ def test_codegen_multi_type_read_write(ct, caplog, tmp_path, monkeypatch):
 
     from mne_nodes.backend.code_generation import CodeGenerator
 
-    plugin_name = next(iter(ct.plugins), "mne_functions")
+    plugin_name = next(iter(ct.plugins), "mne")
 
     # Read/write functions come from the built-in I/O registry by port name,
     # even though the test plugin defines functions with the same names.

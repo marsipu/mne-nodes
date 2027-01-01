@@ -1,15 +1,15 @@
-"""Generate the mne-functions plugin configuration and the MNE registries.
+"""Generate the configuration of the mne plugin and the MNE registries.
 
 The nodes are selected by the API placeholders in the script of the
-mne-functions plugin (``mne_functions.py``), which must match the installed mne
-version. Read/write functions are taken from the modules of the placeholders.
+mne plugin (``mne_functions.py``), which must match the installed mne version.
+Read/write functions are taken from the modules of the placeholders.
 Default values and descriptions are omitted, since mne-nodes fills them in when
 loading a plugin. Write the I/O registry and the views of the plot node with::
 
     python development/_generate_mne_config.py
 
-The script is taken from the mne-functions repository checked out next to this
-one. Its node configuration is written by the audit of mne-functions, which
+The script is taken from the mne-nodes_mne repository checked out next to this
+one. Its node configuration is written by the audit of the plugin, which
 generates it with :func:`generate` and leaves out nodes that fail.
 """
 
@@ -43,7 +43,7 @@ from mne_nodes.backend.io_registry import resolve_function_object
 from mne_nodes.backend.plot_config import plot_registry
 
 # The namespace of the plugin in generated pipelines, which outputs must not shadow
-PLUGIN_CATEGORY = "mne_functions"
+PLUGIN_CATEGORY = "mne"
 
 # Modules with read/write functions but without nodes
 io_modules = {"mne.io.kit"}
@@ -608,11 +608,11 @@ def main(*, mne_nodes_dir: Path | None = None):
         "--script",
         type=Path,
         default=repos_dir
-        / "mne-nodes_mne-functions"
+        / "mne-nodes_mne"
         / "src"
-        / "mne_nodes_mne_functions"
+        / "mne_nodes_mne"
         / "mne_functions.py",
-        help="The mne-functions plugin script with the API placeholders.",
+        help="The script of the mne plugin with the API placeholders.",
     )
     resources = mne_nodes_dir / "src" / "mne_nodes" / "resources"
     parser.add_argument(

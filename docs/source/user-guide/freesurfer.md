@@ -46,7 +46,7 @@ copy of the folder.
 You need FreeSurfer with a license. On Windows, install it inside
 [WSL](https://learn.microsoft.com/windows/wsl/install), together with MNE.
 
-The `recon-all` node is part of mne-nodes. The `mne-functions`
+The `recon-all` node is part of mne-nodes. The `mne`
 [plugin](plugins.md) adds the functions of MNE that use FreeSurfer, such as
 `make_watershed_bem` and `make_scalp_surfaces`. They run in the FreeSurfer
 environment without further settings. The former `mne-nodes_freesurfer` plugin is no

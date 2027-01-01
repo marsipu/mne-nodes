@@ -3463,7 +3463,7 @@ class Controller:
             missing = {n: r for n, r in missing.items() if n not in self.plugins}
             failed = {n: r for n, r in failed.items() if n not in self.plugins}
             self.missing_plugins = missing | failed
-            # Its nodes are now part of mne-nodes and mne-functions.
+            # Its nodes are now part of mne-nodes and the mne plugin.
             missing.pop("freesurfer", None)
             if missing:
                 self._report_missing_plugins(missing)
