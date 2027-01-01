@@ -345,8 +345,8 @@ def test_removed_plugin_stays_removed(ct, installed_entry, tmp_path):
     assert "discovered" in ct.plugins
 
 
-@pytest.mark.parametrize("state", ["active", "disabled", "removed", "loaded"])
-def test_renamed_plugin_is_followed(ct, installed_entry, monkeypatch, state):
+@pytest.mark.parametrize("state", ["active", "disabled", "removed", "loaded", "broken"])
+def test_renamed_plugin_is_followed(ct, installed_entry, monkeypatch, tmp_path, state):
     """Pipelines and settings with the former name of a plugin keep working."""
     monkeypatch.setattr(
         "mne_nodes.backend.controller.RENAMED_PLUGINS", {"old-name": "discovered"}
@@ -371,6 +371,14 @@ def test_renamed_plugin_is_followed(ct, installed_entry, monkeypatch, state):
         ct.set("function_aliases", {"old-name": {"transform": "my_transform"}})
     if state == "disabled":
         ct.settings.set("disabled_plugins", ["old-name"])
+    if state == "broken":
+        config = {"transform": {**CONFIG["transform"], "uses_freesurfer": "invalid"}}
+        (tmp_path / "discovery_plugin_config.json").write_text(json.dumps(config))
+        ct.load_recent_plugins()
+        # The user is told and the pipeline keeps the registration.
+        assert warnings
+        assert "old-name" in ct.get("plugin_meta")
+        return
     if state == "loaded":
         ct.plugins["old-name"] = object()
         ct.function_meta["my_transform"] = {"plugin": "old-name"}

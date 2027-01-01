@@ -3114,13 +3114,14 @@ class Controller:
         self.signals.functions_changed.emit(old_functions)
 
     def _follow_renamed_plugin(self, plugin_name: str) -> None:
-        """Move what was saved under former names of a plugin to its current name."""
+        """Move what was saved under former names of a plugin to its current name.
+
+        Its registration is replaced in :meth:`register_plugin`, so that it is kept
+        if the renamed plugin cannot be loaded.
+        """
         for old, new in RENAMED_PLUGINS.items():
             if new != plugin_name:
                 continue
-            registrations = self.get("plugin_meta", {})
-            if registrations.pop(old, None) is not None:
-                self.set("plugin_meta", registrations)
             aliases = self.get("function_aliases", {})
             if old in aliases:
                 old_aliases = aliases.pop(old)
@@ -3171,6 +3172,10 @@ class Controller:
                 self.settings.set("plugin_config", plugin_config)
         else:
             self.package_plugin_paths[plugin_name] = paths
+        registrations = self.get("plugin_meta", {})
+        for old, new in RENAMED_PLUGINS.items():
+            if new == plugin_name:
+                registrations.pop(old, None)
         self.set_dict_value("plugin_meta", plugin_name, registration)
         self._mark_plugin_removed(plugin_name, False)
 
@@ -3662,7 +3667,6 @@ class Controller:
                         raise TypeError("Plugin entry points must reference modules.")
                     name = getattr(plugin, "PLUGIN_NAME", None) or plugin.__name__
                     self._follow_renamed_plugin(name)
-                    registered = self.get("plugin_meta", {})
                     if name not in registered and name in self.get(
                         "removed_plugins", []
                     ):
