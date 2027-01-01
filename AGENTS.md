@@ -31,6 +31,19 @@ MNE-Python.
   break is unavoidable, ask the maintainer first and note it in the changelog
   (see Changelog). Internal modules, classes and signals may change freely.
 
+## Saving Usage
+
+AI usage limits are tight, so spend only what a task needs.
+
+- Give easy tasks to a lighter, cheaper model without being asked, e.g. when
+  starting an agent or session: the lightest one for mechanical work such as
+  renaming, a mid-size one for small fixes, documentation and merge conflicts,
+  and the strongest only for hard problems.
+- If you cannot choose the model yourself, suggest switching when a task is
+  clearly easy.
+- Start a new session for a new topic, and do not repeat searches, reads or test
+  runs without need.
+
 ## Safety
 
 - Do not run commands that could harm the git history: never force-push, rebase
