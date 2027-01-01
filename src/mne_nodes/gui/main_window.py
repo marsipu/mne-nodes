@@ -387,11 +387,8 @@ class MainWindow(QMainWindow):
         # Pipeline Menu
         single_actions.addAction(exit_action)
 
-        # Show the main window on the last used screen
-        self._placement = ScreenPlacement(self, self.settings.get("screen_ratio"))
-        self._placement.open(
-            self.settings.get("screen_name"), self.settings.get("screen_serial")
-        )
+        # Show the main window where it was closed
+        self._placement = ScreenPlacement(self, self.settings)
         self.show()
 
     def _choose_input_node(self):
@@ -1180,9 +1177,7 @@ class MainWindow(QMainWindow):
             super().keyPressEvent(event)
 
     def closeEvent(self, event):
-        # Persist screen info
-        self.settings.set("screen_name", self.screen().name())
-        self.settings.set("screen_serial", self.screen().serialNumber())
+        self._placement.save()
         widget_registry().unregister("main_window", self)
         widget_registry().unregister("ui_progress", self.ui_progress)
         widget_registry().unregister("viewer", self.viewer)

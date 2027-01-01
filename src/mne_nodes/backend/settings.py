@@ -33,8 +33,8 @@ default_device_settings = {
     "wsl_distribution": None,  # None uses the default WSL distribution
     "use_qthread": 1,  # Kept for backwards compatibility
     "enable_cuda": 0,  # GPU usage flag
-    "screen_name": None,  # Preferred screen / monitor name
-    "screen_serial": None,  # Distinguishes monitors with the same name
+    "window_geometry": None,  # Last geometry of the main window, encoded by Qt
+    "window_size": None,  # Its size chosen by the user, if it is on a smaller display
     "app_theme": "auto",  # UI theme (auto/light/dark/high_contrast)
     "app_style": "fusion",  # Unused: the application always uses Fusion
     "theme_colors": {},  # Overrides of theme tokens, e.g. {"accent": "#8a63d2"}

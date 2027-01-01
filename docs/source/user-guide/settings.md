@@ -1,15 +1,14 @@
 # Settings
 
 Click **Settings** in the menu bar, or on macOS in the **MNE-Nodes** menu
-(Cmd+,). Changes are saved and applied immediately;
-only the window size needs a restart.
+(Cmd+,). Changes are saved and applied immediately.
 
 ![The settings dialog](../_static/screenshots/linux/settings.png#only-light)
 ![The settings dialog](../_static/screenshots/linux/settings-dark.png#only-dark)
 
 | Tab | Options |
 | --- | --- |
-| **Appearance** | Theme, font size, colors of the kinds of data, and window size at startup |
+| **Appearance** | Theme, font size and colors of the kinds of data |
 | **Node Editor** | Style of the connections between nodes, compact nodes, snapping of dropped nodes and the number of parameters nodes show at first |
 | **Console** | Word wrap, number of lines to copy |
 | **Plots** | Keep plot windows open or close them immediately. [Compare plots](pipelines.md#compare-plots) in one window. Show plots [when the run is finished](pipelines.md#when-plots-open). Format and resolution of [saved plots](derivatives.md#save-plots) |
