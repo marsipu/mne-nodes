@@ -16,9 +16,8 @@ __all__ = [
     "current_recording",
 ]
 
-# Use PySide6 even if other Qt bindings (e.g. PyQt5) are installed.
-# A QT_API set by the user (e.g. "pyqt6") takes precedence.
-os.environ.setdefault("QT_API", "pyside6")
+# Only PySide6 is supported, also if QT_API is set differently for other packages.
+os.environ["QT_API"] = "pyside6"
 
 # Global variables to check the platform
 ismac = sys.platform.startswith("darwin")

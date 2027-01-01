@@ -8,7 +8,6 @@ from functools import partial
 from itertools import pairwise
 from typing import TypeGuard
 
-import qtpy
 from mne_bids import BIDSPath
 from qtpy.QtCore import (
     QEvent,
@@ -4777,10 +4776,8 @@ class NodeViewer(QGraphicsView):
         -----
         This method enables OpenGL rendering for better performance.
         """
-        if qtpy.PYQT5 or qtpy.PYSIDE2:
-            from qtpy.QtWidgets import QOpenGLWidget
-        else:
-            from qtpy.QtOpenGLWidgets import QOpenGLWidget
+        from qtpy.QtOpenGLWidgets import QOpenGLWidget
+
         self.setViewport(QOpenGLWidget())
 
     def node_position_scene(self, **node_kwargs):

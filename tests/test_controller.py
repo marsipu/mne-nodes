@@ -2126,8 +2126,6 @@ def test_reproducible_export_lock(tmp_path, monkeypatch):
     """Lock the installed dependency closure and reject unreproducible sources."""
     from types import SimpleNamespace
 
-    import qtpy
-
     import mne_nodes
     from mne_nodes.backend import reproducible_export
     from mne_nodes.backend.verify_environment import verify_environment
@@ -2148,14 +2146,15 @@ def test_reproducible_export_lock(tmp_path, monkeypatch):
 
     packages = {
         "mne-nodes": Distribution(
-            "mne-nodes", "1.2", ["dep[feature]>=1", "ignored; extra == 'optional'"]
+            "mne-nodes",
+            "1.2",
+            ["PySide6", "dep[feature]>=1", "ignored; extra == 'optional'"],
         ),
         "pyside6": Distribution("PySide6", "6.0"),
         "dep": Distribution("dep", "1.5", ["extra-dep; extra == 'feature'"]),
         "extra-dep": Distribution("extra-dep", "3.0"),
         "plugin-dep": Distribution("plugin-dep", "2.0"),
     }
-    monkeypatch.setattr(qtpy, "API_NAME", "PySide6")
     monkeypatch.setattr(
         reproducible_export.importlib.metadata,
         "distribution",
@@ -2212,6 +2211,12 @@ def test_reproducible_export_lock(tmp_path, monkeypatch):
     with pytest.raises(reproducible_export.ExportError, match="from a local"):
         reproducible_export.lock_environment({})
     packages["mne-nodes"].direct = None
+    # The standalone application lacks snirf, which plugins may need through mne
+    packages["dep"].requires.append("snirf")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert "snirf" not in reproducible_export.lock_environment({})[1]
+    monkeypatch.delattr(sys, "frozen")
+    packages["dep"].requires.remove("snirf")
     packages["mne-nodes"].root = tmp_path
     with pytest.raises(reproducible_export.ExportError, match="shadowed"):
         reproducible_export.lock_environment({})

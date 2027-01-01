@@ -6,6 +6,21 @@ authors. Versions up to 0.1.1 are described on the
 
 ## Unreleased
 
+### 🔄 Compatibility
+
+* mne-nodes supports only PySide6 and ignores the environment variable `QT_API`
+  ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
+
+### ✨ Added
+
+* The standalone application includes autoreject, hedtools, MNE-ICALabel and MNE-NIRS
+  ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
+
+### 🐛 Fixed
+
+* Time-frequency data, spectra and other `.h5` results can be saved without installing
+  further packages ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
+
 ## 0.3.0 (2026-12-31)
 
 ### 🔄 Compatibility

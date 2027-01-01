@@ -109,13 +109,22 @@ only need the bundled packages from their folder with
 the application lists them before adding it. For such plugins, install
 MNE-Nodes into a Python environment as described below.
 
+Besides MNE-Python with its optional dependencies, the application includes
+these packages for plugins and
+[code nodes](user-guide/pipelines.md#write-code-in-a-node):
+
+| Package | Purpose |
+| --- | --- |
+| [MNE-BIDS](https://mne.tools/mne-bids/) | Read and write BIDS datasets |
+| [autoreject](https://autoreject.github.io/) | Reject and repair bad epochs |
+| [HEDTools](https://www.hedtags.org/) | Validate HED tags in annotations |
+| [MNE-ICALabel](https://mne.tools/mne-icalabel/) | Label ICA components automatically |
+| [MNE-NIRS](https://mne.tools/mne-nirs/) | Analyze fNIRS data |
+
 ## Python environment
 
-You need Python 3.11 or newer. We recommend a fresh environment. PySide6 is
-the preferred Qt binding. It is installed with MNE-Nodes, and MNE-Nodes uses it
-even if other bindings such as PyQt5 are present. To use PyQt6 instead, install
-it and set the environment variable `QT_API=pyqt6` before starting MNE-Nodes.
-Run the commands below in a terminal with that environment activated.
+You need Python 3.11 or newer. We recommend a fresh environment. Run the commands
+below in a terminal with that environment activated.
 
 ## Install
 
@@ -134,6 +143,14 @@ uv pip install --python python mne-nodes
 Alternatively, install with `python -m pip install mne-nodes` and update with
 `python -m pip install --upgrade mne-nodes`. In-app package management uses uv
 when it is available on `PATH`, and otherwise uses that Python environment's pip.
+
+This installs only what MNE-Nodes itself needs. Add other packages you want to use
+in plugins and [code nodes](user-guide/pipelines.md#write-code-in-a-node), e.g. the
+optional dependencies of MNE-Python for further file formats:
+
+```console
+uv pip install --python python "mne[full-pyside6]" autoreject
+```
 
 ## Start
 
