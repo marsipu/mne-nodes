@@ -25,7 +25,8 @@ authors. Versions up to 0.1.1 are described on the
   chosen parcellation after changing it
   ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
 * Outdated plugins are updated from where they were installed from, and no longer by
-  their name from PyPI if they came from elsewhere.
+  their name from PyPI if they came from elsewhere
+  ([#231](https://github.com/marsipu/mne-nodes/pull/231)).
 
 ## 0.3.0 (2026-12-31)
 
