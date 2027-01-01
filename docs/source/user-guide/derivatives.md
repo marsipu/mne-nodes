@@ -102,6 +102,17 @@ the pipeline, it counts as that node's saved result, and the next Run renames
 it instead of computing it again. Files of nodes that no longer exist keep
 their names.
 
+## Delete results
+
+Choose **BIDS > Clean up results...** to see the saved results of each recording. Check
+results and choose **Move to recycle bin...**. Checking a recording checks all its
+results. Uncheck a type of result on the left to hide it. To delete everything except
+some types, uncheck those types and choose **Check all**, or check what to keep and
+choose **Invert**.
+
+Only files which mne-nodes saved are listed, so e.g. transformations stay. Nothing is
+deleted for good: on drives without a recycle bin, the files are kept.
+
 ## Start from saved results
 
 When you run only part of a pipeline with **Start selected nodes**, the results
