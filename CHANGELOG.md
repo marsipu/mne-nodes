@@ -13,26 +13,13 @@ authors. Versions up to 0.1.1 are described on the
 
 ### ✨ Added
 
-* The label picker can remove all selected labels at once, and its 3D brain shows a
-  waiting message while opening and label borders in the colors of the parcellation
-  ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
 * The standalone application includes autoreject, hedtools, MNE-ICALabel and MNE-NIRS
   ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
-
-### 🔧 Changed
-
-* Error reports for GitHub require a short description of what you did and suggest
-  attaching a data sample ([#215](https://github.com/marsipu/mne-nodes/pull/215)).
-* Errors from the code of a plugin are reported to the GitHub repository of the plugin
-  ([#215](https://github.com/marsipu/mne-nodes/pull/215)).
 
 ### 🐛 Fixed
 
 * Time-frequency data, spectra and other `.h5` results can be saved without installing
   further packages ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
-* **Pick in 3D brain** in the label picker works with MNE-Python 1.14 and shows the
-  chosen parcellation after changing it
-  ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
 
 ## 0.3.0 (2026-12-31)
 
@@ -114,6 +101,9 @@ authors. Versions up to 0.1.1 are described on the
   ([#187](https://github.com/marsipu/mne-nodes/pull/187)).
 * Choose between three datasets for the welcome tour, one of them without a download
   ([#184](https://github.com/marsipu/mne-nodes/pull/184)).
+* The label picker can remove all selected labels at once, and its 3D brain shows a
+  waiting message while opening and label borders in the colors of the parcellation
+  ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
 * Plugins: functions can run once per participant or for all groups, and access the
   current recording, condition and group
   ([#192](https://github.com/marsipu/mne-nodes/pull/192),
@@ -165,6 +155,10 @@ authors. Versions up to 0.1.1 are described on the
   ([#187](https://github.com/marsipu/mne-nodes/pull/187)).
 * If two plugins provide the same function, you choose one instead of keeping both
   ([#187](https://github.com/marsipu/mne-nodes/pull/187)).
+* Error reports for GitHub require a short description of what you did and suggest
+  attaching a data sample ([#215](https://github.com/marsipu/mne-nodes/pull/215)).
+* Errors from the code of a plugin are reported to the GitHub repository of the plugin
+  ([#215](https://github.com/marsipu/mne-nodes/pull/215)).
 
 ### 🗑️ Removed
 
@@ -225,6 +219,9 @@ authors. Versions up to 0.1.1 are described on the
   ([#187](https://github.com/marsipu/mne-nodes/pull/187)).
 * **Licenses** shows the licenses of packages installed with Conda
   ([#207](https://github.com/marsipu/mne-nodes/pull/207)).
+* **Pick in 3D brain** in the label picker works with MNE-Python 1.14 and shows the
+  chosen parcellation after changing it
+  ([#216](https://github.com/marsipu/mne-nodes/pull/216)).
 
 ## 0.2.2 (2026-12-23)
 
