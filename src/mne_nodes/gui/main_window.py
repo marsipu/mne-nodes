@@ -63,12 +63,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
 )
 from mne_nodes.gui.function_widgets import ApiAnalysisCancelled, FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme, theme_window
-from mne_nodes.gui.gui_utils import (
-    is_function_import_mime,
-    open_on_screen,
-    recording_mime_paths,
-    shrink_to_screen,
-)
+from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.node_viewer import (
     PIPE_LAYOUTS,
@@ -76,6 +71,7 @@ from mne_nodes.gui.node.node_viewer import (
     MissingInputError,
     NodeViewer,
 )
+from mne_nodes.gui.screen_placement import ScreenPlacement
 from mne_nodes.gui.system_usage import SystemUsage
 from mne_nodes.gui.widget_registry import widget_registry
 
@@ -392,16 +388,10 @@ class MainWindow(QMainWindow):
         single_actions.addAction(exit_action)
 
         # Show the main window on the last used screen
-        open_on_screen(
-            self,
-            self.settings.get("screen_ratio"),
-            self.settings.get("screen_name"),
-            self.settings.get("screen_serial"),
+        self._placement = ScreenPlacement(self, self.settings.get("screen_ratio"))
+        self._placement.open(
+            self.settings.get("screen_name"), self.settings.get("screen_serial")
         )
-        # Wait until the window is not dragged anymore, which would undo resizing it.
-        self._screen_timer = QTimer(self, singleShot=True, interval=300)
-        self._screen_timer.timeout.connect(lambda: shrink_to_screen(self))
-        self.windowHandle().screenChanged.connect(lambda _: self._screen_timer.start())
         self.show()
 
     def _choose_input_node(self):
@@ -1189,14 +1179,7 @@ class MainWindow(QMainWindow):
         else:
             super().keyPressEvent(event)
 
-    def moveEvent(self, event):
-        super().moveEvent(event)
-        timer = getattr(self, "_screen_timer", None)
-        if timer is not None and timer.isActive():
-            timer.start()
-
     def closeEvent(self, event):
-        self._screen_timer.stop()
         # Persist screen info
         self.settings.set("screen_name", self.screen().name())
         self.settings.set("screen_serial", self.screen().serialNumber())

@@ -40,40 +40,6 @@ def center(widget):
     widget.move(qr.topLeft())
 
 
-def open_on_screen(
-    window: QWidget, share: float, name: str | None = None, serial: str | None = None
-) -> None:
-    """Place a window in the center of a screen before it is shown.
-
-    Its size and position are those of the screen it opens on, as displays can
-    differ in size and scaling.
-
-    Parameters
-    ----------
-    window : QWidget
-        The window, which is not shown yet.
-    share : float
-        Share of the available width and height of the screen used by the window.
-    name : str | None
-        Name of the preferred screen. The primary screen is used if it is not
-        connected.
-    serial : str | None
-        Serial number of the screen, to distinguish displays of the same model.
-    """
-    screens = [s for s in QApplication.screens() if s.name() == name]
-    screens.sort(key=lambda s: s.serialNumber() != serial)
-    screen = screens[0] if screens else QApplication.primaryScreen()
-    window.setScreen(screen)
-    available = screen.availableGeometry()
-    window.setGeometry(available)
-    # The title bar is only known for native windows.
-    window.winId()
-    available = available.marginsRemoved(window.windowHandle().frameMargins())
-    geometry = QRect(QPoint(), available.size() * share)
-    geometry.moveCenter(available.center())
-    window.setGeometry(geometry)
-
-
 def center_on_parent(dialog: QDialog) -> None:
     """Center a dialog on the window of its parent, but inside the screen.
 
@@ -102,22 +68,6 @@ def center_on_parent(dialog: QDialog) -> None:
             geometry.width(),
             geometry.height(),
         )
-    )
-
-
-def shrink_to_screen(window: QWidget) -> None:
-    """Shrink a window larger than its screen and move it inside."""
-    if window.isMaximized() or window.isFullScreen() or window.isMinimized():
-        return
-    frame = window.frameGeometry()
-    available = window.screen().availableGeometry()
-    size = frame.size().boundedTo(available.size())
-    if size == frame.size():
-        return
-    window.resize(window.size() - (frame.size() - size))
-    window.move(
-        min(max(frame.x(), available.x()), available.right() + 1 - size.width()),
-        min(max(frame.y(), available.y()), available.bottom() + 1 - size.height()),
     )
 
 

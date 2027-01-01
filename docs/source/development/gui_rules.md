@@ -42,9 +42,9 @@ general instructions are in `AGENTS.md` in the repository root. See
   `preferred` if the contents can use any space, e.g. lists.
 - Limit docks to a share of the main window with `fit_to_window`, too. Declare
   preferred sizes through `sizeHint` instead of fixed minimums.
-- Only the main window uses a share of the screen, see `open_on_screen`. Take sizes and
-  positions from the screen a window is on, not from the primary one, as displays can
-  differ in size and scaling.
+- Only the main window uses a share of the screen, see `ScreenPlacement`
+  (`gui/screen_placement.py`). Take sizes and positions from the screen a window is on,
+  not from the primary one, as displays can differ in size and scaling.
 
 ## Lifetime of Qt objects
 
