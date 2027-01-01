@@ -14,7 +14,6 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.gui.base_dialog import BaseDialog
-from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import EditPandasTable
 
@@ -78,7 +77,6 @@ class FunctionConflictDialog(BaseDialog):
         layout.addWidget(buttons)
         self.table.model.dataChanged.connect(self._update_ok)
         self._update_ok()
-        self.resize(fit_to_window(self, (0.5, 0.7)))
 
     def options(self, row: int) -> list[str]:
         """Return the plugins providing the function in a row of the table."""
