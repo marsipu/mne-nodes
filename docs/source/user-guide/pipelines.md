@@ -278,6 +278,23 @@ hidden sections tell what is selected. This is saved with the pipeline.
 ![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes.png#only-light)
 ![Compact nodes with their gear buttons](../_static/screenshots/linux/compact-nodes-dark.png#only-dark)
 
+To see the parameters of all nodes in one window, choose **View > Pipeline Parameters...**
+(`Ctrl+P`). The nodes are listed at the left, in the order of the pipeline, with the number
+of parameters that differ from their default. **Changed** lists all of these together. Click
+a parameter to select its node and mark the parameter in it. If a node processes
+[several datasets](#several-datasets), the window shows the parameters of the dataset chosen
+in the node.
+
+![All parameters of a pipeline](../_static/screenshots/linux/pipeline-parameters.png#only-light)
+![All parameters of a pipeline](../_static/screenshots/linux/pipeline-parameters-dark.png#only-dark)
+
+To let parameters of several nodes change together, click the link button next to one of
+them, in this window or in that of a node, and choose the others. They take over its value,
+and from then on, changing one of them changes all. Their names can differ, but they need the
+same type, including the unit, the range and whether `None` is allowed. Conditions and code
+can't be linked. [Own parameters](#several-datasets) of a dataset are only linked to own
+parameters of other nodes for the same dataset.
+
 Ports and connections are colored by the kind of data, e.g. raw data, epochs or
 source estimates, and the arrow on a connection points in the direction the data
 flows. You can change these colors in the [settings](settings.md). Inside a

@@ -620,6 +620,9 @@ QFrame#parameterRow { border: none; border-left: 2px solid transparent; }
 QFrame#parameterRow[changed="true"] {
     border-left: 2px solid $warning; background: $warning_soft;
 }
+QFrame#parameterRow[selected="true"] {
+    border-left: 2px solid $accent; background: $accent_soft;
+}
 
 /* Scroll bars */
 QScrollBar:vertical { background: transparent; width: 11px; margin: 0px; }

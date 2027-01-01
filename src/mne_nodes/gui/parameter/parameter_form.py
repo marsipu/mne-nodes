@@ -9,6 +9,7 @@ from typing import Any
 from qtpy.QtCore import QSize, Qt, Signal
 from qtpy.QtWidgets import (
     QAbstractSpinBox,
+    QApplication,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -80,6 +81,9 @@ class ParameterSource:
         returns them for type hints.
     """
 
+    #: Whether parameters can be linked, so that they change together
+    can_link = False
+
     def __init__(self, data: MutableMapping[str, Any], configs: dict[str, dict]):
         self.data = data
         self.configs = configs
@@ -122,12 +126,21 @@ class ParameterSource:
         """Return why a value is not valid, which is shown below its field."""
         return None
 
+    def links(self, name: str) -> list[str] | None:
+        """Return the titles of the linked parameters, None if it can't have any."""
+        return None
+
+    def edit_links(self, name: str, parent: QWidget) -> None:
+        """Let the user choose the linked parameters."""
+
 
 class ParameterRow(QFrame):
     """A parameter with its summary, the field for its value and a reset button."""
 
     #: Emitted with the name after the value was changed.
     changed = Signal(str)
+    #: Emitted with the name when the row is clicked beside its field.
+    clicked = Signal(str)
 
     def __init__(self, parameter: FormParameter, source: ParameterSource):
         super().__init__()
@@ -162,8 +175,26 @@ class ParameterRow(QFrame):
         self._problem.setWordWrap(True)
         self._value_layout.addWidget(self._problem)
 
+        self._links = QLabel()
+        self._links.setObjectName("mutedLabel")
+        self._links.setTextFormat(Qt.TextFormat.PlainText)
+        self._links.setWordWrap(True)
+        self._value_layout.addWidget(self._links)
+
         buttons = QHBoxLayout()
         buttons.setSpacing(0)
+        self.link_button = icon_button(
+            "assign", "Link with other parameters, so that they change together"
+        )
+        self.link_button.clicked.connect(
+            lambda: self.source.edit_links(self.parameter.name, self)
+        )
+        self.link_button.setVisible(False)
+        if source.can_link:
+            keep_space(self.link_button)
+            buttons.addWidget(self.link_button)
+        else:
+            self.link_button.setParent(self)
         self.reset_button = icon_button("reset", "Use the default", self.reset)
         self.description_button = icon_button(
             "info", "Show the complete description", self._show_description
@@ -176,6 +207,11 @@ class ParameterRow(QFrame):
         layout.addLayout(buttons, 0, 2, Qt.AlignmentFlag.AlignTop)
         self._description: QLabel | None = None
         self.show_value()
+
+    def mousePressEvent(self, event) -> None:
+        """Tell that the row was clicked."""
+        super().mousePressEvent(event)
+        self.clicked.emit(self.parameter.name)
 
     @staticmethod
     def _text(text: str) -> QLabel:
@@ -249,6 +285,18 @@ class ParameterRow(QFrame):
         self.title.setFont(font)
         self.reset_button.setVisible(self.source.can_reset(name))
         self._show_problem(self.source.problem(name))
+        links = self.source.links(name) if self.source.can_link else None
+        self.link_button.setVisible(links is not None)
+        self._links.setText(f"Linked with {', '.join(links)}" if links else "")
+        self._links.setVisible(bool(links))
+
+    def reload_value(self) -> None:
+        """Show the current value, after it was changed elsewhere."""
+        if (reload := getattr(self.field, "reload_param", None)) is None:
+            self.show_value()
+        else:
+            reload()
+            self.update_state()
 
     def _show_problem(self, problem: str | None) -> None:
         self._problem.setText(problem or "")
@@ -272,6 +320,8 @@ class ParameterForm(QWidget):
 
     #: Emitted with the name of a parameter after the user changed its value.
     parameterChanged = Signal(str)
+    #: Emitted with the name of a parameter when the user clicks it or its field.
+    parameterSelected = Signal(str)
     #: Emitted after other rows are shown, e.g. those of another section.
     pageChanged = Signal()
 
@@ -324,6 +374,7 @@ class ParameterForm(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(side)
         layout.addWidget(self.scroll_area, stretch=1)
+        QApplication.instance().focusChanged.connect(self._focus_changed)
         self.refresh()
 
     @property
@@ -369,8 +420,29 @@ class ParameterForm(QWidget):
             p for name, p in self.parameters.items() if self.source.is_changed(name)
         ]
 
+    def update_value(self, name: str) -> None:
+        """Show the value of a parameter, after it was changed elsewhere."""
+        if name in self.rows:
+            self.rows[name].reload_value()
+        self._show_sections()
+
+    def show_page_of(self, other: "ParameterForm") -> None:
+        """Show the same section or search as another form, if it exists here."""
+        if other._section == CHANGED or other._section in self._sections:
+            self._section = other._section
+        self.search.setText(other.search.text())
+        self._show_page()
+
+    def _focus_changed(self, _previous, widget: QWidget | None) -> None:
+        """Select the parameter whose field the user enters."""
+        while widget is not None and not isinstance(widget, ParameterRow):
+            widget = widget.parentWidget()
+        if widget is not None and self.rows.get(widget.parameter.name) is widget:
+            self.parameterSelected.emit(widget.parameter.name)
+
     def _row_changed(self, name: str) -> None:
         self._show_sections()
+        self.parameterSelected.emit(name)
         self.parameterChanged.emit(name)
 
     def _show_sections(self) -> None:
@@ -493,11 +565,18 @@ class ParameterForm(QWidget):
             layout.addWidget(label)
         self.rows = {}
         in_section = not self.search.text().strip() and self._section != CHANGED
-        subsection = ()
+        subsection = section = ()
         for parameter in parameters:
             if in_section and parameter.section[2:] != subsection:
                 subsection = parameter.section[2:]
                 label = QLabel(subsection[-1] if subsection else "")
+                label.setObjectName("sectionTitle")
+                layout.addSpacing(14)
+                layout.addWidget(label)
+            elif self.has_sections and not in_section and parameter.section != section:
+                # Parameters of several sections are on the page.
+                section = parameter.section
+                label = QLabel(" \u203a ".join(section))
                 label.setObjectName("sectionTitle")
                 layout.addSpacing(14)
                 layout.addWidget(label)
@@ -507,6 +586,7 @@ class ParameterForm(QWidget):
                 layout.addWidget(line)
             row = ParameterRow(parameter, self.source)
             row.changed.connect(self._row_changed)
+            row.clicked.connect(self.parameterSelected)
             layout.addWidget(row, stretch=int(row.wide))
             self.rows[parameter.name] = row
         if not any(row.wide for row in self.rows.values()):

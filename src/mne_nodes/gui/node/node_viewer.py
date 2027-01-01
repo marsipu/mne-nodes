@@ -1,6 +1,7 @@
 import math
 import re
 import sys
+import textwrap
 from collections import OrderedDict
 from contextlib import contextmanager
 from enum import Enum
@@ -56,6 +57,7 @@ from mne_nodes.backend.node_search import (
     node_entries,
     view_entries,
 )
+from mne_nodes.backend.parameter_links import link_type, set_links, sync_links
 from mne_nodes.backend.pipeline_script import node_identifier
 from mne_nodes.backend.plot_views import DATA, PLOT_NODE
 from mne_nodes.backend.provenance import (
@@ -89,7 +91,7 @@ from mne_nodes.gui.data_console import DataConsole
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
 from mne_nodes.gui.dialogs.joint_datasets_dialog import JointDatasetsDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
-from mne_nodes.gui.gui_theme import font_points, theme_color
+from mne_nodes.gui.gui_theme import font_points, set_style_property, theme_color
 from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.base_node import BaseNode
@@ -172,6 +174,11 @@ class NodeViewer(QGraphicsView):
     MovedNodes = Signal(object)
     ConnectionChanged = Signal(list, list)
     GraphStateChanged = Signal(object)
+    # A function node and the name of its parameter with a new value
+    ParameterChanged = Signal(object, str)
+    ParameterLinksChanged = Signal()
+    # Function nodes were added, removed or renamed, or show other parameters
+    ParametersReplaced = Signal()
     NodeNameChanged = Signal(str, str)
 
     def __init__(self, ct, parent=None):
@@ -205,6 +212,8 @@ class NodeViewer(QGraphicsView):
         # New names of functions whose plugin is about to be reloaded
         self._renamed_functions: dict[str, str] = {}
         self._dirty_revisions: dict[FunctionNode, int] = {}
+        # The node and parameter marked by highlight_parameter
+        self._highlighted: tuple[FunctionNode, str] | None = None
         # Names of nodes dropped by the last load, e.g. from a missing plugin.
         self._removed_nodes: list[str] = []
         # Saving an unloaded or partly loaded graph would overwrite the pipeline.
@@ -1010,6 +1019,7 @@ class NodeViewer(QGraphicsView):
         self.watch_save_buttons(node, node.save_buttons)
         if node.files_button is not None:
             node.files_button.toggled.connect(self._queue_run_controls_refresh)
+        self.ParametersReplaced.emit()
 
         return node
 
@@ -1323,6 +1333,7 @@ class NodeViewer(QGraphicsView):
             if function_name in self.function_nodes:
                 del self.function_nodes[function_name]
             self._dirty_revisions.pop(node, None)
+            self.ParametersReplaced.emit()
         elif isinstance(node, DatasetNode):
             for signal, slot in self._dataset_nodes.pop(node):
                 signal.disconnect(slot)
@@ -1351,6 +1362,118 @@ class NodeViewer(QGraphicsView):
         )
         if title is not None and title != node.title:
             node.alias = title
+            self.ParametersReplaced.emit()
+
+    # Parameters #######################################################################
+    def ordered_function_nodes(self) -> list[FunctionNode]:
+        """Return the function nodes in the order of the pipeline."""
+        nodes = dict.fromkeys(self.downstream_nodes(self.input_nodes))
+        nodes |= dict.fromkeys(self.function_nodes.values())
+        return [node for node in nodes if isinstance(node, FunctionNode)]
+
+    def link_candidates(
+        self, node: FunctionNode, name: str
+    ) -> dict[tuple[str, str], str]:
+        """Return the parameters of the same type with a label, same names first."""
+        kind = link_type(node._ct, node.name, name)
+        found = [
+            (other, other_name)
+            for other in self.ordered_function_nodes()
+            for other_name in other.parameter_guis
+            if (other, other_name) != (node, name)
+            and link_type(other._ct, other.name, other_name) == kind
+        ]
+        found.sort(key=lambda entry: entry[1] != name)
+        labels = {}
+        for other, other_name in found:
+            value = textwrap.shorten(
+                str(other._ct.parameter(other_name, other.name)), 40, placeholder="..."
+            )
+            label = f"{other.title}: {other_name} = {value}"
+            if label in labels.values():
+                label += f" ({other.name})"
+            labels[other.name, other_name] = label
+        return labels
+
+    def link_parameters(self, node: FunctionNode, name: str, partners: list) -> None:
+        """Let parameters of other nodes change together with one of a node."""
+        self._show_linked(set_links(node._ct, node.name, name, partners))
+        self.ParameterLinksChanged.emit()
+
+    def update_linked_parameters(self, node: FunctionNode, name: str) -> None:
+        """Give linked parameters the new value of a parameter."""
+        self._show_linked(sync_links(node._ct, node.name, name))
+
+    def _show_linked(self, changed: list[tuple[str, str, str | None]]) -> None:
+        """Show changed parameters and mark their nodes to rerun."""
+        for node_name, name, dataset in changed:
+            node = self.function_nodes.get(node_name)
+            if node is None:
+                continue
+            if node._ct.own_parameters_key(node_name) == dataset:
+                node.show_linked_value(name)
+            cts = [
+                n.ct for n in self.input_nodes if (n.ct.dataset_key or "") == dataset
+            ]
+            if dataset is None or cts:
+                self.mark_dirty(node, cts[0] if cts else None)
+
+    def highlight_parameter(
+        self, node: FunctionNode | None, name: str = "", covered: QRect | None = None
+    ) -> None:
+        """Select a node, mark one of its parameters and move it into view.
+
+        Parameters
+        ----------
+        node : FunctionNode | None
+            The node, None to remove the mark.
+        name : str
+            The name of the parameter.
+        covered : QRect | None
+            The area of the screen with a window in front of the nodes.
+        """
+        if self._highlighted is not None:
+            previous, previous_name = self._highlighted
+            self._highlighted = None
+            if previous in self.function_nodes.values():
+                frame = previous.parameter_frames.get(previous_name)
+                if frame is not None:
+                    set_style_property(frame, "selected", False)
+        if node is None:
+            return
+        self._highlighted = (node, name)
+        self.clear_selection()
+        node.setSelected(True)
+        frame = node.show_parameter(name)
+        if frame is not None:
+            set_style_property(frame, "selected", True)
+        self._show_beside(node.sceneBoundingRect(), covered)
+
+    def _show_beside(self, rect: QRectF, covered: QRect | None) -> None:
+        """Pan until a scene rectangle is visible, if possible not below a window."""
+        self.ensure_visible(rect)
+        view = self.viewport().rect()
+        if covered is None:
+            return
+        covered = QRect(
+            self.viewport().mapFromGlobal(covered.topLeft()), covered.size()
+        )
+        shown = self.mapFromScene(rect).boundingRect()
+        if not covered.intersects(shown):
+            return
+        left, top, right, bottom = QRect(view).getCoords()
+        free = [
+            QRect(QPoint(left, top), QPoint(covered.left() - 1, bottom)),
+            QRect(QPoint(covered.right() + 1, top), QPoint(right, bottom)),
+            QRect(QPoint(left, top), QPoint(right, covered.top() - 1)),
+            QRect(QPoint(left, covered.bottom() + 1), QPoint(right, bottom)),
+        ]
+        free = [area.intersected(view) for area in free if area.isValid()]
+        area = max(free, key=lambda a: a.width() * a.height(), default=QRect())
+        if area.width() < 50 or area.height() < 50:
+            return
+        offset = rect.center() - self.mapToScene(area.center())
+        self._set_viewer_pan(offset.x(), offset.y())
 
     def node(self, node_idx=None, node_name=None, node_id=None, old_id=None):
         """Get a node from the node graph based on either its index, name, or

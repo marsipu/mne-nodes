@@ -33,6 +33,9 @@ authors. Versions up to 0.1.1 are described on the
   the new module `mne_nodes.widgets`
   ([#228](https://github.com/marsipu/mne-nodes/pull/228),
   [#235](https://github.com/marsipu/mne-nodes/pull/235)).
+* **View > Pipeline Parameters...** shows the parameters of all nodes in one window, and
+  parameters of the same type can be linked to change together
+  ([#237](https://github.com/marsipu/mne-nodes/pull/237)).
 
 ### 🔧 Changed
 
