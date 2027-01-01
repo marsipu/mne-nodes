@@ -9,11 +9,7 @@ from mne_nodes.backend.recording_selection import recording_tree
 from mne_nodes.backend.selection_analysis import PlannedOutput, RunPlan
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.gui_theme import theme_color
-from mne_nodes.gui.gui_utils import (
-    DIALOG_MAX_SCREEN_SHARE,
-    add_close_button,
-    fit_to_window,
-)
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.tree_widgets import TreeWidget
@@ -117,7 +113,7 @@ class RunPlanDialog(QDialog):
                 QLabel("No saved outputs are planned for the selected inputs.")
             )
         add_close_button(self, layout)
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        self.resize(fit_to_window(self))
 
     def sizeHint(self) -> QSize:
         """Prefer showing all columns and some rows of the tree."""

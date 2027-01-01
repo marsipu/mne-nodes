@@ -16,8 +16,14 @@ authors. Versions up to 0.1.1 are described on the
 * The standalone application includes autoreject, hedtools, MNE-ICALabel and MNE-NIRS
   ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
 
+### 🔧 Changed
+
+* Dialogs open at the size of their contents, no matter how large the screen is.
+
 ### 🐛 Fixed
 
+* The main window opens at the right size and place on the last used display, also if
+  displays have different scaling.
 * Time-frequency data, spectra and other `.h5` results can be saved without installing
   further packages ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
 

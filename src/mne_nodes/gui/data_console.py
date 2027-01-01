@@ -20,7 +20,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.console_data import ConsoleOutput, loading_code
 from mne_nodes.backend.pipeline_script import node_identifier
 from mne_nodes.gui.gui_theme import code_font, current_theme_name, theme_color
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.gui.widgets.tree_widgets import RecordingTreeWidget
@@ -320,7 +320,7 @@ class DataConsole(QWidget):
     def showEvent(self, event):
         """Open at the preferred size, at most as large as allowed."""
         if not self.testAttribute(Qt.WidgetAttribute.WA_Resized):
-            self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+            self.resize(fit_to_window(self, preferred=self.sizeHint()))
         super().showEvent(event)
 
     def _start_code(self) -> None:

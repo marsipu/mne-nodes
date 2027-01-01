@@ -1,8 +1,9 @@
 """Base class of dialogs, which provides the button to close them on macOS."""
 
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QBoxLayout, QDialog, QGridLayout, QVBoxLayout
 
-from mne_nodes.gui.gui_utils import add_close_button
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 
 
 class BaseDialog(QDialog):
@@ -16,6 +17,9 @@ class BaseDialog(QDialog):
     The button is added when the dialog is first shown. Call
     ``add_close_button`` before to place it elsewhere. Set ``close_button`` to
     False only if the dialog has a Cancel button, or closes itself.
+
+    The dialog opens at the size of its contents, see ``gui_utils.fit_to_window``,
+    unless it has been resized before.
     """
 
     close_button = True
@@ -27,7 +31,7 @@ class BaseDialog(QDialog):
         add_close_button(self, layout)
 
     def setVisible(self, visible: bool) -> None:
-        """Add the missing button before the size of the dialog is determined."""
+        """Add the missing button and open at the size of the contents."""
         if visible and self.close_button and not self._close_button_placed:
             layout = self.layout()
             if not isinstance(layout, QVBoxLayout | QGridLayout):
@@ -36,4 +40,6 @@ class BaseDialog(QDialog):
                     "Close button. Place it with add_close_button()."
                 )
             self.add_close_button(layout)
+        if visible and not self.testAttribute(Qt.WidgetAttribute.WA_Resized):
+            self.resize(fit_to_window(self))
         super().setVisible(visible)

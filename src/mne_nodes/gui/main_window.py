@@ -64,10 +64,9 @@ from mne_nodes.gui.dialogs.user_interaction import (
 from mne_nodes.gui.function_widgets import ApiAnalysisCancelled, FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme, theme_window
 from mne_nodes.gui.gui_utils import (
-    center,
     is_function_import_mime,
+    open_on_screen,
     recording_mime_paths,
-    set_ratio_geometry,
 )
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.node_viewer import (
@@ -122,10 +121,6 @@ class MainWindow(QMainWindow):
 
         # Initialize properties
         # Console/Error management moved into ConsoleDock
-
-        # Set geometry to ratio of screen-geometry
-        set_ratio_geometry(self.settings.get("screen_ratio"), self)
-        center(self)
 
         # Init Dock options
         self.setDockOptions(QMainWindow.DockOption.AnimatedDocks)
@@ -395,16 +390,14 @@ class MainWindow(QMainWindow):
         # Pipeline Menu
         single_actions.addAction(exit_action)
 
-        # Show the main window
+        # Show the main window on the last used screen
+        open_on_screen(
+            self,
+            self.settings.get("screen_ratio"),
+            self.settings.get("screen_name"),
+            self.settings.get("screen_serial"),
+        )
         self.show()
-
-        # Initialize on last opened screen
-        screen_name = self.settings.get("screen_name")
-        if screen_name is not None:
-            for screen in QApplication.screens():
-                if screen.name() == screen_name:
-                    self.windowHandle().setScreen(screen)
-                    break
 
     def _choose_input_node(self):
         """Return the input node of the dataset to use, None if canceled.
@@ -1194,6 +1187,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         # Persist screen info
         self.settings.set("screen_name", self.screen().name())
+        self.settings.set("screen_serial", self.screen().serialNumber())
         widget_registry().unregister("main_window", self)
         widget_registry().unregister("ui_progress", self.ui_progress)
         widget_registry().unregister("viewer", self.viewer)

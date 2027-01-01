@@ -34,6 +34,7 @@ default_device_settings = {
     "use_qthread": 1,  # Kept for backwards compatibility
     "enable_cuda": 0,  # GPU usage flag
     "screen_name": None,  # Preferred screen / monitor name
+    "screen_serial": None,  # Distinguishes monitors with the same name
     "app_theme": "auto",  # UI theme (auto/light/dark/high_contrast)
     "app_style": "fusion",  # Unused: the application always uses Fusion
     "theme_colors": {},  # Overrides of theme tokens, e.g. {"accent": "#8a63d2"}

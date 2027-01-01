@@ -22,7 +22,6 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.gui_theme import app_font
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.dict_widgets import EditDict
@@ -236,11 +235,6 @@ class SimpleDialog(BaseDialog):
             layout.addWidget(widget)
 
         self.setLayout(layout)
-
-    def showEvent(self, event):
-        """Open no larger than the screen allows, e.g. for long contents."""
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
-        super().showEvent(event)
 
 
 class AssignWidget(QWidget):

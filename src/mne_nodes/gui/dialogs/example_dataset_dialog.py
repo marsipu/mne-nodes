@@ -21,7 +21,6 @@ from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 
@@ -152,7 +151,6 @@ class ExampleDatasetDialog(BaseDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
 
     @property
     def dataset(self) -> str:

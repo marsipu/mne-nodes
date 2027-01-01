@@ -2,14 +2,14 @@
 
 from functools import partial
 
-from qtpy.QtCore import Signal
+from qtpy.QtCore import QSize, Signal
 from qtpy.QtWidgets import QDialog, QLabel, QTabWidget, QVBoxLayout, QWidget
 
 from mne_nodes.backend.parallel_run import available_cores
 from mne_nodes.backend.settings import Settings, settings_config
 from mne_nodes.gui.colors import DEFAULT_DATATYPE_COLORS
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferSetupWidget
-from mne_nodes.gui.gui_utils import add_close_button
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.parameter import (
     BoolGui,
     ColorDictGui,
@@ -88,7 +88,7 @@ class SettingsDlg(QDialog):
         self.freesurfer = FreeSurferSetupWidget(settings)
         tabs.addTab(self.freesurfer, "FreeSurfer")
         add_close_button(self, layout)
-        self.resize(550, 650)
+        self.resize(fit_to_window(self, preferred=QSize(550, 650)))
 
     def read_settings(self) -> None:
         """Reload values that may have changed through other application controls."""

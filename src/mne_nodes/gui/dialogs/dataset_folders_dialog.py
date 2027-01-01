@@ -18,7 +18,6 @@ from mne_nodes.backend.exception_handling import SetupCanceled, get_exception_tu
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
 
 # Property of the controller -> title and default inside the dataset
@@ -169,7 +168,6 @@ class DatasetFoldersDialog(BaseDialog):
         self.rows.folder_changed.connect(self.folder_changed)
         layout.addWidget(self.rows)
         layout.addStretch()
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
 
     def sizeHint(self) -> QSize:
         """Leave space for long paths."""
