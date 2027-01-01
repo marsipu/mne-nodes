@@ -210,6 +210,40 @@ A package can be shared in these ways:
 | A [GitHub release](#release-on-github) | Downloads the wheel and runs `uv pip install --python python <wheel-file>` |
 | PyPI | Runs `uv pip install --python python <package-name>` |
 
+### Test the plugin
+
+Each plugin should contain at least one pipeline that shows that its nodes work. The
+standard test starts mne-nodes with the installed plugin, loads a public dataset, runs the
+pipeline and saves its plots. To set it up:
+
+1. Select one of the [example datasets](data.md#example-datasets), preferably the MNE
+   sample data.
+2. Build a pipeline with the nodes of your plugin and add a
+   [**plot** node](pipelines.md#plot-data) for the results, unless the plugin has plots of
+   its own.
+3. Save the pipeline in the folder `tests/pipelines` of the project. You can add several.
+4. If a pipeline uses [conditions](conditions.md), groups or only some recordings, copy
+   `code/mne-nodes/dataset.json` of the dataset to the same folder. Otherwise, all
+   recordings are used.
+
+Install the plugin and run the test in the project folder:
+
+```console
+uv pip install --python python .
+python -m mne_nodes.plugin_check
+```
+
+The test fails if the plugin can't be loaded, a node fails or a pipeline makes no plots.
+The folder `plugin-check` then contains the plots, an image of each pipeline and a summary,
+which also lists the nodes of the plugin that are in no pipeline. Your settings and datasets
+are not changed.
+
+On GitHub, the workflow `.github/workflows/test.yml` runs the same test for each pull
+request and each change of the branch `main`. The plots can be downloaded from the page of
+the run. For projects created with an older version of mne-nodes, copy
+[the workflow](https://github.com/marsipu/mne-nodes/blob/main/src/mne_nodes/resources/plugin_test.yml)
+to `.github/workflows/test.yml`.
+
 ### Name of the package
 
 If you publish a plugin on GitHub or PyPI, the names of its package and repository must
