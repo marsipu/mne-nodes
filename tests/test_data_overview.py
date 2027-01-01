@@ -86,7 +86,10 @@ def test_empty_room_association(ct, meg_associations, monkeypatch):
     ct.input_selection_changed([first.basename, second.basename], "meg")
     assert "raw_er" not in ct.input_output_availability()
     assert ct.selected_recordings() == [first, second]
-    assert "emptyroom" not in ct.get_group_by("subject")
+    groups = ct.get_group_by("subject")
+    assert "emptyroom" not in groups
+    # The crosstalk file is no recording.
+    assert [path.task for path in groups["02"]] == ["audvis"]
     ct.set("selected_inputs", {"emptyroom": [empty_room.basename]})
     ct.discard_legacy_segmentation_checks()
     assert not ct.selected_recordings()

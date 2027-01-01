@@ -27,6 +27,10 @@ authors. Versions up to 0.1.1 are described on the
 
 * Time-frequency data, spectra and other `.h5` results can be saved without installing
   further packages ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
+* `current_recording()` returns a path including the folder of the dataset
+  ([#223](https://github.com/marsipu/mne-nodes/pull/223)).
+* Nodes for participants and groups ignore the crosstalk files of MEG data
+  ([#223](https://github.com/marsipu/mne-nodes/pull/223)).
 
 ## 0.3.0 (2026-12-31)
 
