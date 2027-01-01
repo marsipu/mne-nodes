@@ -67,6 +67,7 @@ from mne_nodes.gui.gui_utils import (
     is_function_import_mime,
     open_on_screen,
     recording_mime_paths,
+    shrink_to_screen,
 )
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.node_viewer import (
@@ -397,6 +398,10 @@ class MainWindow(QMainWindow):
             self.settings.get("screen_name"),
             self.settings.get("screen_serial"),
         )
+        # Wait until the window is not dragged anymore, which would undo resizing it.
+        self._screen_timer = QTimer(self, singleShot=True, interval=300)
+        self._screen_timer.timeout.connect(lambda: shrink_to_screen(self))
+        self.windowHandle().screenChanged.connect(lambda _: self._screen_timer.start())
         self.show()
 
     def _choose_input_node(self):
@@ -1184,7 +1189,14 @@ class MainWindow(QMainWindow):
         else:
             super().keyPressEvent(event)
 
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        timer = getattr(self, "_screen_timer", None)
+        if timer is not None and timer.isActive():
+            timer.start()
+
     def closeEvent(self, event):
+        self._screen_timer.stop()
         # Persist screen info
         self.settings.set("screen_name", self.screen().name())
         self.settings.set("screen_serial", self.screen().serialNumber())

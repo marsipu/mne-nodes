@@ -3,13 +3,13 @@
 from mne_bids import get_bids_path_from_fname
 from qtpy.QtCore import QSize, Qt
 from qtpy.QtGui import QIcon
-from qtpy.QtWidgets import QDialog, QHeaderView, QLabel, QVBoxLayout
+from qtpy.QtWidgets import QHeaderView, QLabel, QVBoxLayout
 
 from mne_nodes.backend.recording_selection import recording_tree
 from mne_nodes.backend.selection_analysis import PlannedOutput, RunPlan
 from mne_nodes.backend.settings import Settings
+from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.gui_theme import theme_color
-from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.tree_widgets import TreeWidget
@@ -62,7 +62,7 @@ def _with_outputs(tree: dict, outputs: dict) -> tuple[dict, list[PlannedOutput]]
     return data, found
 
 
-class RunPlanDialog(QDialog):
+class RunPlanDialog(BaseDialog):
     """List the saved outputs of a run plan with their status, per recording."""
 
     def __init__(self, plan: RunPlan, parent=None) -> None:
@@ -112,8 +112,6 @@ class RunPlanDialog(QDialog):
             layout.addWidget(
                 QLabel("No saved outputs are planned for the selected inputs.")
             )
-        add_close_button(self, layout)
-        self.resize(fit_to_window(self))
 
     def sizeHint(self) -> QSize:
         """Prefer showing all columns and some rows of the tree."""

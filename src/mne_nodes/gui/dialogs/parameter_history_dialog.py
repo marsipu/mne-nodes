@@ -6,13 +6,14 @@ from qtpy.QtWidgets import QDialog, QDialogButtonBox, QHeaderView, QLabel, QVBox
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.backend.provenance import ParameterConflict
 from mne_nodes.gui.background_task import BackgroundTask
-from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
+from mne_nodes.gui.base_dialog import BaseDialog
+from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.recording_selection_widget import RecordingSelectionWidget
 from mne_nodes.gui.widgets.tree_widgets import TreeWidget
 
 
-class ParameterHistoryDialog(QDialog):
+class ParameterHistoryDialog(BaseDialog):
     """Show only conflicting settings, grouped by recording with affected nodes."""
 
     def __init__(
@@ -67,7 +68,6 @@ class ParameterHistoryDialog(QDialog):
                     "Only results from nodes with Save enabled can be compared."
                 )
             )
-        add_close_button(self, layout)
 
 
 class ApplyParametersDialog(QDialog):

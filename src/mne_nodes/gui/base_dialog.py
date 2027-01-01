@@ -3,7 +3,7 @@
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QBoxLayout, QDialog, QGridLayout, QVBoxLayout
 
-from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
+from mne_nodes.gui.gui_utils import add_close_button, center_on_parent, fit_to_window
 
 
 class BaseDialog(QDialog):
@@ -42,4 +42,6 @@ class BaseDialog(QDialog):
             self.add_close_button(layout)
         if visible and not self.testAttribute(Qt.WidgetAttribute.WA_Resized):
             self.resize(fit_to_window(self))
+        if visible and not self.testAttribute(Qt.WidgetAttribute.WA_Moved):
+            center_on_parent(self)
         super().setVisible(visible)

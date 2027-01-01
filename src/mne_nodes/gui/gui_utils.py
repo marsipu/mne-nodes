@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from qtpy.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt
+from qtpy.QtCore import QEvent, QMargins, QMimeData, QPoint, QPointF, QRect, QSize, Qt
 from qtpy.QtGui import QMouseEvent
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import (
@@ -72,6 +72,53 @@ def open_on_screen(
     geometry = QRect(QPoint(), available.size() * share)
     geometry.moveCenter(available.center())
     window.setGeometry(geometry)
+
+
+def center_on_parent(dialog: QDialog) -> None:
+    """Center a dialog on the window of its parent, but inside the screen.
+
+    Qt would place it while it is shown, when wide dialogs can get the scaling of
+    another display and the wrong size.
+    """
+    if dialog.parentWidget() is None:
+        return
+    geometry = QRect(QPoint(), dialog.size())
+    geometry.moveCenter(dialog.parentWidget().window().geometry().center())
+    available = (
+        dialog.screen()
+        .availableGeometry()
+        .marginsRemoved(QMargins(0, SCREEN_MARGIN.height() // 2, 0, 0))
+    )
+    dialog.setGeometry(
+        QRect(
+            max(
+                min(geometry.x(), available.right() + 1 - geometry.width()),
+                available.x(),
+            ),
+            max(
+                min(geometry.y(), available.bottom() + 1 - geometry.height()),
+                available.y(),
+            ),
+            geometry.width(),
+            geometry.height(),
+        )
+    )
+
+
+def shrink_to_screen(window: QWidget) -> None:
+    """Shrink a window larger than its screen and move it inside."""
+    if window.isMaximized() or window.isFullScreen() or window.isMinimized():
+        return
+    frame = window.frameGeometry()
+    available = window.screen().availableGeometry()
+    size = frame.size().boundedTo(available.size())
+    if size == frame.size():
+        return
+    window.resize(window.size() - (frame.size() - size))
+    window.move(
+        min(max(frame.x(), available.x()), available.right() + 1 - size.width()),
+        min(max(frame.y(), available.y()), available.bottom() + 1 - size.height()),
+    )
 
 
 # Dialogs open at the size of their contents, but not larger than these numbers of

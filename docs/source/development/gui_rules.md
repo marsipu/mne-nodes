@@ -36,7 +36,8 @@ general instructions are in `AGENTS.md` in the repository root. See
   belonging to a field or list at the left.
 - Never size dialogs by a share of the screen. They open at the size of their
   contents, limited by a number of characters and lines, so they look the same on all
-  screens they fit on. `BaseDialog` does this when it is first shown. Call
+  screens they fit on. `BaseDialog` does this when it is first shown, and places the
+  dialog so that Qt keeps its size on displays with different scaling. Call
   `self.resize(fit_to_window(self))` (`gui/gui_utils.py`) in other dialogs, with
   `preferred` if the contents can use any space, e.g. lists.
 - Limit docks to a share of the main window with `fit_to_window`, too. Declare
