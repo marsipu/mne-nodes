@@ -27,7 +27,8 @@ classifiers = [
 ]
 dependencies = [
     # MNE processing, BIDS data organization, and coregistration.
-    "mne>=1.13",
+    # HDF5 is needed to save e.g. time-frequency data and spectra.
+    "mne[hdf5]>=1.13",
     "mne-bids>=0.19",
     "pybv>=0.7.5",
     "traitlets",
@@ -88,6 +89,13 @@ docs = [
 # Plugins listed here are bundled and discovered like installed plugins.
 bundle = [
     "mne[full-pyside6]==1.13.2",
+    # Packages of the MNE ecosystem for use in plugins and code nodes. ICLabel
+    # needs onnxruntime or PyTorch, which is much larger.
+    "autoreject",
+    # HED annotations of MNE, which mne[full] does not cover.
+    "hedtools",
+    "mne-icalabel[onnx]",
+    "mne-nirs",
 ]
 # Everything needed to build the standalone application with PyInstaller.
 freeze = [

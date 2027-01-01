@@ -10,7 +10,7 @@ from importlib.metadata import Distribution
 
 import pandas as pd
 from packaging.utils import canonicalize_name
-from qtpy import API_NAME, PYQT_VERSION, PYSIDE_VERSION, QT_VERSION
+from qtpy import API_NAME, PYSIDE_VERSION, QT_VERSION
 from qtpy.QtCore import QSize, Qt, QUrl
 from qtpy.QtGui import QDesktopServices, QIcon
 from qtpy.QtWidgets import (
@@ -64,10 +64,9 @@ def about_markdown(dist: Distribution) -> str:
         lines.append(f"{notice}  ")
     links = [f"[{label}]({url})" for label, url in project_urls(dist).items()]
     lines.append(" · ".join(links))
-    binding_version = PYSIDE_VERSION or PYQT_VERSION
     runtime = [
         f"Python {platform.python_version()}",
-        f"{API_NAME} {binding_version} (Qt {QT_VERSION})",
+        f"{API_NAME} {PYSIDE_VERSION} (Qt {QT_VERSION})",
     ]
     try:
         runtime.append(f"MNE-Python {import_metadata.version('mne')}")
