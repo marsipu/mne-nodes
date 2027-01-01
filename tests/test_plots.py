@@ -1,13 +1,17 @@
+import gc
 import json
 import os
 import subprocess
 import sys
 import time
+import weakref
 from contextlib import suppress
 from queue import Empty, Queue
-from threading import Thread
+from threading import Lock, Thread
 from types import SimpleNamespace
 
+import mne
+import numpy as np
 import pytest
 from mne_bids import BIDSPath
 from qtpy.QtCore import QTimer
@@ -19,6 +23,7 @@ from mne_nodes.backend.conditions import Condition
 from mne_nodes.backend.current_call import condition_call, recording_call
 from mne_nodes.backend.function_meta import offers_figures
 from mne_nodes.backend.html_report import _parts
+from mne_nodes.backend.pipeline_script import copy
 from mne_nodes.backend.pipeline_utils import (
     init_plotting,
     open_plot_windows,
@@ -232,6 +237,36 @@ def test_compare_plots(qtbot, tmp_path, monkeypatch):
     manager.close()
     assert plt.get_fignums() == []
     plt.switch_backend(backend)
+
+
+@pytest.mark.parametrize("backend", ["agg", "qtagg"])
+def test_closed_plots_free_memory(qtbot, backend):
+    """Closed plots of MNE and data that can't be copied don't affect long runs."""
+    import matplotlib.pyplot as plt
+
+    info = mne.create_info(3, 100.0, "misc")
+    evoked = mne.EvokedArray(np.random.default_rng(0).random((3, 10)), info)
+    previous = plt.get_backend()
+    plt.switch_backend(backend)
+    try:
+        with capture_figures(close=True) as figures, figures.labels():
+            figure = weakref.ref(evoked.plot(picks="misc", show=False))
+        del figures
+        gc.collect()
+        assert figure() is None
+    finally:
+        plt.close("all")
+        plt.switch_backend(previous)
+    uncopyable = [Lock()]
+    assert copy(uncopyable) is uncopyable
+
+    class Large:
+        def __deepcopy__(self, memo):
+            raise MemoryError
+
+    # Sharing data that can be copied could change the results of other nodes.
+    with pytest.raises(MemoryError):
+        copy(Large())
 
 
 @pytest.mark.native_window

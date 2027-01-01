@@ -45,8 +45,18 @@ def close_plot(figure) -> None:
     """Close a Matplotlib figure or a plot window."""
     if hasattr(figure, "savefig"):
         import matplotlib.pyplot as plt
+        from matplotlib.backend_bases import CloseEvent, FigureCanvasBase
 
+        canvas = figure.canvas
+        window = getattr(canvas.manager, "window", None)
         plt.close(figure)
+        if hasattr(window, "deleteLater"):
+            # Matplotlib doesn't delete its window, which keeps the figure in memory.
+            FigureCanvasBase(figure)
+            window.deleteLater()
+        else:
+            # Only windows send it, but MNE keeps the figure in memory without it.
+            canvas.callbacks.process("close_event", CloseEvent("close_event", canvas))
         return
     _wait_until_loaded(figure)
     figure.close()
