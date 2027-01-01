@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 
+from mne_nodes.logger import logger
+
 _CLASSES = {"Figure3D", "Brain", "EvokedField"}
 
 
@@ -24,8 +26,18 @@ def figures_in(value, _depth: int = 3) -> list:
 
 
 def copy_data(value):
-    """Return a deep copy, with the same 3D figures, as windows can't be copied."""
-    return deepcopy(value, {id(figure): figure for figure in figures_in(value)})
+    """Return a deep copy, with the same 3D figures, as windows can't be copied.
+
+    Other data that can't be copied is returned itself.
+    """
+    try:
+        return deepcopy(value, {id(figure): figure for figure in figures_in(value)})
+    except Exception as error:  # noqa: BLE001
+        # Any class can fail to be copied, which must not stop the run.
+        logger.warning(
+            f"{type(value).__name__} can't be copied, so nodes share it: {error}"
+        )
+        return value
 
 
 def scene(figure):
