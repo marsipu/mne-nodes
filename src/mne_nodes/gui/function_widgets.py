@@ -148,6 +148,21 @@ def _lines(text: str) -> list[str]:
     return io.StringIO(text, newline="").readlines()
 
 
+def _own_returns(func: ast.FunctionDef) -> list[ast.Return]:
+    """Return the return statements of *func* without those of nested functions."""
+    returns = []
+    nodes = list(func.body)
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, ast.Return):
+            returns.append(node)
+        elif not isinstance(
+            node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+        ):
+            nodes.extend(ast.iter_child_nodes(node))
+    return returns
+
+
 class TitleLabel(QLabel):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
@@ -1228,14 +1243,25 @@ class FunctionImporter(BaseDialog):
                 param_config[p] = self._updated_gui(param_config[p], gui_name)
 
             # Extract outputs from return statement
-            returns = [node for node in ast.walk(func) if isinstance(node, ast.Return)]
+            # A bare return or `return None` ends a function early without a result
+            returns = [
+                r
+                for r in _own_returns(func)
+                if r.value is not None
+                and not (isinstance(r.value, ast.Constant) and r.value.value is None)
+            ]
+            early_exit = len(returns) < len(_own_returns(func))
             if len(returns) == 0:
                 logger.info(
                     f"No return statements found in function '{func.name}'. No outputs will be registered and this node will be a dead end."
                 )
-            elif len(returns) > 1:
-                logger.warning(
-                    f"Multiple return statements found in function '{func.name}'. Only the name of the first return value will be set as output. This may lead to unexpected behavior."
+            elif len({ast.dump(r.value) for r in returns}) > 1 or (
+                early_exit and isinstance(returns[0].value, ast.Tuple)
+            ):
+                raise_user_attention(
+                    f"The return statements of function '{func.name}' differ, so its outputs are not updated. Return the same names everywhere; a bare return is only possible with a single output.",
+                    "warning",
+                    self,
                 )
             else:
                 ret = returns[0]

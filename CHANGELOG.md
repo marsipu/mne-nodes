@@ -30,6 +30,9 @@ authors. Versions up to 0.1.1 are described on the
 
 * Time-frequency data, spectra and other `.h5` results can be saved without installing
   further packages ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
+* The function importer sets the outputs of functions with several `return` statements
+  that return the same names
+  ([#245](https://github.com/marsipu/mne-nodes/pull/245)).
 * Nodes with a function as parameter, e.g. `Raw.apply_function`, run and can be exported
   ([#243](https://github.com/marsipu/mne-nodes/pull/243)).
 
