@@ -260,6 +260,14 @@ def test_closed_plots_free_memory(qtbot, backend):
     uncopyable = [Lock()]
     assert copy(uncopyable) is uncopyable
 
+    class Large:
+        def __deepcopy__(self, memo):
+            raise MemoryError
+
+    # Sharing data that can be copied could change the results of other nodes.
+    with pytest.raises(MemoryError):
+        copy(Large())
+
 
 @pytest.mark.native_window
 def test_brains_share_controls(qtbot, monkeypatch):

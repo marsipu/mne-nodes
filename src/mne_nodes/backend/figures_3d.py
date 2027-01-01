@@ -32,6 +32,8 @@ def copy_data(value):
     """
     try:
         return deepcopy(value, {id(figure): figure for figure in figures_in(value)})
+    except MemoryError:
+        raise
     except Exception as error:  # noqa: BLE001
         # Any class can fail to be copied, which must not stop the run.
         logger.warning(
