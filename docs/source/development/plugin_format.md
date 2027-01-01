@@ -368,6 +368,9 @@ Package the JSON and source as resources, and declare dependencies in
 [report errors](../user-guide/errors.md#report-a-problem) of your plugin there. A
 `Repository` in the `[project.urls]` of `pyproject.toml` has the same effect.
 
+The package and repository of a published plugin are
+[named](../user-guide/sharing.md#name-of-the-package) `mne-nodes_<name>`.
+
 For installed discovery, advertise the importable module:
 
 ```toml

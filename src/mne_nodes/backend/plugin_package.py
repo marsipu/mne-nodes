@@ -75,7 +75,23 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+# GitHub workflow that attaches the built plugin to each release and, if the author
+# enables it, uploads it to PyPI
+RELEASE_WORKFLOW = Path(__file__).parents[1] / "resources" / "plugin_release.yml"
+
 LICENSE_TEMPLATES = {"BSD-3-Clause": BSD_LICENSE, "MIT": MIT_LICENSE}
+
+
+# Names of published plugins and their repositories start with this.
+DISTRIBUTION_PREFIX = "mne-nodes_"
+
+
+def has_distribution_prefix(name: str) -> bool:
+    """Return whether a package is named like a published plugin.
+
+    As on PyPI, hyphens and underscores are the same, e.g. in ``mne-nodes-example``.
+    """
+    return canonicalize_name(name).startswith(canonicalize_name(DISTRIBUTION_PREFIX))
 
 
 def validate_plugin_name(name: str) -> None:
@@ -575,15 +591,19 @@ Imported helper modules and non-Python resources must also be included in the
 package. System tools (for example FreeSurfer) need separate installation and
 should be documented here; pip dependencies only describe Python packages.
 
-```shell
-uv pip install --python python build twine
-python -m build
-python -m twine check dist/*
-python -m twine upload dist/*
-```
+### GitHub
 
-Use a unique distribution name on PyPI and increase the version before each
-release. Building works from source archives without Git.
+Push the project to GitHub, then create a release there with the version in
+`pyproject.toml` as its tag, e.g. `v{metadata.version}`. The workflow
+`.github/workflows/release.yml` builds the package and attaches it to the release.
+Increase the version before each release.
+
+### PyPI
+
+The same workflow can upload each release to PyPI. Set this up once as described in
+[Release on PyPI](https://marsipu.github.io/mne-nodes/user-guide/sharing.html#release-on-pypi).
+
+Building works from source archives without Git.
 
 ## License
 
@@ -598,6 +618,9 @@ release. Building works from source archives without Git.
         destination / "LICENSE": license_text,
         destination / ".gitignore": (
             "__pycache__/\n*.py[cod]\n.venv/\ndist/\nbuild/\n*.egg-info/\n"
+        ),
+        destination / ".github" / "workflows" / "release.yml": (
+            RELEASE_WORKFLOW.read_text(encoding="utf-8")
         ),
         package_dir / "__init__.py": init_code,
         package_dir / script_name: normalize_source_encoding(code),

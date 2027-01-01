@@ -207,7 +207,62 @@ A package can be shared in these ways:
 | The project folder | Runs `uv pip install --python python .` in it, or adds the folder with **Add Plugin...** |
 | A wheel from `dist/` | Runs `uv pip install --python python <wheel-file>` |
 | A GitHub repository | Enters its URL in **Add Plugin...** |
+| A [GitHub release](#release-on-github) | Downloads the wheel and runs `uv pip install --python python <wheel-file>` |
 | PyPI | Runs `uv pip install --python python <package-name>` |
+
+### Name of the package
+
+If you publish a plugin on GitHub or PyPI, the names of its package and repository must
+start with `mne-nodes_`, e.g. `mne-nodes_example`, so that users recognize and find it.
+**Make Package...** suggests such a name. PyPI treats `mne-nodes-example` as the same
+name, so both are accepted. In mne-nodes, only the short name of the plugin is shown.
+
+Plugins you don't publish can have any name.
+
+### Release on GitHub
+
+The project contains a workflow, `.github/workflows/release.yml`, that builds the plugin
+for each release on GitHub:
+
+1. Set the new version in `pyproject.toml` and push the project to GitHub.
+2. [Create a release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+   with the version as its tag, e.g. `v0.1.0`.
+
+After a few minutes, the wheel is attached to the release. The workflow
+fails and attaches nothing if the tag doesn't match the version or, in public
+repositories, if a [name](#name-of-the-package) doesn't start with `mne-nodes_`.
+
+### Release on PyPI
+
+The same workflow can also upload each release to [PyPI](https://pypi.org), so that
+users can install the plugin by its name. PyPI recognizes the workflow as a
+[trusted publisher](https://docs.pypi.org/trusted-publishers/), so you need no password
+or token on GitHub. Set this up once:
+
+1. [Create an account](https://pypi.org/account/register/) on PyPI, confirm your email
+   address and enable two-factor authentication.
+2. Open [**Publishing**](https://pypi.org/manage/account/publishing/) in your account
+   and add a pending publisher for GitHub:
+
+    | Field | Value |
+    | --- | --- |
+    | PyPI Project Name | The `name` in `pyproject.toml`, e.g. `mne-nodes_example` |
+    | Owner | Your user or organization name on GitHub |
+    | Repository name | The name of the repository, e.g. `mne-nodes_example` |
+    | Workflow name | `release.yml` |
+    | Environment name | `pypi` |
+
+3. In the repository on GitHub, open **Settings > Secrets and variables > Actions >
+   Variables** and add the repository variable `PUBLISH_TO_PYPI` with the value `true`.
+
+From then on, each [release on GitHub](#release-on-github) is also uploaded to PyPI.
+The first upload creates the project there; the name is not reserved before.
+
+!!! warning "Uploads are permanent"
+    Everyone can download the package, also if the repository is private. A version
+    can't be replaced on PyPI, so fix mistakes in a new version.
+
+### Build a wheel yourself
 
 Build the wheel in the project folder:
 
@@ -222,5 +277,5 @@ Before a release, check the name, version, license, and dependencies in
 instead of uv; see [installation](../installation.md). Tools such as FreeSurfer
 are not installed by either package manager and need their own instructions.
 
-mne-nodes never uploads anything. Publishing to GitHub or PyPI is your own
-step with your own tools.
+mne-nodes never uploads anything. Only your own releases on GitHub publish the
+plugin.

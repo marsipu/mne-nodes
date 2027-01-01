@@ -27,6 +27,7 @@ from mne_nodes.backend.plugin_package import (
     create_plugin_package,
     find_plugin_config,
     get_plugin_source,
+    has_distribution_prefix,
     missing_plugin_requirements,
 )
 
@@ -91,6 +92,20 @@ def test_invalid_metadata_does_not_create_files(tmp_path, package_metadata, chan
     assert set(tmp_path.iterdir()) == before
 
 
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("mne-nodes_example", True),
+        ("MNE_Nodes-example", True),
+        ("mne-nodes", False),
+        ("mne-nodesexample", False),
+        ("example_mne-nodes_example", False),
+    ],
+)
+def test_distribution_prefix(name, expected):
+    assert has_distribution_prefix(name) is expected
+
+
 @pytest.mark.parametrize("license_expression", ["BSD-3-Clause", "MIT", "Apache-2.0"])
 def test_project_metadata_and_resources(tmp_path, package_metadata, license_expression):
     info = replace(
@@ -119,6 +134,11 @@ def test_project_metadata_and_resources(tmp_path, package_metadata, license_expr
         config.parent.joinpath("packaging_fixture.py").read_text(encoding="utf-8")
         == CODE
     )
+    workflow = tmp_path / ".github" / "workflows" / "release.yml"
+    workflow_text = workflow.read_text(encoding="utf-8")
+    assert "gh release upload" in workflow_text
+    # Without the author's opt-in, nothing is uploaded to PyPI.
+    assert "if: vars.PUBLISH_TO_PYPI == 'true'" in workflow_text
     assert (
         "Custom license text" in (tmp_path / "LICENSE").read_text()
         if (license_expression == "Apache-2.0")
