@@ -15,7 +15,6 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
 
 
@@ -70,7 +69,6 @@ class JointDatasetsDialog(BaseDialog):
         layout.addWidget(explanation)
         layout.addStretch()
         self._show_folder()
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
 
     def sizeHint(self) -> QSize:
         """Leave space for long paths."""

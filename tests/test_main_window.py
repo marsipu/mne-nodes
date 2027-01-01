@@ -69,9 +69,15 @@ def test_main_window_lifecycle(settings, qtbot, tmp_path):
     main_window.close()
     assert get_widget("main_window") is replacement
     assert get_widget("viewer") is replacement.viewer
+    replacement.resize(700, 600)
     replacement.close()
     assert get_widget("main_window") is None
     assert get_widget("viewer") is None
+
+    restored = MainWindow(controller)
+    qtbot.addWidget(restored)
+    assert restored.size() == replacement.size()
+    restored.close()
 
 
 def test_documentation_action_opens_online_docs(main_window, monkeypatch):
@@ -137,7 +143,6 @@ def test_settings_dialog(main_window, qtbot):
     values = {
         "app_theme": "dark",
         "app_font_size": 16,
-        "screen_ratio": 0.65,
         "pipe_layout": "straight",
         "console_word_wrap": False,
     }
