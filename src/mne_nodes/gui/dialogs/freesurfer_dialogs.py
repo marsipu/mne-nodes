@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import QSize, Qt, Signal
 from qtpy.QtWidgets import (
     QDialog,
     QFormLayout,
@@ -28,7 +28,7 @@ from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, warning_message
-from mne_nodes.gui.gui_utils import add_close_button
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.gui.widgets.misc_widgets import CollapsibleSection
@@ -204,7 +204,7 @@ class FreeSurferImportDialog(QDialog):
         self.sources: dict[str, Path] = {}
         self.checked: list[str] = []
         self.setWindowTitle("Import FreeSurfer subjects")
-        self.resize(650, 450)
+        self.resize(fit_to_window(self, preferred=QSize(650, 450)))
         layout = QVBoxLayout(self)
         description = QLabel(
             "Copy existing reconstructions into the FreeSurfer subjects directory of "

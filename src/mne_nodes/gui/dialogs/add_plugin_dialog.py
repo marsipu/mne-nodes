@@ -18,7 +18,7 @@ from qtpy.QtWidgets import (
 
 from mne_nodes.backend.plugin_package import find_plugin_config
 from mne_nodes.gui.dialogs.user_interaction import get_user_input, raise_user_attention
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.gui.icons import icon
 
 
@@ -75,7 +75,7 @@ class AddPluginDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        self.resize(fit_to_window(self))
 
     def _choice_changed(self, folder: bool) -> None:
         self.config_edit.setEnabled(folder)

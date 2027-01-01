@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from qtpy.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
+from qtpy.QtCore import QEvent, QMargins, QMimeData, QPoint, QPointF, QRect, QSize, Qt
 from qtpy.QtGui import QMouseEvent
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import (
@@ -40,60 +40,75 @@ def center(widget):
     widget.move(qr.topLeft())
 
 
-def set_ratio_geometry(size_ratio, widget):
-    """Set the geometry of a widget based on the screen size and a ratio.
+def center_on_parent(dialog: QDialog) -> None:
+    """Center a dialog on the window of its parent, but inside the screen.
 
-    Parameters
-    ----------
-    size_ratio : float or tuple of float
-        Enter the ratio of the current screen size to set the widget size, e.g. (0.5, 0.5) for half the width
-        and height of the screen. If a single float is provided, it will be used for both width and height.
-    widget : QWidget
-        The widget to resize.
+    Qt would place it while it is shown, when wide dialogs can get the scaling of
+    another display and the wrong size.
     """
-    if not isinstance(size_ratio, tuple):
-        size_ratio = (size_ratio, size_ratio)
-    wratio, hratio = size_ratio
-    if widget.screen() is None:
-        geometry = QApplication.primaryScreen().availableGeometry()
-    else:
-        geometry = widget.screen().availableGeometry()
-    width = int(geometry.width() * wratio)
-    height = int(geometry.height() * hratio)
-    widget.resize(width, height)
+    if dialog.parentWidget() is None:
+        return
+    geometry = QRect(QPoint(), dialog.size())
+    geometry.moveCenter(dialog.parentWidget().window().geometry().center())
+    available = (
+        dialog.screen()
+        .availableGeometry()
+        .marginsRemoved(QMargins(0, SCREEN_MARGIN.height() // 2, 0, 0))
+    )
+    dialog.setGeometry(
+        QRect(
+            max(
+                min(geometry.x(), available.right() + 1 - geometry.width()),
+                available.x(),
+            ),
+            max(
+                min(geometry.y(), available.bottom() + 1 - geometry.height()),
+                available.y(),
+            ),
+            geometry.width(),
+            geometry.height(),
+        )
+    )
 
-    return width, height
 
-
-# Dialogs open at their contents' size hint; this only caps contents that
-# would not fit on the screen.
-DIALOG_MAX_SCREEN_SHARE = 0.8
+# Dialogs open at the size of their contents, but not larger than these numbers of
+# average characters and lines, no matter how large the screen is.
+DIALOG_MAX_CHARACTERS = 145
+DIALOG_MAX_LINES = 36
+# Space left on small screens for the title bar and around the dialog
+SCREEN_MARGIN = QSize(40, 80)
+# Leaves space for the title of dialogs with little contents
+DIALOG_MIN_WIDTH = 200
 
 
 def fit_to_window(
     widget: QWidget,
-    share: float | tuple[float, float],
+    share: float | tuple[float, float] = 1.0,
     reference: QWidget | None = None,
+    preferred: QSize | None = None,
 ) -> QSize:
-    """Size a widget to its contents, capped at a share of the space.
+    """Size a dialog or dock to its contents.
 
     The widget's ``sizeHint`` and ``minimumSizeHint`` decide its size, so
-    declare preferred sizes there, e.g. a console's 80 columns. The share only
-    caps them, so that on small displays docks and dialogs neither open nor
-    have a minimum larger than their share, leaving room for the rest of the
-    application, such as the node canvas. Users can still enlarge them.
+    declare preferred sizes there, e.g. a console's 80 columns. Dialogs are
+    limited by ``DIALOG_MAX_CHARACTERS`` and ``DIALOG_MAX_LINES``, so they have the
+    same size on all screens they fit on. Docks are limited by a share of their
+    window, leaving room for e.g. the node canvas. Users can still enlarge them.
 
     Parameters
     ----------
     widget : QWidget
         Widget whose ``minimumSizeHint`` and ``sizeHint`` are bounded. Its
-        minimum size is set to the bounded minimum.
+        minimum size is reduced if it does not fit.
     share : float or tuple of float
         Maximum share of the reference's width and height. A single float is
-        used for both.
+        used for both. Not used without a reference.
     reference : QWidget | None
         Widget providing the available space, e.g. the main window for a dock.
-        None uses the available geometry of the widget's screen.
+        None for dialogs, which only have to fit on their screen.
+    preferred : QSize | None
+        Size of a dialog with contents that can use any space, e.g. lists or
+        plots. It can exceed the limits of dialogs, but not the screen.
 
     Returns
     -------
@@ -101,17 +116,31 @@ def fit_to_window(
         The bounded preferred size, e.g. for ``resize`` or
         ``QMainWindow.resizeDocks``.
     """
-    if not isinstance(share, tuple):
-        share = (share, share)
+    hint = widget.sizeHint()
     if reference is None:
+        metrics = widget.fontMetrics()
+        hint = hint.boundedTo(
+            QSize(
+                metrics.averageCharWidth() * DIALOG_MAX_CHARACTERS,
+                metrics.lineSpacing() * DIALOG_MAX_LINES,
+            )
+        )
+        hint = hint.expandedTo(QSize(DIALOG_MIN_WIDTH, 0))
         screen = widget.screen() or QApplication.primaryScreen()
-        available = screen.availableGeometry().size()
+        limit = screen.availableGeometry().size() - SCREEN_MARGIN
     else:
-        available = reference.size()
-    limit = QSize(int(available.width() * share[0]), int(available.height() * share[1]))
-    minimum = widget.minimumSizeHint().expandedTo(widget.minimumSize()).boundedTo(limit)
-    widget.setMinimumSize(minimum)
-    return widget.sizeHint().expandedTo(minimum).boundedTo(limit)
+        if not isinstance(share, tuple):
+            share = (share, share)
+        size = reference.size()
+        limit = QSize(int(size.width() * share[0]), int(size.height() * share[1]))
+    if preferred is not None:
+        hint = hint.expandedTo(preferred)
+    minimum = widget.minimumSizeHint().expandedTo(widget.minimumSize())
+    if minimum != minimum.boundedTo(limit):
+        minimum = minimum.boundedTo(limit)
+        # Otherwise, the minimum still follows the contents.
+        widget.setMinimumSize(minimum)
+    return hint.expandedTo(minimum).boundedTo(limit)
 
 
 def add_close_button(

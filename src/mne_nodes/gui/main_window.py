@@ -63,12 +63,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
 )
 from mne_nodes.gui.function_widgets import ApiAnalysisCancelled, FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme, theme_window
-from mne_nodes.gui.gui_utils import (
-    center,
-    is_function_import_mime,
-    recording_mime_paths,
-    set_ratio_geometry,
-)
+from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.node_viewer import (
     PIPE_LAYOUTS,
@@ -76,6 +71,7 @@ from mne_nodes.gui.node.node_viewer import (
     MissingInputError,
     NodeViewer,
 )
+from mne_nodes.gui.screen_placement import ScreenPlacement
 from mne_nodes.gui.system_usage import SystemUsage
 from mne_nodes.gui.widget_registry import widget_registry
 
@@ -122,10 +118,6 @@ class MainWindow(QMainWindow):
 
         # Initialize properties
         # Console/Error management moved into ConsoleDock
-
-        # Set geometry to ratio of screen-geometry
-        set_ratio_geometry(self.settings.get("screen_ratio"), self)
-        center(self)
 
         # Init Dock options
         self.setDockOptions(QMainWindow.DockOption.AnimatedDocks)
@@ -395,16 +387,9 @@ class MainWindow(QMainWindow):
         # Pipeline Menu
         single_actions.addAction(exit_action)
 
-        # Show the main window
+        # Show the main window where it was closed
+        self._placement = ScreenPlacement(self, self.settings)
         self.show()
-
-        # Initialize on last opened screen
-        screen_name = self.settings.get("screen_name")
-        if screen_name is not None:
-            for screen in QApplication.screens():
-                if screen.name() == screen_name:
-                    self.windowHandle().setScreen(screen)
-                    break
 
     def _choose_input_node(self):
         """Return the input node of the dataset to use, None if canceled.
@@ -1192,8 +1177,7 @@ class MainWindow(QMainWindow):
             super().keyPressEvent(event)
 
     def closeEvent(self, event):
-        # Persist screen info
-        self.settings.set("screen_name", self.screen().name())
+        self._placement.save()
         widget_registry().unregister("main_window", self)
         widget_registry().unregister("ui_progress", self.ui_progress)
         widget_registry().unregister("viewer", self.viewer)

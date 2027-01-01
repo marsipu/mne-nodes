@@ -10,7 +10,6 @@ from mne_nodes.gui.dialogs.data_overview_dialog import DataOverviewWidget
 from mne_nodes.gui.dialogs.example_dataset_dialog import ExampleDatasetWidget
 from mne_nodes.gui.dialogs.recording_editor_dialog import RecordingEditorWidget
 from mne_nodes.gui.dialogs.recording_import_dialog import RecordingImportWidget
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import dialog_parent
 
@@ -63,7 +62,6 @@ class RecordingsDialog(BaseDialog):
         )
         self.importer.imported.connect(self._finish)
         self.examples.dataset_added.connect(self._finish)
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
 
     def sizeHint(self) -> QSize:
         """Leave space for the tables."""
