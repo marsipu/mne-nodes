@@ -28,6 +28,7 @@ authors. Versions up to 0.1.1 are described on the
   ([#223](https://github.com/marsipu/mne-nodes/pull/223)).
 * Nodes for participants and groups ignore the crosstalk files of MEG data
   ([#223](https://github.com/marsipu/mne-nodes/pull/223)).
+* The estimated duration of a run is no longer far too long.
 
 ## 0.3.0 (2026-12-31)
 

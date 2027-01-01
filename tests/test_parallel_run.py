@@ -230,6 +230,8 @@ def test_parallel_recordings(ct, pipeline_run):
     assert "about as fast" in output
     assert [entry.split()[:2] for entry in logged("analyze")] == [["shared", "5"]] * 4
     assert len(measured()) == 4
+    # Only the first recording has data, whose size has to be measured with it.
+    assert [r["samples"] for r in measured()].count(499) == 1
 
     completed = run(TOGETHER="1")
     output = completed.stdout
@@ -408,6 +410,8 @@ def test_performance_model(tmp_path):
         ]
         + [record(64, 1000, 200, load=0.9, parameters="b")]
     )
+    # Measurements without the size of the recording would distort the estimate.
+    measurements.add([record(64, 1, 200)] * 20)
     with path.open("a") as file:
         file.write('{"function": "plug')
     estimate = Measurements(path).predict("seconds", record(512, 2000))
