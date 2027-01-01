@@ -589,9 +589,9 @@ Without installing, load `src/{module_name}/{config_name}` using
 
 This is optional, unless the plugin should be in the planned public plugin index.
 Build a pipeline with the nodes of the plugin and one of the example datasets of
-MNE-Nodes, preferably the MNE sample data, and save it in `tests/pipelines`. Add a
-**plot** node for the results. If the pipeline uses conditions or groups, copy
-`code/mne-nodes/dataset.json` of the dataset to the same folder. Then run:
+MNE-Nodes, preferably the MNE sample data, and save it in `tests/pipelines`. If
+the pipeline uses conditions or groups, copy `code/mne-nodes/dataset.json` of the
+dataset to the same folder. Then run:
 
 ```shell
 python -m mne_nodes.plugin_check

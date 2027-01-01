@@ -1,8 +1,8 @@
 """The standard test of plugins, which shows that their nodes work in mne-nodes.
 
 It starts mne-nodes with the installed plugin, opens the example pipelines of the plugin
-with a public dataset and runs them like the application. The plots of all nodes are
-saved, so that they can be looked at. Run it in the project folder of the plugin::
+with a public dataset and runs them like the application. The plots of plot nodes
+are saved, so that they can be looked at. Run it in the project folder of the plugin::
 
     python -m mne_nodes.plugin_check
 
@@ -36,6 +36,7 @@ from mne_nodes.backend.function_meta import offers_figures
 from mne_nodes.backend.io import TypedJSONEncoder, load_json
 from mne_nodes.backend.plot_images import PLOTS_FOLDER
 from mne_nodes.backend.plot_views import VIEW, is_plot_node_name
+from mne_nodes.backend.provenance import SIDECAR_KEY
 
 PIPELINES_FOLDER = Path("tests", "pipelines")
 OUTPUT_FOLDER = "plugin-check"
@@ -60,6 +61,7 @@ class PipelineResult:
     name: str
     dataset: str = ""
     nodes: list[str] = field(default_factory=list)
+    plot_nodes: list[str] = field(default_factory=list)
     n_plots: int = 0
     problem: str | None = None
 
@@ -160,9 +162,9 @@ class PluginCheck:
             result.n_plots = self._keep_plots(deriv_root, pipeline.stem)
         if process.returncode:
             raise CheckError("Nodes failed, see the output of the run.")
-        if not result.n_plots:
+        if missing := set(result.plot_nodes) - self._plotted(deriv_root):
             raise CheckError(
-                "The pipeline made no plots. Add a plot node for its results."
+                f"These plot nodes saved no plots: {', '.join(sorted(missing))}"
             )
 
     @staticmethod
@@ -254,6 +256,7 @@ class PluginCheck:
                 if offers_figures(node["name"], ct.get_function_meta(node["name"])):
                     node["save_figures"] = True
                     node["show_figures"] = False
+                    result.plot_nodes.append(node["name"])
                 self.tested_nodes.add(self._function(ct, node["name"]))
             arguments = ct.prepare_run(sequence)
             if arguments is None:
@@ -270,6 +273,17 @@ class PluginCheck:
         if is_plot_node_name(node):
             return ct.get("parameters").get(node, {}).get(VIEW)
         return re.sub(r"-\d+$", "", node)
+
+    @staticmethod
+    def _plotted(deriv_root: Path) -> set[str]:
+        """Return the nodes that saved plots, which are named in the sidecars."""
+        sidecars = (deriv_root / PLOTS_FOLDER).rglob("*.json")
+        contents = [json.loads(path.read_text(encoding="utf-8")) for path in sidecars]
+        return {
+            content[SIDECAR_KEY]["Function"]
+            for content in contents
+            if SIDECAR_KEY in content
+        }
 
     def _keep_plots(self, deriv_root: Path, name: str) -> int:
         """Copy the plots to the output folder and return their number."""

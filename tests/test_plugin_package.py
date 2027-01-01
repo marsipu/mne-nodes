@@ -536,13 +536,16 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
     qtbot.addWidget(viewer)
     viewer.load_active_graph()
     scale = viewer.add_function_node("scale")
-    plot = viewer.add_function_node("plot_first_channel")
     viewer.input_node.output(port_name="eeg").connect_to(scale.input(port_idx=0))
-    scale.output(port_name="raw").connect_to(plot.input(port_idx=0))
     viewer.store_graph()
     ct.set("bids_dataset_name", "tiny_bids")
+    ct.flush()
     pipelines = project / "tests" / "pipelines"
     pipelines.mkdir(parents=True)
+    copy2(ct.config_path, pipelines / "without_plot.json")
+    plot = viewer.add_function_node("plot_first_channel")
+    scale.output(port_name="raw").connect_to(plot.input(port_idx=0))
+    viewer.store_graph()
     for name, factor in (("good", 2.0), ("failing", 0.0)):
         ct.set_parameter("factor", factor, "scale")
         ct.flush()
@@ -566,11 +569,12 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
     )
     assert result.returncode == 1, result.stdout + result.stderr
     summary = (output / "summary.md").read_text(encoding="utf-8")
-    (good,) = (line for line in summary.splitlines() if line.startswith("| good"))
-    (failing,) = (line for line in summary.splitlines() if line.startswith("| failing"))
-    assert "Passed" in good, result.stdout + result.stderr
-    assert "Nodes failed" in failing
-    assert "| broken" in summary
+    rows = {line.split()[1]: line for line in summary.splitlines() if "|" in line}
+    assert "Passed" in rows["good"], result.stdout + result.stderr
+    # Only plot nodes have to make plots.
+    assert "Passed" in rows["without_plot"]
+    assert "Nodes failed" in rows["failing"]
+    assert "broken" in rows
     assert summary.rstrip().endswith("in no pipeline: `unused`")
     assert (output / "good.png").is_file()
     assert list((output / "plots" / "good").rglob("*_plot.png"))

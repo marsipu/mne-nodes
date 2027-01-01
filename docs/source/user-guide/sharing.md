@@ -219,9 +219,8 @@ public dataset, runs the pipelines of the plugin and saves their plots. To set i
 
 1. Select one of the [example datasets](data.md#example-datasets), preferably the MNE
    sample data.
-2. Build a pipeline with the nodes of your plugin and add a
-   [**plot** node](pipelines.md#plot-data) for the results, unless the plugin has plots of
-   its own.
+2. Build a pipeline with the nodes of your plugin. Results that can be plotted are easier
+   to check with a [**plot** node](pipelines.md#plot-data).
 3. Save the pipeline in the folder `tests/pipelines` of the project. You can add several.
 4. If a pipeline uses [conditions](conditions.md), groups or only some recordings, copy
    `code/mne-nodes/dataset.json` of the dataset to the same folder. Otherwise, all
@@ -234,7 +233,7 @@ uv pip install --python python .
 python -m mne_nodes.plugin_check
 ```
 
-The test fails if the plugin can't be loaded, a node fails or a pipeline makes no plots.
+The test fails if the plugin can't be loaded, a node fails or a plot node makes no plot.
 The folder `plugin-check` then contains the plots, an image of each pipeline and a summary,
 which also lists the nodes of the plugin that are in no pipeline. With `--all-nodes`, the
 test fails if there are any. Your settings and datasets are not changed.
