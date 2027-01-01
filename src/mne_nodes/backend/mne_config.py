@@ -1,7 +1,8 @@
 """Generate the configuration of the mne plugin and the MNE registries.
 
 The nodes are selected by the API placeholders in the script of the
-mne plugin (``mne_functions.py``), which must match the installed mne version. Read/write functions are taken from the modules of the placeholders.
+mne plugin (``mne_functions.py``), which must match the installed mne version.
+Read/write functions are taken from the modules of the placeholders.
 Default values and descriptions are omitted, since mne-nodes fills them in when
 loading a plugin. Write the I/O registry and the views of the plot node with::
 

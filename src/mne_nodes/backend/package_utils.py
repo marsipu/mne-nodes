@@ -80,38 +80,10 @@ def unload_source_modules(source_paths: Iterable[Path]) -> None:
     importlib.invalidate_caches()
 
 
-# Former names of plugins, as in saved pipelines, and of their distributions
-RENAMED_PLUGINS = {
-    "mne-functions": "mne",
-    "mne_functions": "mne",
-    "simple-functions": "simple",
-    "simple_functions": "simple",
-}
-RENAMED_DISTRIBUTIONS = {
-    "mne-nodes-mne-functions": "mne-nodes-mne",
-    "mne-nodes-simple-functions": "mne-nodes-simple",
-}
-
-
 def get_plugin_entry_points() -> list[metadata.EntryPoint]:
-    """List installed plugin registrations without importing plugin code.
-
-    Packages installed under their former name are left out if the renamed
-    package is installed, too.
-    """
-    entries = metadata.entry_points(group="mne_nodes.plugins")
-    installed = {
-        canonicalize_name(entry.dist.name)
-        for entry in entries
-        if entry.dist is not None
-    }
-    replaced = {old for old, new in RENAMED_DISTRIBUTIONS.items() if new in installed}
+    """List installed plugin registrations without importing plugin code."""
     return sorted(
-        (
-            entry
-            for entry in entries
-            if entry.dist is None or canonicalize_name(entry.dist.name) not in replaced
-        ),
+        metadata.entry_points(group="mne_nodes.plugins"),
         key=lambda entry: (
             entry.dist.name if entry.dist is not None else "",
             entry.name,
