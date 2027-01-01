@@ -12,7 +12,6 @@ from mne_nodes.backend.system_info import system_info
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
 from mne_nodes.gui.widgets.tree_widgets import TreeWidget
@@ -70,12 +69,7 @@ class SystemInfoDialog(BaseDialog):
     def sizeHint(self) -> QSize:
         """Prefer room for the versions of most packages."""
         metrics = self.fontMetrics()
-        return QSize(metrics.averageCharWidth() * 110, metrics.height() * 45)
-
-    def showEvent(self, event) -> None:
-        """Open no larger than the screen allows."""
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
-        super().showEvent(event)
+        return QSize(metrics.averageCharWidth() * 110, metrics.height() * 32)
 
     def _show_info(self, result: tuple | ExceptionTuple) -> None:
         self._task = None

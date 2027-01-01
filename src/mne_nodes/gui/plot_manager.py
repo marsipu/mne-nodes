@@ -31,6 +31,8 @@ _NO_ENTITIES = (NODE, FIGURE, "Route", "Condition", "Group")
 _ORDER = ("Route", "Condition", RECORDING, "Task", "Session", "Run", "Subject", "Group")
 # Panes don't get smaller than this, the window scrolls instead.
 _PANE_SIZE = (380, 300)
+# Space for three figures of the usual size in a row
+_WINDOW_SIZE = QSize(1400, 900)
 
 
 @dataclass(eq=False)
@@ -117,10 +119,6 @@ class PlotManager(QWidget):
         layout.addLayout(content, 1)
         self._rows: list[list[_Plot]] = []
 
-    def sizeHint(self) -> QSize:
-        """Prefer space for three figures of the usual size in a row."""
-        return QSize(1400, 900)
-
     @classmethod
     def instance(cls) -> "PlotManager":
         """Return the open window, or a new one if the user closed it."""
@@ -135,7 +133,7 @@ class PlotManager(QWidget):
 
     def open_window(self) -> None:
         """Show the window with the plots collected so far."""
-        self.resize(fit_to_window(self, 0.8))
+        self.resize(fit_to_window(self, preferred=_WINDOW_SIZE))
         self.show()
 
     # Figures ##########################################################################

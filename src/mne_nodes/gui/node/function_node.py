@@ -32,11 +32,7 @@ from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_style_property, theme_color, theme_window
-from mne_nodes.gui.gui_utils import (
-    DIALOG_MAX_SCREEN_SHARE,
-    add_close_button,
-    fit_to_window,
-)
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.node.base_node import (
     BaseNode,
@@ -258,7 +254,7 @@ class ParameterDialog(QDialog):
 
     def showEvent(self, event):
         """Open at the size of the parameters, at most as large as allowed."""
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        self.resize(fit_to_window(self))
         super().showEvent(event)
 
     def _parameter_changed(self, name):

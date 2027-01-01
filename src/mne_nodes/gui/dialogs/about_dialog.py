@@ -40,11 +40,7 @@ from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
 from mne_nodes.gui.gui_theme import FONT_LICENSES, font_license_text, logo_path
-from mne_nodes.gui.gui_utils import (
-    DIALOG_MAX_SCREEN_SHARE,
-    add_close_button,
-    fit_to_window,
-)
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
@@ -130,11 +126,11 @@ class AboutDialog(QDialog):
     def sizeHint(self) -> QSize:
         """Prefer room for lines of about 90 characters."""
         metrics = self.fontMetrics()
-        return QSize(metrics.averageCharWidth() * 90, metrics.height() * 40)
+        return QSize(metrics.averageCharWidth() * 90, metrics.height() * 32)
 
     def showEvent(self, event) -> None:
-        """Open no larger than the screen allows."""
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        """Open at the size of the contents."""
+        self.resize(fit_to_window(self))
         super().showEvent(event)
 
     def show_licenses(self) -> None:
@@ -203,11 +199,11 @@ class LicensesDialog(QDialog):
     def sizeHint(self) -> QSize:
         """Prefer room for license texts of 80 characters per line."""
         metrics = self.fontMetrics()
-        return QSize(metrics.averageCharWidth() * 100, metrics.height() * 45)
+        return QSize(metrics.averageCharWidth() * 100, metrics.height() * 32)
 
     def showEvent(self, event) -> None:
-        """Open no larger than the screen allows."""
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        """Open at the size of the contents."""
+        self.resize(fit_to_window(self))
         super().showEvent(event)
 
     def _show_distributions(self, result: list[Distribution] | ExceptionTuple) -> None:

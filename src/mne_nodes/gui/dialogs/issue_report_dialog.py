@@ -17,7 +17,7 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.gui.gui_theme import app_font, code_font
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.gui.icons import icon, icon_size
 
 REPOSITORY = "https://github.com/marsipu/mne-nodes"
@@ -144,8 +144,8 @@ class IssueReportDialog(QDialog):
         return QSize(width, self.layout().totalHeightForWidth(width))
 
     def showEvent(self, event) -> None:
-        """Open no larger than the screen allows."""
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        """Open at the size of the contents."""
+        self.resize(fit_to_window(self))
         super().showEvent(event)
 
     def _update_open_button(self) -> None:

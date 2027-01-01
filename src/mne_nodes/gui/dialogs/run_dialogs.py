@@ -14,7 +14,7 @@ from mne_nodes.backend.execution import Process
 from mne_nodes.gui.console import ConsoleWidget, MainConsoleWidget
 from mne_nodes.gui.dialogs.user_interaction import warning_message
 from mne_nodes.gui.gui_theme import app_font, theme_window
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import fit_to_window
 
 
 class _RunDialog(QDialog):
@@ -47,8 +47,8 @@ class _RunDialog(QDialog):
         raise NotImplementedError
 
     def showEvent(self, event):
-        """Open no larger than the screen allows, e.g. with a console."""
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        """Open at the size of the contents, e.g. with a console."""
+        self.resize(fit_to_window(self))
         super().showEvent(event)
 
     def _button_clicked(self):
