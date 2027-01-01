@@ -31,6 +31,39 @@ MNE-Python.
   break is unavoidable, ask the maintainer first and note it in the changelog
   (see Changelog). Internal modules, classes and signals may change freely.
 
+## Reading Files and Command Output
+
+- Everything you read stays in the context and is sent again with each request. Search
+  first (e.g. `grep -n`), then read only the relevant section of a file. Read a whole
+  file only if it is short or the task needs all of it.
+- Limit long command output, e.g. `git diff --stat` before the diff of single files,
+  `pytest -q --tb=short`, or `gh run view --log-failed`. Write longer output to a
+  temporary file outside the repository and search it there. Never hide failures or
+  the exit code of a command, e.g. by piping it into `tail`.
+
+## Session Size and Models
+
+- Keep one task per session (thread). If the user asks for something unrelated, or a
+  request contains several independent tasks, suggest a separate session for each
+  before starting. Small follow-ups and steps that build on each other stay together.
+- Warn the user once the context exceeds about 150k tokens, and again at about 250k.
+  Check the size at natural breaks if a tool reports it (e.g. `get_usage` in the Claude
+  desktop app). Otherwise go by signs such as many long outputs, a finished subtask or
+  an earlier compaction, and say that it is an estimate.
+- With the warning, recommend to continue in a new session and offer a short handoff
+  prompt: goal, branch, what is done, what is left, relevant files and decisions. Finish
+  the current step first and do not stop in the middle of an edit.
+- Splitting is meant to keep contexts small, not to run more work in parallel. Ask the
+  user before starting a new session. Subagents on a smaller model than your own need no
+  approval if the task is well-defined and only its result is needed here.
+- When handing off work to a subagent or new session, choose the smallest model that can
+  do it reliably, e.g. for Claude: Haiku for searches and simple lookups, Sonnet for
+  well-defined edits, tests, CI fixes and docs. Keep Opus for planning, architecture,
+  hard debugging and the final review. Set the model explicitly, as subagents may
+  otherwise inherit yours.
+- If a whole session only needs a smaller model, say so at the start, before much
+  context has built up.
+
 ## Safety
 
 - Do not run commands that could harm the git history: never force-push, rebase
