@@ -1,7 +1,7 @@
 # mne-nodes
 
-<!-- Absolute links, since PyPI shows this file too. GitHub picks the logo of its theme.
-     The logo follows the heading, so that the line below the heading doesn't cross it. -->
+<!-- Absolute links, since PyPI shows this file too. GitHub picks the logo of its theme. -->
+<!-- The logo follows the heading, so that the line below the heading doesn't cross it. -->
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/marsipu/mne-nodes/main/src/mne_nodes/resources/mne_nodes_logo_light.png">
   <img alt="mne-nodes logo" align="right" width="128" src="https://raw.githubusercontent.com/marsipu/mne-nodes/main/src/mne_nodes/resources/mne_nodes_logo_dark.png">
@@ -36,12 +36,12 @@ programming.**
   <img alt="A pipeline in mne-nodes comparing evoked responses with two filter settings" src="https://marsipu.github.io/mne-nodes/_static/screenshots/linux/overview-dark.gif">
 </picture>
 
+## Features
+
 New to MNE-Python? Install the [standalone application](#standalone-application),
 load an example dataset and follow the welcome tour. Already have your own scripts?
 Turn your functions [into nodes](#your-python-functions-become-nodes) and let mne-nodes
 take care of recordings, parameters and results.
-
-## Features
 
 ### MNE-Python without writing code
 
