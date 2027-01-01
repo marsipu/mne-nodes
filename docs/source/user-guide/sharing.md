@@ -207,7 +207,25 @@ A package can be shared in these ways:
 | The project folder | Runs `uv pip install --python python .` in it, or adds the folder with **Add Plugin...** |
 | A wheel from `dist/` | Runs `uv pip install --python python <wheel-file>` |
 | A GitHub repository | Enters its URL in **Add Plugin...** |
+| A [GitHub release](#release-on-github) | Downloads the wheel and runs `uv pip install --python python <wheel-file>` |
 | PyPI | Runs `uv pip install --python python <package-name>` |
+
+### Release on GitHub
+
+The project contains a workflow, `.github/workflows/release.yml`, that builds the plugin
+for each release on GitHub:
+
+1. Set the new version in `pyproject.toml` and push the project to GitHub.
+2. [Create a release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+   with the version as its tag, e.g. `v0.1.0`.
+
+After a few minutes, the wheel is attached to the release. If the tag doesn't match the
+version, the workflow fails and attaches nothing. For projects created with an older
+version of mne-nodes, copy
+[the workflow](https://github.com/marsipu/mne-nodes/blob/main/src/mne_nodes/resources/plugin_release.yml)
+to `.github/workflows/release.yml`.
+
+### Build a wheel yourself
 
 Build the wheel in the project folder:
 

@@ -18,6 +18,8 @@ authors. Versions up to 0.1.1 are described on the
 
 * The standalone application includes autoreject, hedtools, MNE-ICALabel and MNE-NIRS
   ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
+* Plugins created with **Make Package...** contain a GitHub workflow that attaches the
+  built package to each release ([#PRNUM](https://github.com/marsipu/mne-nodes/pull/PRNUM)).
 
 ### 🔧 Changed
 

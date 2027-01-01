@@ -119,6 +119,8 @@ def test_project_metadata_and_resources(tmp_path, package_metadata, license_expr
         config.parent.joinpath("packaging_fixture.py").read_text(encoding="utf-8")
         == CODE
     )
+    workflow = tmp_path / ".github" / "workflows" / "release.yml"
+    assert "gh release upload" in workflow.read_text(encoding="utf-8")
     assert (
         "Custom license text" in (tmp_path / "LICENSE").read_text()
         if (license_expression == "Apache-2.0")
