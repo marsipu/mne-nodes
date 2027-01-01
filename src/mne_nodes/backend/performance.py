@@ -128,6 +128,10 @@ class DataSize:
         return int(_ASSUMED_COPIES * _BYTES_PER_VALUE * self.channels * self.samples)
 
 
+# The size of a recording whose files were not found
+_NO_FILES = DataSize(64, 1.0)
+
+
 def _recording_size(path: Path) -> DataSize:
     """Return the size of a recording from its BIDS sidecar, or else its files."""
     try:
@@ -237,8 +241,12 @@ class Measurements:
             try:
                 record = json.loads(line)
                 records = self.records.setdefault(record["function"], [])
+                size = DataSize(record.get("channels", 1), record.get("samples", 1))
             except (ValueError, KeyError, TypeError):
                 # E.g. cut off when the device was switched off
+                continue
+            if size == _NO_FILES:
+                # Version 0.3.0 did not find the recordings it measured.
                 continue
             records.append(record)
             del records[:-MAX_RECORDS]
