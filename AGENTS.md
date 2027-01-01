@@ -63,6 +63,8 @@ MNE-Python.
   otherwise inherit yours.
 - If a whole session only needs a smaller model, say so at the start, before much
   context has built up.
+- When you run unattended in GitHub Actions, nobody can answer: do the whole task in the
+  current session, without suggesting a split, a new session or another model for it.
 
 ## Safety
 
