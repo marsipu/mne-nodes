@@ -25,9 +25,9 @@ def make_epochs(raw, events, event_id, tmin=-0.2, tmax=0.5):
     )
 
 
-def get_array(evoked):
+def get_array(evoked, scale=None):
     """Return the data of evoked responses."""
-    return evoked.data
+    return evoked.data if scale is None else scale(evoked.data)
 
 
 def compute_evoked(epochs, condition=None):
@@ -75,6 +75,9 @@ CONFIG = {
     },
     "get_array": {
         "inputs": {"evoked": {"read": "read_evokeds"}},
+        "parameters": {
+            "scale": {"default": None, "gui": "CallableGui", "none_select": True}
+        },
         "outputs": {"array": {}},
     },
     "grand_average_evoked": {
@@ -134,6 +137,9 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
     ct.set_parameter("h_freq", 20.0, "filter_raw-1")
     ct.set_parameter("tmax", 0.4, "make_epochs")
     ct.set_parameter("condition", ["auditory", "visual"], "compute_evoked")
+    # Functions are stored as code.
+    scale = "def scale(data):\n    import numpy as np\n\n    return np.abs(data)\n"
+    ct.set_parameter("scale", scale, "get_array")
 
     ct.set_parameter("open_report", False, "html_report")
     ct.set_parameter("open_report", False, "html_report-1")
@@ -247,6 +253,7 @@ def test_standalone_export(ct, tmp_path, monkeypatch, agg_backend):
     assert "mne.viz.plot_compare_evokeds," in code
     # The plot of arrays is written into the script.
     assert 'def draw_plot_2(y, title="Array", tstep=0.1):' in code
+    assert "scale=make_get_array_scale()" in code
     script = tmp_path / "standalone_pipeline.py"
     script.write_text(code, encoding="utf-8")
     # The script runs with mne-nodes not importable.
