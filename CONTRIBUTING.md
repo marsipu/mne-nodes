@@ -66,6 +66,11 @@ Run the narrowest relevant tests from the repository root, e.g.
   windows hidden with `Qt.WidgetAttribute.WA_DontShowOnScreen`.
 - `mne_nodes.gui_mode` is off, so backend tests open no dialogs. Use the `gui_mode`
   fixture or `@pytest.mark.gui_mode` only for tests that need dialogs or notifications.
+- To see which code the tests don't run, add `--cov --cov-report=html` and open
+  `htmlcov/index.html`. Pull requests show the coverage in the summary of the test
+  workflow. There is no minimum: use it to find untested essential behavior, mainly in
+  `backend/`, not to add tests for a higher number. Use Python 3.14 or newer, as code in
+  Qt threads is not measured before.
 - To try the error dialog, run `python -m development.error_dialog_tester`. Do not submit
   its demo reports.
 
