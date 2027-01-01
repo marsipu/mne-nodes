@@ -30,6 +30,8 @@ authors. Versions up to 0.1.1 are described on the
 
 * Time-frequency data, spectra and other `.h5` results can be saved without installing
   further packages ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
+* Closed plots no longer stay in memory during long runs, and results that can't be copied
+  don't stop a run ([#240](https://github.com/marsipu/mne-nodes/pull/240)).
 
 ## 0.3.0 (2026-12-31)
 
