@@ -241,9 +241,7 @@ test fails if there are any. Your settings and datasets are not changed.
 On GitHub, the workflow `.github/workflows/test.yml` runs the same test for each pull
 request and each change of the branch `main`. It tests nothing as long as there are no
 pipelines in `tests/pipelines`. The plots can be downloaded from the page of the
-run. For projects created with an older version of mne-nodes, copy
-[the workflow](https://github.com/marsipu/mne-nodes/blob/main/src/mne_nodes/resources/plugin_test.yml)
-to `.github/workflows/test.yml`.
+run.
 
 ### Name of the package
 
