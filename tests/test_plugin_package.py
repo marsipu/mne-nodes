@@ -13,6 +13,7 @@ from types import ModuleType
 import pytest
 from build import ProjectBuilder
 from packaging.metadata import Metadata
+from packaging.version import Version
 
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.package_utils import (
@@ -28,6 +29,7 @@ from mne_nodes.backend.plugin_package import (
     find_plugin_config,
     get_plugin_source,
     missing_plugin_requirements,
+    update_requirement,
 )
 
 CODE = "def transform(value, scale=2):\n    return value * scale\n"
@@ -62,6 +64,47 @@ def _register(monkeypatch, tmp_path, distribution_name, entry_name, module_name)
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     return find_plugin_entry_point(distribution_name, entry_name)
+
+
+_REPOSITORY = "https://github.com/someone/example"
+_WHEEL = f"{_REPOSITORY}/releases/download/v{{0}}/example_plugin-{{0}}-py3-none-any.whl"
+
+
+@pytest.mark.parametrize(
+    ("installer", "source", "requirement"),
+    [
+        ("pip", None, "example-plugin>=0.2.0"),
+        ("conda", None, None),
+        (
+            "uv",
+            {"url": _REPOSITORY, "vcs_info": {"vcs": "git", "commit_id": "abc"}},
+            f"example-plugin @ git+{_REPOSITORY}",
+        ),
+        (
+            "pip",
+            {
+                "url": _REPOSITORY,
+                "vcs_info": {"vcs": "git", "requested_revision": "v0.1.0"},
+            },
+            None,
+        ),
+        (
+            "pip",
+            {"url": _WHEEL.format("0.1.0"), "archive_info": {}},
+            f"example-plugin @ {_WHEEL.format('0.2.0')}",
+        ),
+        ("pip", {"url": "https://example.org/a-0.1.0.whl", "archive_info": {}}, None),
+        ("pip", {"url": "file:///plugin", "dir_info": {"editable": True}}, None),
+    ],
+)
+def test_update_from_source(monkeypatch, tmp_path, installer, source, requirement):
+    """Only plugins from the package index are updated by their name."""
+    _register(monkeypatch, tmp_path, "example-plugin", "example", "example")
+    (dist_info,) = tmp_path.glob("*.dist-info")
+    (dist_info / "INSTALLER").write_text(f"{installer}\n", encoding="utf-8")
+    if source is not None:
+        (dist_info / "direct_url.json").write_text(json.dumps(source), encoding="utf-8")
+    assert update_requirement("example-plugin", Version("0.2.0")) == requirement
 
 
 @pytest.mark.parametrize(

@@ -107,10 +107,11 @@ the pipeline keeps their registration. After moving a plugin folder, load it
 from its new path.
 
 If the pipeline was saved with other plugin versions than those on this
-device, a message lists them, since results can differ between versions. For
-outdated plugins installed from a package index, it offers to update them.
-Update plugin folders and editable installs yourself, e.g. by pulling their
-repository.
+device, a message lists them, since results can differ between versions. It
+offers to update outdated plugins from where they were installed from: a package
+index such as PyPI, a Git repository or the releases on GitHub. Update others
+yourself, such as plugin folders, editable installs, or plugins installed from a
+certain branch or tag.
 
 Next: [create your own nodes](function_importer.md) or
 [share a plugin](sharing.md).

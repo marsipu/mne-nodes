@@ -27,6 +27,9 @@ authors. Versions up to 0.1.1 are described on the
 
 * Time-frequency data, spectra and other `.h5` results can be saved without installing
   further packages ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
+* Outdated plugins are updated from where they were installed from, and no longer by
+  their name from PyPI if they came from elsewhere
+  ([#231](https://github.com/marsipu/mne-nodes/pull/231)).
 
 ## 0.3.0 (2026-12-31)
 
