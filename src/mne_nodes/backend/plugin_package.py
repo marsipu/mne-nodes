@@ -23,6 +23,10 @@ from packaging.version import Version
 from mne_nodes.backend.function_meta import compact_plugin_config
 from mne_nodes.backend.io import TypedJSONEncoder
 
+_RELEASE_WHEEL = re.compile(
+    r"https://github\.com/[^/]+/[^/]+/releases/download/[^/]+/[^/]+\.whl"
+)
+
 BSD_LICENSE = """BSD 3-Clause License
 
 Copyright (c) {author}
@@ -315,12 +319,32 @@ class PluginSource:
     installed: bool
 
 
-def is_editable_distribution(distribution: str) -> bool:
-    """Return whether a distribution is installed in editable mode."""
-    direct_url = import_metadata.distribution(distribution).read_text("direct_url.json")
-    return bool(
-        direct_url and json.loads(direct_url).get("dir_info", {}).get("editable")
-    )
+def update_requirement(distribution: str, version: Version) -> str | None:
+    """Return what to install to update a distribution from where it came from.
+
+    This is a newer version from the package index, the current state of a Git
+    repository or the wheel of ``version`` from the GitHub releases. It is None for
+    other sources, e.g. folders. These are never looked up by name on the package
+    index, where the name could belong to someone else.
+    """
+    dist = import_metadata.distribution(distribution)
+    # Written by installers for everything that is not from a package index
+    direct_url = dist.read_text("direct_url.json")
+    if direct_url is None:
+        installer = (dist.read_text("INSTALLER") or "").strip()
+        # E.g. Conda does not state where a package came from.
+        return f"{distribution}>={version}" if installer in ("pip", "uv") else None
+    source = json.loads(direct_url)
+    url = source["url"]
+    vcs = source.get("vcs_info", {})
+    # A chosen branch, tag or commit is kept.
+    if vcs.get("vcs") == "git" and "requested_revision" not in vcs:
+        folder = source.get("subdirectory")
+        suffix = f"#subdirectory={folder}" if folder else ""
+        return f"{distribution} @ git+{url}{suffix}"
+    if _RELEASE_WHEEL.fullmatch(url) and dist.version in url:
+        return f"{distribution} @ {url.replace(dist.version, str(version))}"
+    return None
 
 
 def plugin_version(plugin, plugin_meta: dict) -> str | None:

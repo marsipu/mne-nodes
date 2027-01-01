@@ -132,9 +132,9 @@ from mne_nodes.backend.plugin_package import (
     check_plugin_import_name,
     find_plugin_config,
     get_plugin_source,
-    is_editable_distribution,
     plugin_source_is_installed,
     plugin_version,
+    update_requirement,
 )
 from mne_nodes.backend.provenance import Provenance, condition_paths, fingerprint
 from mne_nodes.backend.settings import Settings
@@ -3482,7 +3482,7 @@ class Controller:
     def _report_plugin_versions(self, saved_versions: dict[str, str | None]) -> None:
         """Tell the user about plugins whose version differs from the pipeline's.
 
-        Offers to update outdated plugins installed from a package index.
+        Offers to update outdated plugins from where they were installed from.
         """
         registrations = self.get("plugin_meta", {})
         changed = {}
@@ -3516,9 +3516,9 @@ class Controller:
                 and isinstance(saved_version, Version)
                 and isinstance(current_version, Version)
                 and current_version < saved_version
-                and not is_editable_distribution(distribution)
+                and (requirement := update_requirement(distribution, saved_version))
             ):
-                updates[name] = f"{distribution}>={saved_version}"
+                updates[name] = requirement
         if not updates or not mne_nodes.gui_mode or getattr(sys, "frozen", False):
             raise_user_attention(
                 message + "\n\nUpdate outdated plugins, e.g. with pip or by pulling "
