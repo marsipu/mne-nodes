@@ -94,7 +94,16 @@ binaries = []
 hiddenimports = []
 bundled_modules = []
 # Keep the source of these packages, e.g. to show function code in the GUI.
-with_sources = {"mne", "mne-nodes", "mne-bids", "mne-qt-browser", "pyvistaqt"}
+with_sources = {
+    "autoreject",
+    "mne",
+    "mne-bids",
+    "mne-icalabel",
+    "mne-nirs",
+    "mne-nodes",
+    "mne-qt-browser",
+    "pyvistaqt",
+}
 for name, dist in sorted(distributions.items()):
     # Metadata makes versions and plugin entry points discoverable.
     datas.extend(copy_metadata(dist.metadata["Name"]))

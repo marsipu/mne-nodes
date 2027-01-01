@@ -63,7 +63,6 @@ jobs:
         with:
           version: "0.13.8"
       - name: Installation with dependencies
-        # Test with PySide6 by default
         run: |
           uv pip install --system --python "${{ steps.python.outputs.python-path }}" \
             "PySide6<6.12; python_version < '3.12'" \

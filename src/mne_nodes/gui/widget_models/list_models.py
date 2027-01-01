@@ -227,7 +227,7 @@ class CheckListModel(BaseListModel):
             val = self.getData(index)
             if val is None:
                 return False
-            # In PyQt5 value is an integer, in PySide6 it is a Qt.CheckState
+            # The value is a Qt.CheckState or its number
             if value in [Qt.CheckState.Checked, 2]:
                 if self.one_check:
                     self._checked.clear()

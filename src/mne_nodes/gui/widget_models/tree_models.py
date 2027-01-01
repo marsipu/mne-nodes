@@ -231,7 +231,7 @@ class TreeModel(QAbstractItemModel):
         """Rename a key or change the value of a leaf in the dictionary."""
         if role == Qt.ItemDataRole.CheckStateRole and self._is_checkable(index):
             leaves = index.internalPointer().leaves
-            # In PyQt5 value is an integer, in PySide6 it is a Qt.CheckState
+            # The value is a Qt.CheckState or its number
             if value in (Qt.CheckState.Checked, 2):
                 self._checked += [leaf for leaf in leaves if leaf not in self._checked]
             else:
