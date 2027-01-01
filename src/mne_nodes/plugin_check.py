@@ -9,6 +9,9 @@ saved, so that they can be looked at. Run it in the project folder of the plugin
 The pipelines are files saved by mne-nodes in ``tests/pipelines``. Conditions, groups and
 selected recordings are stored with a dataset, not in pipelines. To use them, copy
 ``code/mne-nodes/dataset.json`` of the dataset next to the pipelines.
+
+The test is optional for personal plugins. Those in the planned plugin index
+have to pass it with ``--all-nodes``, so that each of their nodes is known to work.
 """
 
 import argparse
@@ -278,6 +281,10 @@ class PluginCheck:
         copytree(plots, kept, ignore=ignore_patterns("*.json"))
         return sum(path.is_file() for path in kept.rglob("*"))
 
+    def untested_nodes(self) -> list[str]:
+        """Return the nodes of the plugin that no pipeline ran."""
+        return sorted(self.plugin_nodes - self.tested_nodes)
+
     def summary(self) -> str:
         """Return the results as Markdown."""
         lines = [
@@ -295,7 +302,7 @@ class PluginCheck:
                 f"| {result.name} | {result.dataset} | {len(result.nodes)} | "
                 f"{result.n_plots} | {f'❌ {problem}' if problem else '✅ Passed'} |"
             )
-        if untested := sorted(self.plugin_nodes - self.tested_nodes):
+        if untested := self.untested_nodes():
             names = ", ".join(f"`{name}`" for name in untested)
             lines += ["", f"Nodes of the plugin in no pipeline: {names}"]
         return "\n".join(lines) + "\n"
@@ -347,16 +354,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--timeout", type=float, default=30, help="Minutes per pipeline, 30 by default."
     )
+    parser.add_argument(
+        "--all-nodes",
+        action="store_true",
+        help="Fail if a node of the plugin is in no pipeline, as for the plugin index.",
+    )
     args = parser.parse_args(argv)
     if not (args.project / "pyproject.toml").is_file():
         parser.error(f"{args.project.resolve()} has no pyproject.toml.")
     folder = args.project / PIPELINES_FOLDER
     pipelines = [p for p in sorted(folder.glob("*.json")) if p.name != PROFILE_NAME]
     if not pipelines:
-        parser.error(
-            f"There are no pipelines in {folder}. Save at least one pipeline there, "
-            "which uses nodes of the plugin with an example dataset of mne-nodes."
+        print(
+            f"Nothing was tested, as there are no pipelines in {folder}. Save at least "
+            "one there, which uses nodes of the plugin with an example dataset of "
+            "mne-nodes."
         )
+        # Personal plugins don't need the test.
+        return 1 if args.all_nodes else 0
     summary_path = args.output / "summary.md"
     if args.output.exists():
         # Never delete the contents of another folder.
@@ -370,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
         _start_app(Path(workdir))
         check = PluginCheck(args.project, args.output, Path(workdir), args.timeout)
         passed = check.run(pipelines)
+    if args.all_nodes and check.untested_nodes():
+        passed = False
     summary = check.summary()
     summary_path.write_text(summary, encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")

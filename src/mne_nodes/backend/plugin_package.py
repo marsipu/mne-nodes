@@ -587,6 +587,7 @@ Without installing, load `src/{module_name}/{config_name}` using
 
 ## Test
 
+This is optional, unless the plugin should be in the planned public plugin index.
 Build a pipeline with the nodes of the plugin and one of the example datasets of
 MNE-Nodes, preferably the MNE sample data, and save it in `tests/pipelines`. Add a
 **plot** node for the results. If the pipeline uses conditions or groups, copy

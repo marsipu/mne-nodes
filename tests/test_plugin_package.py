@@ -17,6 +17,7 @@ from build import ProjectBuilder
 from packaging.metadata import Metadata
 
 import mne_nodes
+from mne_nodes import plugin_check
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
@@ -547,6 +548,10 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
         ct.flush()
         copy2(ct.config_path, pipelines / f"{name}.json")
     (pipelines / "broken.json").write_text("{", encoding="utf-8")
+    # Personal plugins without pipelines pass, those in the plugin index don't.
+    (tmp_path / "pyproject.toml").touch()
+    assert plugin_check.main([str(tmp_path)]) == 0
+    assert plugin_check.main([str(tmp_path), "--all-nodes"]) == 1
     package_root = Path(mne_nodes.__file__).parents[1]
     paths = [project / "src", package_root, os.environ.get("PYTHONPATH", "")]
     output = tmp_path / "output"

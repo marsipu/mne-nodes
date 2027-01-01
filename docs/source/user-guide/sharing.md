@@ -212,9 +212,10 @@ A package can be shared in these ways:
 
 ### Test the plugin
 
-Each plugin should contain at least one pipeline that shows that its nodes work. The
-standard test starts mne-nodes with the installed plugin, loads a public dataset, runs the
-pipeline and saves its plots. To set it up:
+The standard test shows that the nodes of a plugin work. It is optional for plugins you only
+use yourself or share directly. Plugins in the planned public plugin index will have to pass
+it with all of their nodes. The test starts mne-nodes with the installed plugin, loads a
+public dataset, runs the pipelines of the plugin and saves their plots. To set it up:
 
 1. Select one of the [example datasets](data.md#example-datasets), preferably the MNE
    sample data.
@@ -235,12 +236,13 @@ python -m mne_nodes.plugin_check
 
 The test fails if the plugin can't be loaded, a node fails or a pipeline makes no plots.
 The folder `plugin-check` then contains the plots, an image of each pipeline and a summary,
-which also lists the nodes of the plugin that are in no pipeline. Your settings and datasets
-are not changed.
+which also lists the nodes of the plugin that are in no pipeline. With `--all-nodes`, the
+test fails if there are any. Your settings and datasets are not changed.
 
 On GitHub, the workflow `.github/workflows/test.yml` runs the same test for each pull
-request and each change of the branch `main`. The plots can be downloaded from the page of
-the run. For projects created with an older version of mne-nodes, copy
+request and each change of the branch `main`. It tests nothing as long as there are no
+pipelines in `tests/pipelines`. The plots can be downloaded from the page of the
+run. For projects created with an older version of mne-nodes, copy
 [the workflow](https://github.com/marsipu/mne-nodes/blob/main/src/mne_nodes/resources/plugin_test.yml)
 to `.github/workflows/test.yml`.
 
