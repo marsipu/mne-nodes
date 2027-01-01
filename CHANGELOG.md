@@ -24,6 +24,8 @@ authors. Versions up to 0.1.1 are described on the
 * Test plugins with `python -m mne_nodes.plugin_check`, which runs their example pipelines
   with public data and saves the plots. New plugin packages contain a GitHub workflow for
   it ([#233](https://github.com/marsipu/mne-nodes/pull/233)).
+* `python -m mne_nodes.plugin_check --all-nodes` also tests the nodes that are in no example
+  pipeline ([#241](https://github.com/marsipu/mne-nodes/pull/241)).
 
 ### 🔧 Changed
 
