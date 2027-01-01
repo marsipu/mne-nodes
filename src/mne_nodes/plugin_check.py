@@ -217,7 +217,11 @@ class PluginCheck:
         ct = self._open(result, default_config, EXAMPLE_DATASETS["tiny"])
         ct.settings.set("continue_on_error", True)
         # One recording is enough to see whether a node works.
-        ct.set_selected_recordings(ct.available_recordings()[-1:])
+        recordings = ct.available_recordings()[-1:]
+        ct.set_selected_recordings(recordings)
+        # Nodes for groups only run if one is selected.
+        ct.set("custom_groups", {ALL_NODES: [r.basename for r in recordings]})
+        ct.set("selected_inputs", {**ct.get("selected_inputs"), "custom": [ALL_NODES]})
         node_data = (self.project / NODE_DATA_FILE).resolve()
         with self._window(ct) as window:
             pipeline = GrowingPipeline(
@@ -236,12 +240,15 @@ class PluginCheck:
                 for name, port in pipeline.missing.items()
             }
             result.nodes = pipeline.added
-            arguments = None
             if pipeline.added:
                 sequence = window.viewer.get_node_sequence(starts)
                 result.plot_nodes = self._save_plots(ct, sequence)
                 arguments = ct.prepare_run(sequence)
-        if arguments is not None:
+                if arguments is None:
+                    raise CheckError(
+                        "The pipeline could not be prepared, see the output."
+                    )
+        if pipeline.added:
             self._run_nodes(ct, arguments, result)
         self.tested_nodes |= {*result.nodes, *self.skipped_nodes, *self.failed_nodes}
         if self.failed_nodes:
@@ -283,8 +290,13 @@ class PluginCheck:
                     error = f"Skipped, as {error}: {causes[error]}"
                 self.failed_nodes.setdefault(entry["node"], error)
         if not any(message.get("finished") for message in messages if message):
-            # Nodes that didn't run would pass otherwise.
             raise CheckError(f"The run stopped with exit code {code}, see {log.name}.")
+        started = {
+            row.get("node") for m in messages if m for row in m.get("rows") or []
+        }
+        for name in result.nodes:
+            if name not in started:
+                self.failed_nodes.setdefault(name, "Did not run")
         result.plot_nodes = [n for n in result.plot_nodes if n not in self.failed_nodes]
 
     @staticmethod

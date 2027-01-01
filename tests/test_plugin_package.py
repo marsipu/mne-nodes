@@ -507,6 +507,10 @@ def add_offset(raw, table):
     return raw.load_data().apply_function(lambda data: data + table["offset"])
 
 
+def aggregate(raw):
+    raise ValueError("Groups run")
+
+
 def without_data(table):
     return table
 """
@@ -519,6 +523,7 @@ CHECKED_CONFIG = {
     "plot_first_channel": {"inputs": {"raw": {}}},
     "unused": {"inputs": {"raw": {}}, "outputs": {"raw": {}}},
     "add_offset": {"inputs": {"raw": {}, "table": {}}, "outputs": {"raw": {}}},
+    "aggregate": {"inputs": {"raw": {}}, "target": "group"},
     "without_data": {"inputs": {"table": {}}, "outputs": {"other": {}}},
 }
 
@@ -593,7 +598,8 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
     assert "Nodes failed" in rows["failing"]
     assert "broken" in rows
     # Nodes in no pipeline are tested in one of their own.
-    assert "| 2 | 0 | ❌ 1 nodes failed" in rows["all-nodes"]
+    assert "| 3 | 0 | ❌ 2 nodes failed" in rows["all-nodes"]
+    assert "- `aggregate`: ValueError: Groups run" in summary
     assert summary.rstrip().endswith("- `without_data`: No data for its input table")
     assert (output / "good.png").is_file()
     assert list((output / "plots" / "good").rglob("*_plot.png"))

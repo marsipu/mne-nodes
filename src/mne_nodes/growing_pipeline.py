@@ -84,7 +84,12 @@ class GrowingPipeline:
         self.missing: dict[str, str] = {}
         # The function providing an input, by node and input
         self._given: dict[tuple[str, str], str] = {}
-        self._outputs = list(viewer.input_node.outputs)
+        # Only raw data of the types that are selected for the run
+        selected = self.ct.get("selected_inputs")
+        unused = {name for name in self.ct.raw_types if not selected.get(name)}
+        self._outputs = [
+            output for output in viewer.input_node.outputs if output.name not in unused
+        ]
         self._n_nodes = 0
 
     def grow(self, names: Iterable[str]) -> list:
@@ -140,6 +145,7 @@ class GrowingPipeline:
     def _add(self, name: str) -> bool:
         """Add a node if all of its inputs have a source."""
         meta = self.ct.get_function_meta(name)
+        grouped = meta.get("target", "file") != "file"
         parameters = self._parameters(name)
         sources = {}
         for port, port_meta in meta["inputs"].items():
@@ -147,16 +153,21 @@ class GrowingPipeline:
                 sources[port] = self._data_output(self._given[name, port])
             elif port_meta.get("optional") or port in parameters:
                 continue
-            elif (source := self._source(port, port_meta)) is not None:
+            elif (source := self._source(port, port_meta, grouped)) is not None:
                 sources[port] = source
             else:
                 self.missing[name] = port
                 return False
         node = self._add_node(name)
+        functions = self.viewer.function_nodes.values()
         for parameter, value in parameters.items():
             self.ct.set_parameter(parameter, value, name)
         for port, source in sources.items():
             node.input(port_name=port).connect_to(source)
+            if grouped and source.node in functions:
+                # Nodes for groups load the results of the recordings.
+                saved = source.node.save_settings()
+                source.node.set_saved_outputs({*saved, source.name})
         self.missing.pop(name, None)
         self.added.append(name)
         self._outputs += node.outputs
@@ -176,11 +187,19 @@ class GrowingPipeline:
         node = self.viewer.function_nodes.get(name) or self._add_node(name)
         return node.outputs[0]
 
-    def _source(self, name: str, meta: dict):
-        """Return the output fitting to an input, one with its name if possible."""
+    def _source(self, name: str, meta: dict, grouped: bool):
+        """Return the output fitting to an input, one with its name if possible.
+
+        Groups use the dataset if possible, as not all results can be saved for them.
+        """
         fitting = [
             output
             for output in self._outputs
             if _fits(output.name, output.port_meta(), name, meta)
         ]
-        return min(fitting, key=lambda output: output.name != name, default=None)
+        dataset = self.viewer.input_node
+        return min(
+            fitting,
+            key=lambda o: (grouped and o.node is not dataset, o.name != name),
+            default=None,
+        )
