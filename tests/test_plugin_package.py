@@ -501,6 +501,14 @@ def plot_first_channel(raw):
 
 def unused(raw):
     return raw
+
+
+def add_offset(raw, table):
+    return raw.load_data().apply_function(lambda data: data + table["offset"])
+
+
+def without_data(table):
+    return table
 """
 CHECKED_CONFIG = {
     "scale": {
@@ -510,6 +518,8 @@ CHECKED_CONFIG = {
     },
     "plot_first_channel": {"inputs": {"raw": {}}},
     "unused": {"inputs": {"raw": {}}, "outputs": {"raw": {}}},
+    "add_offset": {"inputs": {"raw": {}, "table": {}}, "outputs": {"raw": {}}},
+    "without_data": {"inputs": {"table": {}}, "outputs": {"other": {}}},
 }
 
 
@@ -551,15 +561,22 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
         ct.flush()
         copy2(ct.config_path, pipelines / f"{name}.json")
     (pipelines / "broken.json").write_text("{", encoding="utf-8")
-    # Plugins without pipelines only fail if all nodes have to be tested.
+    # Provides the table for one of the nodes
+    (project / "tests" / "node_data.py").write_text(
+        "def inputs(node):\n"
+        "    return {'table': lambda: {'offset': 1}} if node == 'add_offset' else {}\n"
+    )
+    # Personal plugins without pipelines pass.
     (tmp_path / "pyproject.toml").touch()
     assert plugin_check.main([str(tmp_path)]) == 0
-    assert plugin_check.main([str(tmp_path), "--all-nodes"]) == 1
     package_root = Path(mne_nodes.__file__).parents[1]
     paths = [project / "src", package_root, os.environ.get("PYTHONPATH", "")]
     output = tmp_path / "output"
     result = subprocess.run(
-        [sys.executable, "-m", "mne_nodes.plugin_check", project, "--output", output],
+        [
+            *(sys.executable, "-m", "mne_nodes.plugin_check", project),
+            *("--output", output, "--all-nodes"),
+        ],
         env={**os.environ, "PYTHONPATH": os.pathsep.join(map(str, paths))},
         capture_output=True,
         text=True,
@@ -575,7 +592,9 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
     assert "Passed" in rows["without_plot"]
     assert "Nodes failed" in rows["failing"]
     assert "broken" in rows
-    assert summary.rstrip().endswith("in no pipeline: `unused`")
+    # Nodes in no pipeline are tested in one of their own.
+    assert "| 2 | 0 | ❌ 1 nodes failed" in rows["all-nodes"]
+    assert summary.rstrip().endswith("- `without_data`: No data for its input table")
     assert (output / "good.png").is_file()
     assert list((output / "plots" / "good").rglob("*_plot.png"))
     assert not (output / "plots" / "failing").exists()

@@ -235,8 +235,41 @@ python -m mne_nodes.plugin_check
 
 The test fails if the plugin can't be loaded, a node fails or a plot node makes no plot.
 The folder `plugin-check` then contains the plots, an image of each pipeline and a summary,
-which also lists the nodes of the plugin that are in no pipeline. With `--all-nodes`, the
-test fails if there are any. Your settings and datasets are not changed.
+which also lists the nodes of the plugin that are in no pipeline. Your settings and datasets
+are not changed.
+
+#### Test all nodes
+
+With `--all-nodes`, the nodes that are in none of your pipelines are tested as well:
+
+```console
+python -m mne_nodes.plugin_check --all-nodes
+```
+
+They are added to one pipeline with a recording of the small **Tiny BIDS data**. Each input
+is connected to the dataset or to a node that is already in the pipeline and has a fitting
+output. The test goes on after errors and lists all nodes that failed or have an input
+nothing fits to. If there are such inputs, or a node needs other parameters than its
+defaults, provide them in the file `tests/node_data.py`. Each part of it is optional:
+
+```python
+import numpy as np
+
+# Nodes that can't be tested, with the reason
+SKIPPED = {"run_freesurfer": "Needs FreeSurfer"}
+
+
+def inputs(node):
+    """Return functions that create the data of inputs, by the name of the input."""
+    if node == "apply_weights":
+        return {"weights": lambda: np.ones(8)}
+    return {}
+
+
+def parameters(node):
+    """Return values for parameters."""
+    return {"n_components": 2} if node == "reduce_dimensions" else {}
+```
 
 On GitHub, the workflow `.github/workflows/test.yml` runs the same test for each pull
 request and each change of the branch `main`. It tests nothing as long as there are no
