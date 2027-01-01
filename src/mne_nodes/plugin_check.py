@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import tomllib
+import traceback
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
@@ -96,6 +97,10 @@ class PluginCheck:
                 self._check_pipeline(pipeline, result)
             except CheckError as error:
                 result.problem = str(error)
+            except Exception as error:  # noqa: BLE001
+                # The other pipelines still run and the summary is written.
+                traceback.print_exc()
+                result.problem = f"{type(error).__name__}: {error}"
         return all(result.problem is None for result in self.results)
 
     def _check_pipeline(self, pipeline: Path, result: PipelineResult) -> None:

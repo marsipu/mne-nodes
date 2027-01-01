@@ -546,6 +546,7 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
         ct.set_parameter("factor", factor, "scale")
         ct.flush()
         copy2(ct.config_path, pipelines / f"{name}.json")
+    (pipelines / "broken.json").write_text("{", encoding="utf-8")
     package_root = Path(mne_nodes.__file__).parents[1]
     paths = [project / "src", package_root, os.environ.get("PYTHONPATH", "")]
     output = tmp_path / "output"
@@ -564,6 +565,7 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
     (failing,) = (line for line in summary.splitlines() if line.startswith("| failing"))
     assert "Passed" in good, result.stdout + result.stderr
     assert "Nodes failed" in failing
+    assert "| broken" in summary
     assert summary.rstrip().endswith("in no pipeline: `unused`")
     assert (output / "good.png").is_file()
     assert list((output / "plots" / "good").rglob("*_plot.png"))
