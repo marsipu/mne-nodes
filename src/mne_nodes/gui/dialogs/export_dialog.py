@@ -12,7 +12,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.gui.icons import icon
 
 # The kinds of export: label, icon and what it is for
@@ -100,7 +100,7 @@ class ExportDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        self.resize(fit_to_window(self))
 
     @property
     def export_format(self) -> str:

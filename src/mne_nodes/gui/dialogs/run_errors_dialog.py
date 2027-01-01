@@ -15,7 +15,6 @@ from mne_nodes.backend.run_errors import count_text
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.code_editor import TracebackHighlighter
 from mne_nodes.gui.gui_theme import code_font
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
 
@@ -96,7 +95,6 @@ class RunErrorsDialog(BaseDialog):
         self.setWindowTitle("Errors of the run")
         self.errors = RunErrorsView(entries)
         QVBoxLayout(self).addWidget(self.errors)
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
 
     def sizeHint(self) -> QSize:
         """Prefer showing whole lines of a traceback."""

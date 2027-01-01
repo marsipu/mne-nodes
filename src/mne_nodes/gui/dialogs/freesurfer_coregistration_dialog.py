@@ -19,7 +19,6 @@ from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs.coreg_dialog import CoregWidget
 from mne_nodes.gui.dialogs.freesurfer_dialogs import FreeSurferImportDialog
 from mne_nodes.gui.dialogs.user_interaction import ask_user, warning_message
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import SimpleList
 from mne_nodes.gui.widgets.misc_widgets import LinkLabel
@@ -198,7 +197,6 @@ class FreeSurferDialog(BaseDialog):
         self.reconstructions.delete_requested.connect(self._delete_subjects)
         for widget in (self.reconstructions, self.coregistration):
             widget.subjects_changed.connect(self._refresh_subjects)
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
 
     def sizeHint(self) -> QSize:
         """Leave space for the lists."""

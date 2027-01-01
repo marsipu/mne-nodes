@@ -21,7 +21,6 @@ from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import ask_user, raise_user_attention
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.widgets.list_widgets import CheckList
 
 
@@ -99,7 +98,6 @@ class TemplateBrainDialog(BaseDialog):
         layout.addWidget(buttons)
         self.brain.currentIndexChanged.connect(self._update_widgets)
         self._update_widgets()
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
 
     def sizeHint(self) -> QSize:
         """Leave space for the list of participants."""
