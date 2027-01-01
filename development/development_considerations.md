@@ -54,7 +54,7 @@ violations on Windows when done before the Qt application is fully initialized.
 - MenuBar
     - at first there was a problem with the native menu-bar on MacOS, which
       rendered the menu-items unclickable
-    - last time checked (2021-06-11) with MacOS 10.14 & 10.16 and PyQt 5.12.9
+    - last time checked (2021-06-11) with MacOS 10.14 & 10.16
       this issue was gone
 - **Modal Dialogs don't have a close-button in the window-top on MacOS!!!**
   Thus every dialog without a "Cancel"-Button derives from
@@ -127,7 +127,7 @@ Nodes should improve usability and the representation of the pipeline by the fol
 - Each node needs a save-toggle to determine if the output is stored (only if save-function is available).
 
 ## A better CodeEditor
-- Probably a better code-editor could be achieved using QScintilla, but since is currently only available with PyQt6, the project had to be licensed under GPL v3.
+- Probably a better code-editor could be achieved using QScintilla, but it does not support PySide6.
 
 ## Parameter-Presets(legacy)
 - Parameter-Presets are removed, since comparison of different parameters can be achieved by using multiple nodes with different parameters.

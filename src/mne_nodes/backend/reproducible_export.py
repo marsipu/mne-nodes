@@ -47,9 +47,7 @@ def plugin_sources(controller) -> dict[str, dict]:
 
 def _requirements(plugin_meta: dict[str, dict], problems: list[str]):
     """Return the root requirements and the modules that must come from them."""
-    from qtpy import API_NAME
-
-    roots = [Requirement("mne-nodes"), Requirement(API_NAME)]
+    roots = [Requirement("mne-nodes")]
     # The modules that run must come from these installed distributions.
     checked = {"mne-nodes": "mne_nodes"}
     for name, metadata in plugin_meta.items():
@@ -114,6 +112,9 @@ def _pin(roots, checked, problems: list[str]) -> dict[str, tuple[str, str]]:
         if requirement.marker and not requirement.marker.evaluate({"extra": ""}):
             continue
         key = canonicalize_name(requirement.name)
+        if key == "snirf" and getattr(sys, "frozen", False):
+            # Left out of the standalone application, see mne-nodes.spec
+            continue
         if requirement.url:
             problems.append(f"Direct dependency URLs cannot be locked: {requirement}")
             continue
