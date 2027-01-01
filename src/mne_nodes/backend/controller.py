@@ -106,6 +106,7 @@ from mne_nodes.backend.io_registry import (
     resolve_function_object,
 )
 from mne_nodes.backend.package_utils import (
+    RENAMED_PLUGINS,
     find_plugin_entry_point,
     get_plugin_entry_points,
     unload_plugin_modules,
@@ -3041,6 +3042,7 @@ class Controller:
             )
             for function_name in unavailable:
                 del functions[function_name]
+        self._follow_renamed_plugin(plugin_name)
         aliases = deepcopy(self.get("function_aliases", {}))
         plugin_aliases = aliases.setdefault(plugin_name, {})
         resolved_functions = {}
@@ -3110,6 +3112,32 @@ class Controller:
         self.plugins[plugin_name] = plugin
         self.function_meta.update(functions)
         self.signals.functions_changed.emit(old_functions)
+
+    def _follow_renamed_plugin(self, plugin_name: str) -> None:
+        """Move what was saved under former names of a plugin to its current name."""
+        for old, new in RENAMED_PLUGINS.items():
+            if new != plugin_name:
+                continue
+            registrations = self.get("plugin_meta", {})
+            if registrations.pop(old, None) is not None:
+                self.set("plugin_meta", registrations)
+            aliases = self.get("function_aliases", {})
+            if old in aliases:
+                old_aliases = aliases.pop(old)
+                aliases.setdefault(new, old_aliases)
+                self.set("function_aliases", aliases)
+            if old in self.get("removed_plugins", []):
+                self._mark_plugin_removed(old, False)
+                self._mark_plugin_removed(new, True)
+            disabled = set(self.settings.get("disabled_plugins", []))
+            if old in disabled:
+                self.settings.set("disabled_plugins", list(disabled - {old} | {new}))
+            # It may still be loaded, e.g. from its folder.
+            if old in self.plugins:
+                self.plugins[new] = self.plugins.pop(old)
+            for meta in self.function_meta.values():
+                if meta.get("plugin") == old:
+                    meta["plugin"] = new
 
     def register_plugin(self, plugin_name: str, plugin_meta: dict) -> None:
         """Register a plugin in the project and its source paths on this device.
@@ -3460,10 +3488,12 @@ class Controller:
                 if pname not in self.plugins and pname in self.get("plugin_meta", {}):
                     missing[pname] = "Its folder was not selected."
             # Discovery also finds packages of registrations from older versions.
-            missing = {n: r for n, r in missing.items() if n not in self.plugins}
-            failed = {n: r for n, r in failed.items() if n not in self.plugins}
+            # Plugins that were renamed are registered under their new name.
+            absent = self.get("plugin_meta", {}).keys() - self.plugins.keys()
+            missing = {n: r for n, r in missing.items() if n in absent}
+            failed = {n: r for n, r in failed.items() if n in absent}
             self.missing_plugins = missing | failed
-            # Its nodes are now part of mne-nodes and mne-functions.
+            # Its nodes are now part of mne-nodes and the mne plugin.
             missing.pop("freesurfer", None)
             if missing:
                 self._report_missing_plugins(missing)
@@ -3631,6 +3661,8 @@ class Controller:
                     if not isinstance(plugin, ModuleType):
                         raise TypeError("Plugin entry points must reference modules.")
                     name = getattr(plugin, "PLUGIN_NAME", None) or plugin.__name__
+                    self._follow_renamed_plugin(name)
+                    registered = self.get("plugin_meta", {})
                     if name not in registered and name in self.get(
                         "removed_plugins", []
                     ):

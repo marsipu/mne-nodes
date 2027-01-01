@@ -2,7 +2,7 @@
 parameter-GUI classes, input/parameter types) from function signatures and
 docstrings. Used by the pipeline code generator, the GUI function importer,
 and external plugin packages that auto-generate node configuration from
-function/class docstrings (e.g. mne-nodes_mne-functions).
+function/class docstrings (e.g. mne-nodes_mne).
 """
 
 import inspect

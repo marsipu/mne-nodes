@@ -1038,6 +1038,10 @@ def export_project(
             config_path = Path(paths["config_path"]).expanduser().resolve()
             script_path = Path(paths["script_path"]).expanduser().resolve()
             plugin_root = config_path.parent
+            # A package is imported under the name of its folder, which can differ
+            # from the plugin's name, e.g. mne_nodes_mne and mne.
+            is_package = (plugin_root / "__init__.py").is_file()
+            folder = Path("plugins", plugin_root.name if is_package else plugin_name)
             for plugin_file in plugin_root.rglob("*"):
                 relative_path = plugin_file.relative_to(plugin_root)
                 if (
@@ -1048,14 +1052,14 @@ def export_project(
                     and not any(part.startswith(".") for part in relative_path.parts)
                     and plugin_file.resolve() != archive_path.resolve()
                 ):
-                    archive_name = Path("plugins", plugin_name, relative_path)
+                    archive_name = folder / relative_path
                     plugin_files.append((plugin_file, archive_name))
             # The exported project brings its plugins, so it stores their paths.
-            metadata["config_path"] = Path(
-                "plugins", plugin_name, config_path.relative_to(plugin_root)
+            metadata["config_path"] = (
+                folder / config_path.relative_to(plugin_root)
             ).as_posix()
-            metadata["script_path"] = Path(
-                "plugins", plugin_name, script_path.relative_to(plugin_root)
+            metadata["script_path"] = (
+                folder / script_path.relative_to(plugin_root)
             ).as_posix()
         else:
             distribution = _plugin_distribution(plugin_name, metadata)
