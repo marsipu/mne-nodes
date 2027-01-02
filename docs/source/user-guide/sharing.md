@@ -214,8 +214,31 @@ A package can be shared in these ways:
 
 The standard test shows that the nodes of a plugin work. It is optional, but
 recommended for plugins you publish. The test starts mne-nodes with the installed plugin,
-loads a public dataset, runs the pipelines of the plugin and saves their plots. To set it
-up:
+loads a public dataset, runs the nodes of the plugin and saves their plots. Install the
+plugin and run the test in the project folder:
+
+```console
+uv pip install --python python .
+python -m mne_nodes.plugin_check --all-nodes
+```
+
+Many plugins need nothing else. The nodes are added to one pipeline with a recording of the
+small **Tiny BIDS data**. Each input is connected to the dataset or to a node that is already
+in the pipeline and has a fitting output. If there is none, the test provides epochs, evoked
+responses, noise covariances, ICAs and forward solutions.
+
+The test fails if the plugin can't be loaded, a node fails, an input has no data or a plot
+node makes no plot. It goes on after errors. The folder `plugin-check` then contains the
+plots and a summary with all failed nodes. Your settings and datasets are not changed.
+
+On GitHub, the workflow `.github/workflows/test.yml` runs the same test for each pull
+request and each change of the branch `main`. The plots can be downloaded from the page of
+the run.
+
+#### Nodes that need other settings or data
+
+If nodes don't work with their default parameters or should be tested with meaningful data,
+save a pipeline with them:
 
 1. Select one of the [example datasets](data.md#example-datasets), preferably the MNE
    sample data.
@@ -226,31 +249,11 @@ up:
    `code/mne-nodes/dataset.json` of the dataset to the same folder. Otherwise, all
    recordings are used.
 
-Install the plugin and run the test in the project folder:
+These pipelines run on their own, and only the other nodes are added to the common one.
+Without `--all-nodes`, only your pipelines are tested.
 
-```console
-uv pip install --python python .
-python -m mne_nodes.plugin_check
-```
-
-The test fails if the plugin can't be loaded, a node fails or a plot node makes no plot.
-The folder `plugin-check` then contains the plots, an image of each pipeline and a summary,
-which also lists the nodes of the plugin that are in no pipeline. Your settings and datasets
-are not changed.
-
-#### Test all nodes
-
-With `--all-nodes`, the nodes that are in none of your pipelines are tested as well:
-
-```console
-python -m mne_nodes.plugin_check --all-nodes
-```
-
-They are added to one pipeline with a recording of the small **Tiny BIDS data**. Each input
-is connected to the dataset or to a node that is already in the pipeline and has a fitting
-output. The test goes on after errors and lists all nodes that failed or have an input
-nothing fits to. If there are such inputs, or a node needs other parameters than its
-defaults, provide them in the file `tests/node_data.py`. Each part of it is optional:
+If an input needs data of another kind, provide it in the file `tests/node_data.py`, which
+can also set parameters and skip nodes. Each part of it is optional:
 
 ```python
 import numpy as np
@@ -270,11 +273,6 @@ def parameters(node):
     """Return values for parameters."""
     return {"n_components": 2} if node == "reduce_dimensions" else {}
 ```
-
-On GitHub, the workflow `.github/workflows/test.yml` runs the same test for each pull
-request and each change of the branch `main`. It tests nothing as long as there are no
-pipelines in `tests/pipelines`. The plots can be downloaded from the page of the
-run.
 
 ### Name of the package
 

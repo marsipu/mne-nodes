@@ -76,7 +76,7 @@ SOFTWARE.
 """
 
 # GitHub workflows that attach the built plugin to each release, optionally upload it
-# to PyPI, and run its example pipelines, see plugin_check.py
+# to PyPI, and test its nodes, see plugin_check.py
 RELEASE_WORKFLOW = Path(__file__).parents[1] / "resources" / "plugin_release.yml"
 TEST_WORKFLOW = RELEASE_WORKFLOW.with_name("plugin_test.yml")
 
@@ -587,18 +587,17 @@ Without installing, load `src/{module_name}/{config_name}` using
 
 ## Test
 
-This is optional, but recommended if you publish the plugin.
-Build a pipeline with the nodes of the plugin and one of the example datasets of
-MNE-Nodes, preferably the MNE sample data, and save it in `tests/pipelines`. If
-the pipeline uses conditions or groups, copy `code/mne-nodes/dataset.json` of the
-dataset to the same folder. Then run:
+This is optional, but recommended if you publish the plugin. Install it and run
+all of its nodes with small example data:
 
 ```shell
-python -m mne_nodes.plugin_check
+python -m mne_nodes.plugin_check --all-nodes
 ```
 
 The plots are saved in `plugin-check`. On GitHub, the workflow
-`.github/workflows/test.yml` does the same for each change.
+`.github/workflows/test.yml` does the same for each change. For nodes that need
+other settings or data, see
+[Test the plugin](https://marsipu.github.io/mne-nodes/user-guide/sharing.html#test-the-plugin).
 
 ## Build and publish
 

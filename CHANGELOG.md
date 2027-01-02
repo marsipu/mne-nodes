@@ -21,11 +21,10 @@ authors. Versions up to 0.1.1 are described on the
 * Plugins created with **Make Package...** contain a GitHub workflow that publishes
   releases on GitHub and PyPI. Names of published plugins start with `mne-nodes_`
   ([#230](https://github.com/marsipu/mne-nodes/pull/230)).
-* Test plugins with `python -m mne_nodes.plugin_check`, which runs their example pipelines
+* Test plugins with `python -m mne_nodes.plugin_check --all-nodes`, which runs their nodes
   with public data and saves the plots. New plugin packages contain a GitHub workflow for
-  it ([#233](https://github.com/marsipu/mne-nodes/pull/233)).
-* `python -m mne_nodes.plugin_check --all-nodes` also tests the nodes that are in no example
-  pipeline ([#241](https://github.com/marsipu/mne-nodes/pull/241)).
+  it ([#233](https://github.com/marsipu/mne-nodes/pull/233),
+  [#241](https://github.com/marsipu/mne-nodes/pull/241)).
 
 ### 🔧 Changed
 

@@ -513,6 +513,13 @@ def aggregate(raw):
 
 def without_data(table):
     return table
+
+
+def check_standard_data(epochs, evoked, noise_cov, ica, fwd):
+    assert len(epochs) > 10 and evoked.nave == len(epochs)
+    assert {"mag", "grad", "eeg"} <= set(epochs.get_channel_types())
+    assert set(epochs.ch_names) == set(noise_cov.ch_names)
+    assert ica.n_components_ == 5 and fwd["nsource"] > 10
 """
 CHECKED_CONFIG = {
     "scale": {
@@ -525,6 +532,16 @@ CHECKED_CONFIG = {
     "add_offset": {"inputs": {"raw": {}, "table": {}}, "outputs": {"raw": {}}},
     "aggregate": {"inputs": {"raw": {}}, "target": "group"},
     "without_data": {"inputs": {"table": {}}, "outputs": {"other": {}}},
+    # Inputs with and without types
+    "check_standard_data": {
+        "inputs": {
+            "epochs": {"types": ["epochs"]},
+            "evoked": {},
+            "noise_cov": {},
+            "ica": {"types": ["ica"]},
+            "fwd": {"types": ["forward"]},
+        }
+    },
 }
 
 
@@ -598,7 +615,7 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
     assert "Nodes failed" in rows["failing"]
     assert "broken" in rows
     # Nodes in no pipeline are tested in one of their own.
-    assert "| 3 | 0 | ❌ 2 nodes failed" in rows["all-nodes"]
+    assert "| 4 | 0 | ❌ 2 nodes failed" in rows["all-nodes"]
     assert "- `aggregate`: ValueError: Groups run" in summary
     assert summary.rstrip().endswith("- `without_data`: No data for its input table")
     assert (output / "good.png").is_file()

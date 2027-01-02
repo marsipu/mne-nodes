@@ -2,7 +2,8 @@
 
 The standard test of plugins (see ``plugin_check``) runs nodes that are in no example
 pipeline this way. Each input is connected to the dataset or another node with fitting
-data. The optional file ``tests/node_data.py`` of a plugin provides what neither has:
+data. If there is none, common types of data come from ``standard_data``. The optional
+file ``tests/node_data.py`` of a plugin provides everything else:
 
 ``inputs(node)``
     Returns functions creating the data of inputs by their name, called in each run.
@@ -21,7 +22,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from mne_nodes.backend.data_types import ANY, ports_match
+from mne_nodes.backend.data_types import ANY, named_types, ports_match
+from mne_nodes.standard_data import STANDARD_DATA
 
 NODE_DATA_FILE = Path("tests", "node_data.py")
 DATA_PLUGIN = "node_data"
@@ -33,6 +35,15 @@ _DATA_FUNCTION = """
 def {name}():
     return load_node_data({path!r}).inputs({node!r})[{port!r}]()
 """
+_STANDARD_FUNCTION = """
+def standard_{kind}():
+    return STANDARD_DATA[{kind!r}]()
+"""
+
+
+def _types(name: str, meta: dict) -> set[str]:
+    """Return the data types of a port, by its name if it has none."""
+    return set(meta.get("types") or named_types(name)) - {ANY, "array"}
 
 
 @cache
@@ -48,10 +59,9 @@ def _fits(output: str, output_meta: dict, name: str, meta: dict) -> bool:
     """Whether an output is meant for an input, not only allowed for it."""
     if not ports_match(output, output_meta, name, meta):
         return False
-    shared = set(output_meta.get("types") or []) & set(meta.get("types") or [])
     return (
         output == name
-        or bool(shared - {ANY, "array"})
+        or not _types(output, output_meta).isdisjoint(_types(name, meta))
         or output in (meta.get("accepted_ports") or [])
         or name in (output_meta.get("accepted_ports") or [])
     )
@@ -97,7 +107,7 @@ class GrowingPipeline:
         waiting = [name for name in names if name not in self.skipped]
         self._provide_data(waiting)
         n_waiting = None
-        while len(waiting) != n_waiting:
+        while len(waiting) != n_waiting or self._add_standard_data(waiting):
             n_waiting = len(waiting)
             waiting = [name for name in waiting if not self._add(name)]
         return [
@@ -110,9 +120,21 @@ class GrowingPipeline:
         ]
 
     def _provide_data(self, names: list[str]) -> None:
-        """Load a plugin with functions returning the data of ``node_data``."""
-        config: dict[str, Any] = {}
-        code = ["from mne_nodes.growing_pipeline import load_node_data\n"]
+        """Load a plugin with functions returning the standard and ``node_data``."""
+        # Providing a figure is no plot of the plugin.
+        config: dict[str, Any] = {
+            f"standard_{kind}": {
+                "inputs": {},
+                "outputs": {kind: {"types": [kind]}},
+                "plot": False,
+            }
+            for kind in STANDARD_DATA
+        }
+        code = [
+            "from mne_nodes.growing_pipeline import load_node_data",
+            "from mne_nodes.standard_data import STANDARD_DATA\n",
+            *(_STANDARD_FUNCTION.format(kind=kind) for kind in STANDARD_DATA),
+        ]
         shared: dict[tuple, str] = {}
         for node in names:
             inputs = self.ct.get_function_meta(node)["inputs"]
@@ -127,7 +149,6 @@ class GrowingPipeline:
                 key = (create, port, json.dumps(meta))
                 if key not in shared:
                     name = shared[key] = f"data_{len(shared)}"
-                    # Providing a figure is no plot of the plugin.
                     outputs = {port: meta}
                     config[name] = {"inputs": {}, "outputs": outputs, "plot": False}
                     code.append(
@@ -136,13 +157,26 @@ class GrowingPipeline:
                         )
                     )
                 self._given[node, port] = shared[key]
-        if not config:
-            return
         self._folder.mkdir()
         (self._folder / f"{DATA_PLUGIN}.py").write_text("\n".join(code), "utf-8")
         path = self._folder / f"{DATA_PLUGIN}_config.json"
         path.write_text(json.dumps(config), "utf-8")
         self.ct.load_plugin_path(path)
+
+    def _add_standard_data(self, waiting: list[str]) -> bool:
+        """Add a node with data for the first missing input of a common type."""
+        for name in waiting:
+            port = self.missing[name]
+            meta = self.ct.get_function_meta(name)["inputs"][port]
+            for kind in STANDARD_DATA:
+                function = f"standard_{kind}"
+                if (
+                    kind in _types(port, meta)
+                    and function not in self.viewer.function_nodes
+                ):
+                    self._outputs += self._add_node(function).outputs
+                    return True
+        return False
 
     def _add(self, name: str) -> bool:
         """Add a node if all of its inputs have a source."""
