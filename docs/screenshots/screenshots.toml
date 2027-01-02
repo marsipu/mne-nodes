@@ -263,6 +263,15 @@ text = "Open the parameters"
 position = "top"
 
 [[screenshots]]
+name = "pipeline-parameters"
+capture = "window.parameters_dialog"
+steps = [
+    { set = "node:example_filter.parameter_guis.lowpass.value", value = 40 },
+    { call = "window.show_pipeline_parameters" },
+    { call = "window.parameters_dialog.select", args = ["example_filter/lowpass"] },
+]
+
+[[screenshots]]
 name = "run-pipeline"
 window_size = [1350, 750]
 steps = [

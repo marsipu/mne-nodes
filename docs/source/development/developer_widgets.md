@@ -103,4 +103,5 @@ print(values)
 ```
 
 To keep the values elsewhere, e.g. in a file, derive from `ParameterSource` and override
-its methods.
+its methods. To let the user link parameters, set `can_link` and implement `links` and
+`edit_links`.

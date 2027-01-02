@@ -50,6 +50,7 @@ from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
 from mne_nodes.gui.dialogs.dataset_folders_dialog import FOLDERS, DatasetFoldersDialog
 from mne_nodes.gui.dialogs.export_dialog import ExportDialog
 from mne_nodes.gui.dialogs.freesurfer_coregistration_dialog import FreeSurferDialog
+from mne_nodes.gui.dialogs.pipeline_parameters import PipelineParametersDialog
 from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
 from mne_nodes.gui.dialogs.recordings_dialog import RecordingsDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
@@ -110,6 +111,7 @@ class MainWindow(QMainWindow):
         self._controller = controller
         self.settings = controller.settings
         self.settings_dialog = None
+        self.parameters_dialog = None
         self._accepts_drop = False
         self.setAcceptDrops(True)
         self.ui_progress = UIProgress(self.statusBar())
@@ -308,6 +310,15 @@ class MainWindow(QMainWindow):
         compact_nodes_action.toggled.connect(self.set_compact_nodes)
         view_menu.addAction(compact_nodes_action)
         self.compact_nodes_action = compact_nodes_action
+        parameters_action = QAction(
+            "Pipeline &Parameters...",
+            parent=self,
+            icon=icon("parameters"),
+            statusTip="Show the parameters of all nodes in one window.",
+            shortcut=QKeySequence("Ctrl+P"),
+        )
+        parameters_action.triggered.connect(self.show_pipeline_parameters)
+        view_menu.addAction(parameters_action)
         snap_nodes_action = QAction(
             "&Snap Nodes",
             parent=self,
@@ -1150,6 +1161,20 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         """Open the about dialog of mne-nodes."""
         AboutDialog(self).open()
+
+    def show_pipeline_parameters(self) -> None:
+        """Open the window with the parameters of all nodes."""
+        if self.parameters_dialog is None:
+            dialog = PipelineParametersDialog(self.viewer, self)
+            dialog.destroyed.connect(self._parameters_dialog_closed)
+            self.parameters_dialog = dialog
+            dialog.show()
+        else:
+            self.parameters_dialog.raise_()
+            self.parameters_dialog.activateWindow()
+
+    def _parameters_dialog_closed(self) -> None:
+        self.parameters_dialog = None
 
     def show_system_info(self) -> None:
         """Open the dialog about the device and the installed packages."""

@@ -26,12 +26,14 @@ from mne_nodes.backend.function_meta import (
 )
 from mne_nodes.backend.joint_datasets import JointController
 from mne_nodes.backend.package_utils import unload_source_modules
+from mne_nodes.backend.parameter_links import link_type, linked_parameters
 from mne_nodes.backend.pipeline_script import DATASET
 from mne_nodes.backend.plot_views import VIEW
 from mne_nodes.backend.plugin_package import get_plugin_source
 from mne_nodes.backend.run_levels import GROUP_LEVELS
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
+from mne_nodes.gui.dialogs.link_parameters_dialog import LinkParametersDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import set_style_property, theme_color, theme_window
@@ -243,6 +245,8 @@ def port_tooltip(port_meta: dict) -> str:
 class NodeParameters(ParameterSource):
     """The parameters of a node, which are stored in the controller."""
 
+    can_link = True
+
     def __init__(self, node):
         self.node = node
         super().__init__(node.ct, _shown_parameters(node.ct, node.name))
@@ -289,6 +293,46 @@ class NodeParameters(ParameterSource):
         default = self.data.get_default(name, self.node.name)
         self.data.set_parameter(name, default, self.node.name)
 
+    def mark_row(self, name: str, row: QFrame) -> None:
+        """Show if a parameter changed since the last run or is connected."""
+        node_frame = self.node.parameter_frames[name]
+        _set_changed(row, bool(node_frame.property("changed")))
+        row.setEnabled(node_frame.isEnabled())
+
+    def links(self, name: str) -> list[str] | None:
+        """Return the parameters which change with this one, e.g. "filter: l_freq"."""
+        viewer = self.node.viewer
+        if viewer is None or link_type(self.data, self.node.name, name) is None:
+            return None
+        return [
+            f"{viewer.function_nodes[node].title}: {linked}"
+            for node, linked in linked_parameters(self.data, self.node.name, name)
+            if node in viewer.function_nodes
+        ]
+
+    def edit_links(self, name: str, parent: QWidget) -> None:
+        """Let the user choose the linked parameters."""
+        viewer = self.node.viewer
+        candidates = viewer.link_candidates(self.node, name)
+        if not candidates:
+            raise_user_attention(
+                f"No other parameter in the pipeline has the same type as {name}.",
+                message_type="info",
+                parent=parent,
+            )
+            return
+        linked = linked_parameters(self.data, self.node.name, name)
+        dialog = LinkParametersDialog(
+            f"{self.node.title}: {name}",
+            candidates,
+            [entry for entry in linked if entry in candidates],
+            parent.window(),
+        )
+        dialog.accepted.connect(
+            lambda: viewer.link_parameters(self.node, name, dialog.chosen)
+        )
+        dialog.open()
+
 
 class ParameterDialog(BaseDialog):
     """Edit the parameters of a node in a window with their descriptions."""
@@ -303,6 +347,9 @@ class ParameterDialog(BaseDialog):
         self.form.parameterChanged.connect(self._parameter_changed)
         self.form.pageChanged.connect(self._mark_rows)
         self._mark_rows()
+        if node.viewer is not None:
+            node.viewer.ParameterChanged.connect(self._node_changed)
+            node.viewer.ParameterLinksChanged.connect(self._links_changed)
         layout = QVBoxLayout(self)
         layout.addWidget(self.form)
 
@@ -319,14 +366,19 @@ class ParameterDialog(BaseDialog):
     def _mark_rows(self):
         """Show which parameters have changed since the last run or are connected."""
         for name, frame in self.frames.items():
-            node_frame = self.node.parameter_frames[name]
-            _set_changed(frame, bool(node_frame.property("changed")))
-            frame.setEnabled(node_frame.isEnabled())
+            self.form.source.mark_row(name, frame)
 
     def _parameter_changed(self, name):
-        # Show the new value also in the node, which marks it to rerun.
-        self.node.parameter_guis[name].reload_param()
-        self.node._parameter_changed(name)
+        self.node.show_changed_value(name)
+
+    def _node_changed(self, node, name):
+        """Show a value which was changed here, in the node or by a link."""
+        if node is self.node:
+            self.form.update_value(name)
+
+    def _links_changed(self):
+        for row in self.form.rows.values():
+            row.update_state()
 
 
 # Marks plot nodes not showing their figures in ``save_outputs`` of pipeline files.
@@ -606,6 +658,8 @@ class FunctionNode(BaseNode):
         if expanded and (more := self._more_button()) is not None:
             more.setChecked(True)
         self.set_compact(self._compact)
+        if self.viewer is not None:
+            self.viewer.ParametersReplaced.emit()
 
     def update_shown_parameters(self) -> None:
         """Show as many parameters as the settings define."""
@@ -1151,14 +1205,44 @@ class FunctionNode(BaseNode):
             if frame is not None:
                 frame.setEnabled(not port.connected_ports)
 
-    def _parameter_changed(self, parameter_name):
-        """Mark this parameter and its dependent nodes for rerun."""
+    def show_changed_value(self, parameter_name: str) -> None:
+        """Show a value changed in a window, and mark the node to rerun."""
+        self.parameter_guis[parameter_name].reload_param()
+        self._parameter_changed(parameter_name)
+
+    def show_linked_value(self, parameter_name: str) -> None:
+        """Show a value changed with a linked parameter, as far as it is shown."""
+        if parameter_name in self.parameter_guis:
+            self.parameter_guis[parameter_name].reload_param()
+            self._mark_changed(parameter_name)
+
+    def show_parameter(self, parameter_name: str) -> QFrame | None:
+        """Return the row of a parameter after making it visible in the node."""
+        frame = self.parameter_frames.get(parameter_name)
+        if frame is None or self._compact:
+            return frame
+        if frame.isHidden() and (more := self._more_button()) is not None:
+            more.setChecked(True)
+        scroll_area = self.param_box.findChild(QScrollArea, SCROLLED_PARAMETERS)
+        if scroll_area is not None:
+            scroll_area.widget().layout().activate()
+            scroll_area.ensureWidgetVisible(frame)
+        return frame
+
+    def _mark_changed(self, parameter_name: str) -> None:
+        """Mark a changed parameter and tell windows showing it."""
         for port in self.inputs:
             if port.name == parameter_name:
                 # Its connection is not missing if a value is entered.
                 port.update()
                 self.update()
         self.set_parameter_dirty(parameter_name, True)
+        if self.viewer is not None:
+            self.viewer.ParameterChanged.emit(self, parameter_name)
+
+    def _parameter_changed(self, parameter_name):
+        """Mark this parameter and its dependent nodes for rerun."""
+        self._mark_changed(parameter_name)
         if self.viewer is not None:
             conditions = condition_parameter(self._ct.get_function_meta(self.name))
             if parameter_name == VIEW:
@@ -1176,6 +1260,7 @@ class FunctionNode(BaseNode):
                 self.viewer.narrow_conditions(self)
             elif parameter_name == "report_per":
                 self.viewer._queue_run_controls_refresh()
+            self.viewer.update_linked_parameters(self, parameter_name)
         else:
             self.dirty = True
 

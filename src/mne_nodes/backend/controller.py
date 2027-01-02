@@ -112,6 +112,7 @@ from mne_nodes.backend.package_utils import (
     unload_plugin_modules,
     update_pip_packages,
 )
+from mne_nodes.backend.parameter_links import forget_links, rename_links
 from mne_nodes.backend.pipeline_utils import delete_closed_windows, wait_for_plots
 from mne_nodes.backend.plot_images import close_kept_plots
 from mne_nodes.backend.plot_views import (
@@ -183,6 +184,7 @@ default_config = {
     # Parameters
     "parameters": {},
     "allow_mixed_parameters": False,
+    "parameter_links": [],  # Those which change together, see parameter_links.py
     # Pipelined Configuration
     "overwrite": False,
     "shutdown": False,
@@ -878,6 +880,7 @@ class Controller:
         Conditions selected for a node of this name are kept if this pipeline had
         none, as other pipelines using the dataset share them.
         """
+        forget_links(self, function_name)
         if function_name in self.joint_nodes():
             self.set_dataset_mode(function_name, SAME)
         nodes = self.get("dataset_nodes", {})
@@ -2620,10 +2623,27 @@ class Controller:
 
         The view of a plot node is the same for all datasets.
         """
-        settings = self._dataset_node(function_name)
-        if settings.get("mode") == OWN and parameter_name != VIEW:
-            return settings["parameters"]
-        return self.get("parameters")
+        if parameter_name == VIEW:
+            return self.get("parameters")
+        key = self.own_parameters_key(function_name)
+        return self.parameter_stores(function_name)[key]
+
+    def own_parameters_key(self, function_name: str) -> str | None:
+        """Return the key of this dataset if a node has own parameters for it."""
+        own = self._dataset_node(function_name).get("mode") == OWN
+        return self.dataset_key or "" if own else None
+
+    def parameter_stores(self, function_name: str) -> dict[str | None, dict]:
+        """Return the shared parameters by node, and those a node uses for datasets.
+
+        The key is None for the shared ones, or that of the dataset.
+        """
+        stores = {None: self.get("parameters")}
+        for key, nodes in self.get("dataset_nodes", {}).items():
+            settings = nodes.get(function_name, {})
+            if settings.get("mode") == OWN:
+                stores[key] = settings["parameters"]
+        return stores
 
     def _parameter_values(
         self, parameters: dict, function_name: str, parameter_name: str
@@ -3913,6 +3933,7 @@ class Controller:
             return {renamed(name): v for name, v in parameters.items()}
 
         self.set("parameters", rename_parameters(self.get("parameters")))
+        rename_links(self, renamed)
         dataset_nodes = self.get("dataset_nodes", {})
         for key, settings in dataset_nodes.items():
             for node in settings.values():

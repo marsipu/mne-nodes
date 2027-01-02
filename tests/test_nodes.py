@@ -8,8 +8,16 @@ import pytest
 from qtpy.QtCore import QPointF, Qt, QTimer
 
 from mne_nodes.backend.code_generation import CodeGenerator
+from mne_nodes.backend.controller import OWN
 from mne_nodes.backend.function_meta import expand_function_meta
 from mne_nodes.backend.io import TypedJSONEncoder, type_json_hook
+from mne_nodes.backend.parameter_links import (
+    link_type,
+    linked_parameters,
+    set_links,
+    sync_links,
+)
+from mne_nodes.gui.dialogs.pipeline_parameters import PipelineParametersDialog
 from mne_nodes.gui.gui_utils import mouseDrag
 from mne_nodes.gui.node.ports import Port
 from tests.conftest import _add_complex_nodes
@@ -987,6 +995,85 @@ def test_multiple_func_nodes(nodeviewer):
     default = nodeviewer.ct.get_default("l_freq", node3.name)
     assert node3.parameter_guis["l_freq"].value == default != 1.0
     assert node1.parameter_guis["l_freq"].value == 0.5
+
+
+def test_pipeline_parameters(nodeviewer, qtbot):
+    """Edit all parameters in one window and link those of the same type."""
+    ct = nodeviewer.ct
+    first = nodeviewer.node(node_name="test_filter")
+    second = nodeviewer.add_function_node("test_filter")
+    names = [first.name, second.name]
+    dialog = PipelineParametersDialog(nodeviewer, None)
+    qtbot.addWidget(dialog)
+    assert list(dialog.source.nodes) == names
+
+    # Only parameters of the same type can be linked, and take over the value.
+    first.parameter_guis["l_freq"].value = 2.0
+    candidates = nodeviewer.link_candidates(first, "l_freq")
+    assert (second.name, "l_freq") in candidates
+    kind = link_type(ct, first.name, "l_freq")
+    assert all(link_type(ct, *entry) == kind for entry in candidates)
+    second.dirty = False
+    nodeviewer.link_parameters(first, "l_freq", [(second.name, "l_freq")])
+    assert second.parameter_guis["l_freq"].value == 2.0
+    assert second.dirty
+
+    # Changes in the window, in a node and by resetting reach both nodes.
+    key = f"{second.name}/l_freq"
+    dialog.form.show_section((second.title,))
+    dialog.form.rows[key].field.value = 3.0
+    assert [ct.parameter("l_freq", name) for name in names] == [3.0, 3.0]
+    assert first.parameter_guis["l_freq"].value == 3.0
+    first.parameter_guis["l_freq"].value = 4.0
+    assert dialog.form.rows[key].field.value == 4.0
+    dialog.form.rows[key].reset()
+    default = ct.get_default("l_freq", first.name)
+    assert ct.parameter("l_freq", first.name) == default
+
+    # The selected parameter is marked in its node.
+    dialog.select(key)
+    assert nodeviewer.selected_nodes() == [second]
+    assert second.parameter_frames["l_freq"].property("selected")
+    dialog.select(f"{first.name}/l_freq")
+    assert not second.parameter_frames["l_freq"].property("selected")
+
+    # Removed nodes leave the window, and a new one of the name is not linked.
+    nodeviewer.remove_node(second)
+    qtbot.waitUntil(lambda: list(dialog.source.nodes) == names[:1])
+    second = nodeviewer.add_function_node("test_filter")
+    first.parameter_guis["l_freq"].value = 5.0
+    assert second.name == names[1]
+    assert ct.parameter("l_freq", second.name) == default
+
+
+def test_link_groups(ct, monkeypatch):
+    """Linked parameters form groups, which keep the datasets apart."""
+    # A limit of 0 is part of the type, options which are off are not.
+    configs = [{}, {"none_select": False}, {"min_val": 0}]
+    parameters = {str(i): {"gui": "IntGui", **c} for i, c in enumerate(configs)}
+    with monkeypatch.context() as patch:
+        patch.setattr(ct, "get_function_meta", lambda _: {"parameters": parameters})
+        plain, off, limited = (link_type(ct, "node", name) for name in parameters)
+    assert plain == off != limited
+
+    nodes = ["test_filter", "test_filter-1", "test_filter-2"]
+    a, b, c = ((node, "l_freq") for node in nodes)
+    set_links(ct, *a, [b])
+    set_links(ct, *c, [b])
+    assert set(linked_parameters(ct, *a)) == {b, c}
+    set_links(ct, *a, [c])
+    assert linked_parameters(ct, *a) == [c]
+    assert not linked_parameters(ct, *b)
+
+    # Own parameters for a dataset don't change those shared by all datasets.
+    ct.set_dataset_mode(c[0], OWN)
+    ct.set_parameter("l_freq", 7.0, a[0])
+    assert sync_links(ct, *a) == [(*c, None)]
+    assert ct.parameter("l_freq", c[0]) != 7.0
+    assert ct.get("parameters")[c[0]]["l_freq"] == 7.0
+    ct.set_parameter("l_freq", 8.0, c[0])
+    assert not sync_links(ct, *c)
+    assert ct.parameter("l_freq", a[0]) == 7.0
 
 
 @pytest.mark.parametrize(
