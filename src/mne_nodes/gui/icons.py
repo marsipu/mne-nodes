@@ -72,6 +72,7 @@ ICONS = {
     "plugins": "mdi6.puzzle-outline",
     "package": "mdi6.package-variant",
     "uninstall": "mdi6.package-variant-remove",
+    "test": "mdi6.test-tube",
     "enable": "mdi6.power-plug-outline",
     "disable": "mdi6.power-plug-off-outline",
     "reanalyze": "mdi6.reload",

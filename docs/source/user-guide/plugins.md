@@ -58,10 +58,11 @@ such conflicts before you start it.
 | **Edit...** | Opens the functions and node definitions of a local plugin, see [below](#edit-a-plugin). |
 | **Copy to edit...** | Creates an editable local copy of an installed plugin. |
 | **Make Package...** | Turns a plugin folder into an installable package project; see [share a plugin](sharing.md#share-a-plugin). |
+| **Test...** | Runs all nodes of a local plugin with public data and shows which failed; see [test the plugin](sharing.md#test-the-plugin). Needs a package project. |
 | **Uninstall...** | Uninstalls the plugin package with uv, or pip if uv is unavailable. |
 | **Refresh** | Searches the Python environment for newly installed plugins. |
 
-The standalone application cannot install or uninstall packages; see
+The standalone application cannot install, uninstall or test packages; see
 [installation](../installation.md#standalone-application).
 
 ## Edit a plugin

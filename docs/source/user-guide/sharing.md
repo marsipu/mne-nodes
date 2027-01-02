@@ -215,8 +215,13 @@ A package can be shared in these ways:
 The standard test shows that the nodes of a plugin work. Plugins you publish have to pass
 it, for others it is optional. mne-nodes only adds plugins from public GitHub repositories
 if the workflow below passed on the main branch. The test starts mne-nodes with the installed plugin, loads
-a public dataset, runs the nodes of the plugin and saves their plots. Install the plugin
-and run the test in the project folder:
+a public dataset, runs the nodes of the plugin and saves their plots.
+
+Choose **Test...** in **Plugins > Manage Plugins** to run it. If the package is not
+installed yet, mne-nodes offers to install it, linked to your project folder. Afterwards,
+the **Summary** shows whether the plugin passed and why nodes failed, and **Open Folder**
+opens the folder with the plots. You can also install the plugin and run the same test in
+a terminal in the project folder:
 
 ```console
 uv pip install --python python .

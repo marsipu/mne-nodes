@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from shutil import copy2
 from types import ModuleType
+from unittest.mock import Mock
 
 import pytest
 from build import ProjectBuilder
@@ -594,7 +595,7 @@ CHECKED_CONFIG = {
 }
 
 
-def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
+def test_plugin_check(ct, qtbot, tmp_path, package_metadata, monkeypatch):
     """The standard test runs the pipelines of a plugin and keeps their plots."""
     from mne_nodes.gui.node.node_viewer import NodeViewer
 
@@ -650,6 +651,11 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
     package_root = Path(mne_nodes.__file__).parents[1]
     paths = [project / "src", package_root, os.environ.get("PYTHONPATH", "")]
     output = tmp_path / "output"
+    # The results of a stopped test are replaced by the next one.
+    monkeypatch.setattr(plugin_check, "_start_app", Mock(side_effect=KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):
+        plugin_check.main([str(project), "--output", str(output), "--all-nodes"])
+    (output / "all-nodes.log").touch()
     result = subprocess.run(
         [
             *(sys.executable, "-m", "mne_nodes.plugin_check", project),

@@ -552,6 +552,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"{args.output} contains other files.")
         rmtree(args.output)
     args.output.mkdir(parents=True)
+    # Also marks the folder, so that the next test replaces it if this one is stopped.
+    summary_path.write_text("The test did not finish.\n", encoding="utf-8")
     with TemporaryDirectory(
         prefix="mne-nodes-plugin-", ignore_cleanup_errors=True
     ) as workdir:
