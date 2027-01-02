@@ -46,7 +46,7 @@ from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
 
 # README sections shown in the about dialog, "" for the text before them
-ABOUT_SECTIONS = ("", "A Node-GUI for mne-python", "Acknowledgments", "Usage of AI")
+ABOUT_SECTIONS = ("", "Acknowledgments", "Usage of AI")
 LICENSE_COLUMNS = ("Package", "Version", "License")
 
 

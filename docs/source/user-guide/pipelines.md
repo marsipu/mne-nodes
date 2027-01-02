@@ -75,6 +75,9 @@ between them is straight. Turn this off with **View > Snap Nodes**.
 Faster: right-click a port, or drag a connection from it to the empty canvas, to add a
 compatible node that is connected right away.
 
+![Adding connected nodes by dragging to the empty canvas](../_static/screenshots/linux/build-pipeline.gif#only-light)
+![Adding connected nodes by dragging to the empty canvas](../_static/screenshots/linux/build-pipeline-dark.gif#only-dark)
+
 ![The node picker of an output port with the compatible nodes](../_static/screenshots/linux/port-menu.png#only-light)
 ![The node picker of an output port with the compatible nodes](../_static/screenshots/linux/port-menu-dark.png#only-dark)
 
@@ -215,6 +218,9 @@ hovering over it lists them. Connections with data of several routes are drawn a
 parallel lines, one per route. Results per route are saved to one file per
 route, with the route in the `desc-` label, e.g. `desc-plotEvokedComputeEvoked1`.
 
+![Two filter settings run through the same nodes into one comparison plot](../_static/screenshots/linux/compare-routes.png#only-light)
+![Two filter settings run through the same nodes into one comparison plot](../_static/screenshots/linux/compare-routes-dark.png#only-dark)
+
 For example, to analyze both the stimuli and the responses of an experiment, connect the
 filtered data to two nodes creating epochs, and both epochs to the same following nodes:
 
@@ -293,6 +299,9 @@ other inputs are required and marked in red as long as nothing is connected.
 To process several datasets, e.g. two studies, with the same pipeline, right-click the
 canvas and choose **Add dataset...**. Select the folder of a BIDS dataset and connect the
 new input node to the nodes that should process it, next to the first input node.
+
+![Two datasets connected to the same nodes](../_static/screenshots/linux/datasets-groups.png#only-light)
+![Two datasets connected to the same nodes](../_static/screenshots/linux/datasets-groups-dark.png#only-dark)
 
 Each dataset runs by itself with the **Run** button of its input node. With several
 datasets, **Run all** next to it processes all of them in one run, which also includes the

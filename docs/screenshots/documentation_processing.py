@@ -48,3 +48,9 @@ def estimate_sources(evoked, cov, forward, snr=3.0):
         evoked, inverse, lambda2=1.0 / snr**2, method="MNE"
     )
     return stc
+
+
+def grand_average(evoked):
+    """Average the evoked responses of all recordings of a group."""
+    grand_average = mne.grand_average(evoked)
+    return grand_average

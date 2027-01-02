@@ -3,6 +3,9 @@
 The function importer turns Python functions into nodes. You write the
 function; the importer creates the node definition and saves both as a plugin.
 
+![A Python function is imported and added as a node](../_static/screenshots/linux/function-to-node.gif#only-light)
+![A Python function is imported and added as a node](../_static/screenshots/linux/function-to-node-dark.gif#only-dark)
+
 ## 1. Write a function
 
 ```python

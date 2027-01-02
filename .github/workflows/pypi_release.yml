@@ -70,6 +70,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # To start the documentation workflow
+      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -110,6 +112,9 @@ jobs:
           done
       - name: Publish release
         run: gh release edit "$GITHUB_REF_NAME" --draft=false
+      # The README shows the MNE version of the latest installers from there.
+      - name: Update the documentation
+        run: gh workflow run docs.yml --ref main
 
   notify-failure:
     name: Notify on release failure

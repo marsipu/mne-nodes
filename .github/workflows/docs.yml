@@ -76,6 +76,13 @@ jobs:
         path: docs/source/_static/screenshots/
     - name: Set copyright year
       run: sed -i "s/{year}/$(date +%Y)/g" zensical.toml
+    # Shown in the README, so that it matches the installers of the download links
+    - name: Write the MNE version of the latest installers
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        tag="$(gh release view --json tagName --jq .tagName)"
+        python development/bundled_mne.py "$tag" docs/source/_static/bundled-mne.json
     - name: Check screenshots
       shell: python
       run: |
@@ -83,9 +90,10 @@ jobs:
           from pathlib import Path
 
           config = Path("docs/screenshots/screenshots.toml").read_text("utf-8")
-          names = [shot["name"] for shot in tomllib.loads(config)["screenshots"]]
+          shots = tomllib.loads(config)["screenshots"]
+          names = [(s["name"], "gif" if s.get("animation") else "png") for s in shots]
           folder = Path("docs/source/_static/screenshots/linux")
-          files = [f"{n}{s}.png" for n in names for s in ("", "-dark")]
+          files = [f"{n}{s}.{e}" for n, e in names for s in ("", "-dark")]
           missing = [f for f in files if not (folder / f).is_file()]
           assert not missing, f"Missing screenshots: {missing}"
     - name: Build docs

@@ -18,6 +18,7 @@ docs/build/
 docs/generated/
 docs/source/generated
 docs/source/_static/screenshots/
+docs/source/_static/bundled-mne.json
 
 # Claude Code (personal settings) and Quarto preview output
 .claude/settings.local.json
