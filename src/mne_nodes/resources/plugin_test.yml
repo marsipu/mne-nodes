@@ -1,13 +1,15 @@
 name: Test
 
-# Runs the pipelines in tests/pipelines with public example data and uploads their
-# plots, which are linked at the bottom of the summary of each run.
+# Runs the pipelines in tests/pipelines and all other nodes with public example data and
+# uploads their plots, which are linked at the bottom of the summary of each run.
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Releases of public plugins, see release.yml
+  workflow_call:
 
 permissions:
   contents: read
@@ -37,8 +39,8 @@ jobs:
           path: ~/mne_data
           key: mne-data-${{ hashFiles('tests/pipelines/*.json') }}
           restore-keys: mne-data-
-      - name: Run the pipelines
-        run: python -m mne_nodes.plugin_check --output plugin-check
+      - name: Run all nodes
+        run: python -m mne_nodes.plugin_check --all-nodes --output plugin-check
       - name: Show the summary
         if: always()
         run: cat plugin-check/summary.md >> "$GITHUB_STEP_SUMMARY" || true

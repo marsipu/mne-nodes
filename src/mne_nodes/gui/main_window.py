@@ -33,6 +33,7 @@ from mne_nodes.backend.plugin_package import (
     find_plugin_project,
     missing_plugin_requirements,
 )
+from mne_nodes.backend.public_plugins import find_tested_plugin
 from mne_nodes.backend.reproducible_export import (
     export_problems,
     lock_environment,
@@ -937,7 +938,17 @@ class MainWindow(QMainWindow):
         """Install a plugin package from a Git repository and enable it."""
         before = set(self.controller.plugins)
         try:
-            install_pip_packages([f"git+{repository_url}"], parent=self)
+            source, problem = BackgroundTask.run(
+                self,
+                find_tested_plugin,
+                title="Checking the plugin",
+                dialog=True,
+                url=repository_url,
+            )
+            if problem is not None:
+                raise_user_attention(problem, parent=self)
+                return
+            install_pip_packages([source], parent=self)
             # Installed plugins are found through their entry point.
             self.controller.discover_installed_plugins()
         except Exception:  # noqa: BLE001

@@ -212,10 +212,34 @@ A package can be shared in these ways:
 
 ### Test the plugin
 
-The standard test shows that the nodes of a plugin work. It is optional, but
-recommended for plugins you publish. The test starts mne-nodes with the installed plugin,
-loads a public dataset, runs the pipelines of the plugin and saves their plots. To set it
-up:
+The standard test shows that the nodes of a plugin work. Plugins you publish have to pass
+it, for others it is optional. mne-nodes only adds plugins from public GitHub repositories
+if the workflow below passed on the main branch. The test starts mne-nodes with the installed plugin, loads
+a public dataset, runs the nodes of the plugin and saves their plots. Install the plugin
+and run the test in the project folder:
+
+```console
+uv pip install --python python .
+python -m mne_nodes.plugin_check --all-nodes
+```
+
+Many plugins need nothing else. The nodes are added to one pipeline with a recording of the
+small **Tiny BIDS data**. Each input is connected to the dataset or to a node that is already
+in the pipeline and has a fitting output. If there is none, the test provides epochs, evoked
+responses, noise covariances, ICAs and forward solutions.
+
+The test fails if the plugin can't be loaded, a node fails, an input has no data or a plot
+node makes no plot. It goes on after errors. The folder `plugin-check` then contains the
+plots and a summary with all failed nodes. Your settings and datasets are not changed.
+
+On GitHub, the workflow `.github/workflows/test.yml` runs the same test for each pull
+request and each change of the branch `main`. The plots can be downloaded from the page of
+the run.
+
+#### Nodes that need other settings or data
+
+If nodes don't work with their default parameters or should be tested with meaningful data,
+save a pipeline with them:
 
 1. Select one of the [example datasets](data.md#example-datasets), preferably the MNE
    sample data.
@@ -226,27 +250,68 @@ up:
    `code/mne-nodes/dataset.json` of the dataset to the same folder. Otherwise, all
    recordings are used.
 
-Install the plugin and run the test in the project folder:
+These pipelines run on their own, and only the other nodes are added to the common one.
+Without `--all-nodes`, only your pipelines are tested.
 
-```console
-uv pip install --python python .
-python -m mne_nodes.plugin_check
+If an input needs data of another kind, provide it in the file `tests/node_data.py`, which
+can also set parameters and skip nodes. Each part of it is optional:
+
+```python
+import numpy as np
+
+# Nodes that can't be tested, with the reason
+SKIPPED = {"run_freesurfer": "Needs FreeSurfer"}
+
+
+def inputs(node):
+    """Return functions that create the data of inputs, by the name of the input."""
+    if node == "apply_weights":
+        return {"weights": lambda: np.ones(8)}
+    return {}
+
+
+def parameters(node):
+    """Return values for parameters."""
+    return {"n_components": 2} if node == "reduce_dimensions" else {}
 ```
 
-The test fails if the plugin can't be loaded, a node fails or a plot node makes no plot.
-The folder `plugin-check` then contains the plots, an image of each pipeline and a summary,
-which also lists the nodes of the plugin that are in no pipeline. With `--all-nodes`, the
-test fails if there are any. Your settings and datasets are not changed.
+#### Add your own test files
 
-On GitHub, the workflow `.github/workflows/test.yml` runs the same test for each pull
-request and each change of the branch `main`. It tests nothing as long as there are no
-pipelines in `tests/pipelines`. The plots can be downloaded from the page of the
-run.
+The Tiny BIDS data contain only MEG and EEG. For nodes that need something else, e.g. a
+NIRS recording, add a file to the project:
+
+1. Save it in the folder `tests/data`. Keep it small, e.g. a few channels and seconds. In
+   a public repository everyone can download it, so it must be anonymized and you need
+   the right to share it.
+2. Read it in `tests/node_data.py` and return it for each node that needs it. Nodes you
+   don't list get the MEG and EEG data if their inputs fit:
+
+    ```python
+    from pathlib import Path
+
+    import mne
+
+    DATA = Path(__file__).parent / "data"
+
+
+    def nirs():
+        return mne.io.read_raw_snirf(DATA / "nirs.snirf", preload=True)
+
+
+    def inputs(node):
+        if node in ("optical_density", "scalp_coupling_index"):
+            return {"raw": nirs}
+        return {}
+    ```
+
+3. Commit the file with the project, so that the test on GitHub finds it. It does not
+   become part of the package users install.
 
 ### Name of the package
 
 If you publish a plugin on GitHub or PyPI, the names of its package and repository must
 start with `mne-nodes_`, e.g. `mne-nodes_example`, so that users recognize and find it.
+mne-nodes doesn't add public plugins with other names.
 **Make Package...** suggests such a name. PyPI treats `mne-nodes-example` as the same
 name, so both are accepted. In mne-nodes, only the short name of the plugin is shown.
 
@@ -261,9 +326,10 @@ for each release on GitHub:
 2. [Create a release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
    with the version as its tag, e.g. `v0.1.0`.
 
-After a few minutes, the wheel is attached to the release. The workflow
-fails and attaches nothing if the tag doesn't match the version or, in public
-repositories, if a [name](#name-of-the-package) doesn't start with `mne-nodes_`.
+After the workflow has finished, the wheel is attached to the release. It fails and
+attaches nothing if the tag doesn't match the version. Plugins in public repositories or
+on PyPI also have to pass the [test](#test-the-plugin), and their
+[names](#name-of-the-package) have to start with `mne-nodes_`.
 
 ### Release on PyPI
 

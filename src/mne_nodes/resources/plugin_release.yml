@@ -1,7 +1,8 @@
 name: Release
 
 # Builds the plugin when a release is published on GitHub and attaches the package
-# to it. Users can then install it without Git.
+# to it. Users can then install it without Git. Public plugins have to pass the test in
+# test.yml before.
 #
 # To also upload each release to PyPI, add this workflow as a trusted publisher on
 # PyPI (environment: pypi) and set the repository variable PUBLISH_TO_PYPI to true.
@@ -15,7 +16,14 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    if: ${{ !github.event.repository.private || vars.PUBLISH_TO_PYPI == 'true' }}
+    uses: ./.github/workflows/test.yml
+
   build:
+    needs: test
+    # The test is skipped for private plugins.
+    if: ${{ !cancelled() && contains(fromJSON('["success", "skipped"]'), needs.test.result) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

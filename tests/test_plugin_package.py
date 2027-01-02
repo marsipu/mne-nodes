@@ -1,5 +1,6 @@
 """Distribution-ready saving and installed-plugin discovery/management."""
 
+import base64
 import json
 import os
 import subprocess
@@ -18,6 +19,7 @@ from packaging.metadata import Metadata
 
 import mne_nodes
 from mne_nodes import plugin_check
+from mne_nodes.backend import public_plugins
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
@@ -143,8 +145,11 @@ def test_project_metadata_and_resources(tmp_path, package_metadata, license_expr
     assert "gh release upload" in workflow_text
     # Without the author's opt-in, nothing is uploaded to PyPI.
     assert "if: vars.PUBLISH_TO_PYPI == 'true'" in workflow_text
-    workflow = workflow.with_name("test.yml")
-    assert "mne_nodes.plugin_check" in workflow.read_text(encoding="utf-8")
+    # Public plugins are only released if they pass the test.
+    assert "uses: ./.github/workflows/test.yml" in workflow_text
+    workflow_text = workflow.with_name("test.yml").read_text(encoding="utf-8")
+    assert "mne_nodes.plugin_check" in workflow_text
+    assert "workflow_call:" in workflow_text
     assert (
         "Custom license text" in (tmp_path / "LICENSE").read_text()
         if (license_expression == "Apache-2.0")
@@ -338,6 +343,42 @@ def test_installed_plugin_discovery_respects_disable(settings, installed_entry):
     assert restarted.plugins["discovered"].transform(2) == 4
 
 
+@pytest.mark.parametrize(
+    ("name", "package", "test", "problem"),
+    [
+        ("mne-nodes_good", "mne-nodes_good", "mne_nodes.plugin_check", None),
+        ("other", "mne-nodes_good", "mne_nodes.plugin_check", "repository 'other'"),
+        ("mne-nodes_good", "other", "mne_nodes.plugin_check", "package 'other'"),
+        ("mne-nodes_good", "mne-nodes_good", "pytest", "has not passed"),
+        ("mne-nodes_good", "mne-nodes_good", None, "has not passed"),
+    ],
+)
+def test_public_repositories_need_name_and_test(
+    monkeypatch, name, package, test, problem
+):
+    """Only tested commits of public repositories with a valid name are installed."""
+    url = f"https://github.com/owner/{name}"
+
+    def fetch(path):
+        if path.endswith(name):
+            return {"name": name, "default_branch": "main", "html_url": url}
+        if "/runs?" in path:
+            return {"workflow_runs": [{"head_sha": "abc"}]} if test else None
+        assert path.endswith("?ref=abc")
+        text = test if "test.yml" in path else f"[project]\nname = '{package}'"
+        return {"content": base64.b64encode(text.encode()).decode()}
+
+    monkeypatch.setattr(public_plugins, "_fetch", fetch)
+    source, found = public_plugins.find_tested_plugin(f"{url}.git")
+    if problem is None:
+        assert (source, found) == (f"git+{url}@abc", None)
+    else:
+        assert problem in found
+    # Private repositories are not visible and not checked.
+    monkeypatch.setattr(public_plugins, "_fetch", lambda path: None)
+    assert public_plugins.find_tested_plugin(url) == (f"git+{url}", None)
+
+
 def test_removed_plugin_stays_removed(ct, installed_entry, tmp_path):
     """Discovery adds an installed plugin again only if the user asks for it."""
     ct.load_recent_plugins()
@@ -399,6 +440,14 @@ def test_installed_plugin_errors_do_not_block_others(
         "mne_nodes.backend.controller.get_plugin_entry_points",
         lambda: [broken, installed_entry],
     )
+    # Plugins from PyPI need a name with the prefix, those from folders don't.
+    info = tmp_path / "discovered_dist-0.1.0.dist-info"
+    (info / "INSTALLER").write_text("pip\n")
+    ct.discover_installed_plugins()
+    assert "discovered" not in ct.plugins
+    record = ct.installed_plugins["discovered-dist:discovery-entry"]
+    assert "doesn't start with" in record["error"]
+    (info / "direct_url.json").write_text('{"url": "file:///plugin", "dir_info": {}}')
     ct.discover_installed_plugins()
     assert "discovered" in ct.plugins
     assert (
@@ -501,6 +550,25 @@ def plot_first_channel(raw):
 
 def unused(raw):
     return raw
+
+
+def add_offset(raw, table):
+    return raw.load_data().apply_function(lambda data: data + table["offset"])
+
+
+def aggregate(raw):
+    raise ValueError("Groups run")
+
+
+def without_data(table):
+    return table
+
+
+def check_standard_data(epochs, evoked, noise_cov, ica, fwd):
+    assert len(epochs) > 10 and evoked.nave == len(epochs)
+    assert {"mag", "grad", "eeg"} <= set(epochs.get_channel_types())
+    assert set(epochs.ch_names) == set(noise_cov.ch_names)
+    assert ica.n_components_ == 5 and fwd["nsource"] > 10
 """
 CHECKED_CONFIG = {
     "scale": {
@@ -510,6 +578,19 @@ CHECKED_CONFIG = {
     },
     "plot_first_channel": {"inputs": {"raw": {}}},
     "unused": {"inputs": {"raw": {}}, "outputs": {"raw": {}}},
+    "add_offset": {"inputs": {"raw": {}, "table": {}}, "outputs": {"raw": {}}},
+    "aggregate": {"inputs": {"raw": {}}, "target": "group"},
+    "without_data": {"inputs": {"table": {}}, "outputs": {"other": {}}},
+    # Inputs with and without types
+    "check_standard_data": {
+        "inputs": {
+            "epochs": {"types": ["epochs"]},
+            "evoked": {},
+            "noise_cov": {},
+            "ica": {"types": ["ica"]},
+            "fwd": {"types": ["forward"]},
+        }
+    },
 }
 
 
@@ -551,15 +632,29 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
         ct.flush()
         copy2(ct.config_path, pipelines / f"{name}.json")
     (pipelines / "broken.json").write_text("{", encoding="utf-8")
-    # Plugins without pipelines only fail if all nodes have to be tested.
+    # Provides the table for one of the nodes from a file of the plugin
+    (project / "tests" / "data").mkdir()
+    (project / "tests" / "data" / "table.json").write_text('{"offset": 1}')
+    (project / "tests" / "node_data.py").write_text(
+        "import json\n"
+        "from pathlib import Path\n\n\n"
+        "def table():\n"
+        "    path = Path(__file__).parent / 'data' / 'table.json'\n"
+        "    return json.loads(path.read_text())\n\n\n"
+        "def inputs(node):\n"
+        "    return {'table': table} if node == 'add_offset' else {}\n"
+    )
+    # Plugins without pipelines pass, unless all nodes have to be tested.
     (tmp_path / "pyproject.toml").touch()
     assert plugin_check.main([str(tmp_path)]) == 0
-    assert plugin_check.main([str(tmp_path), "--all-nodes"]) == 1
     package_root = Path(mne_nodes.__file__).parents[1]
     paths = [project / "src", package_root, os.environ.get("PYTHONPATH", "")]
     output = tmp_path / "output"
     result = subprocess.run(
-        [sys.executable, "-m", "mne_nodes.plugin_check", project, "--output", output],
+        [
+            *(sys.executable, "-m", "mne_nodes.plugin_check", project),
+            *("--output", output, "--all-nodes"),
+        ],
         env={**os.environ, "PYTHONPATH": os.pathsep.join(map(str, paths))},
         capture_output=True,
         text=True,
@@ -575,7 +670,10 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
     assert "Passed" in rows["without_plot"]
     assert "Nodes failed" in rows["failing"]
     assert "broken" in rows
-    assert summary.rstrip().endswith("in no pipeline: `unused`")
+    # Nodes in no pipeline are tested in one of their own.
+    assert "| 4 | 0 | ❌ 2 nodes failed" in rows["all-nodes"]
+    assert "- `aggregate`: ValueError: Groups run" in summary
+    assert summary.rstrip().endswith("- `without_data`: No data for its input table")
     assert (output / "good.png").is_file()
     assert list((output / "plots" / "good").rglob("*_plot.png"))
     assert not (output / "plots" / "failing").exists()

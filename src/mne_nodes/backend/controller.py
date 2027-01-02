@@ -137,6 +137,7 @@ from mne_nodes.backend.plugin_package import (
     plugin_version,
 )
 from mne_nodes.backend.provenance import Provenance, condition_paths, fingerprint
+from mne_nodes.backend.public_plugins import pypi_name_problem
 from mne_nodes.backend.settings import Settings
 from mne_nodes.gui.dialogs.user_interaction import (
     ask_user,
@@ -3627,6 +3628,11 @@ class Controller:
                         if getattr(plugin, attribute, None) is not None
                     }
                 if name is None:
+                    # Pipelines that already use the plugin keep it.
+                    if problem := pypi_name_problem(entry.dist):
+                        record["error"] = problem
+                        logger.warning("Plugin %s was not added: %s", identity, problem)
+                        continue
                     plugin = entry.load()
                     if not isinstance(plugin, ModuleType):
                         raise TypeError("Plugin entry points must reference modules.")

@@ -14,6 +14,10 @@ authors. Versions up to 0.1.1 are described on the
   Uninstall the old packages and install `mne-nodes_mne` and `mne-nodes_simple`
   ([#239](https://github.com/marsipu/mne-nodes/pull/239)).
 
+* Plugins from PyPI and public GitHub repositories are only added if their names start with
+  `mne-nodes_` and, on GitHub, if they passed the standard test
+  ([#241](https://github.com/marsipu/mne-nodes/pull/241)).
+
 ### ✨ Added
 
 * The standalone application includes autoreject, hedtools, MNE-ICALabel and MNE-NIRS
@@ -21,9 +25,10 @@ authors. Versions up to 0.1.1 are described on the
 * Plugins created with **Make Package...** contain a GitHub workflow that publishes
   releases on GitHub and PyPI. Names of published plugins start with `mne-nodes_`
   ([#230](https://github.com/marsipu/mne-nodes/pull/230)).
-* Test plugins with `python -m mne_nodes.plugin_check`, which runs their example pipelines
-  with public data and saves the plots. New plugin packages contain a GitHub workflow for
-  it ([#233](https://github.com/marsipu/mne-nodes/pull/233)).
+* Test plugins with `python -m mne_nodes.plugin_check --all-nodes`, which runs their nodes
+  with public data and saves the plots. In new plugin packages, a GitHub workflow runs it,
+  also before public releases ([#233](https://github.com/marsipu/mne-nodes/pull/233),
+  [#241](https://github.com/marsipu/mne-nodes/pull/241)).
 
 ### 🔧 Changed
 
