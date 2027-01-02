@@ -8,6 +8,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
+import psutil
 import pytest
 from qtpy.QtWidgets import QDialog, QPushButton
 
@@ -29,6 +30,7 @@ from mne_nodes.backend.plugin_package import (
 )
 from mne_nodes.gui.dialogs.plugin_manager import PluginManagerDlg
 from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
+from mne_nodes.gui.dialogs.plugin_test_dialog import PluginTestDialog
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.gui.function_widgets import FunctionImporter
 
@@ -389,6 +391,70 @@ def test_manager_edit_action_matches_source(
     assert "missing" in edit.toolTip()
     card.deleteLater()
     unavailable.deleteLater()
+    manager.close()
+
+
+def test_manager_tests_plugin_project(main_window, qtbot, source, monkeypatch, errors):
+    """The test needs an editable install, shows its summary and can be canceled."""
+    ct = main_window.controller
+    ct.load_plugin_path(source.config_path)
+    manager = PluginManagerDlg(main_window, ct)
+    installed = []
+    answers = [False, True, True, True]
+    module = "mne_nodes.gui.dialogs.plugin_manager"
+    monkeypatch.setattr(f"{module}.ask_user", lambda *_, **__: answers.pop(0))
+    monkeypatch.setattr(
+        f"{module}.install_local_plugin", lambda root, **_: installed.append(root)
+    )
+    output = source.project_root / "plugin-check"
+    # Stands in for the test, which a test of its own runs.
+    code = (
+        "import pathlib, sys; path = pathlib.Path(sys.argv[1]); path.mkdir(); "
+        "(path / 'summary.md').write_text('- `transform`: broken'); sys.exit(1)"
+    )
+    monkeypatch.setattr(
+        "mne_nodes.gui.dialogs.plugin_test_dialog.plugin_check_command",
+        lambda _project, folder: (sys.executable, "-c", code, str(folder)),
+    )
+    manager._test_plugin("edit_fixture")
+    assert not installed and not manager.findChildren(PluginTestDialog)
+    manager._test_plugin("edit_fixture")
+    assert installed == [source.project_root]
+    (dialog,) = manager.findChildren(PluginTestDialog)
+    qtbot.waitUntil(lambda: dialog.is_finished, timeout=10000)
+    assert "did not pass" in dialog.status_label.text()
+    assert "transform: broken" in dialog.tabs.currentWidget().toPlainText()
+    dialog.close()
+    # A test that stops early has no result.
+    code = (
+        "import pathlib, sys; from mne_nodes.plugin_check import UNFINISHED; "
+        "pathlib.Path(sys.argv[1], 'summary.md').write_text(UNFINISHED); sys.exit(1)"
+    )
+    manager._test_plugin("edit_fixture")
+    dialog = manager.findChildren(PluginTestDialog)[-1]
+    qtbot.waitUntil(lambda: dialog.is_finished, timeout=30000)
+    assert "could not be completed" in dialog.status_label.text()
+    dialog.close()
+    # Canceling also ends the pipeline and shows no summary of an earlier test.
+    code = (
+        "import pathlib, subprocess, sys, time; "
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; "
+        "time.sleep(60)']); "
+        "pathlib.Path(sys.argv[1], 'pid').write_text(f'{child.pid}.'); time.sleep(60)"
+    )
+    manager._test_plugin("edit_fixture")
+    dialog = manager.findChildren(PluginTestDialog)[-1]
+    pid_file = output / "pid"
+    qtbot.waitUntil(
+        lambda: pid_file.is_file() and pid_file.read_text().endswith("."), timeout=10000
+    )
+    child = psutil.Process(int(pid_file.read_text()[:-1]))
+    dialog.cancel()
+    qtbot.waitUntil(lambda: dialog.is_finished, timeout=10000)
+    child.wait(10)
+    assert dialog.tabs.count() == 1
+    assert not errors
+    dialog.close()
     manager.close()
 
 

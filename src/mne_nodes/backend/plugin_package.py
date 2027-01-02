@@ -332,6 +332,12 @@ class PluginSource:
     installed: bool
 
 
+def project_distribution(project: Path) -> str | None:
+    """Return the name of a project's distribution, None if it has none."""
+    pyproject = tomllib.loads((project / "pyproject.toml").read_text("utf-8"))
+    return pyproject.get("project", {}).get("name")
+
+
 def is_editable_distribution(distribution: str) -> bool:
     """Return whether a distribution is installed in editable mode."""
     direct_url = import_metadata.distribution(distribution).read_text("direct_url.json")

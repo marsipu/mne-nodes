@@ -1,4 +1,6 @@
+import sys
 from functools import partial
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 
 from packaging.utils import canonicalize_name
@@ -21,11 +23,18 @@ from mne_nodes.backend.plugin_package import (
     copy_plugin_source,
     get_plugin_source,
     initialize_plugin_repository,
+    is_editable_distribution,
     plugin_source_is_installed,
+    project_distribution,
 )
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.plugin_package_dialog import request_package_metadata
-from mne_nodes.gui.dialogs.user_interaction import ask_user, get_user_input
+from mne_nodes.gui.dialogs.plugin_test_dialog import PluginTestDialog
+from mne_nodes.gui.dialogs.user_interaction import (
+    ask_user,
+    get_user_input,
+    raise_user_attention,
+)
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import font_points
 from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
@@ -60,6 +69,7 @@ class PluginManagerDlg(QDialog):
     * **Edit** opens local source and configuration; installed distributions
       without editable source offer **Copy to edit** instead.
     * **Make Package** turns a plugin folder into an installable project.
+    * **Test** runs the standard test of plugins for a local package project.
     * **Uninstall** removes an installed distribution using pip.
 
     Parameters
@@ -295,6 +305,22 @@ class PluginManagerDlg(QDialog):
                     lambda _checked, pn=plugin_name: self._make_package(pn)
                 )
                 actions.addWidget(package_bt)
+            if not source.installed:
+                test_bt = QPushButton(icon("test"), "Test...", card)
+                test_bt.setToolTip(
+                    "Run all nodes of this plugin with public data. Plugins have to "
+                    "pass this test to be published."
+                )
+                if getattr(sys, "frozen", False):
+                    test_bt.setEnabled(False)
+                    test_bt.setToolTip(
+                        "The standalone application cannot test plugins. Install "
+                        "MNE-Nodes into a Python environment to test them."
+                    )
+                test_bt.clicked.connect(
+                    lambda _checked, pn=plugin_name: self._test_plugin(pn)
+                )
+                actions.addWidget(test_bt)
             if source.installed:
                 edit_bt.setEnabled(False)
                 edit_bt.setToolTip(
@@ -430,6 +456,41 @@ class PluginManagerDlg(QDialog):
                 get_exception_tuple(), self, "Could not create the plugin package."
             ).open()
         self._refresh_rows()
+
+    def _test_plugin(self, plugin_name: str) -> None:
+        """Run the standard test for the package project of a plugin."""
+        try:
+            project = get_plugin_source(self.ct.plugin_paths(plugin_name)).project_root
+            name = project_distribution(project) if project is not None else None
+            if name is None:
+                raise_user_attention(
+                    "Only package projects can be tested, whose pyproject.toml "
+                    f"contains a name. Create one for '{plugin_name}' with "
+                    "Make Package... first.",
+                    "info",
+                    parent=self,
+                )
+                return
+            try:
+                editable = is_editable_distribution(name)
+                reason = "is installed as a copy, which can differ from your files"
+            except PackageNotFoundError:
+                editable = False
+                reason = "is not installed in this Python environment"
+            if not editable:
+                if not ask_user(
+                    f"The test needs the installed package, but '{name}' {reason}. "
+                    f"Install it from {project} now? It is linked to this folder "
+                    "(editable), so that your changes are used.",
+                    parent=self,
+                ):
+                    return
+                install_local_plugin(project, parent=self)
+            PluginTestDialog(project, name, self)
+        except Exception:  # noqa: BLE001
+            ErrorDialog(
+                get_exception_tuple(), self, "Could not test the plugin."
+            ).open()
 
     def _edit_plugin(self, plugin_name: str) -> None:
         editor = None
