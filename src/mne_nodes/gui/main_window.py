@@ -33,6 +33,7 @@ from mne_nodes.backend.plugin_package import (
     find_plugin_project,
     missing_plugin_requirements,
 )
+from mne_nodes.backend.public_plugins import find_tested_plugin
 from mne_nodes.backend.reproducible_export import (
     export_problems,
     lock_environment,
@@ -63,12 +64,7 @@ from mne_nodes.gui.dialogs.user_interaction import (
 )
 from mne_nodes.gui.function_widgets import ApiAnalysisCancelled, FunctionImporter
 from mne_nodes.gui.gui_theme import set_app_font_size, set_app_theme, theme_window
-from mne_nodes.gui.gui_utils import (
-    center,
-    is_function_import_mime,
-    recording_mime_paths,
-    set_ratio_geometry,
-)
+from mne_nodes.gui.gui_utils import is_function_import_mime, recording_mime_paths
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.node.node_viewer import (
     PIPE_LAYOUTS,
@@ -76,6 +72,7 @@ from mne_nodes.gui.node.node_viewer import (
     MissingInputError,
     NodeViewer,
 )
+from mne_nodes.gui.screen_placement import ScreenPlacement
 from mne_nodes.gui.system_usage import SystemUsage
 from mne_nodes.gui.widget_registry import widget_registry
 
@@ -122,10 +119,6 @@ class MainWindow(QMainWindow):
 
         # Initialize properties
         # Console/Error management moved into ConsoleDock
-
-        # Set geometry to ratio of screen-geometry
-        set_ratio_geometry(self.settings.get("screen_ratio"), self)
-        center(self)
 
         # Init Dock options
         self.setDockOptions(QMainWindow.DockOption.AnimatedDocks)
@@ -395,16 +388,9 @@ class MainWindow(QMainWindow):
         # Pipeline Menu
         single_actions.addAction(exit_action)
 
-        # Show the main window
+        # Show the main window where it was closed
+        self._placement = ScreenPlacement(self, self.settings)
         self.show()
-
-        # Initialize on last opened screen
-        screen_name = self.settings.get("screen_name")
-        if screen_name is not None:
-            for screen in QApplication.screens():
-                if screen.name() == screen_name:
-                    self.windowHandle().setScreen(screen)
-                    break
 
     def _choose_input_node(self):
         """Return the input node of the dataset to use, None if canceled.
@@ -952,7 +938,17 @@ class MainWindow(QMainWindow):
         """Install a plugin package from a Git repository and enable it."""
         before = set(self.controller.plugins)
         try:
-            install_pip_packages([f"git+{repository_url}"], parent=self)
+            source, problem = BackgroundTask.run(
+                self,
+                find_tested_plugin,
+                title="Checking the plugin",
+                dialog=True,
+                url=repository_url,
+            )
+            if problem is not None:
+                raise_user_attention(problem, parent=self)
+                return
+            install_pip_packages([source], parent=self)
             # Installed plugins are found through their entry point.
             self.controller.discover_installed_plugins()
         except Exception:  # noqa: BLE001
@@ -1192,8 +1188,7 @@ class MainWindow(QMainWindow):
             super().keyPressEvent(event)
 
     def closeEvent(self, event):
-        # Persist screen info
-        self.settings.set("screen_name", self.screen().name())
+        self._placement.save()
         widget_registry().unregister("main_window", self)
         widget_registry().unregister("ui_progress", self.ui_progress)
         widget_registry().unregister("viewer", self.viewer)

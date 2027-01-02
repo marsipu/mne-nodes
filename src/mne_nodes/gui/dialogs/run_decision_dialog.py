@@ -6,7 +6,6 @@ from qtpy.QtWidgets import QHeaderView, QLabel, QVBoxLayout
 
 from mne_nodes.backend.process_log import rough_duration
 from mne_nodes.gui.base_dialog import BaseDialog
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
 
@@ -58,7 +57,6 @@ class RunDecisionDialog(BaseDialog):
         )
         groups.setWordWrap(True)
         layout.addWidget(groups)
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
 
     def sizeHint(self) -> QSize:
         """Prefer showing whole headers and few line breaks."""

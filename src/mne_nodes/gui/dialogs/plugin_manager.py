@@ -2,7 +2,7 @@ from functools import partial
 from pathlib import Path
 
 from packaging.utils import canonicalize_name
-from qtpy.QtCore import Qt
+from qtpy.QtCore import QSize, Qt
 from qtpy.QtWidgets import (
     QDialog,
     QFrame,
@@ -28,7 +28,7 @@ from mne_nodes.gui.dialogs.plugin_package_dialog import request_package_metadata
 from mne_nodes.gui.dialogs.user_interaction import ask_user, get_user_input
 from mne_nodes.gui.function_widgets import FunctionImporter
 from mne_nodes.gui.gui_theme import font_points
-from mne_nodes.gui.gui_utils import add_close_button
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.logger import logger
 
@@ -75,7 +75,7 @@ class PluginManagerDlg(QDialog):
         self.ct = controller
         self.setWindowTitle("Manage Plugins")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.resize(760, 560)
+        self.resize(fit_to_window(self, preferred=QSize(760, 560)))
         self._build_ui()
         self.open()
 

@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 import pandas as pd
-from qtpy.QtCore import Qt
+from qtpy.QtCore import QSize, Qt
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -32,7 +32,7 @@ from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.base_dialog import BaseDialog
 from mne_nodes.gui.dialogs import ErrorDialog
 from mne_nodes.gui.dialogs.user_interaction import get_user_input
-from mne_nodes.gui.gui_utils import add_close_button
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.dict_widgets import EditDict
 from mne_nodes.gui.widgets.list_widgets import CheckList
@@ -96,7 +96,7 @@ class EventsDialog(QDialog):
     def __init__(self, counts, event_id, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Events")
-        self.resize(600, 450)
+        self.resize(fit_to_window(self, preferred=QSize(600, 450)))
         self.event_id = event_id
         self.rows = {}
         for name, recording_counts in counts.items():
@@ -211,7 +211,7 @@ class ConditionsDialog(QDialog):
         super().__init__(parent)
         self.ct = ct
         self.setWindowTitle("Events and conditions")
-        self.resize(700, 800)
+        self.resize(fit_to_window(self, preferred=QSize(700, 800)))
         self.sets = deepcopy(ct.get("conditions"))
         # The new names of renamed conditions by old name
         self.renamed = {}

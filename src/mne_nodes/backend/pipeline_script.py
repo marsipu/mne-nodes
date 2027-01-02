@@ -19,7 +19,6 @@ import time
 import weakref
 from collections.abc import Iterator
 from contextlib import nullcontext
-from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import cached_property, partial, partialmethod, reduce, wraps
 from pathlib import Path
@@ -60,6 +59,7 @@ from mne_nodes.backend.parallel_run import (
     create_run,
     limit_n_jobs,
 )
+from mne_nodes.backend.parameter_functions import with_functions
 from mne_nodes.backend.performance import RunPerformance, stop_process
 from mne_nodes.backend.plot_collection import (
     call_plotting,
@@ -1714,7 +1714,7 @@ class PipelineItem:
         listed = [param for param in args if meta["inputs"].get(param, {}).get("list")]
         fingerprint_parameters = parameters
         # The cores of a run don't change results, so they are not recorded.
-        parameters = limit_n_jobs(parameters)
+        parameters = with_functions(meta, limit_n_jobs(parameters))
         files = self._subject_files(name, args, origins, fingerprint_parameters)
         if files is not None and "overwrite" in parameters:
             # Files that no run recorded, e.g. edited ones, are not replaced unasked,
@@ -1893,7 +1893,7 @@ class PipelineItem:
         label = name if route is None else f"{name} ({route})"
         if key in cache:
             process_log.function_cached(label)
-            return deepcopy(cache[key])
+            return copy_data(cache[key])
         if key in self.pipeline._failed_subjects:
             raise SubjectFailedError(label)
 
@@ -1918,7 +1918,7 @@ class PipelineItem:
                     self.pipeline._performance.waited(time.monotonic() - start)
                 process_log.function_cached(label)
         # Results that are not outputs, e.g. of commands, are not kept.
-        cache[key] = deepcopy(result) if keep_result else None
+        cache[key] = copy_data(result) if keep_result else None
         return result
 
     def _record(

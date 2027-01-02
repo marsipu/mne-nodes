@@ -2,6 +2,7 @@
 
 from shutil import which
 
+from qtpy.QtCore import QSize
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -16,8 +17,15 @@ from qtpy.QtWidgets import (
 )
 
 from mne_nodes.backend.exception_handling import get_exception_tuple
-from mne_nodes.backend.plugin_package import LICENSE_TEMPLATES, PluginPackageMetadata
+from mne_nodes.backend.plugin_package import (
+    DISTRIBUTION_PREFIX,
+    LICENSE_TEMPLATES,
+    PluginPackageMetadata,
+    has_distribution_prefix,
+)
 from mne_nodes.gui.dialogs import ErrorDialog
+from mne_nodes.gui.dialogs.user_interaction import ask_user
+from mne_nodes.gui.gui_utils import fit_to_window
 
 
 class PluginPackageDialog(QDialog):
@@ -36,7 +44,9 @@ class PluginPackageDialog(QDialog):
         layout.addWidget(description)
         form = QFormLayout()
         layout.addLayout(form)
-        self.distribution_name = QLineEdit(f"mne-nodes_{plugin_name.replace('_', '-')}")
+        self.distribution_name = QLineEdit(
+            f"{DISTRIBUTION_PREFIX}{plugin_name.replace('_', '-')}"
+        )
         self.version = QLineEdit("0.1.0")
         self.description = QLineEdit()
         self.author = QLineEdit()
@@ -104,7 +114,7 @@ class PluginPackageDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.resize(550, 600)
+        self.resize(fit_to_window(self, preferred=QSize(550, 0)))
 
     def _license_changed(self, choice: str) -> None:
         custom = choice == "Other SPDX license"
@@ -151,6 +161,14 @@ class PluginPackageDialog(QDialog):
             ErrorDialog(
                 get_exception_tuple(), self, "Invalid plugin package metadata."
             ).open()
+            return
+        name = metadata.distribution_name
+        if not has_distribution_prefix(name) and not ask_user(
+            f"Plugins published on GitHub or PyPI need a name starting with "
+            f"{DISTRIBUTION_PREFIX}, e.g. {DISTRIBUTION_PREFIX}{name}, so that users "
+            f"find them.\n\nUse the name {name} anyway, for a plugin you don't publish?",
+            parent=self,
+        ):
             return
         self.metadata = metadata
         super().accept()

@@ -368,6 +368,9 @@ Package the JSON and source as resources, and declare dependencies in
 [report errors](../user-guide/errors.md#report-a-problem) of your plugin there. A
 `Repository` in the `[project.urls]` of `pyproject.toml` has the same effect.
 
+The package and repository of a published plugin are
+[named](../user-guide/sharing.md#name-of-the-package) `mne-nodes_<name>`.
+
 For installed discovery, advertise the importable module:
 
 ```toml
@@ -377,5 +380,6 @@ my_processing = "my_processing"
 
 The entry point must load a module, not a function or class.
 Test both the installed package and path loading; an editable checkout can
-hide missing resources. Refer to [plugins](../user-guide/plugins.md) for user actions
+hide missing resources. The [standard test](../user-guide/sharing.md#test-the-plugin) runs
+the nodes of an installed plugin with public data. Refer to [plugins](../user-guide/plugins.md) for user actions
 and [freesurfer](../user-guide/freesurfer.md) for command/FreeSurfer metadata.

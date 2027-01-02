@@ -189,7 +189,7 @@ other names. Connections of remaining names stay.
 Inputs and outputs can be connected to any port, as their type is only known when the code
 runs.
 To use arrays in nodes for MNE-Python data, connect them to `RawArray`, `EpochsArray` or
-`EvokedArray` of the mne-functions plugin, with the `info` from your code, from the node
+`EvokedArray` of the mne plugin, with the `info` from your code, from the node
 `create_info` or from your recordings. A 2D array of shape (channels, times) becomes raw or
 evoked data, a 3D array of shape (epochs, channels, times) becomes epochs.
 

@@ -10,7 +10,7 @@ from importlib.metadata import Distribution
 
 import pandas as pd
 from packaging.utils import canonicalize_name
-from qtpy import API_NAME, PYQT_VERSION, PYSIDE_VERSION, QT_VERSION
+from qtpy import API_NAME, PYSIDE_VERSION, QT_VERSION
 from qtpy.QtCore import QSize, Qt, QUrl
 from qtpy.QtGui import QDesktopServices, QIcon
 from qtpy.QtWidgets import (
@@ -40,11 +40,7 @@ from mne_nodes.backend.exception_handling import ExceptionTuple
 from mne_nodes.gui.background_task import BackgroundTask
 from mne_nodes.gui.dialogs.error_dialog import ErrorDialog
 from mne_nodes.gui.gui_theme import FONT_LICENSES, font_license_text, logo_path
-from mne_nodes.gui.gui_utils import (
-    DIALOG_MAX_SCREEN_SHARE,
-    add_close_button,
-    fit_to_window,
-)
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon, icon_size
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.pandas_widgets import SimplePandasTable
@@ -64,10 +60,9 @@ def about_markdown(dist: Distribution) -> str:
         lines.append(f"{notice}  ")
     links = [f"[{label}]({url})" for label, url in project_urls(dist).items()]
     lines.append(" · ".join(links))
-    binding_version = PYSIDE_VERSION or PYQT_VERSION
     runtime = [
         f"Python {platform.python_version()}",
-        f"{API_NAME} {binding_version} (Qt {QT_VERSION})",
+        f"{API_NAME} {PYSIDE_VERSION} (Qt {QT_VERSION})",
     ]
     try:
         runtime.append(f"MNE-Python {import_metadata.version('mne')}")
@@ -131,11 +126,11 @@ class AboutDialog(QDialog):
     def sizeHint(self) -> QSize:
         """Prefer room for lines of about 90 characters."""
         metrics = self.fontMetrics()
-        return QSize(metrics.averageCharWidth() * 90, metrics.height() * 40)
+        return QSize(metrics.averageCharWidth() * 90, metrics.height() * 32)
 
     def showEvent(self, event) -> None:
-        """Open no larger than the screen allows."""
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        """Open at the size of the contents."""
+        self.resize(fit_to_window(self))
         super().showEvent(event)
 
     def show_licenses(self) -> None:
@@ -204,11 +199,11 @@ class LicensesDialog(QDialog):
     def sizeHint(self) -> QSize:
         """Prefer room for license texts of 80 characters per line."""
         metrics = self.fontMetrics()
-        return QSize(metrics.averageCharWidth() * 100, metrics.height() * 45)
+        return QSize(metrics.averageCharWidth() * 100, metrics.height() * 32)
 
     def showEvent(self, event) -> None:
-        """Open no larger than the screen allows."""
-        self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+        """Open at the size of the contents."""
+        self.resize(fit_to_window(self))
         super().showEvent(event)
 
     def _show_distributions(self, result: list[Distribution] | ExceptionTuple) -> None:

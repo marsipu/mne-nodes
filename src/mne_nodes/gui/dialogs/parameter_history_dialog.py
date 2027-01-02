@@ -1,18 +1,19 @@
 """Explain parameter conflicts and apply current settings to chosen recordings."""
 
-from qtpy.QtCore import Qt
+from qtpy.QtCore import QSize, Qt
 from qtpy.QtWidgets import QDialog, QDialogButtonBox, QHeaderView, QLabel, QVBoxLayout
 
 from mne_nodes.backend.exception_handling import gui_error
 from mne_nodes.backend.provenance import ParameterConflict
 from mne_nodes.gui.background_task import BackgroundTask
-from mne_nodes.gui.gui_utils import add_close_button
+from mne_nodes.gui.base_dialog import BaseDialog
+from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.gui.widget_registry import dialog_parent
 from mne_nodes.gui.widgets.recording_selection_widget import RecordingSelectionWidget
 from mne_nodes.gui.widgets.tree_widgets import TreeWidget
 
 
-class ParameterHistoryDialog(QDialog):
+class ParameterHistoryDialog(BaseDialog):
     """Show only conflicting settings, grouped by recording with affected nodes."""
 
     def __init__(
@@ -21,7 +22,7 @@ class ParameterHistoryDialog(QDialog):
         super().__init__(dialog_parent(parent))
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("Parameter conflicts")
-        self.resize(1100, 650)
+        self.resize(fit_to_window(self, preferred=QSize(1100, 650)))
         layout = QVBoxLayout(self)
         description = QLabel(
             "Different saved parameters are allowed. These results may be reused."
@@ -67,7 +68,6 @@ class ParameterHistoryDialog(QDialog):
                     "Only results from nodes with Save enabled can be compared."
                 )
             )
-        add_close_button(self, layout)
 
 
 class ApplyParametersDialog(QDialog):
@@ -80,7 +80,7 @@ class ApplyParametersDialog(QDialog):
         ct = viewer.ct if input_node is None else input_node.ct
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("Apply current parameters")
-        self.resize(700, 600)
+        self.resize(fit_to_window(self, preferred=QSize(700, 600)))
         layout = QVBoxLayout(self)
         description = QLabel(
             "Recompute affected steps with current parameters for the recordings "

@@ -19,6 +19,17 @@ Choose **Plugins > Add Plugin...** and select where the plugin comes from.
 | **Plugin folder** | The folder containing `<name>.py` and `<name>_config.json`, or the project folder of a plugin package |
 | **GitHub repository** | Its URL. The plugin is installed with uv, or pip if uv is unavailable, and added automatically. |
 
+Public plugins have to meet two requirements, so that you can rely on them to work:
+
+- The names of the repository and the package start with `mne-nodes_`. This also applies
+  to plugins from PyPI.
+- The plugin passed the [standard test](sharing.md#test-the-plugin) on GitHub. mne-nodes
+  installs the newest version of the main branch that passed it.
+
+Otherwise, mne-nodes doesn't add the plugin and tells you why. Private repositories and
+plugin folders are not checked, and pipelines keep the plugins they already use. The test
+doesn't show whether a plugin is harmless or its results are correct.
+
 Installed plugin packages, e.g. from PyPI, are also found and enabled
 automatically when the application starts or a pipeline is opened, unless you
 [disabled or removed](#manage-plugins) them. When a plugin folder is part of a

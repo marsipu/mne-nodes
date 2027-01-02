@@ -207,7 +207,161 @@ A package can be shared in these ways:
 | The project folder | Runs `uv pip install --python python .` in it, or adds the folder with **Add Plugin...** |
 | A wheel from `dist/` | Runs `uv pip install --python python <wheel-file>` |
 | A GitHub repository | Enters its URL in **Add Plugin...** |
+| A [GitHub release](#release-on-github) | Downloads the wheel and runs `uv pip install --python python <wheel-file>` |
 | PyPI | Runs `uv pip install --python python <package-name>` |
+
+### Test the plugin
+
+The standard test shows that the nodes of a plugin work. Plugins you publish have to pass
+it, for others it is optional. mne-nodes only adds plugins from public GitHub repositories
+if the workflow below passed on the main branch. The test starts mne-nodes with the installed plugin, loads
+a public dataset, runs the nodes of the plugin and saves their plots. Install the plugin
+and run the test in the project folder:
+
+```console
+uv pip install --python python .
+python -m mne_nodes.plugin_check --all-nodes
+```
+
+Many plugins need nothing else. The nodes are added to one pipeline with a recording of the
+small **Tiny BIDS data**. Each input is connected to the dataset or to a node that is already
+in the pipeline and has a fitting output. If there is none, the test provides epochs, evoked
+responses, noise covariances, ICAs and forward solutions.
+
+The test fails if the plugin can't be loaded, a node fails, an input has no data or a plot
+node makes no plot. It goes on after errors. The folder `plugin-check` then contains the
+plots and a summary with all failed nodes. Your settings and datasets are not changed.
+
+On GitHub, the workflow `.github/workflows/test.yml` runs the same test for each pull
+request and each change of the branch `main`. The plots can be downloaded from the page of
+the run.
+
+#### Nodes that need other settings or data
+
+If nodes don't work with their default parameters or should be tested with meaningful data,
+save a pipeline with them:
+
+1. Select one of the [example datasets](data.md#example-datasets), preferably the MNE
+   sample data.
+2. Build a pipeline with the nodes of your plugin. Results that can be plotted are easier
+   to check with a [**plot** node](pipelines.md#plot-data).
+3. Save the pipeline in the folder `tests/pipelines` of the project. You can add several.
+4. If a pipeline uses [conditions](conditions.md), groups or only some recordings, copy
+   `code/mne-nodes/dataset.json` of the dataset to the same folder. Otherwise, all
+   recordings are used.
+
+These pipelines run on their own, and only the other nodes are added to the common one.
+Without `--all-nodes`, only your pipelines are tested.
+
+If an input needs data of another kind, provide it in the file `tests/node_data.py`, which
+can also set parameters and skip nodes. Each part of it is optional:
+
+```python
+import numpy as np
+
+# Nodes that can't be tested, with the reason
+SKIPPED = {"run_freesurfer": "Needs FreeSurfer"}
+
+
+def inputs(node):
+    """Return functions that create the data of inputs, by the name of the input."""
+    if node == "apply_weights":
+        return {"weights": lambda: np.ones(8)}
+    return {}
+
+
+def parameters(node):
+    """Return values for parameters."""
+    return {"n_components": 2} if node == "reduce_dimensions" else {}
+```
+
+#### Add your own test files
+
+The Tiny BIDS data contain only MEG and EEG. For nodes that need something else, e.g. a
+NIRS recording, add a file to the project:
+
+1. Save it in the folder `tests/data`. Keep it small, e.g. a few channels and seconds. In
+   a public repository everyone can download it, so it must be anonymized and you need
+   the right to share it.
+2. Read it in `tests/node_data.py` and return it for each node that needs it. Nodes you
+   don't list get the MEG and EEG data if their inputs fit:
+
+    ```python
+    from pathlib import Path
+
+    import mne
+
+    DATA = Path(__file__).parent / "data"
+
+
+    def nirs():
+        return mne.io.read_raw_snirf(DATA / "nirs.snirf", preload=True)
+
+
+    def inputs(node):
+        if node in ("optical_density", "scalp_coupling_index"):
+            return {"raw": nirs}
+        return {}
+    ```
+
+3. Commit the file with the project, so that the test on GitHub finds it. It does not
+   become part of the package users install.
+
+### Name of the package
+
+If you publish a plugin on GitHub or PyPI, the names of its package and repository must
+start with `mne-nodes_`, e.g. `mne-nodes_example`, so that users recognize and find it.
+mne-nodes doesn't add public plugins with other names.
+**Make Package...** suggests such a name. PyPI treats `mne-nodes-example` as the same
+name, so both are accepted. In mne-nodes, only the short name of the plugin is shown.
+
+Plugins you don't publish can have any name.
+
+### Release on GitHub
+
+The project contains a workflow, `.github/workflows/release.yml`, that builds the plugin
+for each release on GitHub:
+
+1. Set the new version in `pyproject.toml` and push the project to GitHub.
+2. [Create a release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+   with the version as its tag, e.g. `v0.1.0`.
+
+After the workflow has finished, the wheel is attached to the release. It fails and
+attaches nothing if the tag doesn't match the version. Plugins in public repositories or
+on PyPI also have to pass the [test](#test-the-plugin), and their
+[names](#name-of-the-package) have to start with `mne-nodes_`.
+
+### Release on PyPI
+
+The same workflow can also upload each release to [PyPI](https://pypi.org), so that
+users can install the plugin by its name. PyPI recognizes the workflow as a
+[trusted publisher](https://docs.pypi.org/trusted-publishers/), so you need no password
+or token on GitHub. Set this up once:
+
+1. [Create an account](https://pypi.org/account/register/) on PyPI, confirm your email
+   address and enable two-factor authentication.
+2. Open [**Publishing**](https://pypi.org/manage/account/publishing/) in your account
+   and add a pending publisher for GitHub:
+
+    | Field | Value |
+    | --- | --- |
+    | PyPI Project Name | The `name` in `pyproject.toml`, e.g. `mne-nodes_example` |
+    | Owner | Your user or organization name on GitHub |
+    | Repository name | The name of the repository, e.g. `mne-nodes_example` |
+    | Workflow name | `release.yml` |
+    | Environment name | `pypi` |
+
+3. In the repository on GitHub, open **Settings > Secrets and variables > Actions >
+   Variables** and add the repository variable `PUBLISH_TO_PYPI` with the value `true`.
+
+From then on, each [release on GitHub](#release-on-github) is also uploaded to PyPI.
+The first upload creates the project there; the name is not reserved before.
+
+!!! warning "Uploads are permanent"
+    Everyone can download the package, also if the repository is private. A version
+    can't be replaced on PyPI, so fix mistakes in a new version.
+
+### Build a wheel yourself
 
 Build the wheel in the project folder:
 
@@ -222,5 +376,5 @@ Before a release, check the name, version, license, and dependencies in
 instead of uv; see [installation](../installation.md). Tools such as FreeSurfer
 are not installed by either package manager and need their own instructions.
 
-mne-nodes never uploads anything. Publishing to GitHub or PyPI is your own
-step with your own tools.
+mne-nodes never uploads anything. Only your own releases on GitHub publish the
+plugin.

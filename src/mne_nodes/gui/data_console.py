@@ -3,7 +3,6 @@
 import os
 import sys
 
-import qtpy
 from mne_bids import get_bids_path_from_fname
 from qtpy.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from qtpy.QtWidgets import (
@@ -21,7 +20,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.backend.console_data import ConsoleOutput, loading_code
 from mne_nodes.backend.pipeline_script import node_identifier
 from mne_nodes.gui.gui_theme import code_font, current_theme_name, theme_color
-from mne_nodes.gui.gui_utils import DIALOG_MAX_SCREEN_SHARE, fit_to_window
+from mne_nodes.gui.gui_utils import fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widgets.list_widgets import CheckList
 from mne_nodes.gui.widgets.tree_widgets import RecordingTreeWidget
@@ -276,12 +275,7 @@ class DataConsole(QWidget):
         splitter.setCollapsible(0, False)
 
         self.kernel_manager = _kernel_manager()
-        environment = {
-            **os.environ,
-            "QT_API": qtpy.API,
-            "PYTHONIOENCODING": "utf-8",
-            "FORCE_COLOR": "1",
-        }
+        environment = {**os.environ, "PYTHONIOENCODING": "utf-8", "FORCE_COLOR": "1"}
         self.kernel_manager.start_kernel(env=environment)
         self.kernel_client = self.kernel_manager.client()
         # Code to run once the kernel is ready, None afterwards
@@ -326,7 +320,7 @@ class DataConsole(QWidget):
     def showEvent(self, event):
         """Open at the preferred size, at most as large as allowed."""
         if not self.testAttribute(Qt.WidgetAttribute.WA_Resized):
-            self.resize(fit_to_window(self, DIALOG_MAX_SCREEN_SHARE))
+            self.resize(fit_to_window(self, preferred=self.sizeHint()))
         super().showEvent(event)
 
     def _start_code(self) -> None:

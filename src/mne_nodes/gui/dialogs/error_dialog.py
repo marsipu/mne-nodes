@@ -22,7 +22,7 @@ from mne_nodes.backend.issue_reporting import anonymize_report, collect_diagnost
 from mne_nodes.gui.code_editor import TracebackHighlighter
 from mne_nodes.gui.dialogs.issue_report_dialog import REPOSITORY, IssueReportDialog
 from mne_nodes.gui.gui_theme import code_font, theme_window
-from mne_nodes.gui.gui_utils import add_close_button
+from mne_nodes.gui.gui_utils import add_close_button, fit_to_window
 from mne_nodes.gui.icons import icon
 from mne_nodes.gui.widget_registry import get_widget
 from mne_nodes.logger import logger
@@ -120,6 +120,7 @@ class ErrorDialog(QDialog):
         actions.addWidget(self.issue_bt)
         add_close_button(self, actions)
         layout.addLayout(actions)
+        self.resize(fit_to_window(self))
 
     def sizeHint(self) -> QSize:
         """Prefer room for lines of about 95 characters."""

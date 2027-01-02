@@ -2042,13 +2042,20 @@ def test_plugin_import_reload_and_remove(
 
 
 def test_export_project_bundles_path_plugins(
-    tmp_path, ct, test_plugin_config, monkeypatch
+    tmp_path, ct, test_plugin_config, make_plugin, monkeypatch
 ):
     from types import SimpleNamespace
 
     from mne_nodes.backend.code_generation import export_project
 
     ct.load_plugin_path(test_plugin_config)
+    # The package of a plugin is imported under the name of its folder.
+    package_config, _ = make_plugin(tmp_path / "mne_nodes_named", "named_functions")
+    (package_config.parent / "__init__.py").write_text(
+        f'PLUGIN_NAME = "named"\nCONFIG_PATH = {str(package_config)!r}\n',
+        encoding="utf-8",
+    )
+    ct.load_plugin_path(package_config)
     ct._config["plugin_meta"]["package_plugin"] = {
         "plugin_type": "entry_point",
         "distribution_name": "packaging",
@@ -2084,6 +2091,7 @@ def test_export_project_bundles_path_plugins(
         names = set(archive.namelist())
         assert "plugins/test_module/test_module.py" in names
         assert "plugins/test_module/test_module_config.json" in names
+        assert "plugins/mne_nodes_named/__init__.py" in names
         project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]
         requirements = project["dependencies"]
         assert project["name"] == "pipeline_project"
@@ -2126,8 +2134,6 @@ def test_reproducible_export_lock(tmp_path, monkeypatch):
     """Lock the installed dependency closure and reject unreproducible sources."""
     from types import SimpleNamespace
 
-    import qtpy
-
     import mne_nodes
     from mne_nodes.backend import reproducible_export
     from mne_nodes.backend.verify_environment import verify_environment
@@ -2148,14 +2154,15 @@ def test_reproducible_export_lock(tmp_path, monkeypatch):
 
     packages = {
         "mne-nodes": Distribution(
-            "mne-nodes", "1.2", ["dep[feature]>=1", "ignored; extra == 'optional'"]
+            "mne-nodes",
+            "1.2",
+            ["PySide6", "dep[feature]>=1", "ignored; extra == 'optional'"],
         ),
         "pyside6": Distribution("PySide6", "6.0"),
         "dep": Distribution("dep", "1.5", ["extra-dep; extra == 'feature'"]),
         "extra-dep": Distribution("extra-dep", "3.0"),
         "plugin-dep": Distribution("plugin-dep", "2.0"),
     }
-    monkeypatch.setattr(qtpy, "API_NAME", "PySide6")
     monkeypatch.setattr(
         reproducible_export.importlib.metadata,
         "distribution",
@@ -2212,6 +2219,12 @@ def test_reproducible_export_lock(tmp_path, monkeypatch):
     with pytest.raises(reproducible_export.ExportError, match="from a local"):
         reproducible_export.lock_environment({})
     packages["mne-nodes"].direct = None
+    # The standalone application lacks snirf, which plugins may need through mne
+    packages["dep"].requires.append("snirf")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert "snirf" not in reproducible_export.lock_environment({})[1]
+    monkeypatch.delattr(sys, "frozen")
+    packages["dep"].requires.remove("snirf")
     packages["mne-nodes"].root = tmp_path
     with pytest.raises(reproducible_export.ExportError, match="shadowed"):
         reproducible_export.lock_environment({})
@@ -3453,7 +3466,7 @@ def test_codegen_multi_type_read_write(ct, caplog, tmp_path, monkeypatch):
 
     from mne_nodes.backend.code_generation import CodeGenerator
 
-    plugin_name = next(iter(ct.plugins), "mne_functions")
+    plugin_name = next(iter(ct.plugins), "mne")
 
     # Read/write functions come from the built-in I/O registry by port name,
     # even though the test plugin defines functions with the same names.

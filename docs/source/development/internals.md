@@ -12,7 +12,7 @@ be inferred from classes to `hard_aliases`, listing both directions (for
 example, `surfs` and `surfaces`). These aliases are included for inputs,
 outputs and I/O matching. A matching container parameter is treated as a node
 input, but primitive parameters such as booleans remain editable parameters.
-The nodes of the mne-functions plugin are selected by the
+The nodes of the mne plugin are selected by the
 [API placeholders](../user-guide/function_importer.md#use-an-existing-package-api)
 in its script `mne_functions.py`, grouped by category directives. The
 generator derives their metadata with the shared
@@ -28,7 +28,7 @@ Regenerate the registry to apply alias changes or a new mne version:
 python development/_generate_mne_config.py
 ```
 
-By default, the script is taken from the mne-functions repository checked out
+By default, the script is taken from the mne-nodes_mne repository checked out
 next to mne-nodes; `--script` chooses another one. The registry is written to
 `src/mne_nodes/resources/mne_io.json`; `--io-registry` chooses another path.
 The script also writes the views of the [**plot** node](../user-guide/pipelines.md#plot-data)
@@ -38,7 +38,7 @@ tables define the types of data, the descriptions and the order of the views, fu
 show the same as another one, and corrections of inputs. The script prints plot functions
 without a view, e.g. new ones of an MNE release, to be added to these tables.
 
-The configuration of mne-functions is written by its audit,
+The configuration of the mne plugin is written by its audit,
 `tests/run_function_node_audit.py`: it generates the configuration with
 `mne_nodes.backend.mne_config.generate`, renders and executes every node with
 the `tests/tiny_bids` dataset of mne-nodes, and keeps only the nodes that pass.
@@ -49,9 +49,9 @@ aliases of classes. The configs omit default values and descriptions, see
 are added to the script; `Class.*` placeholders pick up new methods.
 
 The workflows `update_mne_registry.yml` of mne-nodes and
-`update_mne_functions.yml` of mne-functions run every month. If a stable mne
+`update_mne_functions.yml` of mne-nodes_mne run every month. If a stable mne
 release is newer than the `mne_version` of the registry, or of
-`mne_version.txt` in mne-functions, they regenerate the registry, or run the
+`mne_version.txt` in mne-nodes_mne, they regenerate the registry, or run the
 audit, with that release. Only if the registry or the function config changed
 apart from the mne version, they open a pull request. The registry workflow uses
 the action `.github/actions/generate-mne-configs`. To use a specific release,

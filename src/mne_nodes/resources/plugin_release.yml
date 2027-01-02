@@ -1,0 +1,91 @@
+name: Release
+
+# Builds the plugin when a release is published on GitHub and attaches the package
+# to it. Users can then install it without Git. Public plugins have to pass the test in
+# test.yml before.
+#
+# To also upload each release to PyPI, add this workflow as a trusted publisher on
+# PyPI (environment: pypi) and set the repository variable PUBLISH_TO_PYPI to true.
+# PyPI trusts the workflow by its file name, so do not rename the file afterwards.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    if: ${{ !github.event.repository.private || vars.PUBLISH_TO_PYPI == 'true' }}
+    uses: ./.github/workflows/test.yml
+
+  build:
+    needs: test
+    # The test is skipped for private plugins.
+    if: ${{ !cancelled() && contains(fromJSON('["success", "skipped"]'), needs.test.result) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Some plugins take their version from the Git tags.
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Build the package
+        run: |
+          python -m pip install build packaging
+          python -m build
+      - name: Check the name and the version
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+          PYPI: ${{ vars.PUBLISH_TO_PYPI }}
+          REPOSITORY: ${{ github.event.repository.name }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python - << 'EOF'
+          import os
+          import sys
+          from pathlib import Path
+
+          from packaging.utils import canonicalize_name, parse_wheel_filename
+          from packaging.version import Version
+
+          tag = os.environ["TAG"]
+          (wheel,) = Path("dist").glob("*.whl")
+          package, version = parse_wheel_filename(wheel.name)[:2]
+          if Version(tag) != version:
+              sys.exit(f"::error::The tag is {tag}, but the version is {version}.")
+          # Users find published plugins by this prefix.
+          published = os.environ["PRIVATE"] != "true" or os.environ["PYPI"] == "true"
+          names = {"package": package, "repository": os.environ["REPOSITORY"]}
+          for kind, name in names.items():
+              if published and not canonicalize_name(name).startswith("mne-nodes-"):
+                  sys.exit(f"::error::The name of the {kind} must start with mne-nodes_.")
+          EOF
+      - name: Attach the package to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/* --clobber
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  pypi:
+    name: Upload to PyPI
+    if: vars.PUBLISH_TO_PYPI == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      # Lets PyPI verify this workflow, so no password or token is needed.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

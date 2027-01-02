@@ -74,6 +74,19 @@ MNE-Python.
 - Other sessions may be working in this checkout. Never stash, reset, check out
   or restore changes you did not make. To compare with the committed state, use
   `git show HEAD:<path>` or a separate `git worktree`.
+- In a VS Code session, work directly in the local checkout instead of a worktree, so
+  that the user can look at the changes and try them. Claude Code runs in the VS Code
+  extension if `CLAUDE_CODE_ENTRYPOINT` is `claude-vscode`; `TERM_PROGRAM=vscode` only
+  means that a program was started from its terminal. This does not apply to threads of a
+  Claude project, to sessions that already run in a worktree, or if the user asks for a
+  worktree. Temporary worktrees, e.g. to compare versions, are fine.
+  - On `main`, create a branch with `git switch -c <branch>` before the first edit. It
+    starts from the current commit and keeps uncommitted changes. Otherwise stay on
+    the current branch if it fits the task.
+  - Uncommitted changes you did not make stay as they are and out of your commits. Ask
+    the user before switching to another existing branch or base while there are any, or
+    if your task has to change the same lines.
+  - Ask the user how to proceed if another session is working in the checkout.
 - Take care of the git worktrees you create and remove them once they are not
   needed anymore. Before removing one, make sure it holds no uncommitted or
   unpushed work, and keep its branch.
