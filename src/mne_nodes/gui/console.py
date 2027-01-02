@@ -716,6 +716,14 @@ class ConsoleDock(QDockWidget):
 
     process_started = Signal()
 
+    @property
+    def is_running(self) -> bool:
+        """Whether any run has not ended."""
+        return any(
+            self.tab_widget.widget(index).is_running
+            for index in range(self.tab_widget.count())
+        )
+
     def __init__(self, controller, parent=None):
         super().__init__("Console", parent)
         self.ct = controller

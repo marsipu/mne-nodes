@@ -47,6 +47,7 @@ from mne_nodes.gui.dialogs.about_dialog import AboutDialog
 from mne_nodes.gui.dialogs.add_plugin_dialog import AddPluginDialog
 from mne_nodes.gui.dialogs.conditions_dialog import ConditionsDialog
 from mne_nodes.gui.dialogs.dataset_folders_dialog import FOLDERS, DatasetFoldersDialog
+from mne_nodes.gui.dialogs.derivative_cleanup_dialog import DerivativeCleanupDialog
 from mne_nodes.gui.dialogs.export_dialog import ExportDialog
 from mne_nodes.gui.dialogs.freesurfer_coregistration_dialog import FreeSurferDialog
 from mne_nodes.gui.dialogs.plugin_package_dialog import LocalPluginInstallDialog
@@ -237,6 +238,14 @@ class MainWindow(QMainWindow):
         )
         conditions_action.triggered.connect(self._dataset_action(self.show_conditions))
         bids_menu.addAction(conditions_action)
+        cleanup_action = QAction(
+            "Clean &up results...",
+            parent=self,
+            icon=icon("delete"),
+            statusTip="List the saved results per recording and delete them.",
+        )
+        cleanup_action.triggered.connect(self._dataset_action(self.show_cleanup))
+        bids_menu.addAction(cleanup_action)
 
         # Plugin Menu
         add_plugin_action = QAction(
@@ -518,6 +527,18 @@ class MainWindow(QMainWindow):
     def show_conditions(self, _checked: bool = False, controller=None) -> None:
         """Open the event IDs and conditions of the condition sets."""
         ConditionsDialog(controller or self.controller, self).open()
+
+    def show_cleanup(self, _checked: bool = False, controller=None) -> None:
+        """Open the dialog deleting saved results."""
+        controller = controller or self.controller
+        if self.console_dock.is_running:
+            raise_user_attention(
+                "Results can't be deleted while a pipeline is running.", parent=self
+            )
+        elif controller.deriv_root is None:
+            raise_user_attention("There is no results folder yet.", parent=self)
+        else:
+            DerivativeCleanupDialog(controller, controller.deriv_root, self).open()
 
     def show_recordings(
         self, tab: str | None = None, sources: list[Path] | None = None, controller=None

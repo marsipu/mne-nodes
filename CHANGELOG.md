@@ -16,6 +16,8 @@ authors. Versions up to 0.1.1 are described on the
 
 ### ✨ Added
 
+* **BIDS > Clean up results...** lists the saved results and moves them to the recycle
+  bin ([#246](https://github.com/marsipu/mne-nodes/pull/246)).
 * The standalone application includes autoreject, hedtools, MNE-ICALabel and MNE-NIRS
   ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
 * Plugins created with **Make Package...** contain a GitHub workflow that publishes
