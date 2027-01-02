@@ -29,11 +29,15 @@ authors. Versions up to 0.1.1 are described on the
   with public data and saves the plots. In new plugin packages, a GitHub workflow runs it,
   also before public releases ([#233](https://github.com/marsipu/mne-nodes/pull/233),
   [#241](https://github.com/marsipu/mne-nodes/pull/241)).
-* Plugins can provide their own widgets for parameters
-  ([#228](https://github.com/marsipu/mne-nodes/pull/228)).
+* Plugins can provide their own widgets for parameters and use those of mne-nodes from
+  the new module `mne_nodes.widgets`
+  ([#228](https://github.com/marsipu/mne-nodes/pull/228),
+  [#235](https://github.com/marsipu/mne-nodes/pull/235)).
 
 ### 🔧 Changed
 
+* The parameter window of a node shows descriptions and resets single parameters
+  ([#235](https://github.com/marsipu/mne-nodes/pull/235)).
 * Dialogs open at the size of their contents, no matter how large the screen is
   ([#238](https://github.com/marsipu/mne-nodes/pull/238)).
 * The main window opens at the size and position where it was closed, which replaces the

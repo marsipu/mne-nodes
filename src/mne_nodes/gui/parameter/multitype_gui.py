@@ -60,7 +60,8 @@ class MultiTypeGui(Param):
     ):
         super().__init__(**kwargs)
         self.types = (
-            list(types)
+            # Type hints and docstrings name the class
+            ["dataframe" if name == "DataFrame" else name for name in types]
             if types
             else [
                 "int",

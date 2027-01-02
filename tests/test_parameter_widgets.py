@@ -1,10 +1,15 @@
 import inspect
+import typing
+from collections import UserDict
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from shutil import copytree
+from typing import Any, Literal
 from unittest.mock import MagicMock
 
 import mne
 import numpy as np
+import pandas as pd
 import pytest
 from numpy.testing import assert_allclose
 from qtpy.QtCore import Qt
@@ -20,6 +25,7 @@ from mne_nodes.gui import parameter
 from mne_nodes.gui.parameter import Param
 from mne_nodes.gui.parameter.callable_gui import CallableGui, evaluate_function_code
 from mne_nodes.gui.widget_registry import screen_position
+from mne_nodes.widgets import FormParameter, ParameterForm, ParameterSource, hint_config
 
 gui_mapping = {
     "IntGui": "int",
@@ -487,3 +493,52 @@ def test_path_gui_folders(qtbot, monkeypatch):
     gui = parameter.PathGui(data={}, name="fname", default=None, none_select=True)
     qtbot.addWidget(gui)
     assert gui.pick_mode == "file"
+
+
+def test_parameter_form(qtbot):
+    """The form edits a dictionary with the widgets for type hints."""
+    hints = {
+        "l_freq": float | None,
+        "method": Literal["mean", "median"] | str,
+        "ch_types": Sequence[Literal["eeg", "mag"]],
+        "window": tuple[float | None, float | None],
+        "tags": pd.DataFrame | dict[str, int],
+        "other": Callable | None,
+    }
+    defaults = [None, "mean", ["eeg"], (None, 0.0), {}, None]
+    configs = {
+        name: {**hint_config(hint), "default": default}
+        for (name, hint), default in zip(hints.items(), defaults, strict=True)
+    }
+    assert [config["gui"] for config in configs.values()] == [
+        "FloatGui",
+        "ComboGui",
+        "CheckListGui",
+        "DualTupleGui",
+        "MultiTypeGui",
+        "CallableGui",
+    ]
+    assert configs["l_freq"]["none_select"] and configs["method"]["editable"]
+    assert hint_config(Any) is None
+    assert hint_config(vars(typing)["List"])["gui"] == "ListGui"
+    assert hint_config(list | str, {"list": None})["gui"] == "StringGui"
+
+    # Any mutable mapping can hold the values, not only a dictionary.
+    data = UserDict({"l_freq": 1.0, "unknown": "kept"})
+    sections = [("Filter",), ("Filter",), ("Data", "Sensors"), *[("Data", "Time")] * 3]
+    parameters = [
+        FormParameter(name, section, summary=f"About {name}")
+        for name, section in zip(configs, sections, strict=True)
+    ]
+    form = ParameterForm(parameters, ParameterSource(data, configs))
+    qtbot.addWidget(form)
+    assert list(form.rows) == ["l_freq", "method"]
+    with qtbot.waitSignal(form.parameterChanged):
+        form.rows["method"].field.value = "median"
+    assert data["method"] == "median"
+    form.show_changed()
+    assert list(form.rows) == ["l_freq", "method"]
+    form.rows["method"].reset()
+    form.search.setText("about window")
+    form.rows["window"].field.value = (None, 1.0)
+    assert data == {"l_freq": 1.0, "unknown": "kept", "window": (None, 1.0)}

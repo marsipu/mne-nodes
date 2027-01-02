@@ -1,3 +1,4 @@
+from collections.abc import MutableMapping
 from typing import Any
 
 from qtpy.QtCore import Qt
@@ -165,7 +166,7 @@ class CallableGui(Param):
     def _load_from_data(self, name):
         if isinstance(self.data, Controller):
             code = self.data.parameter(name, function_name=self.function_name)
-        elif isinstance(self.data, dict):
+        elif isinstance(self.data, MutableMapping):
             code = self.data.get(name, self.default)
         elif isinstance(self.data, Settings) and name in self.data:
             code = self.data.get(name)

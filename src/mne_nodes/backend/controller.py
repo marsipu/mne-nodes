@@ -91,6 +91,7 @@ from mne_nodes.backend.function_meta import (
     docstring_overview,
     docstring_summary,
     expand_function_meta,
+    first_sentence,
     is_subjects_dir,
     pop_plugin_format,
 )
@@ -4052,13 +4053,9 @@ class Controller:
         description = self.get_function_meta(function_name).get("description")
         if description:
             # Descriptions in plugin configurations can be rich text.
-            text = html.unescape(re.sub(r"<[^>]+>", " ", description))
-            text = " ".join(text.split("\n\n")[0].split())
-        else:
-            function = self._get_function_object(function_name)
-            text = docstring_summary(function) if function is not None else ""
-        sentence, period, _ = text.partition(". ")
-        return sentence + period.strip()
+            return first_sentence(description)
+        function = self._get_function_object(function_name)
+        return first_sentence(docstring_summary(function)) if function else ""
 
     def _get_function_object(self, function_name: str) -> Any:
         """Get the Python object of a function, class or method, if available."""

@@ -959,6 +959,10 @@ def test_parameter_change_marks_downstream_nodes_dirty(qtbot, ct, monkeypatch):
     assert filter_node.parameter_guis["l_freq"].value == 3.0
     assert filter_node.dirty
     assert dialog.frames["l_freq"].property("changed")
+    dialog.form.rows["l_freq"].reset()
+    default = ct.get_default("l_freq", filter_node.name)
+    assert ct.parameter("l_freq", filter_node.name) == default
+    assert filter_node.parameter_guis["l_freq"].value == default
 
 
 def test_multiple_func_nodes(nodeviewer):
