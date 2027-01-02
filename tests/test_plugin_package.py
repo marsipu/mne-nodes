@@ -14,10 +14,10 @@ from shutil import copy2
 from types import ModuleType
 
 import pytest
+from build import ProjectBuilder
 from packaging.metadata import Metadata
 
 import mne_nodes
-from build import ProjectBuilder
 from mne_nodes import plugin_check
 from mne_nodes.backend import public_plugins
 from mne_nodes.backend.controller import Controller
