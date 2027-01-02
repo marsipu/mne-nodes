@@ -170,6 +170,10 @@ fix = true
 show-fixes = true
 target-version = "py311"
 
+[tool.ruff.lint.isort]
+# The local folder build/ would be mistaken for the package otherwise
+known-third-party = ["build"]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

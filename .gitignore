@@ -24,6 +24,10 @@ docs/source/_static/screenshots/
 .claude/*.html
 .claude/*_files/
 
+# Coverage
+.coverage
+.coverage.*
+
 # Pyinstaller
 build/
 dist/
