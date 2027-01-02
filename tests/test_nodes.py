@@ -994,6 +994,8 @@ def test_multiple_func_nodes(nodeviewer):
         ({"gui": "ComboGui", "options": ["mean", "max"]}, "mean"),
         ({"gui": "MultiTypeGui", "types": ["str", "int"]}, ""),
         ({"gui": "PathGui"}, Path()),
+        # A widget given with its module, like those of plugins
+        ({"gui": "mne_nodes.gui.parameter:IntGui"}, 0),
     ],
 )
 def test_parameter_without_default(nodeviewer, meta, expected):

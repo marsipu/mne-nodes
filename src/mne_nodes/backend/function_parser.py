@@ -173,7 +173,7 @@ def fallback_default(param_meta: dict[str, Any]) -> Any:
     if param_meta.get("types"):
         type_name = param_meta["types"][0]
     else:
-        data_type = getattr(parameter, param_meta["gui"]).data_type
+        data_type = parameter.gui_class(param_meta["gui"]).data_type
         type_name = (get_args(data_type) or (data_type,))[0].__name__.lower()
     return deepcopy(TYPE_DEFAULTS.get(type_name))
 
