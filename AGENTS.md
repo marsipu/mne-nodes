@@ -144,7 +144,8 @@ triggered on) without asking. The maintainer reviews the pull request instead.
   tests, CI and documentation fixes need no entry, nor do fixes of changes that are
   not released yet.
 - Keep entries as short as possible: one file per change with one sentence, at
-  most two lines. Say what changed for users, not how it works, why, what it was like before or how to use it. Do not link to the documentation.
+  most two lines. Say what changed for users, not how it works,
+  why, what it was like before or how to use it. Do not link to the documentation.
 - Write neither bullet nor link, both come from the file name. Add the file once the
   pull request is open and its number is known.
 - Before adding an entry, check whether one in `changes/` covers the change or can
