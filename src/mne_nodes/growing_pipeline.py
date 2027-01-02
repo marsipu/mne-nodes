@@ -7,7 +7,8 @@ file ``tests/node_data.py`` of a plugin provides everything else:
 
 ``inputs(node)``
     Returns functions creating the data of inputs by their name, called in each run.
-    Inputs with the same function share its result.
+    Inputs with the same function share its result. It can read files the plugin keeps
+    next to ``node_data.py``, e.g. a recording of another kind.
 ``parameters(node)``
     Returns values for parameters, as they are saved in a pipeline.
 ``SKIPPED``

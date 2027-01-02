@@ -13,8 +13,7 @@ selected recordings are stored with a dataset, not in pipelines. To use them, co
 With ``--all-nodes``, the nodes that are in none of these pipelines are tested too, in one
 pipeline that grows by their matching inputs (see ``growing_pipeline``).
 
-The test is optional for personal plugins. Those in the planned plugin index
-have to pass it with ``--all-nodes``, so that each of their nodes is known to work.
+Plugins have to pass the test to be published, for others it is optional.
 """
 
 import argparse

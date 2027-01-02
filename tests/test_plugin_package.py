@@ -13,10 +13,10 @@ from shutil import copy2
 from types import ModuleType
 
 import pytest
-from build import ProjectBuilder
 from packaging.metadata import Metadata
 
 import mne_nodes
+from build import ProjectBuilder
 from mne_nodes import plugin_check
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.package_utils import (
@@ -143,8 +143,11 @@ def test_project_metadata_and_resources(tmp_path, package_metadata, license_expr
     assert "gh release upload" in workflow_text
     # Without the author's opt-in, nothing is uploaded to PyPI.
     assert "if: vars.PUBLISH_TO_PYPI == 'true'" in workflow_text
-    workflow = workflow.with_name("test.yml")
-    assert "mne_nodes.plugin_check" in workflow.read_text(encoding="utf-8")
+    # Public plugins are only released if they pass the test.
+    assert "uses: ./.github/workflows/test.yml" in workflow_text
+    workflow_text = workflow.with_name("test.yml").read_text(encoding="utf-8")
+    assert "mne_nodes.plugin_check" in workflow_text
+    assert "workflow_call:" in workflow_text
     assert (
         "Custom license text" in (tmp_path / "LICENSE").read_text()
         if (license_expression == "Apache-2.0")
@@ -583,10 +586,17 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
         ct.flush()
         copy2(ct.config_path, pipelines / f"{name}.json")
     (pipelines / "broken.json").write_text("{", encoding="utf-8")
-    # Provides the table for one of the nodes
+    # Provides the table for one of the nodes from a file of the plugin
+    (project / "tests" / "data").mkdir()
+    (project / "tests" / "data" / "table.json").write_text('{"offset": 1}')
     (project / "tests" / "node_data.py").write_text(
+        "import json\n"
+        "from pathlib import Path\n\n\n"
+        "def table():\n"
+        "    path = Path(__file__).parent / 'data' / 'table.json'\n"
+        "    return json.loads(path.read_text())\n\n\n"
         "def inputs(node):\n"
-        "    return {'table': lambda: {'offset': 1}} if node == 'add_offset' else {}\n"
+        "    return {'table': table} if node == 'add_offset' else {}\n"
     )
     # Personal plugins without pipelines pass.
     (tmp_path / "pyproject.toml").touch()

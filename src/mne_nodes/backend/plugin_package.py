@@ -587,8 +587,8 @@ Without installing, load `src/{module_name}/{config_name}` using
 
 ## Test
 
-This is optional, but recommended if you publish the plugin. Install it and run
-all of its nodes with small example data:
+Plugins have to pass this test to be published, for others it is optional. Install
+the plugin and run all of its nodes with small example data:
 
 ```shell
 python -m mne_nodes.plugin_check --all-nodes
@@ -610,7 +610,8 @@ should be documented here; pip dependencies only describe Python packages.
 
 Push the project to GitHub, then create a release there with the version in
 `pyproject.toml` as its tag, e.g. `v{metadata.version}`. The workflow
-`.github/workflows/release.yml` builds the package and attaches it to the release.
+`.github/workflows/release.yml` tests the plugin if the repository is public, builds
+the package and attaches it to the release.
 Increase the version before each release.
 
 ### PyPI

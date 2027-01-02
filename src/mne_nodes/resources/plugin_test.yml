@@ -8,6 +8,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Releases of public plugins, see release.yml
+  workflow_call:
 
 permissions:
   contents: read

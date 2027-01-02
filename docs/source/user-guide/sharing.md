@@ -212,10 +212,10 @@ A package can be shared in these ways:
 
 ### Test the plugin
 
-The standard test shows that the nodes of a plugin work. It is optional, but
-recommended for plugins you publish. The test starts mne-nodes with the installed plugin,
-loads a public dataset, runs the nodes of the plugin and saves their plots. Install the
-plugin and run the test in the project folder:
+The standard test shows that the nodes of a plugin work. Plugins you publish have to pass
+it, for others it is optional. The test starts mne-nodes with the installed plugin, loads
+a public dataset, runs the nodes of the plugin and saves their plots. Install the plugin
+and run the test in the project folder:
 
 ```console
 uv pip install --python python .
@@ -274,6 +274,38 @@ def parameters(node):
     return {"n_components": 2} if node == "reduce_dimensions" else {}
 ```
 
+#### Add your own test files
+
+The Tiny BIDS data contain only MEG and EEG. For nodes that need something else, e.g. a
+NIRS recording, add a file to the project:
+
+1. Save it in the folder `tests/data`. Keep it small, e.g. a few channels and seconds. In
+   a public repository everyone can download it, so it must be anonymized and you need
+   the right to share it.
+2. Read it in `tests/node_data.py` and return it for each node that needs it. Nodes you
+   don't list get the MEG and EEG data if their inputs fit:
+
+    ```python
+    from pathlib import Path
+
+    import mne
+
+    DATA = Path(__file__).parent / "data"
+
+
+    def nirs():
+        return mne.io.read_raw_snirf(DATA / "nirs.snirf", preload=True)
+
+
+    def inputs(node):
+        if node in ("optical_density", "scalp_coupling_index"):
+            return {"raw": nirs}
+        return {}
+    ```
+
+3. Commit the file with the project, so that the test on GitHub finds it. It does not
+   become part of the package users install.
+
 ### Name of the package
 
 If you publish a plugin on GitHub or PyPI, the names of its package and repository must
@@ -292,9 +324,10 @@ for each release on GitHub:
 2. [Create a release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
    with the version as its tag, e.g. `v0.1.0`.
 
-After a few minutes, the wheel is attached to the release. The workflow
-fails and attaches nothing if the tag doesn't match the version or, in public
-repositories, if a [name](#name-of-the-package) doesn't start with `mne-nodes_`.
+After the workflow has finished, the wheel is attached to the release. It fails and
+attaches nothing if the tag doesn't match the version. Plugins in public repositories or
+on PyPI also have to pass the [test](#test-the-plugin), and their
+[names](#name-of-the-package) have to start with `mne-nodes_`.
 
 ### Release on PyPI
 
