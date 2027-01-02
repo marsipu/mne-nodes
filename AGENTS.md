@@ -155,9 +155,8 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 - Until version 1.0.0, keep Compatibility to a minimum: only list breaks that users
   or plugin authors have to act on or would be surprised by, not each migration or
   what older versions of mne-nodes do with new files.
-- For a final release, run `towncrier build --version 0.4.0`, which moves the entries
-  into `CHANGELOG.md`. The release workflow uses that section as release notes (see
-  `development/releasing.md`).
+- For a final release, the maintainer runs the workflow **Release prep**, which moves
+  the entries into `CHANGELOG.md` in a pull request (see `development/releasing.md`).
 - Do not create or push version tags. The maintainer does this, as it starts the
   release.
 

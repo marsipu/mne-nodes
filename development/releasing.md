@@ -6,14 +6,12 @@ Notes for the maintainer. Replace `v0.3.0` with the version in all commands.
 
 Pushing a version tag starts the release and sets the package version.
 
-1. Move the entries of `changes/` into `CHANGELOG.md` (`pip install towncrier`):
-
-   ```console
-   towncrier build --version 0.3.0
-   ```
-
-   Skip this for pre-releases, whose release notes are built from `changes/`.
-2. Merge into `main`, wait for the tests and smoke-test the GUI.
+1. Run the workflow **Release prep** on `main` (**Actions > Release prep > Run workflow**) and
+   choose which part of the version to increase. It opens a pull request that moves the
+   entries of `changes/` into `CHANGELOG.md`. Check the text, and close and reopen the pull
+   request to start the tests. Skip this for pre-releases, whose release notes are built from
+   `changes/`.
+2. Merge the pull request, wait for the tests and smoke-test the GUI.
 3. Tag the commit on `main`. Pre-releases have tags like `v0.3.0b1` or `v0.3.0rc1`.
 
    ```console

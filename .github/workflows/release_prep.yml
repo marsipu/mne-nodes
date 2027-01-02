@@ -1,0 +1,60 @@
+name: Release prep
+# Move the entries of changes/ into CHANGELOG.md for the next final release and
+# open a pull request with the result, see development/releasing.md.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Part of the version to increase
+        type: choice
+        options: [patch, minor, major]
+        default: minor
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # For the tags
+          fetch-depth: 0
+      - name: Choose the version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          latest=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          case "$BUMP" in
+            major) version="$((major + 1)).0.0" ;;
+            minor) version="$major.$((minor + 1)).0" ;;
+            patch) version="$major.$minor.$((patch + 1))" ;;
+          esac
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build the changelog
+        run: |
+          if ! compgen -G "changes/[0-9]*.md" > /dev/null; then
+            echo "::error::There are no entries in changes/."
+            exit 1
+          fi
+          pipx run towncrier==26.9.0 build --yes --version "$VERSION"
+      - name: Open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "release-$VERSION"
+          git add -A CHANGELOG.md changes
+          git commit -m "Prepare release v$VERSION"
+          git push origin "release-$VERSION"
+          gh pr create --base main --head "release-$VERSION" --label maintenance \
+            --title "Prepare release v$VERSION" \
+            --body "Check the section of $VERSION in CHANGELOG.md, then merge and tag \
+          v$VERSION as described in development/releasing.md. Tests do not start \
+          automatically for pull requests opened by GitHub Actions: close and reopen \
+          this pull request to run them."
