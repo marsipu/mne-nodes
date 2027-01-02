@@ -77,6 +77,8 @@ test = [
     # Code quality tools.
     "pre-commit",
     "ruff",
+    # Changelog fragments, see changes/README.md.
+    "towncrier",
 ]
 docs = [
     "zensical>=0.1,<0.2",
@@ -163,6 +165,36 @@ fallback-version = "0.0.0"
 
 [tool.hatch.metadata]
 allow-direct-references = true
+
+[tool.towncrier]
+# Changelog fragments, see changes/README.md
+directory = "changes"
+filename = "CHANGELOG.md"
+template = "changes/template.md"
+title_format = "## {version} ({project_date})"
+issue_format = "[#{issue}](https://github.com/marsipu/mne-nodes/pull/{issue})"
+# Fail on misnamed fragments instead of leaving them out
+ignore = ["template.md"]
+
+[[tool.towncrier.type]]
+directory = "compatibility"
+name = "🔄 Compatibility"
+
+[[tool.towncrier.type]]
+directory = "added"
+name = "✨ Added"
+
+[[tool.towncrier.type]]
+directory = "changed"
+name = "🔧 Changed"
+
+[[tool.towncrier.type]]
+directory = "fixed"
+name = "🐛 Fixed"
+
+[[tool.towncrier.type]]
+directory = "removed"
+name = "🗑️ Removed"
 
 [tool.ruff]
 line-length = 88

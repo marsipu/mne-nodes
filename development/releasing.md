@@ -6,9 +6,13 @@ Notes for the maintainer. Replace `v0.3.0` with the version in all commands.
 
 Pushing a version tag starts the release and sets the package version.
 
-1. In `CHANGELOG.md`, rename "Unreleased" to the version and date, e.g.
-   `## 0.3.0 (2027-01-15)`, and start a new, empty "Unreleased" section above it.
-   Pre-releases keep "Unreleased".
+1. Move the entries of `changes/` into `CHANGELOG.md` (`pip install towncrier`):
+
+   ```console
+   towncrier build --version 0.3.0
+   ```
+
+   Skip this for pre-releases, whose release notes are built from `changes/`.
 2. Merge into `main`, wait for the tests and smoke-test the GUI.
 3. Tag the commit on `main`. Pre-releases have tags like `v0.3.0b1` or `v0.3.0rc1`.
 
