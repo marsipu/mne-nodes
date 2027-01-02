@@ -1,6 +1,7 @@
 """Distribution-ready saving and installed-plugin discovery/management."""
 
 import json
+import os
 import subprocess
 import sys
 import tarfile
@@ -8,12 +9,15 @@ import tomllib
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from shutil import copy2
 from types import ModuleType
 
 import pytest
 from build import ProjectBuilder
 from packaging.metadata import Metadata
 
+import mne_nodes
+from mne_nodes import plugin_check
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
@@ -139,6 +143,8 @@ def test_project_metadata_and_resources(tmp_path, package_metadata, license_expr
     assert "gh release upload" in workflow_text
     # Without the author's opt-in, nothing is uploaded to PyPI.
     assert "if: vars.PUBLISH_TO_PYPI == 'true'" in workflow_text
+    workflow = workflow.with_name("test.yml")
+    assert "mne_nodes.plugin_check" in workflow.read_text(encoding="utf-8")
     assert (
         "Custom license text" in (tmp_path / "LICENSE").read_text()
         if (license_expression == "Apache-2.0")
@@ -477,3 +483,99 @@ def test_unload_plugin_modules_ignores_unwritable_bytecode(tmp_path, monkeypatch
 
     assert unloaded == {module.__name__: module}
     assert module.__name__ not in sys.modules
+
+
+CHECKED_CODE = """from matplotlib import pyplot as plt
+
+
+def scale(raw, factor=2.0):
+    return raw.load_data().apply_function(lambda data: data * factor)
+
+
+def plot_first_channel(raw):
+    if not raw.get_data([0]).any():
+        raise ValueError("no data")
+    plt.plot(raw.get_data([0])[0])
+    plt.show()
+
+
+def unused(raw):
+    return raw
+"""
+CHECKED_CONFIG = {
+    "scale": {
+        "inputs": {"raw": {}},
+        "parameters": {"factor": {"gui": "FloatGui", "default": 2.0}},
+        "outputs": {"raw": {}},
+    },
+    "plot_first_channel": {"inputs": {"raw": {}}},
+    "unused": {"inputs": {"raw": {}}, "outputs": {"raw": {}}},
+}
+
+
+def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
+    """The standard test runs the pipelines of a plugin and keeps their plots."""
+    from mne_nodes.gui.node.node_viewer import NodeViewer
+
+    project = tmp_path / "project"
+    config = create_plugin_package(
+        project, "checked", CHECKED_CODE, CHECKED_CONFIG, package_metadata
+    )
+    # Registers the plugin like its installation, for other processes.
+    info = project / "src" / "checked-0.1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {package_metadata.distribution_name}\n"
+        "Version: 0.1.0\n"
+    )
+    (info / "entry_points.txt").write_text(
+        "[mne_nodes.plugins]\nchecked = mne_nodes_checked\n"
+    )
+    ct.load_plugin_path(config)
+    viewer = NodeViewer(ct)
+    qtbot.addWidget(viewer)
+    viewer.load_active_graph()
+    scale = viewer.add_function_node("scale")
+    viewer.input_node.output(port_name="eeg").connect_to(scale.input(port_idx=0))
+    viewer.store_graph()
+    ct.set("bids_dataset_name", "tiny_bids")
+    ct.flush()
+    pipelines = project / "tests" / "pipelines"
+    pipelines.mkdir(parents=True)
+    copy2(ct.config_path, pipelines / "without_plot.json")
+    plot = viewer.add_function_node("plot_first_channel")
+    scale.output(port_name="raw").connect_to(plot.input(port_idx=0))
+    viewer.store_graph()
+    for name, factor in (("good", 2.0), ("failing", 0.0)):
+        ct.set_parameter("factor", factor, "scale")
+        ct.flush()
+        copy2(ct.config_path, pipelines / f"{name}.json")
+    (pipelines / "broken.json").write_text("{", encoding="utf-8")
+    # Plugins without pipelines only fail if all nodes have to be tested.
+    (tmp_path / "pyproject.toml").touch()
+    assert plugin_check.main([str(tmp_path)]) == 0
+    assert plugin_check.main([str(tmp_path), "--all-nodes"]) == 1
+    package_root = Path(mne_nodes.__file__).parents[1]
+    paths = [project / "src", package_root, os.environ.get("PYTHONPATH", "")]
+    output = tmp_path / "output"
+    result = subprocess.run(
+        [sys.executable, "-m", "mne_nodes.plugin_check", project, "--output", output],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(map(str, paths))},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    summary = (output / "summary.md").read_text(encoding="utf-8")
+    rows = {line.split()[1]: line for line in summary.splitlines() if "|" in line}
+    assert "Passed" in rows["good"], result.stdout + result.stderr
+    # Only plot nodes have to make plots.
+    assert "Passed" in rows["without_plot"]
+    assert "Nodes failed" in rows["failing"]
+    assert "broken" in rows
+    assert summary.rstrip().endswith("in no pipeline: `unused`")
+    assert (output / "good.png").is_file()
+    assert list((output / "plots" / "good").rglob("*_plot.png"))
+    assert not (output / "plots" / "failing").exists()

@@ -75,9 +75,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# GitHub workflow that attaches the built plugin to each release and, if the author
-# enables it, uploads it to PyPI
+# GitHub workflows that attach the built plugin to each release, optionally upload it
+# to PyPI, and run its example pipelines, see plugin_check.py
 RELEASE_WORKFLOW = Path(__file__).parents[1] / "resources" / "plugin_release.yml"
+TEST_WORKFLOW = RELEASE_WORKFLOW.with_name("plugin_test.yml")
 
 LICENSE_TEMPLATES = {"BSD-3-Clause": BSD_LICENSE, "MIT": MIT_LICENSE}
 
@@ -584,6 +585,21 @@ device or remove it from a pipeline.
 Without installing, load `src/{module_name}/{config_name}` using
 **Plugins > Add Plugin...**.
 
+## Test
+
+This is optional, but recommended if you publish the plugin.
+Build a pipeline with the nodes of the plugin and one of the example datasets of
+MNE-Nodes, preferably the MNE sample data, and save it in `tests/pipelines`. If
+the pipeline uses conditions or groups, copy `code/mne-nodes/dataset.json` of the
+dataset to the same folder. Then run:
+
+```shell
+python -m mne_nodes.plugin_check
+```
+
+The plots are saved in `plugin-check`. On GitHub, the workflow
+`.github/workflows/test.yml` does the same for each change.
+
 ## Build and publish
 
 Review the metadata in `pyproject.toml`, the license, and all runtime dependencies.
@@ -618,9 +634,13 @@ Building works from source archives without Git.
         destination / "LICENSE": license_text,
         destination / ".gitignore": (
             "__pycache__/\n*.py[cod]\n.venv/\ndist/\nbuild/\n*.egg-info/\n"
+            "plugin-check/\n"
         ),
         destination / ".github" / "workflows" / "release.yml": (
             RELEASE_WORKFLOW.read_text(encoding="utf-8")
+        ),
+        destination / ".github" / "workflows" / "test.yml": (
+            TEST_WORKFLOW.read_text(encoding="utf-8")
         ),
         package_dir / "__init__.py": init_code,
         package_dir / script_name: normalize_source_encoding(code),
