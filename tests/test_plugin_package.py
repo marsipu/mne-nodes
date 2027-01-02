@@ -644,7 +644,7 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
         "def inputs(node):\n"
         "    return {'table': table} if node == 'add_offset' else {}\n"
     )
-    # Personal plugins without pipelines pass.
+    # Plugins without pipelines pass, unless all nodes have to be tested.
     (tmp_path / "pyproject.toml").touch()
     assert plugin_check.main([str(tmp_path)]) == 0
     package_root = Path(mne_nodes.__file__).parents[1]

@@ -530,8 +530,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--all-nodes",
         action="store_true",
-        help="Also test the nodes of the plugin that are in no pipeline, as for the "
-        "plugin index.",
+        help="Also test the nodes of the plugin that are in no pipeline.",
     )
     args = parser.parse_args(argv)
     if not (args.project / "pyproject.toml").is_file():
