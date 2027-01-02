@@ -4,49 +4,7 @@ The changes in each version of mne-nodes that matter to users and plugin
 authors. Versions up to 0.1.1 are described on the
 [releases page](https://github.com/marsipu/mne-nodes/releases).
 
-## Unreleased
-
-### 🔄 Compatibility
-
-* mne-nodes supports only PySide6 and ignores the environment variable `QT_API`
-  ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
-* The plugins `mne-functions` and `simple_functions` are now called `mne` and `simple`.
-  Uninstall the old packages and install `mne-nodes_mne` and `mne-nodes_simple`
-  ([#239](https://github.com/marsipu/mne-nodes/pull/239)).
-
-* Plugins from PyPI and public GitHub repositories are only added if their names start with
-  `mne-nodes_` and, on GitHub, if they passed the standard test
-  ([#241](https://github.com/marsipu/mne-nodes/pull/241)).
-
-### ✨ Added
-
-* The standalone application includes autoreject, hedtools, MNE-ICALabel and MNE-NIRS
-  ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
-* Plugins created with **Make Package...** contain a GitHub workflow that publishes
-  releases on GitHub and PyPI. Names of published plugins start with `mne-nodes_`
-  ([#230](https://github.com/marsipu/mne-nodes/pull/230)).
-* Test plugins with `python -m mne_nodes.plugin_check --all-nodes`, which runs their nodes
-  with public data and saves the plots. In new plugin packages, a GitHub workflow runs it,
-  also before public releases ([#233](https://github.com/marsipu/mne-nodes/pull/233),
-  [#241](https://github.com/marsipu/mne-nodes/pull/241)).
-* Plugins can provide their own widgets for parameters
-  ([#228](https://github.com/marsipu/mne-nodes/pull/228)).
-
-### 🔧 Changed
-
-* Dialogs open at the size of their contents, no matter how large the screen is
-  ([#238](https://github.com/marsipu/mne-nodes/pull/238)).
-* The main window opens at the size and position where it was closed, which replaces the
-  setting **Window size** ([#238](https://github.com/marsipu/mne-nodes/pull/238)).
-
-### 🐛 Fixed
-
-* Time-frequency data, spectra and other `.h5` results can be saved without installing
-  further packages ([#221](https://github.com/marsipu/mne-nodes/pull/221)).
-* Closed plots no longer stay in memory during long runs, and results that can't be copied
-  don't stop a run ([#240](https://github.com/marsipu/mne-nodes/pull/240)).
-* Nodes with a function as parameter, e.g. `Raw.apply_function`, run and can be exported
-  ([#243](https://github.com/marsipu/mne-nodes/pull/243)).
+<!-- towncrier release notes start -->
 
 ## 0.3.0 (2026-12-31)
 

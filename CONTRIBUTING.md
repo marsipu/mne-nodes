@@ -30,9 +30,9 @@ You can also set up the environment with
 2. Make your changes. Follow the code conventions in
    [AGENTS.md](https://github.com/marsipu/mne-nodes/blob/main/AGENTS.md#code-conventions),
    which apply to everyone, and update the documentation.
-3. If users notice the change, add one short sentence to "Unreleased" in
-   `CHANGELOG.md`, ending with the linked number of the pull request like the
-   other entries.
+3. If users notice the change, add one short sentence in a new file
+   `changes/<pull request>.<type>.md`, see
+   [changes/README.md](https://github.com/marsipu/mne-nodes/blob/main/changes/README.md).
 4. Commit, push to your fork and open a pull request.
 
 ## Project layout

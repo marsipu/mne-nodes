@@ -137,28 +137,26 @@ triggered on) without asking. The maintainer reviews the pull request instead.
 
 ## Changelog
 
-- Record each change that users or plugin authors notice in
-  `CHANGELOG.md` under "Unreleased", in the commit that makes it.
-  Internal refactoring, tests, CI and documentation fixes need no entry, nor do
-  fixes of changes that are not released yet.
-- Keep entries as short as possible: one bullet per change with one sentence, at
-  most two lines without the link. Say what changed for users, not how it works,
+- Record each change that users or plugin authors notice in a file of its own,
+  `changes/<pull request>.<type>.md` with the type `compatibility`, `added`,
+  `changed`, `fixed` or `removed` (see `changes/README.md`). Do not edit
+  `CHANGELOG.md`, which `towncrier` builds at a release. Internal refactoring,
+  tests, CI and documentation fixes need no entry, nor do fixes of changes that are
+  not released yet.
+- Keep entries as short as possible: one file per change with one sentence, at
+  most two lines. Say what changed for users, not how it works,
   why, what it was like before or how to use it. Do not link to the documentation.
-- End each entry with the number of its pull request in brackets, linked to GitHub:
-  `([#206](https://github.com/marsipu/mne-nodes/pull/206))`. Add it once the pull
-  request is open.
-- Before adding an entry, check whether an existing one covers the change or can
-  be extended by a few words. Combine small related changes and fixes in one
-  bullet and leave out those hardly anyone notices.
-- Use the sections `### 🔄 Compatibility`, `### ✨ Added`, `### 🔧 Changed`,
-  `### 🐛 Fixed` and `### 🗑️ Removed`.
+- Write neither bullet nor link, both come from the file name. Add the file once the
+  pull request is open and its number is known.
+- Before adding an entry, check whether one in `changes/` covers the change or can
+  be extended by a few words. To add your pull request to it, copy the file under
+  your number, as files with the same text become one entry. Combine small related
+  changes and fixes in one entry and leave out those hardly anyone notices.
 - Until version 1.0.0, keep Compatibility to a minimum: only list breaks that users
   or plugin authors have to act on or would be surprised by, not each migration or
   what older versions of mne-nodes do with new files.
-- For a final release, rename "Unreleased" to the version and date, e.g.
-  `## 0.2.0 (2027-01-15)`, and start a new, empty "Unreleased" section. The
-  release workflow uses the section as release notes (see
-  `development/releasing.md`).
+- For a final release, the maintainer runs the workflow **Release prep**, which moves
+  the entries into `CHANGELOG.md` in a pull request (see `development/releasing.md`).
 - Do not create or push version tags. The maintainer does this, as it starts the
   release.
 

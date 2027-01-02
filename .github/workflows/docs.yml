@@ -74,6 +74,11 @@ jobs:
       with:
         name: docs-screenshots-linux
         path: docs/source/_static/screenshots/
+    - name: Add the unreleased changes to the changelog
+      run: |
+        if compgen -G "changes/[0-9]*.md" > /dev/null; then
+          pipx run towncrier==26.9.0 build --keep --version Unreleased
+        fi
     - name: Set copyright year
       run: sed -i "s/{year}/$(date +%Y)/g" zensical.toml
     - name: Check screenshots
