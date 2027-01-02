@@ -161,7 +161,7 @@ def create_parameter_panel(
         param_kwargs.pop("advanced", None)
         param_kwargs["groupbox_layout"] = False
         param_kwargs["description"] = ct.get_description(node_name, param_name)
-        gui = getattr(parameter, param_kwargs.pop("gui"))
+        gui = parameter.gui_class(param_kwargs.pop("gui"))
         # Importantly use the node name here to include the index suffix
         parameter_gui = gui(
             data=ct, name=param_name, function_name=node_name, **param_kwargs

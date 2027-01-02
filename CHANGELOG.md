@@ -29,6 +29,8 @@ authors. Versions up to 0.1.1 are described on the
   with public data and saves the plots. In new plugin packages, a GitHub workflow runs it,
   also before public releases ([#233](https://github.com/marsipu/mne-nodes/pull/233),
   [#241](https://github.com/marsipu/mne-nodes/pull/241)).
+* Plugins can provide their own widgets for parameters
+  ([#228](https://github.com/marsipu/mne-nodes/pull/228)).
 
 ### 🔧 Changed
 

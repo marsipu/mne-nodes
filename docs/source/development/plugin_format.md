@@ -90,7 +90,9 @@ node keep working. Leave out `plot_for` if you need a separate node.
 Each function name must be the name of a callable exposed by the plugin.
 mne-nodes doesn't check this when it loads the plugin, so a misspelled name still
 gives a node, which fails when it runs. Widget names refer to
-classes exported by `mne_nodes.gui.parameter`. What can be connected is set per
+classes exported by `mne_nodes.gui.parameter`, or to a widget of the plugin as
+`"module:class"`, e.g. `"my_plugin.widgets:FilterGui"`. Derive it from
+`mne_nodes.gui.parameter.Param`. What can be connected is set per
 port, see [Data types of ports](#data-types-of-ports). An input is required unless `"optional": true` is
 specified; use it for an input argument with a default value. Do not confuse
 these definitions with a pipeline's saved parameter values.
