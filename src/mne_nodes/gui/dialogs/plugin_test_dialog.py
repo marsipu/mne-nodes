@@ -17,10 +17,7 @@ from qtpy.QtWidgets import (
 from mne_nodes.gui.dialogs.run_dialogs import ProcessDialog
 from mne_nodes.gui.dialogs.user_interaction import raise_user_attention
 from mne_nodes.gui.icons import icon
-
-# The folder and file the test writes by default, see plugin_check.py
-OUTPUT_FOLDER = "plugin-check"
-SUMMARY_NAME = "summary.md"
+from mne_nodes.plugin_check import OUTPUT_FOLDER, SUMMARY_NAME, UNFINISHED
 
 
 def plugin_check_command(project: Path, output: Path) -> tuple[str, ...]:
@@ -49,7 +46,7 @@ class PluginTestDialog(ProcessDialog):
         self.output = project / OUTPUT_FOLDER
         self.canceled = False
         # A summary of an earlier test is only replaced after the start.
-        self._old_summary = self._summary_time()
+        self._old_time = self._summary_time()
         super().__init__(
             [plugin_check_command(project, self.output)],
             parent=parent,
@@ -85,6 +82,13 @@ class PluginTestDialog(ProcessDialog):
         path = self.output / SUMMARY_NAME
         return path.stat().st_mtime_ns if path.is_file() else None
 
+    def _read_summary(self) -> str | None:
+        """Return the summary if this test finished and wrote one."""
+        if self._summary_time() in (None, self._old_time):
+            return None
+        summary = (self.output / SUMMARY_NAME).read_text(encoding="utf-8")
+        return None if summary == UNFINISHED else summary
+
     def cancel(self):
         """Stop the test and the pipeline it runs."""
         self.canceled = True
@@ -97,13 +101,12 @@ class PluginTestDialog(ProcessDialog):
         self.progress_bar.hide()
         if self.canceled:
             text = "The test was canceled."
-        elif self._summary_time() in (None, self._old_summary):
+        elif (summary := self._read_summary()) is None:
             text = "❌ The test could not be completed. See the output for the reason."
         else:
             text = "✅ The plugin passed the test."
             if exit_code != 0:
                 text = "❌ The plugin did not pass the test. See the summary."
-            summary = (self.output / SUMMARY_NAME).read_text(encoding="utf-8")
             browser = QTextBrowser()
             browser.setMarkdown(summary)
             self.tabs.setCurrentIndex(self.tabs.addTab(browser, "Summary"))

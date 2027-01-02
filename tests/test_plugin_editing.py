@@ -400,7 +400,7 @@ def test_manager_tests_plugin_project(main_window, qtbot, source, monkeypatch, e
     ct.load_plugin_path(source.config_path)
     manager = PluginManagerDlg(main_window, ct)
     installed = []
-    answers = [False, True, True]
+    answers = [False, True, True, True]
     module = "mne_nodes.gui.dialogs.plugin_manager"
     monkeypatch.setattr(f"{module}.ask_user", lambda *_, **__: answers.pop(0))
     monkeypatch.setattr(
@@ -424,6 +424,16 @@ def test_manager_tests_plugin_project(main_window, qtbot, source, monkeypatch, e
     qtbot.waitUntil(lambda: dialog.is_finished, timeout=10000)
     assert "did not pass" in dialog.status_label.text()
     assert "transform: broken" in dialog.tabs.currentWidget().toPlainText()
+    dialog.close()
+    # A test that stops early has no result.
+    code = (
+        "import pathlib, sys; from mne_nodes.plugin_check import UNFINISHED; "
+        "pathlib.Path(sys.argv[1], 'summary.md').write_text(UNFINISHED); sys.exit(1)"
+    )
+    manager._test_plugin("edit_fixture")
+    dialog = manager.findChildren(PluginTestDialog)[-1]
+    qtbot.waitUntil(lambda: dialog.is_finished, timeout=30000)
+    assert "could not be completed" in dialog.status_label.text()
     dialog.close()
     # Canceling also ends the pipeline and shows no summary of an earlier test.
     code = (

@@ -46,6 +46,9 @@ from mne_nodes.growing_pipeline import NODE_DATA_FILE, GrowingPipeline
 
 PIPELINES_FOLDER = Path("tests", "pipelines")
 OUTPUT_FOLDER = "plugin-check"
+SUMMARY_NAME = "summary.md"
+# The summary until the test has finished
+UNFINISHED = "The test did not finish.\n"
 # The name of the pipeline with the nodes that are in no example pipeline
 ALL_NODES = "all-nodes"
 # Settings of the test, which never uses those of the user
@@ -545,7 +548,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         # Personal plugins don't need the test.
         return 0
-    summary_path = args.output / "summary.md"
+    summary_path = args.output / SUMMARY_NAME
     if args.output.exists():
         # Never delete the contents of another folder.
         if any(args.output.iterdir()) and not summary_path.is_file():
@@ -553,7 +556,7 @@ def main(argv: list[str] | None = None) -> int:
         rmtree(args.output)
     args.output.mkdir(parents=True)
     # Also marks the folder, so that the next test replaces it if this one is stopped.
-    summary_path.write_text("The test did not finish.\n", encoding="utf-8")
+    summary_path.write_text(UNFINISHED, encoding="utf-8")
     with TemporaryDirectory(
         prefix="mne-nodes-plugin-", ignore_cleanup_errors=True
     ) as workdir:
