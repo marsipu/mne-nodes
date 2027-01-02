@@ -14,6 +14,10 @@ authors. Versions up to 0.1.1 are described on the
   Uninstall the old packages and install `mne-nodes_mne` and `mne-nodes_simple`
   ([#239](https://github.com/marsipu/mne-nodes/pull/239)).
 
+* Plugins from PyPI and public GitHub repositories are only added if their names start with
+  `mne-nodes_` and, on GitHub, if they passed the standard test
+  ([#241](https://github.com/marsipu/mne-nodes/pull/241)).
+
 ### ✨ Added
 
 * The standalone application includes autoreject, hedtools, MNE-ICALabel and MNE-NIRS

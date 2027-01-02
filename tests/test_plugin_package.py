@@ -1,5 +1,6 @@
 """Distribution-ready saving and installed-plugin discovery/management."""
 
+import base64
 import json
 import os
 import subprocess
@@ -18,6 +19,7 @@ from packaging.metadata import Metadata
 import mne_nodes
 from build import ProjectBuilder
 from mne_nodes import plugin_check
+from mne_nodes.backend import public_plugins
 from mne_nodes.backend.controller import Controller
 from mne_nodes.backend.package_utils import (
     find_plugin_entry_point,
@@ -341,6 +343,42 @@ def test_installed_plugin_discovery_respects_disable(settings, installed_entry):
     assert restarted.plugins["discovered"].transform(2) == 4
 
 
+@pytest.mark.parametrize(
+    ("name", "package", "test", "problem"),
+    [
+        ("mne-nodes_good", "mne-nodes_good", "mne_nodes.plugin_check", None),
+        ("other", "mne-nodes_good", "mne_nodes.plugin_check", "repository 'other'"),
+        ("mne-nodes_good", "other", "mne_nodes.plugin_check", "package 'other'"),
+        ("mne-nodes_good", "mne-nodes_good", "pytest", "has not passed"),
+        ("mne-nodes_good", "mne-nodes_good", None, "has not passed"),
+    ],
+)
+def test_public_repositories_need_name_and_test(
+    monkeypatch, name, package, test, problem
+):
+    """Only tested commits of public repositories with a valid name are installed."""
+    url = f"https://github.com/owner/{name}"
+
+    def fetch(path):
+        if path.endswith(name):
+            return {"name": name, "default_branch": "main", "html_url": url}
+        if "/runs?" in path:
+            return {"workflow_runs": [{"head_sha": "abc"}]} if test else None
+        assert path.endswith("?ref=abc")
+        text = test if "test.yml" in path else f"[project]\nname = '{package}'"
+        return {"content": base64.b64encode(text.encode()).decode()}
+
+    monkeypatch.setattr(public_plugins, "_fetch", fetch)
+    source, found = public_plugins.find_tested_plugin(f"{url}.git")
+    if problem is None:
+        assert (source, found) == (f"git+{url}@abc", None)
+    else:
+        assert problem in found
+    # Private repositories are not visible and not checked.
+    monkeypatch.setattr(public_plugins, "_fetch", lambda path: None)
+    assert public_plugins.find_tested_plugin(url) == (f"git+{url}", None)
+
+
 def test_removed_plugin_stays_removed(ct, installed_entry, tmp_path):
     """Discovery adds an installed plugin again only if the user asks for it."""
     ct.load_recent_plugins()
@@ -402,6 +440,14 @@ def test_installed_plugin_errors_do_not_block_others(
         "mne_nodes.backend.controller.get_plugin_entry_points",
         lambda: [broken, installed_entry],
     )
+    # Plugins from PyPI need a name with the prefix, those from folders don't.
+    info = tmp_path / "discovered_dist-0.1.0.dist-info"
+    (info / "INSTALLER").write_text("pip\n")
+    ct.discover_installed_plugins()
+    assert "discovered" not in ct.plugins
+    record = ct.installed_plugins["discovered-dist:discovery-entry"]
+    assert "doesn't start with" in record["error"]
+    (info / "direct_url.json").write_text('{"url": "file:///plugin", "dir_info": {}}')
     ct.discover_installed_plugins()
     assert "discovered" in ct.plugins
     assert (

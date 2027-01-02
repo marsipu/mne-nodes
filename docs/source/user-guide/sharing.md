@@ -213,7 +213,8 @@ A package can be shared in these ways:
 ### Test the plugin
 
 The standard test shows that the nodes of a plugin work. Plugins you publish have to pass
-it, for others it is optional. The test starts mne-nodes with the installed plugin, loads
+it, for others it is optional. mne-nodes only adds plugins from public GitHub repositories
+if the workflow below passed on the main branch. The test starts mne-nodes with the installed plugin, loads
 a public dataset, runs the nodes of the plugin and saves their plots. Install the plugin
 and run the test in the project folder:
 
@@ -310,6 +311,7 @@ NIRS recording, add a file to the project:
 
 If you publish a plugin on GitHub or PyPI, the names of its package and repository must
 start with `mne-nodes_`, e.g. `mne-nodes_example`, so that users recognize and find it.
+mne-nodes doesn't add public plugins with other names.
 **Make Package...** suggests such a name. PyPI treats `mne-nodes-example` as the same
 name, so both are accepted. In mne-nodes, only the short name of the plugin is shown.
 
