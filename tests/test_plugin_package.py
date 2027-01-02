@@ -551,7 +551,7 @@ def test_plugin_check(ct, qtbot, tmp_path, package_metadata):
         ct.flush()
         copy2(ct.config_path, pipelines / f"{name}.json")
     (pipelines / "broken.json").write_text("{", encoding="utf-8")
-    # Personal plugins without pipelines pass, those in the plugin index don't.
+    # Plugins without pipelines only fail if all nodes have to be tested.
     (tmp_path / "pyproject.toml").touch()
     assert plugin_check.main([str(tmp_path)]) == 0
     assert plugin_check.main([str(tmp_path), "--all-nodes"]) == 1

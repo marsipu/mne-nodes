@@ -10,8 +10,8 @@ The pipelines are files saved by mne-nodes in ``tests/pipelines``. Conditions, g
 selected recordings are stored with a dataset, not in pipelines. To use them, copy
 ``code/mne-nodes/dataset.json`` of the dataset next to the pipelines.
 
-The test is optional for personal plugins. Those in the planned plugin index
-have to pass it with ``--all-nodes``, so that each of their nodes is known to work.
+The test is optional, but recommended for published plugins. With ``--all-nodes``, it
+also fails if a node of the plugin is in no pipeline.
 """
 
 import argparse
@@ -371,7 +371,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--all-nodes",
         action="store_true",
-        help="Fail if a node of the plugin is in no pipeline, as for the plugin index.",
+        help="Fail if a node of the plugin is in no pipeline.",
     )
     args = parser.parse_args(argv)
     if not (args.project / "pyproject.toml").is_file():

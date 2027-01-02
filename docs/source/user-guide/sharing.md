@@ -212,10 +212,10 @@ A package can be shared in these ways:
 
 ### Test the plugin
 
-The standard test shows that the nodes of a plugin work. It is optional for plugins you only
-use yourself or share directly. Plugins in the planned public plugin index will have to pass
-it with all of their nodes. The test starts mne-nodes with the installed plugin, loads a
-public dataset, runs the pipelines of the plugin and saves their plots. To set it up:
+The standard test shows that the nodes of a plugin work. It is optional, but
+recommended for plugins you publish. The test starts mne-nodes with the installed plugin,
+loads a public dataset, runs the pipelines of the plugin and saves their plots. To set it
+up:
 
 1. Select one of the [example datasets](data.md#example-datasets), preferably the MNE
    sample data.
